@@ -1406,6 +1406,7 @@ pub const TerminalWorkbench = struct {
         try self.markdown_previews.registerListeners();
         try self.history.registerListeners(.{
             .context = self,
+            .context_keys = self.core.context_keys,
             .part = self.part,
             .io = self.io,
             .open_path = struct {

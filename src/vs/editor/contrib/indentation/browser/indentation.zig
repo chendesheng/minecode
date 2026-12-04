@@ -1,8 +1,9 @@
 // Port of the portable parts of
 // `src/vs/editor/contrib/indentation/browser/indentation.ts`.
 //
-// The quick-pick actions (`Indent Using Spaces/Tabs`, tab display size) are
-// UI-only and not ported. The commands and reindent helpers are.
+// ChangeIndentationSizeAction uses the terminal IQuickInputService. The
+// editor owns the pending picker lifetime; only the terminal presentation
+// differs from upstream.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -240,3 +241,92 @@ pub const detect_action = ActionCommand.action(.{ .id = "editor.action.detectInd
 fn runDetectIndentation(editor: *ActionEditor) !void {
     editor.detectIndentation();
 }
+
+const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
+const config = @import("../../../../platform/configuration/common/configuration.zig");
+const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+
+pub const size_actions = [_]action_registry.Action2{
+    sizeAction("editor.action.indentUsingSpaces", "Indent Using Spaces", true, false),
+    sizeAction("editor.action.indentUsingTabs", "Indent Using Tabs", false, false),
+    sizeAction("editor.action.changeTabDisplaySize", "Change Tab Display Size", true, true),
+};
+
+fn sizeAction(comptime id: []const u8, comptime title: []const u8, comptime insert_spaces: bool, comptime display_size_only: bool) action_registry.Action2 {
+    return .{
+        .command = .{ .id = id, .title = title },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: Accessor) !void {
+                const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+                const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
+                const service = try accessor.get(quick_input.quick_input_service_id);
+                const configuration = try accessor.get(config.configuration_service_id);
+                const owner = try ChangeIndentationSizeAction.getOrCreate(editor);
+                const value = configuration.getValueWithOverrides("editor.tabSize", .{ .resource = editor.path, .override_identifier = editor.languageId() });
+                const configured: usize = if (value) |v| if (v.* == .integer and v.integer > 0) @intCast(v.integer) else 4 else 4;
+                try owner.show(service.*, configured, insert_spaces, display_size_only);
+            }
+        }.run,
+    };
+}
+
+const ChangeIndentationSizeAction = struct {
+    pub const ID = "editor.contrib.changeIndentationSize";
+    editor: *ActionEditor,
+    active: ?*Session = null,
+
+    const Session = struct {
+        owner: ?*ChangeIndentationSizeAction,
+        allocator: Allocator,
+        model: *TextModel,
+        items: [8]quick_input.QuickPickItem,
+        insert_spaces: bool,
+        display_size_only: bool,
+
+        fn selected(context: *anyopaque, item: ?*const quick_input.Item) !void {
+            const session: *Session = @ptrCast(@alignCast(context));
+            defer session.allocator.destroy(session);
+            const owner = session.owner orelse return;
+            if (owner.active == session) owner.active = null;
+            if (owner.editor.getModel() != session.model) return;
+            const pick = item orelse return;
+            const size = std.fmt.parseUnsigned(usize, pick.id, 10) catch return;
+            owner.editor.changeIndentation(size, session.insert_spaces, session.display_size_only);
+        }
+    };
+
+    fn getOrCreate(editor: *ActionEditor) !*ChangeIndentationSizeAction {
+        if (editor.getContribution(ChangeIndentationSizeAction)) |owner| return owner;
+        const owner = try editor.allocator.create(ChangeIndentationSizeAction);
+        errdefer editor.allocator.destroy(owner);
+        owner.* = .{ .editor = editor };
+        try editor.registerOwnedContribution(ChangeIndentationSizeAction, owner, dispose);
+        return owner;
+    }
+
+    fn dispose(self: *ChangeIndentationSizeAction) void {
+        if (self.active) |session| session.owner = null;
+        self.editor.allocator.destroy(self);
+    }
+
+    fn show(self: *ChangeIndentationSizeAction, service: quick_input.IQuickInputService, configured: usize, insert_spaces: bool, display_size_only: bool) !void {
+        const model = self.editor.getModel() orelse return;
+        const current = model.getOptions().tabSize;
+        const allocator = self.editor.allocator;
+        const session = try allocator.create(Session);
+        errdefer allocator.destroy(session);
+        session.* = .{ .owner = self, .allocator = allocator, .model = model, .items = undefined, .insert_spaces = insert_spaces, .display_size_only = display_size_only };
+        const labels = [_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8" };
+        for (&session.items, labels, 1..) |*item, label, size| {
+            item.* = .{ .item = .{ .id = label, .label = label, .description = if (size == configured and size == current) "Configured Tab Size" else if (size == configured) "Default Tab Size" else if (size == current) "Current Tab Size" else "" } };
+        }
+        if (self.active) |old| old.owner = null;
+        self.active = session;
+        errdefer if (self.active == session) {
+            self.active = null;
+        };
+        try service.pick(&session.items, .{ .placeholder = "Select Tab Size for Current File", .active_id = labels[@min(@max(current, 1), 8) - 1] }, Session.selected, session);
+    }
+};

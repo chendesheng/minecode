@@ -109,6 +109,7 @@ pub const FindWidget = struct {
     replace_history: std.array_list.Managed([]u8),
     replace_history_index: ?usize = null,
     find_on_type: bool = true,
+    updating_from_state: bool = false,
     close_on_result: bool = false,
     history_enabled: bool = true,
     replace_history_enabled: bool = true,
@@ -483,6 +484,14 @@ pub const FindWidget = struct {
         if (event.is_replace_revealed) {
             try self.showViewZone(true);
             self.notifyLayout();
+        }
+        self.updating_from_state = true;
+        defer self.updating_from_state = false;
+        if (event.search_string and !std.mem.eql(u8, self.find_input.getValue(), self.state.search_string)) {
+            try self.find_input.setValue(self.state.search_string);
+        }
+        if (event.replace_string and !std.mem.eql(u8, self.replace_input.getValue(), self.state.replace_string)) {
+            try self.replace_input.setValue(self.state.replace_string);
         }
         if (event.search_string or event.current_match) try self.layoutViewZone(null);
     }
@@ -1215,12 +1224,13 @@ fn onBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
 
 fn onFindChanged(context: ?*anyopaque, value: []const u8) void {
     const self: *FindWidget = @ptrCast(@alignCast(context orelse return));
-    if (!self.find_on_type) return;
+    if (!self.find_on_type or self.updating_from_state) return;
     self.state.change(.{ .search_string = value }, true, true);
 }
 
 fn onReplaceChanged(context: ?*anyopaque, value: []const u8) void {
     const self: *FindWidget = @ptrCast(@alignCast(context orelse return));
+    if (self.updating_from_state) return;
     self.state.change(.{ .replace_string = value }, false, true);
 }
 

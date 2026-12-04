@@ -23,6 +23,7 @@ pub const DecorationOwner = struct {
     /// Vim/Helix incremental-search highlights. Separate from the Search view
     /// result range above, so the two never clear each other.
     pub const incremental_search: usize = 7;
+    pub const find_match_preview: usize = 8;
 };
 
 const find_options = makeDecorationOptions("findMatch", .Left, overview_find_color, 10, "editorOverviewRuler.findMatchForeground");
@@ -113,4 +114,22 @@ pub fn replaceModelDecorationsFor(
 
     const ids = try model.deltaDecorations(&.{}, deltas, owner);
     defer allocator.free(ids);
+}
+
+const find_preview_line = blk: {
+    var options = makeDecorationOptions("rangeHighlight", null, null, 1, null);
+    options.isWholeLine = true;
+    break :blk options;
+};
+const find_preview_overview = makeDecorationOptions("rangeHighlight", .Full, .{ 100, 100, 100 }, 1, "editorOverviewRuler.rangeHighlightForeground");
+
+/// The Go to Match quick-input action's temporary whole-line/ruler highlight.
+pub fn setFindMatchPreview(model: *TextModel, range: ?@import("../../../common/core/range.zig").Range) !void {
+    try model.removeAllDecorationsWithOwnerId(DecorationOwner.find_match_preview);
+    const value = range orelse return;
+    const ids = try model.deltaDecorations(&.{}, &.{
+        .{ .range = value, .options = @constCast(&find_preview_line) },
+        .{ .range = value, .options = @constCast(&find_preview_overview) },
+    }, DecorationOwner.find_match_preview);
+    model.getAllocator().free(ids);
 }

@@ -190,6 +190,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, contributions.groups.unlockGroupAction());
     try commands.registerAction(instantiation, contributions.groups.joinAllAction());
     for (contributions.groups.navigationActions()) |action| try commands.registerAction(instantiation, action);
+    for (contributions.groups.historyActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, terminal_actions.editor_action);
     try commands.registerAction(instantiation, @import("contrib/files/browser/explorerViewlet.zig").show_explorer_action);
     try commands.registerAction(instantiation, scm_contribution.show_scm_action);
@@ -272,6 +273,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("../editor/contrib/smartSelect/browser/smartSelect.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/format/browser/formatActions.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     try commands.registerEditorAction(instantiation, @import("../editor/contrib/indentation/browser/indentation.zig").detect_action);
+    for (@import("../editor/contrib/indentation/browser/indentation.zig").size_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/indentation/browser/indentation.zig").conversion_actions) |action| try commands.registerEditorAction(instantiation, action);
     try commands.registerEditorAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").trigger_action);
     for (@import("../editor/contrib/inPlaceReplace/browser/inPlaceReplace.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);

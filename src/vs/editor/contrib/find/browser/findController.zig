@@ -46,6 +46,8 @@ pub const FindController = struct {
     cursor_move_on_type: bool = true,
     find_widget: *FindWidget,
     sink: DecorationSink,
+    state_listener: usize = undefined,
+    match_picker: ?*MatchPicker = null,
 
     pub fn init(allocator: Allocator, editor: *Editor, sink: DecorationSink) !*FindController {
         const self = try allocator.create(FindController);
@@ -75,6 +77,8 @@ pub const FindController = struct {
         self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         errdefer editor.on_will_change_model.unlisten(self.will_change_listener);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onDidChangeModel);
+        errdefer editor.on_did_change_model.unlisten(self.did_change_listener);
+        self.state_listener = try state.on_find_replace_state_change.listen(self, onStateChanged);
 
         return self;
     }
@@ -97,6 +101,7 @@ pub const FindController = struct {
     }
 
     fn disposeModel(self: *FindController) void {
+        self.hideMatchPicker();
         if (!self.model_attached) return;
         self.model_attached = false;
         self.find_widget.model = null;
@@ -124,6 +129,8 @@ pub const FindController = struct {
     }
 
     pub fn deinit(self: *FindController) void {
+        self.state.on_find_replace_state_change.unlisten(self.state_listener);
+        self.editor.setFindWidgetVisible(false);
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
         self.disposeModel();
@@ -131,6 +138,35 @@ pub const FindController = struct {
         self.state.deinit();
         self.allocator.destroy(self.state);
         self.allocator.destroy(self);
+    }
+
+    fn onStateChanged(event: @import("findState.zig").FindReplaceStateChangedEvent, self: *FindController) !void {
+        if (event.is_revealed) {
+            self.editor.setFindWidgetVisible(self.state.is_revealed);
+            if (!self.state.is_revealed) self.hideMatchPicker();
+        }
+    }
+
+    fn hideMatchPicker(self: *FindController) void {
+        if (self.match_picker) |picker| picker.service.hideSession(picker);
+    }
+
+    fn showMatchPicker(self: *FindController, service: QuickInput.IQuickInputService) !void {
+        self.hideMatchPicker();
+        const picker = try self.allocator.create(MatchPicker);
+        picker.* = .{ .controller = self, .service = service };
+        const prompt = try std.fmt.bufPrint(&picker.prompt, "Type a number to go to a specific match (between 1 and {d})", .{self.state.matches_count});
+        self.match_picker = picker;
+        errdefer if (self.match_picker == picker) {
+            self.match_picker = null;
+            self.allocator.destroy(picker);
+        };
+        try service.showSession(.{ .placeholder = prompt, .free_input = true }, .{
+            .context = picker,
+            .on_accept = MatchPicker.accept,
+            .on_hide = MatchPicker.hide,
+            .on_value = MatchPicker.changed,
+        });
     }
 
     pub fn widget(self: *FindController) *FindWidget {
@@ -317,6 +353,8 @@ const platform_actions = @import("../../../../platform/actions/common/actions.zi
 pub const editor_actions = [_]platform_actions.Action2{
     EditorCommand.action(.{ .id = "actions.find", .title = "Find" }, false, startFindAction),
     EditorCommand.action(.{ .id = "editor.action.startFindReplaceAction", .title = "Replace" }, false, startReplaceAction),
+    find_with_args_action,
+    go_to_match_action,
     findAction("actions.findWithSelection", "Find with Selection", .with_selection, true),
     findAction("editor.action.nextMatchFindAction", "Find Next", .next, true),
     findAction("editor.action.previousMatchFindAction", "Find Previous", .previous, true),
@@ -444,3 +482,143 @@ fn execute(controller: *FindController, operation: FindOperation) !void {
         .preserve_case => state.change(.{ .preserve_case = !state.preserveCase() }, false, true),
     }
 }
+
+const QuickInput = @import("../../../../platform/quickinput/common/quickInput.zig");
+const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
+const ModelDecorations = @import("../../../browser/widget/codeEditor/terminalModelDecorations.zig");
+const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const find_visible = contextkey.Expr{ .Defined = "findWidgetVisible" };
+
+fn getController(accessor: Accessor) !?*FindController {
+    const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+    const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return null;
+    const controller = editor.getContribution(FindController) orelse return null;
+    return if (controller.model_attached) controller else null;
+}
+
+const find_with_args_action: platform_actions.Action2 = .{
+    .command = .{ .id = "editor.actions.findWithArgs", .title = "Find with Arguments" },
+    .f1 = true,
+    .context = @constCast(&{}),
+    .run_fn = struct {
+        fn run(_: *anyopaque, accessor: Accessor) !void {
+            if (try getController(accessor)) |controller| try controller.startFind();
+        }
+    }.run,
+    .run_with_argument_fn = struct {
+        fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
+            const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+            const controller = try getController(accessor) orelse return;
+            if (args.len == 0 or args.*[0] == .null) return controller.startFind();
+            if (args.*[0] != .object) return error.InvalidCommandArgument;
+            const object = args.*[0].object;
+            const read = struct {
+                fn string(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+                    const value = obj.get(key) orelse return null;
+                    return if (value == .string) value.string else null;
+                }
+                fn boolean(obj: std.json.ObjectMap, key: []const u8) ?bool {
+                    const value = obj.get(key) orelse return null;
+                    return if (value == .bool) value.bool else null;
+                }
+            };
+            var change: @import("findState.zig").NewState = .{
+                .search_string = read.string(object, "searchString"),
+                .replace_string = read.string(object, "replaceString"),
+                .is_revealed = true,
+                .is_regex = read.boolean(object, "isRegex"),
+                .match_case = read.boolean(object, "isCaseSensitive"),
+                .whole_word = read.boolean(object, "matchWholeWord"),
+                .preserve_case = read.boolean(object, "preserveCase"),
+            };
+            change.is_replace_revealed = (change.replace_string != null or controller.state.is_revealed and controller.state.is_replace_revealed) and !controller.editor.isReadOnly();
+            const selections = try controller.editor.getSelections();
+            defer controller.allocator.free(selections);
+            const ranges = try controller.allocator.alloc(Range, selections.len);
+            defer controller.allocator.free(ranges);
+            var count: usize = 0;
+            for (selections) |selection| {
+                if (selection.isEmpty()) continue;
+                ranges[count] = Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
+                count += 1;
+            }
+            const selection = controller.editor.getSelection();
+            const use_scope = read.boolean(object, "findInSelection") orelse false;
+            if (count != 0 and (use_scope or controller.auto_find_in_selection == .always or (controller.auto_find_in_selection == .multiline and selection.startLineNumber != selection.endLineNumber))) {
+                change.search_scope = .{ .ranges = ranges[0..count] };
+            }
+            controller.model.getDecorations().setStartPosition(selection.getStartPosition());
+            if (change.search_string == null and controller.state.search_string.len == 0 and controller.seed_search_string_from_selection != .never) {
+                try seedSelection(controller, false);
+            }
+            controller.state.change(change, false, true);
+            controller.find_widget.open();
+            try controller.model.research(false, .unset);
+        }
+    }.run,
+};
+
+const go_to_match_action: platform_actions.Action2 = .{
+    .command = .{ .id = "editor.action.goToMatchFindAction", .title = "Go to Match...", .precondition = &find_visible },
+    .f1 = true,
+    .context = @constCast(&{}),
+    .run_fn = struct {
+        fn run(_: *anyopaque, accessor: Accessor) !void {
+            const controller = try getController(accessor) orelse return;
+            if (!controller.isOpen()) return;
+            if (controller.state.matches_count == 0) {
+                const notification = @import("../../../../platform/notification/common/notification.zig");
+                (try accessor.get(notification.notification_service_id)).warn(.{ .text = "No matches. Try searching for something else." });
+                return;
+            }
+            try controller.showMatchPicker((try accessor.get(QuickInput.quick_input_service_id)).*);
+        }
+    }.run,
+};
+
+const MatchPicker = struct {
+    controller: *FindController,
+    service: QuickInput.IQuickInputService,
+    prompt: [128]u8 = undefined,
+    validation: [128]u8 = undefined,
+
+    fn parse(value: []const u8, count: usize) ?usize {
+        const number = std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch return null;
+        if (number == 0 or @abs(number) > count) return null;
+        return if (number > 0) @intCast(number - 1) else count - @as(usize, @intCast(@abs(number)));
+    }
+
+    fn preview(self: *MatchPicker, value: []const u8) bool {
+        const controller = self.controller;
+        const model = controller.editor.getModel() orelse return false;
+        const index = parse(value, controller.state.matches_count) orelse {
+            const message = std.fmt.bufPrint(&self.validation, "Please type a number between 1 and {d}", .{controller.state.matches_count}) catch "";
+            _ = self.service.updateSession(self, .{ .validation_message = message }) catch false;
+            ModelDecorations.setFindMatchPreview(model, null) catch {};
+            return false;
+        };
+        _ = self.service.updateSession(self, .{ .validation_message = "" }) catch false;
+        controller.model.moveToMatch(index) catch return false;
+        ModelDecorations.setFindMatchPreview(model, controller.state.current_match) catch {};
+        return true;
+    }
+
+    fn changed(context: *anyopaque, value: []const u8) void {
+        const self: *MatchPicker = @ptrCast(@alignCast(context));
+        _ = self.preview(value);
+    }
+
+    fn accept(context: *anyopaque, value: []const u8, _: []const []const u8) void {
+        const self: *MatchPicker = @ptrCast(@alignCast(context));
+        if (self.preview(value)) self.service.hideSession(self);
+    }
+
+    fn hide(context: *anyopaque) void {
+        const self: *MatchPicker = @ptrCast(@alignCast(context));
+        const controller = self.controller;
+        if (controller.editor.getModel()) |model| ModelDecorations.setFindMatchPreview(model, null) catch {};
+        if (controller.match_picker == self) controller.match_picker = null;
+        controller.allocator.destroy(self);
+    }
+};

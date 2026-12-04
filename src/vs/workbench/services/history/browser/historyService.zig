@@ -12,6 +12,7 @@ const glob = @import("../../../../base/common/glob.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 const GoFilter = @import("../common/history.zig").GoFilter;
 const GoScope = @import("../common/history.zig").GoScope;
 
@@ -51,6 +52,7 @@ pub const EditorNavigationStack = struct {
     entries: std.array_list.Managed(*EditorNavigationStackEntry),
     // Number of entries through the current entry, including it.
     cursor: usize = 0,
+    previous_cursor: ?usize = null,
     max: usize = 50,
 
     pub fn init(allocator: Allocator) EditorNavigationStack {
@@ -64,6 +66,7 @@ pub const EditorNavigationStack = struct {
     pub fn clear(self: *EditorNavigationStack) void {
         self.entries.clearRetainingCapacity();
         self.cursor = 0;
+        self.previous_cursor = null;
     }
 
     pub fn canGoBack(self: *const EditorNavigationStack) bool {
@@ -76,14 +79,28 @@ pub const EditorNavigationStack = struct {
 
     pub fn goBack(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
         if (!self.canGoBack()) return null;
-        self.cursor -= 1;
-        return self.current();
+        return self.setCursor(self.cursor - 1);
     }
 
     pub fn goForward(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
         if (!self.canGoForward()) return null;
-        self.cursor += 1;
+        return self.setCursor(self.cursor + 1);
+    }
+
+    fn setCursor(self: *EditorNavigationStack, cursor: usize) ?*EditorNavigationStackEntry {
+        self.previous_cursor = if (self.cursor > 0) self.cursor else null;
+        self.cursor = cursor;
         return self.current();
+    }
+
+    pub fn goPrevious(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
+        if (self.previous_cursor) |previous| return self.setCursor(previous);
+        return self.goBack();
+    }
+
+    pub fn goLast(self: *EditorNavigationStack) ?*EditorNavigationStackEntry {
+        if (self.entries.items.len == 0) return null;
+        return self.setCursor(self.entries.items.len);
     }
 
     pub fn current(self: *const EditorNavigationStack) ?*EditorNavigationStackEntry {
@@ -102,13 +119,14 @@ pub const EditorNavigationStack = struct {
         if (self.current()) |current_entry| {
             if (sameEntry(current_entry, entry.path, entry.group_id, entry.selection)) {
                 current_entry.top_view_line = entry.top_view_line;
-                if (current_entry.selection) |old| old.dispose();
-                current_entry.selection = entry.selection;
-                entry.selection = null;
+                // Entries are shared among filtered stacks. Do not transfer
+                // selection ownership from the new entry while deduplicating
+                // one stack; another stack may still need that entry.
                 return;
             }
         }
         self.entries.shrinkRetainingCapacity(self.cursor);
+        self.previous_cursor = null;
         if (self.entries.items.len >= self.max) {
             _ = self.entries.orderedRemove(0);
             self.cursor -|= 1;
@@ -123,6 +141,7 @@ pub const EditorNavigationStack = struct {
             if (std.mem.eql(u8, self.entries.items[index].path, path)) {
                 _ = self.entries.orderedRemove(index);
                 if (index < self.cursor) self.cursor -= 1;
+                self.previous_cursor = null;
             } else index += 1;
         }
     }
@@ -180,6 +199,8 @@ pub const HistoryService = struct {
     history_selection_listener: ?Tab.SelectionListener = null,
     history_content_listener: ?editor_widget.ChangeListener = null,
     history_navigating: bool = false,
+    can_navigate_back: ?keys.IContextKey = null,
+    can_navigate_forward: ?keys.IContextKey = null,
     in_closed_batch: bool = false,
 
     pub const EditorHost = struct {
@@ -188,6 +209,7 @@ pub const HistoryService = struct {
         io: std.Io,
         open_path: *const fn (*anyopaque, []const u8) anyerror!void,
         focus_editor: *const fn (*anyopaque) void,
+        context_keys: ?keys.IContextKeyService = null,
     };
 
     /// The editor service publishes both active model and mounted pane events;
@@ -196,6 +218,10 @@ pub const HistoryService = struct {
     pub fn registerListeners(self: *HistoryService, host: EditorHost) !void {
         self.editor_host = host;
         errdefer self.disposeEditorListeners();
+        if (host.context_keys) |context| {
+            self.can_navigate_back = try context.createKey("canNavigateBack", .{ .boolean = false });
+            self.can_navigate_forward = try context.createKey("canNavigateForward", .{ .boolean = false });
+        }
         self.active_listener = try host.part.service.on_did_active_editor_change.listen(self, onActiveHistoryEditor);
         self.visible_listener = try host.part.service.on_did_visible_editors_change.listen(self, onHistoryVisibleEditorsChanged);
         self.close_listener = try host.part.on_did_close_editor.listen(self, onDidCloseEditor);
@@ -211,6 +237,10 @@ pub const HistoryService = struct {
         self.active_listener = null;
         self.visible_listener = null;
         self.close_listener = null;
+        if (self.can_navigate_back) |key| key.dispose();
+        if (self.can_navigate_forward) |key| key.dispose();
+        self.can_navigate_back = null;
+        self.can_navigate_forward = null;
         self.editor_host = null;
     }
 
@@ -249,7 +279,10 @@ pub const HistoryService = struct {
 
     fn onHistoryVisibleEditorsChanged(_: void, self: *HistoryService) !void {
         const pane = self.editor_host.?.part.activeView();
+        const previous = self.history_tab;
         self.syncHistorySelectionTab(if (pane) |group| group.panes.activePane() else null);
+        if (previous != self.history_tab and self.history_tab != null) self.recordActiveNavigation(.PROGRAMMATIC);
+        self.updateNavigationContext();
     }
 
     fn syncHistorySelectionTab(self: *HistoryService, active_tab: ?*Tab) void {
@@ -310,23 +343,72 @@ pub const HistoryService = struct {
         };
     }
 
-    pub fn goBackInHistory(self: *HistoryService) bool {
+    pub const NavigationDirection = enum { back, forward, previous, last };
+
+    fn activeStacks(self: *HistoryService) ?*EditorNavigationStacks {
+        const host = self.editor_host orelse return null;
+        const tab = self.activeTab();
+        return switch (self.navigation_scope) {
+            .DEFAULT => &self.default_stacks,
+            .EDITOR_GROUP => self.group_stacks.get(host.part.service.activeGroup().id),
+            .EDITOR => if (tab) |active| self.editor_stacks.get(active.editor.path) else null,
+        };
+    }
+
+    fn updateNavigationContext(self: *HistoryService) void {
+        const stack = if (self.activeStacks()) |stacks| &stacks.selections else null;
+        if (self.can_navigate_back) |key| key.set(.{ .boolean = if (stack) |value| value.canGoBack() else false });
+        if (self.can_navigate_forward) |key| key.set(.{ .boolean = if (stack) |value| value.canGoForward() else false });
+    }
+
+    fn isCurrentSelectionActive(self: *HistoryService, entry: *EditorNavigationStackEntry) bool {
         const tab = self.activeTab() orelse return false;
-        const group_id = self.editor_host.?.part.service.activeGroup().id;
-        // The active location is the destination of a forward navigation and
-        // must be in the stack before stepping back.
-        self.recordActiveNavigation(.NAVIGATION);
-        const entry = self.goBack(self.navigation_scope, .NONE, group_id, tab.editor.path) orelse return false;
+        const host = self.editor_host orelse return false;
+        if (entry.group_id != host.part.service.activeGroup().id or !text_files.samePath(self.allocator, host.io, tab.editor.path, entry.path)) return false;
+        const recorded = entry.selection orelse return false;
+        const current = (tab.getSelection(self.allocator) catch return false) orelse return false;
+        defer current.dispose();
+        return current.compare(&recorded) == .IDENTICAL;
+    }
+
+    pub fn navigate(self: *HistoryService, direction: NavigationDirection, filter: GoFilter) bool {
+        if (self.editor_host == null) return false;
+        // Preserve the explicit jump-list recording used by the terminal
+        // editor: only append the current destination when it differs from
+        // the unfiltered stop, so repeated Back keeps the forward history.
+        if (filter == .NONE and direction == .back) {
+            const current = if (self.activeStacks()) |stacks| stacks.selections.current() else null;
+            if (current == null or !self.isCurrentSelectionActive(current.?)) self.recordActiveNavigation(.PROGRAMMATIC);
+        }
+        const stacks = self.activeStacks() orelse return false;
+        const stack = stacks.stackFor(filter);
+        defer self.updateNavigationContext();
+        // Filtered stacks reveal the recorded selection first when an editor
+        // has moved outside the current edit/navigation stop.
+        if (filter != .NONE and direction != .last) {
+            if (stack.current()) |entry| {
+                if (!self.isCurrentSelectionActive(entry)) {
+                    self.restoreNavigation(entry);
+                    return true;
+                }
+            }
+        }
+        const entry = switch (direction) {
+            .back => stack.goBack(),
+            .forward => stack.goForward(),
+            .previous => stack.goPrevious(),
+            .last => stack.goLast(),
+        } orelse return false;
         self.restoreNavigation(entry);
         return true;
     }
 
+    pub fn goBackInHistory(self: *HistoryService) bool {
+        return self.navigate(.back, .NONE);
+    }
+
     pub fn goForwardInHistory(self: *HistoryService) bool {
-        const tab = self.activeTab() orelse return false;
-        const group_id = self.editor_host.?.part.service.activeGroup().id;
-        const entry = self.goForward(self.navigation_scope, .NONE, group_id, tab.editor.path) orelse return false;
-        self.restoreNavigation(entry);
-        return true;
+        return self.navigate(.forward, .NONE);
     }
 
     fn restoreNavigation(self: *HistoryService, entry: *EditorNavigationStackEntry) void {
@@ -670,6 +752,7 @@ pub const HistoryService = struct {
         if (self.navigation_scope == scope) return;
         self.navigation_scope = scope;
         self.clearNavigationStacks();
+        self.updateNavigationContext();
     }
 
     fn clearNavigationStacks(self: *HistoryService) void {
@@ -736,6 +819,7 @@ pub const HistoryService = struct {
         const stacks = try self.currentStacks(group_id, path);
         try self.entries.append(entry);
         stacks.record(entry, reason);
+        self.updateNavigationContext();
     }
 
     pub fn goBack(self: *HistoryService, scope: GoScope, filter: GoFilter, group_id: editor_common.GroupIdentifier, path: []const u8) ?*EditorNavigationStackEntry {
@@ -754,6 +838,7 @@ pub const HistoryService = struct {
         while (group_values.next()) |stacks| stacks.*.removePath(path);
         var editor_values = self.editor_stacks.valueIterator();
         while (editor_values.next()) |stacks| stacks.*.removePath(path);
+        self.updateNavigationContext();
     }
 
     pub fn recordClosedEditor(self: *HistoryService, closed: ClosedEditor) !void {
@@ -774,6 +859,7 @@ pub const HistoryService = struct {
         while (editor_values.next()) |stacks| stacks.*.clear();
         for (self.closed_editors.items) |closed| self.allocator.free(closed.path);
         self.closed_editors.clearRetainingCapacity();
+        self.updateNavigationContext();
     }
 };
 

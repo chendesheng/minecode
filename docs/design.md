@@ -27,6 +27,11 @@ Line-operation actions produce atomic model edit batches, retaining upstream
 selection mapping and translating character and EOL boundaries to native
 UTF-8. The breadcrumb and tree toggles update configuration; the editor
 area toggle uses the same maximization service as the panel title action.
+History commands operate on the HistoryService's scoped filtered stacks and
+update navigation context keys as their entries and current indices change.
+The indentation-size and find-match pickers are editor-owned, and detach their
+callbacks before an editor/model is destroyed. Find with Arguments changes the
+find state and the mounted widget follows its state-change event.
 
 ## Contents
 

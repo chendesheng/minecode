@@ -17261,3 +17261,107 @@ test "Remaining commands: close all groups includes sticky tabs and empty groups
     try wb.commands.execute("workbench.action.closeAllGroups");
     try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
 }
+
+test "Remaining commands: history traverses filtered stops and previous index" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "history.txt", "one\ntwo\nthree\nfour");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
+    wb.history.recordActiveNavigation(.EDIT);
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
+    wb.history.recordActiveNavigation(.EDIT);
+    try editor.setCursorPosition(.{ .lineNumber = 3, .column = 2 });
+    wb.history.recordActiveNavigation(.NAVIGATION);
+    try wb.commands.execute("workbench.action.navigateToLastEditLocation");
+    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
+    try wb.commands.execute("workbench.action.navigateBackInEditLocations");
+    try std.testing.expectEqual(@as(usize, 1), editor.getSelection().positionLineNumber);
+    try wb.commands.execute("workbench.action.navigatePreviousInEditLocations");
+    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
+    try wb.commands.execute("workbench.action.navigateForwardInNavigationLocations");
+    try std.testing.expectEqual(@as(usize, 3), editor.getSelection().positionLineNumber);
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expect(keys.getValue("canNavigateBack").boolean);
+    try wb.commands.execute("workbench.action.navigateBack");
+    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
+    try std.testing.expect(keys.getValue("canNavigateForward").boolean);
+    try wb.commands.execute("workbench.action.navigateForward");
+    try std.testing.expectEqual(@as(usize, 3), editor.getSelection().positionLineNumber);
+}
+
+test "Remaining commands: indentation pick changes model settings" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "indent.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try wb.commands.execute("editor.action.indentUsingTabs");
+    const picker = wb.quick_access.inputService().pickerRef();
+    try std.testing.expectEqualStrings("4", picker.activeItem().?.id);
+    picker.setActiveIndex(1);
+    var enter = ui.KeyEvent{ .key = .enter };
+    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    try std.testing.expect(!editor.model.getOptions().insertSpaces);
+    try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
+    try wb.commands.execute("editor.action.changeTabDisplaySize");
+    picker.setActiveIndex(5);
+    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    try std.testing.expectEqual(@as(usize, 6), editor.model.getOptions().tabSize);
+    try std.testing.expectEqual(@as(usize, 2), editor.model.getOptions().indentSize);
+    try std.testing.expect(!editor.model.getOptions().insertSpaces);
+    try wb.commands.execute("editor.action.indentUsingSpaces");
+    picker.setActiveIndex(2);
+    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    try std.testing.expect(editor.model.getOptions().insertSpaces);
+    try std.testing.expectEqual(@as(usize, 3), editor.model.getOptions().tabSize);
+}
+
+test "Remaining commands: find with arguments and match picker navigate live" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "findargs.txt", "one ONE one\none");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    const FindController = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
+    const args = try std.json.parseFromSlice([]const std.json.Value, allocator, "[{\"searchString\":\"one\",\"replaceString\":\"two\",\"isCaseSensitive\":true}]", .{});
+    defer args.deinit();
+    const argument = @import("../vs/platform/commands/common/commands.zig").CommandArgument;
+    try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.actions.findWithArgs", argument{ .type_name = @typeName([]const std.json.Value), .value = @ptrCast(&args.value) }));
+    const controller = editor.getContribution(FindController).?;
+    try std.testing.expect(controller.isOpen());
+    try std.testing.expect(controller.state.is_replace_revealed);
+    try std.testing.expectEqualStrings("one", controller.find_widget.find_input.getValue());
+    try std.testing.expectEqualStrings("two", controller.find_widget.replace_input.getValue());
+    try std.testing.expectEqual(@as(usize, 3), controller.state.matches_count);
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expect(keys.getValue("findWidgetVisible").boolean);
+    try wb.commands.execute("editor.action.goToMatchFindAction");
+    const picker = wb.quick_access.inputService().pickerRef();
+    try picker.setValue("99");
+    try std.testing.expect(picker.validation_message.len != 0);
+    try picker.setValue("-1");
+    try std.testing.expectEqual(@as(usize, 2), editor.getSelection().positionLineNumber);
+    try std.testing.expectEqualStrings("", picker.validation_message);
+    var enter = ui.KeyEvent{ .key = .enter };
+    _ = try terminal_workbench.handleQuickAccessKey(wb, &enter);
+    try std.testing.expect(!wb.quick_access.isOpen());
+    try wb.commands.execute("closeFindWidget");
+    try std.testing.expect(!keys.getValue("findWidgetVisible").boolean);
+}

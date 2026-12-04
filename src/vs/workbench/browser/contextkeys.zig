@@ -80,6 +80,7 @@ const WindowContextKeys = struct {
     hover_visible: contextkeys.IContextKey,
     hover_focused: contextkeys.IContextKey,
     markers_navigation_visible: contextkeys.IContextKey,
+    find_widget_visible: contextkeys.IContextKey,
     in_snippet_mode: contextkeys.IContextKey,
     has_next_tabstop: contextkeys.IContextKey,
     has_prev_tabstop: contextkeys.IContextKey,
@@ -146,6 +147,7 @@ const WindowContextKeys = struct {
             .hover_visible = try service.createKey("hoverVisible", .{ .boolean = false }),
             .hover_focused = try service.createKey("hoverFocused", .{ .boolean = false }),
             .markers_navigation_visible = try service.createKey("markersNavigationVisible", .{ .boolean = false }),
+            .find_widget_visible = try service.createKey("findWidgetVisible", .{ .boolean = false }),
             .in_snippet_mode = try service.createKey("inSnippetMode", .{ .boolean = false }),
             .has_next_tabstop = try service.createKey("hasNextTabstop", .{ .boolean = false }),
             .has_prev_tabstop = try service.createKey("hasPrevTabstop", .{ .boolean = false }),
@@ -205,6 +207,7 @@ pub const WorkbenchContextKeysHandler = struct {
     word_highlights_listener: ?usize = null,
     hover_state_listener: ?usize = null,
     markers_navigation_listener: ?usize = null,
+    find_widget_listener: ?usize = null,
     snippet_state_listener: ?usize = null,
     inline_message_listener: ?usize = null,
     parameter_hints_listener: ?usize = null,
@@ -363,6 +366,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer active.on_did_change_word_highlights.unlisten(self.word_highlights_listener.?);
         self.hover_state_listener = try active.on_did_change_hover_state.listen(self, onHoverStateChanged);
         errdefer active.on_did_change_hover_state.unlisten(self.hover_state_listener.?);
+        self.find_widget_listener = try active.on_did_change_find_widget_visible.listen(self, onFindWidgetChanged);
+        errdefer active.on_did_change_find_widget_visible.unlisten(self.find_widget_listener.?);
         self.markers_navigation_listener = try active.on_did_change_markers_navigation.listen(self, onMarkersNavigationChanged);
         errdefer active.on_did_change_markers_navigation.unlisten(self.markers_navigation_listener.?);
         self.snippet_state_listener = try active.on_did_change_snippet_state.listen(self, onSnippetStateChanged);
@@ -382,6 +387,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updateParameterHints(active);
         self.updateRename(active);
         self.window_keys.markers_navigation_visible.set(.{ .boolean = active.markers_navigation_visible });
+        self.window_keys.find_widget_visible.set(.{ .boolean = active.find_widget_visible });
         self.updateSnippetState(active.snippet_state);
         self.window_keys.message_visible.set(.{ .boolean = active.inline_message_visible });
         self.updateCodeActions(active);
@@ -404,6 +410,9 @@ pub const WorkbenchContextKeysHandler = struct {
         if (self.markers_navigation_listener) |listener| editor.on_did_change_markers_navigation.unlisten(listener);
         self.markers_navigation_listener = null;
         self.window_keys.markers_navigation_visible.set(.{ .boolean = false });
+        if (self.find_widget_listener) |listener| editor.on_did_change_find_widget_visible.unlisten(listener);
+        self.find_widget_listener = null;
+        self.window_keys.find_widget_visible.set(.{ .boolean = false });
         if (self.snippet_state_listener) |listener| editor.on_did_change_snippet_state.unlisten(listener);
         self.snippet_state_listener = null;
         self.updateSnippetState(.{});
@@ -492,6 +501,10 @@ pub const WorkbenchContextKeysHandler = struct {
 
     fn onSnippetStateChanged(state: @import("../../editor/contrib/snippet/browser/snippetController2.zig").SnippetState, self: *@This()) !void {
         self.updateSnippetState(state);
+    }
+
+    fn onFindWidgetChanged(visible: bool, self: *@This()) !void {
+        self.window_keys.find_widget_visible.set(.{ .boolean = visible });
     }
 
     fn onMarkersNavigationChanged(visible: bool, self: *@This()) !void {

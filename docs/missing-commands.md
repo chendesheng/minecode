@@ -35,12 +35,15 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
   boundaries, and transpose characters around the cursor.
 - Toggle breadcrumbs, tree sticky scroll, editor-area visibility, and focus
   the Files Explorer.
+- Navigation history (back, forward, previous and filtered edit/navigation
+  locations); indentation-size pickers; find with arguments and Go to Match.
 
 Clipboard commands use the window clipboard service, including local linewise
 and multi-cursor metadata. Native clipboard reads from other applications
 still arrive via terminal paste input; OSC 52 writes do not imply an external
-clipboard read capability. Suggest best-completion and reset-size, and find
-go-to-match and argument handling remain outstanding.
+clipboard read capability. Suggest best-completion and reset-size remain outstanding. The native find
+inputs remain single-line fields; the argument path supplies the search state
+and Go to Match previews the match using the model decoration collection.
 
 The registry snapshot and focused workbench regressions cover the registration
 and representative execution paths. These are ports through the existing
@@ -92,10 +95,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 - **Lines Operations (`linesOperations/browser/linesOperations.ts`)**:
   - Case transforms: `editor.action.transformToUppercase`, `transformToLowercase`, `transformToTitlecase`, `transformToSnakecase`, `transformToCamelcase`, `transformToPascalcase`, `transformToKebabcase`
-- **Find (`find/browser/findController.ts` & `findModel.ts`)**:
-  - `editor.action.goToMatchFindAction`, `editor.actions.findWithArgs`.
-- **Indentation (`indentation/browser/indentation.ts`)**:
-  - `editor.action.indentUsingSpaces`, `editor.action.indentUsingTabs`, `editor.action.changeTabDisplaySize`.
 - **Go to Symbol / Peek (`gotoSymbol/browser/goToCommands.ts`)**:
   - `editor.action.revealDefinitionAside`, `editor.action.peekDefinition`, `editor.action.peekDeclaration`, `editor.action.peekTypeDefinition`, `editor.action.peekImplementation`, `closeReferenceSearch`, `openReference`, `editor.gotoNextSymbolFromResult`.
 - **Inline Completions (`inlineCompletions/browser/controller/commands.ts`)**:
@@ -148,12 +147,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
   - `workbench.action.focusNextPart` / `workbench.action.focusPreviousPart` (`F6` / `Shift+F6`)
   - `workbench.action.openView` / `workbench.action.quickOpenView`
   - `workbench.action.increaseViewSize` / `workbench.action.decreaseViewSize` *(only Width/Height variants exist)*
-
-### Go / Navigation History (`browser/parts/editor/editorActions.ts`)
-
-- `workbench.action.navigateBack`, `workbench.action.navigateForward`, `workbench.action.navigateLast`
-- `workbench.action.navigateToLastEditLocation`, `navigateBackInEditLocations`, `navigateForwardInEditLocations`
-- `workbench.action.navigateBackInNavigationLocations`, `navigateForwardInNavigationLocations`
 
 ### Preferences, Themes & Snippets (`contrib/preferences/`, `contrib/themes/`, `contrib/snippets/`)
 

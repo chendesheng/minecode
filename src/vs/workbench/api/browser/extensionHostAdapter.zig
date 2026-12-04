@@ -3011,6 +3011,16 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         }
         return null;
     }
+    if (std.mem.eql(u8, command, "editor.actions.findWithArgs") or std.mem.eql(u8, command, "editor.action.trimTrailingWhitespace")) {
+        // These actions use the same generic JSON argument contract as the
+        // core editor actions. Preserve the arguments from executeCommand.
+        const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;
+        try registered.executeWithArgument(.{ .type_name = @typeName([]const std.json.Value), .value = @ptrCast(&args) });
+        self.syncActiveDocument() catch {};
+        if (self.active) |active| try self.syncAfterEditorCommand(arena, active.editor);
+        self.requestRender();
+        return null;
+    }
     if (isFoldCommand(command)) {
         if (self.active) |active| {
             _ = try applyFoldCommand(active.editor, command, args);

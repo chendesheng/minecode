@@ -621,6 +621,54 @@ pub const GroupActions = struct {
         };
     }
 
+    const nav_keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+    const GoFilter = @import("../../../services/history/common/history.zig").GoFilter;
+    const navigate_back = nav_keys.Expr{ .Defined = "canNavigateBack" };
+    const navigate_forward = nav_keys.Expr{ .Defined = "canNavigateForward" };
+
+    fn historyAction(self: *GroupActions, comptime id: []const u8, comptime title: []const u8, comptime direction: HistoryService.NavigationDirection, comptime filter: GoFilter) actions.Action2 {
+        const binding: ?bindings.IKeybindings = comptime if (filter == .NONE and direction == .back) .{
+            .win = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.LeftArrow), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserBack)} },
+            .mac = .{ .primary = key_codes.KeyMod.WinCtrl | @backingInt(key_codes.KeyCode.Minus), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserBack)} },
+            .linux = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.Minus), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserBack)} },
+        } else if (filter == .NONE and direction == .forward) .{
+            .win = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.RightArrow), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserForward)} },
+            .mac = .{ .primary = key_codes.KeyMod.WinCtrl | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Minus), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserForward)} },
+            .linux = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Minus), .secondary = &.{@backingInt(key_codes.KeyCode.BrowserForward)} },
+        } else if (filter == .EDITS and direction == .last) .{ .primary = chord(.KeyQ) } else null;
+        return .{
+            .command = .{
+                .id = id,
+                .title = title,
+                .precondition = if (filter == .NONE and direction == .back) &navigate_back else if (filter == .NONE and direction == .forward) &navigate_forward else null,
+            },
+            .f1 = true,
+            .menus = comptime if (filter == .NONE and (direction == .back or direction == .forward)) &.{.{ .id = actions.menu_ids.MenubarGoMenu, .group = "1_history_nav", .order = if (direction == .back) 1 else 2 }} else &.{},
+            .keybindings = comptime if (binding) |value| &.{.{ .id = id, .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib), .bindings = value }} else &.{},
+            .context = self.history,
+            .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const history_service: *HistoryService = @ptrCast(@alignCast(context));
+                    _ = history_service.navigate(direction, filter);
+                }
+            }.run,
+        };
+    }
+
+    pub fn historyActions(self: *GroupActions) [9]actions.Action2 {
+        return .{
+            self.historyAction("workbench.action.navigateBack", "Go Back", .back, .NONE),
+            self.historyAction("workbench.action.navigateForward", "Go Forward", .forward, .NONE),
+            self.historyAction("workbench.action.navigateLast", "Go Previous", .previous, .NONE),
+            self.historyAction("workbench.action.navigateToLastEditLocation", "Go to Last Edit Location", .last, .EDITS),
+            self.historyAction("workbench.action.navigateBackInEditLocations", "Go Back in Edit Locations", .back, .EDITS),
+            self.historyAction("workbench.action.navigateForwardInEditLocations", "Go Forward in Edit Locations", .forward, .EDITS),
+            self.historyAction("workbench.action.navigatePreviousInEditLocations", "Go Previous in Edit Locations", .previous, .EDITS),
+            self.historyAction("workbench.action.navigateBackInNavigationLocations", "Go Back in Navigation Locations", .back, .NAVIGATION),
+            self.historyAction("workbench.action.navigateForwardInNavigationLocations", "Go Forward in Navigation Locations", .forward, .NAVIGATION),
+        };
+    }
+
     pub fn navigationActions(self: *GroupActions) [16]actions.Action2 {
         return .{
             self.action("workbench.action.lastEditorInGroup", "Last Editor in Group", lastEditorInGroup, .{}),
