@@ -28,9 +28,9 @@ pub fn getReindentEditOperations(
     language_configuration_service: ILanguageConfigurationService,
     start_line_number_: usize,
     end_line_number_: usize,
-) !ArrayList(ISingleEditOperation) {
-    var edits = ArrayList(ISingleEditOperation).init(arena);
-    errdefer edits.deinit();
+) !std.ArrayList(ISingleEditOperation) {
+    var edits: std.ArrayList(ISingleEditOperation) = .empty;
+    errdefer edits.deinit(arena);
 
     if (model.getLineCount() == 1 and model.getLineMaxColumn(1) == 1) {
         return edits;
@@ -122,7 +122,7 @@ pub fn getReindentEditOperations(
 
         if (!std.mem.eql(u8, old_indentation, ideal_indent_for_next_line)) {
             const normalized = try normalizeIndentation(arena, ideal_indent_for_next_line, indent_size, insert_spaces);
-            try edits.append(EditOperation.replaceMove(
+            try edits.append(arena, EditOperation.replaceMove(
                 Range.init(line_number, 1, line_number, old_indentation.len + 1),
                 normalized,
             ));

@@ -70,25 +70,25 @@ pub const BlockCommentCommand = struct {
         r: Range,
         start_token: []const u8,
         end_token: []const u8,
-    ) !ArrayList(ISingleEditOperation) {
-        var result = ArrayList(ISingleEditOperation).init(allocator);
-        errdefer result.deinit();
+    ) !std.ArrayList(ISingleEditOperation) {
+        var result: std.ArrayList(ISingleEditOperation) = .empty;
+        errdefer result.deinit(allocator);
 
         if (!r.isEmpty()) {
-            try result.append(edit_operation.EditOperation.delete(Range.init(
+            try result.append(allocator, edit_operation.EditOperation.delete(Range.init(
                 r.startLineNumber,
                 r.startColumn -| start_token.len,
                 r.startLineNumber,
                 r.startColumn,
             )));
-            try result.append(edit_operation.EditOperation.delete(Range.init(
+            try result.append(allocator, edit_operation.EditOperation.delete(Range.init(
                 r.endLineNumber,
                 r.endColumn,
                 r.endLineNumber,
                 r.endColumn + end_token.len,
             )));
         } else {
-            try result.append(edit_operation.EditOperation.delete(Range.init(
+            try result.append(allocator, edit_operation.EditOperation.delete(Range.init(
                 r.startLineNumber,
                 r.startColumn -| start_token.len,
                 r.endLineNumber,
@@ -105,21 +105,21 @@ pub const BlockCommentCommand = struct {
         start_token: []const u8,
         end_token: []const u8,
         insert_space: bool,
-    ) !ArrayList(ISingleEditOperation) {
-        var result = ArrayList(ISingleEditOperation).init(allocator);
-        errdefer result.deinit();
+    ) !std.ArrayList(ISingleEditOperation) {
+        var result: std.ArrayList(ISingleEditOperation) = .empty;
+        errdefer result.deinit(allocator);
 
         if (!r.isEmpty()) {
-            try result.append(edit_operation.EditOperation.insert(
+            try result.append(allocator, edit_operation.EditOperation.insert(
                 Position.init(r.startLineNumber, r.startColumn),
                 try concat(allocator, start_token, if (insert_space) " " else ""),
             ));
-            try result.append(edit_operation.EditOperation.insert(
+            try result.append(allocator, edit_operation.EditOperation.insert(
                 Position.init(r.endLineNumber, r.endColumn),
                 try concat(allocator, if (insert_space) " " else "", end_token),
             ));
         } else {
-            try result.append(edit_operation.EditOperation.replace(
+            try result.append(allocator, edit_operation.EditOperation.replace(
                 r,
                 try concat(allocator, start_token, try concat(allocator, "  ", end_token)),
             ));
@@ -205,7 +205,7 @@ pub const BlockCommentCommand = struct {
                 effective_start_token,
                 effective_end_token,
             );
-            defer operations.deinit();
+            defer operations.deinit(arena);
             for (operations.items) |op| {
                 try builder.addTrackedEditOperation(op.range, op.text, false);
             }
@@ -217,7 +217,7 @@ pub const BlockCommentCommand = struct {
                 end_token,
                 self.insert_space,
             );
-            defer operations.deinit();
+            defer operations.deinit(arena);
             for (operations.items) |op| {
                 try builder.addTrackedEditOperation(op.range, op.text, false);
             }

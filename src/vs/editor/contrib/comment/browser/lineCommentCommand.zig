@@ -327,7 +327,7 @@ pub const LineCommentCommand = struct {
         s: Selection,
         start_token: []const u8,
         end_token: []const u8,
-    ) !?ArrayList(ISingleEditOperation) {
+    ) !?std.ArrayList(ISingleEditOperation) {
         _ = self;
         var start_line_number = s.startLineNumber;
         var end_line_number = s.endLineNumber;
@@ -419,11 +419,11 @@ pub const LineCommentCommand = struct {
         const start_token = config.blockCommentStartToken orelse return;
         const end_token = config.blockCommentEndToken orelse return;
 
-        var operations: ?ArrayList(ISingleEditOperation) = null;
+        var operations: ?std.ArrayList(ISingleEditOperation) = null;
         if (try self.attemptRemoveBlockComment(arena, model, s, start_token, end_token)) |ops| {
             operations = ops;
         } else {
-            var ops: ArrayList(ISingleEditOperation) = undefined;
+            var ops: std.ArrayList(ISingleEditOperation) = undefined;
             if (s.isEmpty()) {
                 const line_content = try model.getLineContent(s.startLineNumber);
                 defer line_content.deinit();
@@ -460,7 +460,7 @@ pub const LineCommentCommand = struct {
         }
 
         if (operations) |*ops| {
-            defer ops.deinit();
+            defer ops.deinit(arena);
             self.selection_id = builder.trackSelection(s);
             for (ops.items) |op| {
                 try builder.addEditOperation(op.range, op.text, false);

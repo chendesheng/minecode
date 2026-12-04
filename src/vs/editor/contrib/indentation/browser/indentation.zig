@@ -145,7 +145,7 @@ pub fn reindentLines(
     arena: Allocator,
     model: *TextModel,
     language_configuration_service: ILanguageConfigurationService,
-) !ArrayList(ISingleEditOperation) {
+) !std.ArrayList(ISingleEditOperation) {
     return common_indentation.getReindentEditOperations(
         arena,
         model,
@@ -160,9 +160,9 @@ pub fn reindentSelectedLines(
     model: *TextModel,
     language_configuration_service: ILanguageConfigurationService,
     selections: []const Selection,
-) !ArrayList(ISingleEditOperation) {
-    var edits = ArrayList(ISingleEditOperation).init(arena);
-    errdefer edits.deinit();
+) !std.ArrayList(ISingleEditOperation) {
+    var edits: std.ArrayList(ISingleEditOperation) = .empty;
+    errdefer edits.deinit(arena);
 
     for (selections) |selection| {
         var start_line_number = selection.startLineNumber;
@@ -185,8 +185,8 @@ pub fn reindentSelectedLines(
             start_line_number,
             end_line_number,
         );
-        defer line_edits.deinit();
-        try edits.appendSlice(line_edits.items);
+        defer line_edits.deinit(arena);
+        try edits.appendSlice(arena, line_edits.items);
     }
 
     return edits;

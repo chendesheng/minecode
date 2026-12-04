@@ -104,7 +104,7 @@ test "indentation: reindent lines using indentation rules" {
     defer ctx.deinit();
 
     var edits = try indentation.getReindentEditOperations(arena, ctx.model, testService(), 1, 3);
-    defer edits.deinit();
+    defer edits.deinit(arena);
     try applyEdits(&ctx, edits.items);
 
     const line2 = try ctx.model.getLineContent(2);
@@ -139,7 +139,7 @@ test "indentation: reindent selected lines includes the line above" {
 
     const selections = [_]Selection{Selection.init(2, 1, 2, 2)};
     var edits = try indentation_browser.reindentSelectedLines(arena, ctx.model, testService(), &selections);
-    defer edits.deinit();
+    defer edits.deinit(arena);
     try applyEdits(&ctx, edits.items);
 
     const line2 = try ctx.model.getLineContent(2);

@@ -4815,7 +4815,7 @@ pub const Editor = struct {
             self.model,
             self.language_config_service.interface(),
         );
-        defer edits.deinit();
+        defer edits.deinit(arena_state.allocator());
         if (edits.items.len == 0) return;
 
         try self.applyEditOperations(edits.items);
@@ -4837,7 +4837,7 @@ pub const Editor = struct {
             self.language_config_service.interface(),
             selections,
         );
-        defer edits.deinit();
+        defer edits.deinit(arena_state.allocator());
         if (edits.items.len == 0) return;
 
         try self.applyEditOperations(edits.items);

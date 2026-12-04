@@ -59,7 +59,7 @@ pub const TrimTrailingWhitespaceCommand = struct {
 
     pub fn getEditOperations(self: *TrimTrailingWhitespaceCommand, model: *TextModel, builder: IEditOperationBuilder) !void {
         var ops = try trimTrailingWhitespace(self.allocator, model, self.cursors, self.trimInRegexesAndStrings);
-        defer ops.deinit();
+        defer ops.deinit(self.allocator);
 
         for (ops.items) |op| {
             try builder.addEditOperation(op.range, op.text, op.forceMoveMarkers);
@@ -85,7 +85,7 @@ pub fn trimTrailingWhitespace(
     model: *TextModel,
     cursors: []const Position,
     trim_in_regexes_and_strings: bool,
-) !ArrayList(ISingleEditOperation) {
+) !std.ArrayList(ISingleEditOperation) {
     // Copy and sort the cursors ascending.
     var sorted_cursors: std.ArrayList(Position) = .empty;
     defer sorted_cursors.deinit(allocator);
@@ -104,8 +104,8 @@ pub fn trimTrailingWhitespace(
         }
     }
 
-    var result = ArrayList(ISingleEditOperation).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(ISingleEditOperation) = .empty;
+    errdefer result.deinit(allocator);
 
     var cursor_index: usize = 0;
     const cursor_len = deduped.items.len;
@@ -166,7 +166,7 @@ pub fn trimTrailingWhitespace(
         }
 
         from_column = @max(min_edit_column, from_column);
-        try result.append(EditOperation.delete(Range.init(line_number, from_column, line_number, max_line_column)));
+        try result.append(allocator, EditOperation.delete(Range.init(line_number, from_column, line_number, max_line_column)));
     }
 
     return result;
@@ -189,7 +189,7 @@ test "trimTrailingWhitespace: trims trailing whitespace" {
     defer test_model.deinit();
 
     var ops = try trimTrailingWhitespace(std.testing.allocator, test_model.model, &.{}, true);
-    defer ops.deinit();
+    defer ops.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 3), ops.items.len);
     try std.testing.expectEqual(@as(usize, 1), ops.items[0].range.startLineNumber);
@@ -208,7 +208,7 @@ test "trimTrailingWhitespace: a cursor at the end of the line disables the edit"
     defer test_model.deinit();
 
     var ops = try trimTrailingWhitespace(std.testing.allocator, test_model.model, &.{Position.init(1, 5)}, true);
-    defer ops.deinit();
+    defer ops.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 1), ops.items.len);
     try std.testing.expectEqual(@as(usize, 2), ops.items[0].range.startLineNumber);
@@ -220,7 +220,7 @@ test "trimTrailingWhitespace: the cursor column bounds the edit" {
     defer test_model.deinit();
 
     var ops = try trimTrailingWhitespace(std.testing.allocator, test_model.model, &.{ Position.init(1, 3), Position.init(1, 2) }, true);
-    defer ops.deinit();
+    defer ops.deinit(std.testing.allocator);
 
     // Multiple cursors on the same line collapse to the last (right-most) one.
     try std.testing.expectEqual(@as(usize, 1), ops.items.len);
