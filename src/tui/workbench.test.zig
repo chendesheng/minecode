@@ -9634,7 +9634,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try std.testing.expect(widget.paneWidths().toolbar > 0);
     const selected = @import("../vs/editor/common/core/range.zig").Range.init(2, 5, 2, 8);
     try widget.modified_editor.setSelection(selected);
-    try std.testing.expect(widget.gutter_toolbar.selected_mapping != null);
+    try std.testing.expect(widget.gutter_toolbar.selectedMapping() != null);
     var frame: std.Io.Writer.Allocating = .init(allocator);
     defer frame.deinit();
     try renderFrame(workbench, &frame.writer);
@@ -9661,7 +9661,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     // The selected toolbar disappears when the cursor collapses. Stage the
     // separate last hunk using the hunk toolbar, without staging 'fresh'.
     try widget.modified_editor.setCursorPosition(.{ .lineNumber = 6, .column = 1 });
-    try std.testing.expect(widget.gutter_toolbar.selected_mapping == null);
+    try std.testing.expect(widget.gutter_toolbar.selectedMapping() == null);
     const gutter = @import("../vs/editor/browser/widget/diffEditor/features/gutterFeature.zig");
     const hunk = widget.state().?.mappings[widget.gutter_toolbar.currentDiff().?].line_range_mapping;
     const bounds = gutter.hunkBounds(hunk, widget.original_editor, widget.modified_editor);
@@ -9679,7 +9679,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     // The first button is upstream's registered Revert Selection; the
     // second stage action left the working model intact until this click.
     try widget.modified_editor.setSelection(@import("../vs/editor/common/core/range.zig").Range.init(2, 13, 2, 18));
-    try std.testing.expect(widget.gutter_toolbar.selected_mapping != null);
+    try std.testing.expect(widget.gutter_toolbar.selectedMapping() != null);
     try renderFrame(workbench, &frame.writer);
     const revert_col = widget.paneWidths().toolbarLeft(widget.sideBySide());
     const revert_row = for (0..widget.currentHeight()) |r| {

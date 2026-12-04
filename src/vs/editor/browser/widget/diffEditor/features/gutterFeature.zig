@@ -123,7 +123,7 @@ pub const DiffGutterToolbar = struct {
     has_actions_observable: ?*observableModule.ObservableValue(bool, void) = null,
     original_uri: []const u8 = "",
     modified_uri: []const u8 = "",
-    selected_mapping: ?view_model.DetailedLineRangeMapping = null,
+    selected_mapping_observable: ?*observableModule.ObservableValue(?view_model.DetailedLineRangeMapping, void) = null,
     current_diff_observable: ?*observableModule.ObservableValue(?usize, void) = null,
     hovered: bool = false,
     inline_mode_observable: ?*observableModule.ObservableValue(bool, void) = null,
@@ -165,6 +165,8 @@ pub const DiffGutterToolbar = struct {
         self.has_actions_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.hasActions", self.computeHasActions(), null);
         self.inline_mode_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.inlineMode", false, null);
         self.current_diff_observable = try observableModule.observableValue(?usize, void, self.allocator, "DiffGutterToolbar.currentDiff", null, null);
+        self.selected_mapping_observable = try observableModule.observableValue(?view_model.DetailedLineRangeMapping, void, self.allocator, "DiffGutterToolbar.selectedMapping", null, null);
+        self.selected_mapping_observable.?.dispose_value = disposeSelectedMapping;
         try self.updateSelection();
         host.changed(host.context, true);
     }
@@ -182,14 +184,15 @@ pub const DiffGutterToolbar = struct {
         self.inline_mode_observable = null;
         if (self.current_diff_observable) |observable| observable.destroy();
         self.current_diff_observable = null;
+        if (self.selected_mapping_observable) |observable| observable.destroy();
+        self.selected_mapping_observable = null;
         for ([_]?*menu_api.Menu{ self.hunk_menu, self.selection_menu }) |menu| if (menu) |value| {
             value.deinit();
             self.allocator.destroy(value);
         };
         self.hunk_menu = null;
         self.selection_menu = null;
-        if (self.selected_mapping) |*mapping| mapping.deinit(self.allocator);
-        self.selected_mapping = null;
+        self.setSelectedMapping(null);
         self.allocator.free(self.original_uri);
         self.allocator.free(self.modified_uri);
         self.original_uri = "";
@@ -260,6 +263,21 @@ pub const DiffGutterToolbar = struct {
         if (self.selection_menu) |menu| try menu.refresh();
     }
 
+    fn disposeSelectedMapping(_: ?*anyopaque, allocator: std.mem.Allocator, value: ?view_model.DetailedLineRangeMapping) void {
+        if (value) |mapping_value| {
+            var mapping = mapping_value;
+            mapping.deinit(allocator);
+        }
+    }
+
+    pub fn selectedMapping(self: *const DiffGutterToolbar) ?view_model.DetailedLineRangeMapping {
+        return if (self.selected_mapping_observable) |observable| observable.get() else null;
+    }
+
+    fn setSelectedMapping(self: *DiffGutterToolbar, value: ?view_model.DetailedLineRangeMapping) void {
+        if (self.selected_mapping_observable) |observable| observable.set(value, null, null);
+    }
+
     pub fn currentDiff(self: *const DiffGutterToolbar) ?usize {
         return if (self.current_diff_observable) |observable| observable.get() else null;
     }
@@ -270,8 +288,7 @@ pub const DiffGutterToolbar = struct {
 
     pub fn updateSelection(self: *DiffGutterToolbar) !void {
         if (self.host == null) return;
-        if (self.selected_mapping) |*mapping| mapping.deinit(self.allocator);
-        self.selected_mapping = null;
+        self.setSelectedMapping(null);
         self.setCurrentDiff(null);
         const state = self.model.stateRef() orelse return;
         self.setCurrentDiff(mappingIndexAtModelLine(state.mappings, false, self.modified.modelCursorPosition().lineNumber));
@@ -279,7 +296,7 @@ pub const DiffGutterToolbar = struct {
         defer if (self.observable_editor == null) self.modified.allocator.free(selections);
         var selected = try selectedDiffs(self.allocator, state.mappings, selections);
         defer selected.deinit(self.allocator);
-        if (selected.range_mappings.len > 0) self.selected_mapping = try view_model.DetailedLineRangeMapping.fromRangeMappings(self.allocator, selected.range_mappings);
+        if (selected.range_mappings.len > 0) self.setSelectedMapping(try view_model.DetailedLineRangeMapping.fromRangeMappings(self.allocator, selected.range_mappings));
     }
 
     fn computeHasActions(self: *const DiffGutterToolbar) bool {
@@ -317,7 +334,7 @@ pub const DiffGutterToolbar = struct {
     }
 
     fn getSelectedItem(self: *const DiffGutterToolbar) ?Item {
-        const mapping = self.selected_mapping orelse return null;
+        const mapping = self.selectedMapping() orelse return null;
         return .{ .index = null, .mapping = mapping, .bounds = hunkBounds(mapping, self.original, self.modified), .menu = menu_ids.DiffEditorSelectionToolbar };
     }
 
