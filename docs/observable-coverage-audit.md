@@ -228,8 +228,8 @@ comparison at the pinned upstream commit classifies the files as follows:
 - **Real architecture gaps (22)**: the upstream observable drives ported
   behavior and should be migrated. Infrastructure order:
   1. `platformObservableUtils.bindContextKey` (landed) — shared prerequisite.
-     `DiffEditorWidget` options, width and decoration configuration are
-     observable (landed); the derived option graph remains.
+     `DiffEditorWidget` options, width, height and decoration configuration
+     are observable (landed); the derived option graph remains.
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, overview
