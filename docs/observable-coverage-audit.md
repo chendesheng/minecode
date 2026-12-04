@@ -233,7 +233,7 @@ comparison at the pinned upstream commit classifies the files as follows:
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorDecorations.ts`, then `diffEditorWidget.ts`, gutter, overview
-     ruler and accessible viewer; the decoration config and revert-button
+     ruler and accessible viewer; decoration config, revert-button and gutter
      selection observables are landed via `observableCodeEditor`.
   5. Widget/impl; the view model publishes items, active/focused/loading,
      collapsed/focus/template data, the virtualized manager publishes its
