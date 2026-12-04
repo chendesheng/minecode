@@ -43,8 +43,8 @@ pub const QuickInputService = struct {
     allocator: Allocator,
     presenter: Presenter,
     picker: QuickPick,
-    master: std.array_list.Managed(QuickPickItem),
-    filtered: std.array_list.Managed(QuickPickItem),
+    master: std.ArrayList(QuickPickItem),
+    filtered: std.ArrayList(QuickPickItem),
     handler: ?PickHandler = null,
     handler_context: ?*anyopaque = null,
     allow_free_input: bool = false,
@@ -66,8 +66,8 @@ pub const QuickInputService = struct {
             .allocator = allocator,
             .presenter = presenter,
             .picker = try QuickPick.init(allocator, io),
-            .master = std.array_list.Managed(QuickPickItem).init(allocator),
-            .filtered = std.array_list.Managed(QuickPickItem).init(allocator),
+            .master = .empty,
+            .filtered = .empty,
         };
         self.picker.on_change_context = self;
         self.picker.on_change = onPickerChanged;
@@ -86,8 +86,8 @@ pub const QuickInputService = struct {
 
     pub fn deinit(self: *QuickInputService) void {
         self.hide();
-        self.filtered.deinit();
-        self.master.deinit();
+        self.filtered.deinit(self.allocator);
+        self.master.deinit(self.allocator);
         self.picker.deinit();
         self.allocator.destroy(self);
     }
@@ -204,7 +204,7 @@ pub const QuickInputService = struct {
         }
         if (update.value_selection) |selection| self.picker.value_selection = selection;
         if (update.items) |items| {
-            try self.master.ensureTotalCapacity(items.len);
+            try self.master.ensureTotalCapacity(self.allocator, items.len);
             self.master.clearRetainingCapacity();
             self.master.appendSliceAssumeCapacity(items);
             refresh_items = true;
@@ -271,7 +271,7 @@ pub const QuickInputService = struct {
             self.picker.setBusy(session.busy);
         }
         self.master.clearRetainingCapacity();
-        try self.master.appendSlice(items);
+        try self.master.appendSlice(self.allocator, items);
         self.filtered.clearRetainingCapacity();
         self.handler = handler;
         self.handler_context = context;
@@ -306,7 +306,7 @@ pub const QuickInputService = struct {
 
     /// Complete an asynchronous pick source, retaining the filter typed while pending.
     pub fn setPickItems(self: *QuickInputService, items: []const QuickPickItem, active_id: ?[]const u8) !void {
-        try self.master.ensureTotalCapacity(items.len);
+        try self.master.ensureTotalCapacity(self.allocator, items.len);
         self.master.clearRetainingCapacity();
         self.master.appendSliceAssumeCapacity(items);
         try self.refresh();
@@ -415,14 +415,14 @@ pub const QuickInputService = struct {
         if (self.allow_free_input) return self.filtered.items;
         for (self.master.items) |item| {
             switch (item) {
-                .separator => if (filter.len == 0) try self.filtered.append(item),
+                .separator => if (filter.len == 0) try self.filtered.append(self.allocator, item),
                 .item => |value| {
                     if (filter.len == 0 or value.always_show or
                         filters.matchesBaseContiguousSubString(filter, value.label) != null or
                         (self.match_on_description and filters.matchesBaseContiguousSubString(filter, value.description) != null) or
                         (self.match_on_detail and filters.matchesBaseContiguousSubString(filter, value.detail) != null))
                     {
-                        try self.filtered.append(item);
+                        try self.filtered.append(self.allocator, item);
                     }
                 },
             }

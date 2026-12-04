@@ -555,21 +555,21 @@ pub const SymbolNavigationActionHost = struct {
         const current_uri = try std_uri.resourceKey(arena, editor.model.uri());
         const current_reference = references.referenceAt(current_uri, editor.modelCursorPosition());
 
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         var active_id: ?[]const u8 = null;
         var index: usize = 0;
         for (references.groups) |*group| {
             const path = pathForUri(arena, group.uri);
             const basename = std.fs.path.basename(path);
             const separator_label = try std.fmt.allocPrint(arena, "{s} ({d})", .{ basename, group.children.len });
-            try items.append(.{ .separator = .{ .label = separator_label } });
+            try items.append(arena, .{ .separator = .{ .label = separator_label } });
 
             const root = self.host.workspace_root(self.host.context);
             const description = if (root) |value| @import("../../../../base/common/extpath.zig").relativeToRoot(path, value) orelse path else path;
             for (group.children) |*reference| {
                 const id = try std.fmt.allocPrint(arena, "ref:{d}", .{index});
                 const label = try self.referenceItemLabel(arena, reference);
-                try items.append(.{ .item = .{
+                try items.append(arena, .{ .item = .{
                     .id = id,
                     .label = label,
                     .description = description,

@@ -1029,20 +1029,20 @@ pub const CommandContribution = struct {
         const refs = try git.getRefs(arena, state.root, .{ .sort = self.branchSortOrder() }, git_mod.CancellationToken.None);
         const short_length = self.configInteger("git.commitShortHashLength", 7);
 
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         if (!detached) {
             // Upstream CheckoutCommandItem labels (ThemeIcons become plain
             // glyphs). `alwaysShow` keeps the commands visible while a branch
             // name is typed so it can become the new branch name.
-            try items.append(.{ .item = .{ .id = "command:create-branch", .label = "+ Create new branch...", .always_show = true } });
-            try items.append(.{ .item = .{ .id = "command:create-branch-from", .label = "+ Create new branch from...", .always_show = true } });
-            try items.append(.{ .item = .{ .id = "command:checkout-detached", .label = "\u{23CF} Checkout detached...", .always_show = true } });
+            try items.append(arena, .{ .item = .{ .id = "command:create-branch", .label = "+ Create new branch...", .always_show = true } });
+            try items.append(arena, .{ .item = .{ .id = "command:create-branch-from", .label = "+ Create new branch from...", .always_show = true } });
+            try items.append(arena, .{ .item = .{ .id = "command:checkout-detached", .label = "\u{23CF} Checkout detached...", .always_show = true } });
         }
         for (self.checkoutKinds(detached)) |kind| {
             const typed = kind orelse continue;
             try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, detached, repository);
         }
-        const picks = try items.toOwnedSlice();
+        const picks = try items.toOwnedSlice(arena);
         try self.quick_input.showPick(picks, .{
             .placeholder = if (detached) "Select a branch to checkout in detached mode" else "Select a branch or tag to checkout",
             .cleanup = cleanupCheckoutPresentation,
@@ -1102,7 +1102,7 @@ pub const CommandContribution = struct {
     fn appendCheckoutGroup(
         _: *CommandContribution,
         arena: Allocator,
-        items: *std.array_list.Managed(QuickPickItem),
+        items: *std.ArrayList(QuickPickItem),
         refs: []const git_mod.GitRef,
         kind: CheckoutKind,
         short_length: usize,
@@ -1120,7 +1120,7 @@ pub const CommandContribution = struct {
             if (name.len == 0 or !matches) continue;
             if (kind == .remote and std.mem.eql(u8, name, "origin/HEAD")) continue;
             if (first) {
-                try items.append(.{ .separator = .{ .label = switch (kind) {
+                try items.append(arena, .{ .separator = .{ .label = switch (kind) {
                     .local => "branches",
                     .remote => "remote branches",
                     .tag => "tags",
@@ -1143,7 +1143,7 @@ pub const CommandContribution = struct {
                 try std.fmt.allocPrint(arena, "ref:detached:{s}", .{ref.commit orelse name})
             else
                 try std.fmt.allocPrint(arena, "ref:{s}:{s}", .{ @tagName(kind), name });
-            try items.append(.{ .item = .{
+            try items.append(arena, .{ .item = .{
                 .id = id,
                 .label = try std.fmt.allocPrint(arena, "{s} {s}", .{ glyph, name }),
                 .description = description,
@@ -1391,9 +1391,9 @@ pub const CommandContribution = struct {
 
         const refs = try git.getRefs(arena, state.root, .{ .sort = self.branchSortOrder() }, git_mod.CancellationToken.None);
         const short_length = self.configInteger("git.commitShortHashLength", 7);
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         const head_commit = if (repository.repository.stateRef().head) |head| head.ref.commit else null;
-        try items.append(.{ .item = .{
+        try items.append(arena, .{ .item = .{
             .id = "ref:head",
             .label = "HEAD",
             .description = try arena.dupe(u8, shortCommit(head_commit, short_length)),
@@ -1403,7 +1403,7 @@ pub const CommandContribution = struct {
             const typed = kind orelse continue;
             try self.appendCheckoutGroup(arena, &items, refs, typed, short_length, false, null);
         }
-        const picks = try items.toOwnedSlice();
+        const picks = try items.toOwnedSlice(arena);
         try self.quick_input.showPick(picks, .{
             .placeholder = "Select a ref to create the branch from",
             .cleanup = cleanupBranchFromPresentation,
@@ -1830,7 +1830,7 @@ pub const CommandContribution = struct {
         for (remotes) |remote| {
             if (remote.is_read_only) continue;
             const name = try arena.dupe(u8, remote.name);
-            try items.append(arena, .{ .item = .{ .id = name, .label = name } });
+            try items.append(arena,  .{ .item = .{ .id = name, .label = name } });
         }
         if (items.items.len == 0) {
             self.status("No remote to publish to", .{});

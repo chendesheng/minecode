@@ -166,18 +166,18 @@ pub const AnythingQuickAccessProvider = struct {
         _ = self.arena.reset(.retain_capacity);
         const arena = self.arena.allocator();
 
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         if (filter.len == 0) {
             const recent = try self.source.recent(self.source.context, arena);
             if (recent.len > 0) {
-                try items.append(.{ .separator = .{ .label = "recently opened" } });
+                try items.append(arena, .{ .separator = .{ .label = "recently opened" } });
                 for (recent) |entry| try self.appendItem(arena, &items, .{
                     .path = entry.path,
                     .label = entry.label,
                     .description = entry.description,
                 }, true);
             }
-            return try items.toOwnedSlice();
+            return try items.toOwnedSlice(arena);
         }
 
         // Start the lazy index only when there is something to search.
@@ -186,7 +186,7 @@ pub const AnythingQuickAccessProvider = struct {
         const recent = try self.source.recent(self.source.context, arena);
         const recent_matches = try self.getRecentMatches(arena, filter, recent);
         if (recent_matches.len > 0) {
-            try items.append(.{ .separator = .{ .label = "recently opened" } });
+            try items.append(arena, .{ .separator = .{ .label = "recently opened" } });
             for (recent_matches) |match| try self.appendItem(arena, &items, match, true);
         }
 
@@ -197,23 +197,23 @@ pub const AnythingQuickAccessProvider = struct {
             arena,
         );
         if (files.len > 0) {
-            try items.append(.{ .separator = .{ .label = "file results" } });
+            try items.append(arena, .{ .separator = .{ .label = "file results" } });
             for (files) |file| try self.appendItem(arena, &items, file, false);
         }
 
-        return try items.toOwnedSlice();
+        return try items.toOwnedSlice(arena);
     }
 
     fn appendItem(
         self: *AnythingQuickAccessProvider,
         arena: Allocator,
-        items: *std.array_list.Managed(QuickPickItem),
+        items: *std.ArrayList(QuickPickItem),
         file: FileMatch,
         recent: bool,
     ) !void {
         const accept_state = try arena.create(AcceptState);
         accept_state.* = .{ .provider = self, .path = file.path };
-        try items.append(.{ .item = .{
+        try items.append(arena, .{ .item = .{
             .id = file.path,
             .file_icon = true,
             .actions = if (recent) &.{ .open_side, .remove_history } else &.{.open_side},

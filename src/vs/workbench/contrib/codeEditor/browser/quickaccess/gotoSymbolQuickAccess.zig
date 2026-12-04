@@ -273,11 +273,11 @@ pub const GotoSymbolQuickAccessProvider = struct {
         }
 
         const active_index = activeIndex(entries, editor.modelCursorPosition());
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         for (entries, 0..) |entry, index| {
             const id = try std.fmt.allocPrint(arena, "sym:{d}", .{index});
             const item_label = try label(arena, entry);
-            try items.append(.{ .item = .{
+            try items.append(arena, .{ .item = .{
                 .id = id,
                 .label = item_label,
                 .description = kindLabel(entry.symbol.symbol.kind),

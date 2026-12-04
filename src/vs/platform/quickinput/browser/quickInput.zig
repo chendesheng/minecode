@@ -41,7 +41,7 @@ pub const QuickPick = struct {
     on_active: ?*const fn (*anyopaque) void = null,
     on_selection_context: ?*anyopaque = null,
     on_selection: ?*const fn (*anyopaque) void = null,
-    items: std.array_list.Managed(QuickPickItem),
+    items: std.ArrayList(QuickPickItem),
     /// Visible rows exclude inline group separators. Values index the provider items.
     rows: std.array_list.Managed(usize),
     active_index: ?usize = null,
@@ -68,7 +68,7 @@ pub const QuickPick = struct {
             .allocator = allocator,
             .io = io,
             .value = std.array_list.Managed(u8).init(allocator),
-            .items = std.array_list.Managed(QuickPickItem).init(allocator),
+            .items = .empty,
             .rows = std.array_list.Managed(usize).init(allocator),
             .checked_ids = std.array_list.Managed([]u8).init(allocator),
             .visible_observable = visible,
@@ -80,7 +80,7 @@ pub const QuickPick = struct {
         self.clearChecked();
         self.checked_ids.deinit();
         self.rows.deinit();
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         self.value.deinit();
     }
 
@@ -192,7 +192,7 @@ pub const QuickPick = struct {
         self.rows.clearRetainingCapacity();
         self.items.clearRetainingCapacity();
         try self.rows.ensureTotalCapacity(items.len);
-        try self.items.appendSlice(items);
+        try self.items.appendSlice(self.allocator, items);
         for (items, 0..) |item, index| {
             if (item == .item) self.rows.appendAssumeCapacity(index);
         }

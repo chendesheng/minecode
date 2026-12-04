@@ -17,10 +17,10 @@ pub fn showSwitchPicker(service: *TerminalService, input: *quick_input.QuickInpu
     allocation.* = .init(service.allocator);
     errdefer disposePickerArena(allocation);
     const arena = allocation.allocator();
-    var items = std.array_list.Managed(QuickPickItem).init(arena);
+    var items: std.ArrayList(QuickPickItem) = .empty;
     for (0..service.count()) |index| {
         const instance = service.at(index).?;
-        try items.append(.{ .item = .{
+        try items.append(arena, .{ .item = .{
             .id = try std.fmt.allocPrint(arena, "instance:{d}", .{instance.id}),
             .label = try arena.dupe(u8, instance.displayTitle()),
             .description = try arena.dupe(u8, instance.labels.description),

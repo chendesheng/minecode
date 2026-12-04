@@ -232,17 +232,17 @@ pub const CommandsQuickAccessProvider = struct {
             }
         }.lessThan);
 
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         var add_other_separator = false;
         for (filtered.items, 0..) |command, index| {
             const has_history = self.history.rank(command.command_id) != null;
 
             if (index == 0 and has_history) {
-                try items.append(.{ .separator = .{ .label = "recently used" } });
+                try items.append(arena, .{ .separator = .{ .label = "recently used" } });
                 add_other_separator = true;
             }
             if (add_other_separator and !has_history) {
-                try items.append(.{ .separator = .{ .label = "other commands" } });
+                try items.append(arena, .{ .separator = .{ .label = "other commands" } });
                 add_other_separator = false;
             }
             var highlight: []const filters.Match = &.{};
@@ -254,7 +254,7 @@ pub const CommandsQuickAccessProvider = struct {
             }
             const accept_state = try arena.create(AcceptState);
             accept_state.* = .{ .provider = self, .command_id = command.command_id };
-            try items.append(.{ .item = .{
+            try items.append(arena, .{ .item = .{
                 .id = command.command_id,
                 .actions = if (has_history) &.{ .configure_keybinding, .remove_history } else &.{.configure_keybinding},
                 .keycaps = if (self.executor.lookup_keycaps) |lookup| try lookup(self.executor.context, arena, command.command_id) else &.{},
@@ -265,7 +265,7 @@ pub const CommandsQuickAccessProvider = struct {
                 .accept = acceptItem,
             } });
         }
-        return try items.toOwnedSlice();
+        return try items.toOwnedSlice(arena);
     }
 
     fn acceptItem(context: *anyopaque) anyerror!void {

@@ -7750,8 +7750,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(@import("../../../editor/browser/editorBrowser.zig").DecorationKind, .word_highlight_strong), modified.word_highlighter.?.decorations.items[0].kind);
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
-<<<<<<< HEAD
-            const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const command = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             // Nested provider commands can require other window-owned tasks
             // (model resolution, provider completions). The legacy
             // requestSync harness only pumps RPC frames, so it can starve
@@ -7779,13 +7778,6 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             const queries = try Execute.call(extensions, scratch.allocator(), command, &.{.{ .json = .{ .string = "fixture.highlightQueries" } }});
-||||||| parent of 2254d93f (refactor(extensions): move protocol ids into api)
-            const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
-            const queries = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.highlightQueries" } }}, null, 5000);
-=======
-            const command = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
-            const queries = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.highlightQueries" } }}, null, 5000);
->>>>>>> 2254d93f (refactor(extensions): move protocol ids into api)
             var single_found = false;
             var multi_found = false;
             for (queries.array.items) |query| {

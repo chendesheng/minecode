@@ -490,9 +490,9 @@ pub const EditorStatus = struct {
         _ = self.picker_arena.reset(.retain_capacity);
         const arena = self.picker_arena.allocator();
         const languages = try target.languages(target.context, arena);
-        var items = std.array_list.Managed(QuickPickItem).init(arena);
+        var items: std.ArrayList(QuickPickItem) = .empty;
         for (languages) |entry| {
-            try items.append(.{ .item = .{
+            try items.append(arena, .{ .item = .{
                 .id = entry.languageId,
                 .label = entry.languageName,
                 .description = try std.fmt.allocPrint(arena, "({s})", .{entry.languageId}),
