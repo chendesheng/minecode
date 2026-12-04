@@ -214,7 +214,9 @@ pub const DocumentDiffItemViewModel = struct {
             try self.owner.setActive(self);
         } else if (self.owner.focusedDiffItem() == self) {
             self.owner.focused_diff_item_observable.set(null, null, null);
-            self.owner.on_did_change_active_item.trigger(null, null);
+            // Upstream's writable-cache derived active item retains the last
+            // focused item on blur. Only a change of active item invalidates
+            // its observers.
         }
     }
     pub fn setCollapsed(self: *DocumentDiffItemViewModel, next_collapsed: bool) !void {

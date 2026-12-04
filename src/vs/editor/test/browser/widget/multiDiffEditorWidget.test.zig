@@ -51,11 +51,27 @@ test "MultiDiffEditorWidget: model retains real document identities, synthetic m
         try testing.expectEqualStrings("", line.items);
     }
     try testing.expect(va.isFirst());
+    var active_changes: usize = 0;
+    const subscription = try @import("../../../../base/common/observableInternal/utils/runOnChange.zig").runOnChange(
+        void,
+        void,
+        testing.allocator,
+        vm.on_did_change_active_item.observable(),
+        &active_changes,
+        struct {
+            fn changed(count: *usize, _: void, _: void, _: []const void) !void {
+                count.* += 1;
+            }
+        }.changed,
+    );
+    defer subscription.destroy();
     try va.setFocused(true);
     try testing.expectEqual(va, vm.activeDiffItem().?);
+    try testing.expectEqual(@as(usize, 1), active_changes);
     try va.setFocused(false);
     try testing.expect(vm.focusedDiffItem() == null);
     try testing.expectEqual(va, vm.activeDiffItem().?);
+    try testing.expectEqual(@as(usize, 1), active_changes);
     try vm.collapseAll();
     try testing.expect(va.collapsed() and vb.collapsed());
     try vm.expandAll();
