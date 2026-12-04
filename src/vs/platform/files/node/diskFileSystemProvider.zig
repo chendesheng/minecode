@@ -34,7 +34,7 @@ pub const DiskFileSystemProvider = struct {
     files: DiskFileService,
     fds: std.AutoHashMap(u32, Fd),
     next_fd: u32 = 0,
-    listeners: std.array_list.Managed(IFileChangeListener),
+    listeners: std.ArrayList(IFileChangeListener),
     /// Watch requests registered through `watch`, filtered by
     /// `deliverChanges` when the host forwards watcher events.
     watches: std.array_list.Managed(WatchEntry),
@@ -59,7 +59,7 @@ pub const DiskFileSystemProvider = struct {
             .io = io,
             .files = DiskFileService.init(allocator, io),
             .fds = std.AutoHashMap(u32, Fd).init(allocator),
-            .listeners = std.array_list.Managed(IFileChangeListener).init(allocator),
+            .listeners = .empty,
             .watches = std.array_list.Managed(WatchEntry).init(allocator),
             .names_arena = std.heap.ArenaAllocator.init(allocator),
         };
@@ -72,7 +72,7 @@ pub const DiskFileSystemProvider = struct {
             self.allocator.free(fd.resource);
         }
         self.fds.deinit();
-        self.listeners.deinit();
+        self.listeners.deinit(self.allocator);
         for (self.watches.items) |entry| self.allocator.free(entry.resource);
         self.watches.deinit();
         self.names_arena.deinit();
@@ -314,7 +314,7 @@ pub const DiskFileSystemProvider = struct {
     }
 
     pub fn addChangeListener(self: *DiskFileSystemProvider, listener: IFileChangeListener) void {
-        self.listeners.append(listener) catch {};
+        self.listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeChangeListener(self: *DiskFileSystemProvider, listener: IFileChangeListener) void {

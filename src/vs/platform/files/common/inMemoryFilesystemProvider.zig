@@ -63,7 +63,7 @@ pub const InMemoryFileSystemProvider = struct {
         FileSystemProviderCapabilities.PathCaseSensitive,
     fds: std.AutoHashMap(u32, Fd),
     next_fd: u32 = 0,
-    listeners: std.array_list.Managed(IFileChangeListener),
+    listeners: std.ArrayList(IFileChangeListener),
 
     pub fn init(allocator: Allocator, io: std.Io) !InMemoryFileSystemProvider {
         const root = try allocator.create(Directory);
@@ -80,7 +80,7 @@ pub const InMemoryFileSystemProvider = struct {
             .root = root,
             .io = io,
             .fds = std.AutoHashMap(u32, Fd).init(allocator),
-            .listeners = std.array_list.Managed(IFileChangeListener).init(allocator),
+            .listeners = .empty,
         };
     }
 
@@ -89,7 +89,7 @@ pub const InMemoryFileSystemProvider = struct {
         var fd_iterator = self.fds.valueIterator();
         while (fd_iterator.next()) |fd| self.allocator.free(fd.resource);
         self.fds.deinit();
-        self.listeners.deinit();
+        self.listeners.deinit(self.allocator);
     }
 
     fn freeDirectory(self: *InMemoryFileSystemProvider, directory: *Directory) void {
@@ -435,7 +435,7 @@ pub const InMemoryFileSystemProvider = struct {
     // --- events
 
     pub fn addChangeListener(self: *InMemoryFileSystemProvider, listener: IFileChangeListener) void {
-        self.listeners.append(listener) catch {};
+        self.listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeChangeListener(self: *InMemoryFileSystemProvider, listener: IFileChangeListener) void {
