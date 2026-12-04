@@ -1146,6 +1146,7 @@ pub const Editor = struct {
         };
         errdefer editor.deinit();
         try @import("../../../contrib/snippet/browser/snippetController2.zig").SnippetController2.registerFactory(editor);
+        try @import("../../../contrib/cursorUndo/browser/cursorUndo.zig").CursorUndoRedoController.registerFactory(editor);
         return editor;
     }
 
@@ -3819,6 +3820,39 @@ pub const Editor = struct {
         return self.cursorsRef().getAll(allocator);
     }
 
+    pub fn getCursorColumnSelectData(self: *Editor) cursorCommon.IColumnSelectData {
+        if (self.cursor_column_select_data) |data| return data;
+        const primary = self.cursorsRef().getPrimaryCursor().viewState;
+        const view_model = self.view_lines.interface();
+        const from = primary.selection.getSelectionStart();
+        const to = primary.position;
+        return .{
+            .isReal = false,
+            .fromViewLineNumber = from.lineNumber,
+            .fromViewVisualColumn = self.cursor_config.visibleColumnFromColumn(view_model, from),
+            .toViewLineNumber = to.lineNumber,
+            .toViewVisualColumn = self.cursor_config.visibleColumnFromColumn(view_model, to),
+        };
+    }
+
+    pub fn applyColumnSelection(self: *Editor, result: @import("../../../common/cursor/cursorColumnSelection.zig").IColumnSelectResult) !void {
+        const states = try self.allocator.alloc(PartialCursorState, result.viewStates.len);
+        defer self.allocator.free(states);
+        for (result.viewStates, states) |state, *partial| partial.* = CursorState.fromViewState(state);
+        self.closeTypingGroup();
+        try self.cursorsRef().setStates(states);
+        try self.cursorsRef().normalize();
+        self.emitCursorStateChanged(.Explicit);
+        self.cursor_column_select_data = .{
+            .isReal = true,
+            .fromViewLineNumber = result.fromLineNumber,
+            .fromViewVisualColumn = result.fromVisualColumn,
+            .toViewLineNumber = result.toLineNumber,
+            .toViewVisualColumn = result.toVisualColumn,
+        };
+        _ = self.revealViewLines(result.toLineNumber, result.toLineNumber, .Simple);
+    }
+
     pub fn getLastAddedCursorIndex(self: *Editor) usize {
         return self.cursorsRef().getLastAddedCursorIndex();
     }
@@ -4786,6 +4820,7 @@ pub const Editor = struct {
         };
         const model_changed = !selectionsEqual(self.cursor_event_model_selections, model);
         const view_changed = !selectionsEqual(self.cursor_event_view_selections, view);
+        if (model_changed or view_changed) self.cursor_column_select_data = null;
         const model_version = self.model.getVersionId();
         if (!force and !model_changed and !view_changed) {
             self.allocator.free(view);
@@ -5203,6 +5238,8 @@ pub const Editor = struct {
     pub fn executeCommand(self: *Editor, command: ICommand) !void {
         if (self.read_only) return error.ReadOnly;
         self.closeTypingGroup();
+        // Upstream CursorsController.executeCommand is a single-cursor path.
+        try self.cursorsRef().killSecondaryCursors();
         try self.executeCommands(&[_]?ICommand{command});
     }
 

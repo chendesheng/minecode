@@ -13,6 +13,15 @@ themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
 [porting-inventory.md](porting-inventory.md), and the missing user-facing
 commands audit lives in [missing-commands.md](missing-commands.md).
 
+Editor command registration uses the contribution owners and editor action
+registry. Cursor undo is an editor-owned event subscriber; column selection
+uses the cursor column-selection state and configuration service. Clipboard
+commands share the platform clipboard contract, while the terminal binding
+stores the local copy metadata and writes OSC 52. External clipboard input
+remains a terminal paste event. Find and suggest commands target their mounted
+controllers; suggestion details focus belongs to the suggestion widget.
+Editor-tab palette and context-menu operations share editor group actions.
+
 ## Contents
 
 - [Architecture and boundaries](#architecture-and-boundaries)

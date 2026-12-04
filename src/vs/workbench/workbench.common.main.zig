@@ -183,6 +183,8 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, panel_actions.toggle_maximized_panel_action);
     for (panel_actions.positioning_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.groups.closeEditorsActions()) |action| try commands.registerAction(instantiation, action);
+    for (contributions.groups.tabActions()) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, contributions.groups.unlockGroupAction());
     try commands.registerAction(instantiation, contributions.groups.joinAllAction());
     for (contributions.groups.navigationActions()) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, terminal_actions.editor_action);
@@ -229,6 +231,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("contrib/codeEditor/browser/toggleRenderControlCharacter.zig").action);
     const cursor_modifier = @import("contrib/codeEditor/browser/toggleMultiCursorModifier.zig");
     try commands.registerAction(instantiation, cursor_modifier.action);
+    try commands.registerAction(instantiation, @import("contrib/codeEditor/browser/toggleColumnSelection.zig").action);
     try cursor_modifier.registerMenus(&commands.menus);
     for (@import("contrib/accessibility/browser/accessibleViewActions.zig").accessible_view_actions) |action| try commands.registerAction(instantiation, action);
     try @import("browser/parts/editor/editor.contribution.zig").registerDiffEditorTitle(&commands.menus);
@@ -247,9 +250,14 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (contributions.search_editor.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (search_contribution.result_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("../editor/browser/coreCommands.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/cursorUndo/browser/cursorUndo.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/clipboard/browser/clipboard.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/caretOperations/browser/caretOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    try commands.registerEditorAction(instantiation, @import("../editor/contrib/caretOperations/browser/transpose.zig").action);
     for (@import("../editor/contrib/wordOperations/browser/wordOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/wordPartOperations/browser/wordPartOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/find/browser/findController.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/suggest/browser/suggestController.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/comment/browser/comment.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/linesOperations/browser/linesOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/linesOperations/browser/linesOperations.zig").indent_actions) |action| try commands.registerEditorAction(instantiation, action);

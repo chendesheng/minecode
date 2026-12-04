@@ -70,6 +70,9 @@ pub const SuggestWidget = struct {
     details_below_rows: usize = 0,
     anchor: ?Position = null,
     focused: bool = false,
+    details_visible: bool = true,
+    details_focused: bool = false,
+    details_node: ?*ui.Node = null,
     scroll_top: usize = 0,
     root: ?*ui.Node = null,
     theme: Theme = .{},
@@ -113,6 +116,8 @@ pub const SuggestWidget = struct {
         const was_visible = self.anchor != null;
         self.anchor = null;
         self.focused = false;
+        self.details_focused = false;
+        self.details_node = null;
         self.scroll_top = 0;
         self.root = null;
         if (was_visible) self.on_did_hide.fire(self) catch {};
@@ -135,7 +140,7 @@ pub const SuggestWidget = struct {
         return model.count();
     }
 
-    fn visibleRows(self: *const SuggestWidget) usize {
+    pub fn visibleRows(self: *const SuggestWidget) usize {
         const count = self.itemCount();
         if (count == 0) return if (self.model.isExplicitEmpty() or self.model.isLoading()) 1 else 0;
         const available = self.host.text_height(self.host.context) -| border_cells * 2;
@@ -242,6 +247,7 @@ pub const SuggestWidget = struct {
     }
 
     fn selectedDetails(self: *const SuggestWidget) ?[]const u8 {
+        if (!self.details_visible) return null;
         const item = self.model.selectedItem() orelse return null;
         if (item.documentation) |docs| {
             if (docs.len > 0) return docs;
@@ -265,6 +271,23 @@ pub const SuggestWidget = struct {
         return @min(cols, list + @min(40, cols / 2));
     }
 
+    pub fn toggleDetails(self: *SuggestWidget) void {
+        self.details_visible = !self.details_visible;
+        if (!self.details_visible) {
+            self.details_focused = false;
+            self.focused = false;
+        }
+        self.host.request_frame(self.host.context);
+    }
+
+    pub fn toggleDetailsFocus(self: *SuggestWidget) void {
+        if (!self.details_visible) self.details_visible = true;
+        if (self.selectedDetails() == null) return;
+        self.details_focused = !self.details_focused;
+        self.focused = self.details_focused;
+        self.host.request_frame(self.host.context);
+    }
+
     pub fn setShowStatusBar(self: *SuggestWidget, value: bool) void {
         self.show_status_bar = value;
     }
@@ -278,7 +301,7 @@ pub const SuggestWidget = struct {
 
     fn focusNode(context: *anyopaque) ?*ui.Node {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        return self.root;
+        return if (self.details_focused) self.details_node orelse self.root else self.root;
     }
 
     fn isFocused(context: *anyopaque) bool {
@@ -317,6 +340,7 @@ pub const SuggestWidget = struct {
 
         const root = try doc.createElement(.div);
         self.root = root;
+        self.details_node = null;
         root.asElement().focusable = true;
         root.setStyle(.{
             .position = .absolute,
@@ -515,6 +539,8 @@ pub const SuggestWidget = struct {
                 _ = try body.appendChild(separator);
 
                 const panel = try doc.createElement(.div);
+                panel.asElement().focusable = true;
+                self.details_node = panel;
                 panel.setStyle(.{
                     .display = .flex,
                     .flex_direction = .column,
@@ -544,6 +570,8 @@ pub const SuggestWidget = struct {
         if (details) |docs| {
             if (self.details_below_rows > 0) {
                 const panel = try doc.createElement(.div);
+                panel.asElement().focusable = true;
+                self.details_node = panel;
                 panel.setStyle(.{
                     .display = .flex,
                     .flex_direction = .column,

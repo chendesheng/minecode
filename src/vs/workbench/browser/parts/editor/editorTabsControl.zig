@@ -131,7 +131,6 @@ pub const EditorTabsControl = struct {
             }
             const tab = self.tabs[0];
             if (pane.indexOfTab(tab) == null) return;
-            const model = &pane.group.model;
             if (std.mem.eql(u8, id, close_id)) {
                 var candidates: std.ArrayList(*Tab) = .empty;
                 defer candidates.deinit(owner.allocator);
@@ -139,42 +138,9 @@ pub const EditorTabsControl = struct {
                     if (pane.indexOfTab(candidate) != null and !candidate.input.hasCapability(Capabilities.CannotClose)) try candidates.append(owner.allocator, candidate);
                 }
                 try pane.closeEditors(candidates.items, owner.groups.dialog_service.*, owner.groups.close_host);
-            } else if (std.mem.eql(u8, id, close_others_id) or std.mem.eql(u8, id, close_right_id) or std.mem.eql(u8, id, close_saved_id) or std.mem.eql(u8, id, close_all_id)) {
-                const only_others = std.mem.eql(u8, id, close_others_id);
-                const only_right = std.mem.eql(u8, id, close_right_id);
-                const only_saved = std.mem.eql(u8, id, close_saved_id);
-                if (only_others) for (self.tabs) |selected| {
-                    if (pane.indexOfTab(selected) != null) _ = try model.pin(selected.input);
-                };
-                if (only_right) if (pane.activeTab()) |active| {
-                    _ = try model.pin(active.input);
-                };
-                const inputs = try model.getEditors(owner.allocator, if (only_right or only_others) .SEQUENTIAL else .MOST_RECENTLY_ACTIVE, true);
-                defer owner.allocator.free(inputs);
-                const index = model.indexOfExact(tab.input) orelse return;
-                const sticky_count = model.stickyCount();
-                var candidates: std.ArrayList(*Tab) = .empty;
-                defer candidates.deinit(owner.allocator);
-                for (inputs, 0..) |input, i| {
-                    if (only_right and i + sticky_count <= index) continue;
-                    if (only_saved and input.isDirty() and !input.isSaving()) continue;
-                    if (input.hasCapability(Capabilities.CannotClose)) continue;
-                    const candidate = pane.tabForInput(input) orelse continue;
-                    if (only_others and std.mem.indexOfScalar(*Tab, self.tabs, candidate) != null) continue;
-                    try candidates.append(owner.allocator, candidate);
-                }
-                try pane.closeEditors(candidates.items, owner.groups.dialog_service.*, owner.groups.close_host);
-            } else if (std.mem.eql(u8, id, keep_id) or std.mem.eql(u8, id, pin_id) or std.mem.eql(u8, id, unpin_id)) {
-                for (self.tabs) |candidate| {
-                    if (pane.indexOfTab(candidate) == null) continue;
-                    if (std.mem.eql(u8, id, keep_id)) {
-                        _ = try model.pin(candidate.input);
-                    } else if (std.mem.eql(u8, id, pin_id)) {
-                        _ = try model.stick(candidate.input);
-                    } else {
-                        _ = try model.unstick(candidate.input);
-                    }
-                }
+            } else if (std.mem.eql(u8, id, close_others_id) or std.mem.eql(u8, id, close_right_id) or std.mem.eql(u8, id, close_saved_id) or std.mem.eql(u8, id, close_all_id) or std.mem.eql(u8, id, keep_id) or std.mem.eql(u8, id, pin_id) or std.mem.eql(u8, id, unpin_id)) {
+                const operation: GroupActions.TabOperation = if (std.mem.eql(u8, id, close_others_id)) .close_others else if (std.mem.eql(u8, id, close_right_id)) .close_right else if (std.mem.eql(u8, id, close_saved_id)) .close_saved else if (std.mem.eql(u8, id, close_all_id)) .close_all else if (std.mem.eql(u8, id, keep_id)) .keep else if (std.mem.eql(u8, id, pin_id)) .pin else .unpin;
+                try owner.groups.runTabOperation(pane, self.tabs, operation);
             } else if (std.mem.eql(u8, id, split_id)) {
                 try pane.activateTab(tab);
                 pane.focus();

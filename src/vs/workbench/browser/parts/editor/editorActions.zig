@@ -131,7 +131,7 @@ const Capabilities = @import("../../../common/editor.zig").EditorInputCapabiliti
 /// dispose mounted panes and restore focus. Autosave-on-focus and custom
 /// async-confirm buckets are not yet ported.
 pub const AbstractCloseAllAction = struct {
-    const Mode = enum { all, others };
+    const Mode = enum { all, others, other_groups, same_editor };
     const Target = struct { pane: *GroupView, tab: *Tab, confirm: bool };
 
     allocator: std.mem.Allocator,
@@ -149,8 +149,9 @@ pub const AbstractCloseAllAction = struct {
     fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseHost, mode: Mode, history: ?*HistoryService, on_exit: ?*const fn (*anyopaque) void) !void {
         if (dialog_service.hasDialog()) return;
         const active = part.activeView();
-        const except = if (mode == .others) if (active) |pane| pane.activeTab() else null else null;
-        if (mode == .others and except == null) return;
+        const active_tab = if (active) |pane| pane.activeTab() else null;
+        const except = if (mode == .others) active_tab else null;
+        if ((mode == .others or mode == .same_editor) and active_tab == null) return;
 
         var targets: std.ArrayList(Target) = .empty;
         defer targets.deinit(part.allocator);
@@ -164,12 +165,14 @@ pub const AbstractCloseAllAction = struct {
             index -= 1;
             const pane = ordered[index];
             if (mode == .others and pane != active) continue;
-            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, true);
+            if (mode == .other_groups and pane == active) continue;
+            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, mode != .same_editor);
             defer part.allocator.free(editors);
             for (editors) |input| {
                 if (input.hasCapability(Capabilities.CannotClose)) continue;
                 const tab = pane.tabForInput(input) orelse continue;
                 if (tab == except) continue;
+                if (mode == .same_editor and !input.matches(.{ .input = active_tab.?.input })) continue;
                 const confirm = if (input.close_handler) |handler|
                     handler.show_confirm(handler.context)
                 else
@@ -625,6 +628,115 @@ pub const GroupActions = struct {
 
     pub fn closeOtherEditors(self: *GroupActions) !void {
         try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .others, self.history, null);
+    }
+
+    pub const TabOperation = enum { close_others, close_left, close_right, close_saved, close_all, keep, pin, unpin };
+
+    pub fn runTabOperation(self: *GroupActions, pane: *GroupView, tabs: []const *Tab, operation: TabOperation) !void {
+        if (tabs.len == 0 or pane.indexOfTab(tabs[0]) == null) return;
+        const model = &pane.group.model;
+        const allocator = self.part.allocator;
+        switch (operation) {
+            .keep, .pin, .unpin => {
+                for (tabs) |tab| {
+                    if (pane.indexOfTab(tab) == null) continue;
+                    _ = switch (operation) {
+                        .keep => try model.pin(tab.input),
+                        .pin => try model.stick(tab.input),
+                        .unpin => try model.unstick(tab.input),
+                        else => unreachable,
+                    };
+                }
+                return;
+            },
+            else => {},
+        }
+        if (operation == .close_others) for (tabs) |selected| {
+            if (pane.indexOfTab(selected) != null) _ = try model.pin(selected.input);
+        };
+        if (operation == .close_right or operation == .close_left) if (pane.activeTab()) |tab| {
+            _ = try model.pin(tab.input);
+        };
+        const directional = operation == .close_left or operation == .close_right;
+        const inputs = try model.getEditors(allocator, if (directional or operation == .close_others) .SEQUENTIAL else .MOST_RECENTLY_ACTIVE, true);
+        defer allocator.free(inputs);
+        const index = model.indexOfExact(tabs[0].input) orelse return;
+        const sticky_count = model.stickyCount();
+        var candidates: std.ArrayList(*Tab) = .empty;
+        defer candidates.deinit(allocator);
+        for (inputs, 0..) |input, i| {
+            if (operation == .close_right and i + sticky_count <= index) continue;
+            if (operation == .close_left and i + sticky_count >= index) continue;
+            if (operation == .close_saved and input.isDirty() and !input.isSaving()) continue;
+            if (input.hasCapability(Capabilities.CannotClose)) continue;
+            const tab = pane.tabForInput(input) orelse continue;
+            if (operation == .close_others and std.mem.indexOfScalar(*Tab, tabs, tab) != null) continue;
+            try candidates.append(allocator, tab);
+        }
+        try pane.closeEditors(candidates.items, self.dialog_service.*, self.close_host);
+    }
+
+    fn runActiveTabOperation(self: *GroupActions, operation: TabOperation) !void {
+        const pane = self.part.activeView() orelse return;
+        const tab = pane.activeTab() orelse return;
+        try self.runTabOperation(pane, &.{tab}, operation);
+    }
+
+    fn closeInOtherGroups(self: *GroupActions) !void {
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .other_groups, self.history, null);
+    }
+
+    fn closeInAllGroups(self: *GroupActions) !void {
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .same_editor, self.history, null);
+    }
+
+    fn moveTab(self: *GroupActions, to: enum { left, right, first, last }) !void {
+        const pane = self.part.activeView() orelse return;
+        const tab = pane.activeTab() orelse return;
+        const model = &pane.group.model;
+        const old = model.indexOfExact(tab.input) orelse return;
+        const target = switch (to) {
+            .left => old -| 1,
+            .right => @min(old + 1, model.count() - 1),
+            .first => 0,
+            .last => model.count() - 1,
+        };
+        _ = try model.moveEditor(tab.input, @intCast(target));
+    }
+
+    fn lockGroup(self: *GroupActions, locked: ?bool) !void {
+        const pane = self.part.activeView() orelse return;
+        try pane.group.model.lock(locked orelse !pane.group.model.isLocked());
+    }
+
+    fn toggleMaximizeGroup(self: *GroupActions) !void {
+        const pane = self.part.activeView() orelse return;
+        self.part.toggleExpandGroup(pane);
+    }
+
+    pub fn tabActions(self: *GroupActions) [16]actions.Action2 {
+        return .{
+            self.action("workbench.action.pinEditor", "Pin Editor", runActiveTabOperation, .{TabOperation.pin}),
+            self.action("workbench.action.unpinEditor", "Unpin Editor", runActiveTabOperation, .{TabOperation.unpin}),
+            self.action("workbench.action.keepEditor", "Keep Editor", runActiveTabOperation, .{TabOperation.keep}),
+            self.action("workbench.action.closeEditorsToTheRight", "Close Editors to the Right in Group", runActiveTabOperation, .{TabOperation.close_right}),
+            self.action("workbench.action.closeEditorsToTheLeft", "Close Editors to the Left in Group", runActiveTabOperation, .{TabOperation.close_left}),
+            self.action("workbench.action.closeUnmodifiedEditors", "Close Saved Editors in Group", runActiveTabOperation, .{TabOperation.close_saved}),
+            self.action("workbench.action.closeEditorsInGroup", "Close All Editors in Group", runActiveTabOperation, .{TabOperation.close_all}),
+            self.action("workbench.action.closeEditorsInOtherGroups", "Close Editors in Other Groups", closeInOtherGroups, .{}),
+            self.action("workbench.action.closeEditorInAllGroups", "Close Editor in All Groups", closeInAllGroups, .{}),
+            self.action("workbench.action.moveEditorLeftInGroup", "Move Editor Left", moveTab, .{.left}),
+            self.action("workbench.action.moveEditorRightInGroup", "Move Editor Right", moveTab, .{.right}),
+            self.action("workbench.action.moveEditorToStart", "Move Editor to Start", moveTab, .{.first}),
+            self.action("workbench.action.moveEditorToEnd", "Move Editor to End", moveTab, .{.last}),
+            self.action("workbench.action.toggleMaximizeEditorGroup", "Toggle Maximize Editor Group", toggleMaximizeGroup, .{}),
+            self.action("workbench.action.toggleEditorGroupLock", "Toggle Editor Group Lock", lockGroup, .{@as(?bool, null)}),
+            self.action("workbench.action.lockEditorGroup", "Lock Editor Group", lockGroup, .{@as(?bool, true)}),
+        };
+    }
+
+    pub fn unlockGroupAction(self: *GroupActions) actions.Action2 {
+        return self.action("workbench.action.unlockEditorGroup", "Unlock Editor Group", lockGroup, .{@as(?bool, false)});
     }
 
     pub fn closeEditorsActions(self: *GroupActions) [2]actions.Action2 {

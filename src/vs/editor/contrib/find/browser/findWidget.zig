@@ -1011,7 +1011,7 @@ pub const FindWidget = struct {
         return false;
     }
 
-    fn toggleSearchScope(self: *FindWidget) void {
+    pub fn toggleSearchScope(self: *FindWidget) void {
         if (self.state.search_scope != null) {
             self.state.change(.{ .search_scope = .none }, true, true);
             return;
@@ -1027,12 +1027,11 @@ pub const FindWidget = struct {
         var count: usize = 0;
         for (selections) |selection| {
             if (selection.isEmpty()) continue;
-            ranges[count] = RangeType.init(
-                selection.startLineNumber,
-                selection.startColumn,
-                selection.endLineNumber,
-                selection.endColumn,
-            );
+            const ends_at_start = selection.endColumn == 1 and selection.endLineNumber > selection.startLineNumber;
+            const end_line = selection.endLineNumber - @intFromBool(ends_at_start);
+            const end_column = if (ends_at_start) model.editor.model.getLineMaxColumn(end_line) else selection.endColumn;
+            if (end_line == selection.startLineNumber and end_column == selection.startColumn) continue;
+            ranges[count] = RangeType.init(selection.startLineNumber, selection.startColumn, end_line, end_column);
             count += 1;
         }
         if (count == 0) return;

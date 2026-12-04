@@ -3,11 +3,14 @@
 // copied bytes for terminals that do not support clipboard escape sequences.
 // Reading the system clipboard is intentionally not emulated with OSC queries.
 const std = @import("std");
-const IClipboardService = @import("../vs/platform/clipboard/common/clipboardService.zig").IClipboardService;
+const clipboard = @import("../vs/platform/clipboard/common/clipboardService.zig");
+const IClipboardService = clipboard.IClipboardService;
 
 pub const ClipboardService = struct {
     allocator: std.mem.Allocator,
     text: ?[]u8 = null,
+    linewise: bool = false,
+    segments: []const []const u8 = &.{},
     output: ?*std.Io.Writer = null,
 
     pub fn init(allocator: std.mem.Allocator) ClipboardService {
@@ -15,7 +18,7 @@ pub const ClipboardService = struct {
     }
 
     pub fn deinit(self: *ClipboardService) void {
-        if (self.text) |value| self.allocator.free(value);
+        self.clear();
         self.* = undefined;
     }
 
@@ -24,14 +27,39 @@ pub const ClipboardService = struct {
     }
 
     pub fn interface(self: *ClipboardService) IClipboardService {
-        return .{ .context = self, .write_text = writeText };
+        return .{ .context = self, .write_text = writeText, .write_editor_text = writeEditorText, .read_editor_text = readEditorText };
     }
 
     fn writeText(context: *anyopaque, text: []const u8) !void {
-        const self: *ClipboardService = @ptrCast(@alignCast(context));
-        const copy = try self.allocator.dupe(u8, text);
+        return writeEditorText(context, .{ .text = text });
+    }
+
+    fn clear(self: *ClipboardService) void {
         if (self.text) |old| self.allocator.free(old);
-        self.text = copy;
+        for (self.segments) |segment| self.allocator.free(segment);
+        self.allocator.free(self.segments);
+        self.text = null;
+        self.segments = &.{};
+        self.linewise = false;
+    }
+
+    fn readEditorText(context: *anyopaque) ?clipboard.ClipboardText {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        return .{ .text = self.text orelse return null, .linewise = self.linewise, .multicursor_text = self.segments };
+    }
+
+    fn writeEditorText(context: *anyopaque, value: clipboard.ClipboardText) !void {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        const copy = try self.allocator.dupe(u8, value.text);
+        errdefer self.allocator.free(copy);
+        const segments = try self.allocator.alloc([]const u8, value.multicursor_text.len);
+        errdefer self.allocator.free(segments);
+        var initialized: usize = 0;
+        errdefer for (segments[0..initialized]) |segment| self.allocator.free(segment);
+        for (value.multicursor_text, segments) |segment, *slot| {
+            slot.* = try self.allocator.dupe(u8, segment);
+            initialized += 1;
+        }
         if (self.output) |writer| {
             const encoder = std.base64.standard.Encoder;
             const encoded = try self.allocator.alloc(u8, encoder.calcSize(copy.len));
@@ -40,6 +68,10 @@ pub const ClipboardService = struct {
             try writer.print("\x1b]52;c;{s}\x1b\\", .{encoded});
             try writer.flush();
         }
+        self.clear();
+        self.text = copy;
+        self.linewise = value.linewise;
+        self.segments = segments;
     }
 };
 

@@ -17035,3 +17035,126 @@ test "Missing commands: word and word part edits use model commands" {
     defer part.deinit();
     try std.testing.expectEqualStrings("camel", part.items);
 }
+
+test "Remaining commands: column selection mode and cursor undo follow editor state" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "column.txt", "alpha\nbravo\ncharlie");
+    defer allocator.free(path);
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 3 });
+    try wb.commands.execute("cursorUndo");
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("cursorRedo");
+    try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 2, .endLineNumber = 3, .endColumn = 4 });
+    try wb.commands.execute("editor.action.toggleColumnSelection");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqual(@as(usize, 3), editor.cursorCount());
+    try wb.commands.execute("cursorColumnSelectRight");
+    try std.testing.expectEqual(@as(usize, 4), editor.getCursorColumnSelectData().toViewVisualColumn);
+    try wb.commands.execute("editor.action.toggleColumnSelection");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqual(@as(usize, 1), editor.cursorCount());
+    try std.testing.expectEqual(@as(usize, 3), editor.getSelection().endLineNumber);
+}
+
+test "Remaining commands: clipboard and caret edits use model undo and UTF-8 ranges" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "clipboard.txt", "éabc\nsecond");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 3, .endLineNumber = 1, .endColumn = 4 });
+    try wb.commands.execute("editor.action.moveCarretLeftAction");
+    const moved = try editor.model.getLineContent(1);
+    defer moved.deinit();
+    try std.testing.expectEqualStrings("aébc", moved.items);
+    try wb.commands.execute("editor.action.clipboardCutAction");
+    try std.testing.expectEqualStrings("a", wb.clipboard_service.text.?);
+    try wb.commands.execute("editor.action.clipboardPasteAction");
+    const pasted = try editor.model.getLineContent(1);
+    defer pasted.deinit();
+    try std.testing.expectEqualStrings("aébc", pasted.items);
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
+    try wb.commands.execute("editor.action.clipboardCopyAction");
+    try std.testing.expectEqualStrings("second\n", wb.clipboard_service.text.?);
+    try wb.commands.execute("editor.action.clipboardPasteAction");
+    try std.testing.expectEqual(@as(usize, 3), editor.model.getLineCount());
+    try wb.commands.execute("undo");
+    try std.testing.expectEqual(@as(usize, 2), editor.model.getLineCount());
+}
+
+test "Remaining commands: find navigation and replacement share the find controller" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "find.txt", "one ONE one");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    const FindController = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 4 });
+    try wb.commands.execute("actions.findWithSelection");
+    const controller = editor.getContribution(FindController).?;
+    try std.testing.expectEqualStrings("one", controller.state.search_string);
+    try wb.commands.execute("toggleFindCaseSensitive");
+    try std.testing.expect(controller.state.matchCase());
+    try wb.commands.execute("editor.action.selectAllMatches");
+    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+    try controller.find_widget.replace_input.setValue("two");
+    try wb.commands.execute("editor.action.replaceAll");
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("two ONE two", line.items);
+    try wb.commands.execute("closeFindWidget");
+    try std.testing.expect(!controller.isOpen());
+}
+
+test "Remaining commands: tab pin, move, close and group lock" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(allocator, io, &tmp, "first.txt", "first");
+    defer allocator.free(first);
+    const second = try seedFile(allocator, io, &tmp, "second.txt", "second");
+    defer allocator.free(second);
+    const third = try seedFile(allocator, io, &tmp, "third.txt", "third");
+    defer allocator.free(third);
+    const window = try TestWindow.init(allocator, io, &.{ first, second, third }, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const pane = wb.activePane().?;
+    try wb.commands.execute("workbench.action.openEditorAtIndex2");
+    const tab = pane.activeTab().?;
+    try wb.commands.execute("workbench.action.moveEditorToStart");
+    try std.testing.expectEqual(@as(?usize, 0), pane.group.model.indexOfExact(tab.input));
+    try wb.commands.execute("workbench.action.pinEditor");
+    try std.testing.expect(pane.group.model.isSticky(.{ .editor = tab.input }));
+    try wb.commands.execute("workbench.action.unpinEditor");
+    try std.testing.expect(!pane.group.model.isSticky(.{ .editor = tab.input }));
+    try wb.commands.execute("workbench.action.lockEditorGroup");
+    try std.testing.expect(pane.group.model.isLocked());
+    try wb.commands.execute("workbench.action.toggleEditorGroupLock");
+    try std.testing.expect(!pane.group.model.isLocked());
+    try wb.commands.execute("workbench.action.closeEditorsToTheRight");
+    try std.testing.expectEqual(@as(usize, 1), pane.group.model.count());
+}

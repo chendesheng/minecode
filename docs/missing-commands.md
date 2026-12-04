@@ -22,6 +22,20 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
 - Next/previous/first editor in a group, next editor across groups, editor indices 2–9,
   status bar visibility, side bar position and normal-mode editor tab layout.
 
+- Column-selection commands and configuration toggle; cursor undo/redo; clipboard
+  cut/copy/paste; move selected text and transpose letters.
+- Find with selection, previous/next and selection match navigation, select all,
+  replace one/all, close and find-option toggles.
+- Suggest trigger, accept, hide, previous/next/page navigation, details and focus.
+- Pin, unpin, keep, close tabs by direction/group/saved state, close the same editor
+  across groups, move tabs, toggle group maximization, and group locking.
+
+Clipboard commands use the window clipboard service, including local linewise
+and multi-cursor metadata. Native clipboard reads from other applications
+still arrive via terminal paste input; OSC 52 writes do not imply an external
+clipboard read capability. Suggest best-completion and reset-size, and find
+go-to-match and argument handling remain outstanding.
+
 The registry snapshot and focused workbench regressions cover the registration
 and representative execution paths. These are ports through the existing
 terminal editor contracts; provider availability, richer find/multi-cursor
@@ -45,7 +59,6 @@ Currently ported from this directory:
 
 | Command ID | Label (Category) | Upstream File |
 | --- | --- | --- |
-| `editor.action.toggleColumnSelection` | Toggle Column Selection Mode | `vscode/src/vs/workbench/contrib/codeEditor/browser/toggleColumnSelection.ts` |
 | `editor.action.toggleOvertypeInsertMode` | Toggle Overtype/Insert Mode (View) | `vscode/src/vs/workbench/contrib/codeEditor/browser/toggleOvertype.ts` |
 | `editor.action.inspectTMScopes` | Developer: Inspect Editor Tokens and Scopes | `vscode/src/vs/workbench/contrib/codeEditor/browser/inspectEditorTokens/inspectEditorTokens.ts` |
 | `workbench.action.inspectKeyMappings` | Inspect Key Mappings (Developer) | `vscode/src/vs/workbench/contrib/codeEditor/browser/inspectKeybindings.ts` |
@@ -66,17 +79,8 @@ Currently ported from this directory:
 
 Selection-anchor actions were already registered in this checkout and are no longer listed as missing.
 
-- **Core editing (`vscode/src/vs/editor/browser/coreCommands.ts`)**:
-  - Missing column-select commands: `cursorColumnSelectLeft`/ `Right`/ `Up`/ `Down`/ `PageUp`/ `PageDown`.
-- **Clipboard (`vscode/src/vs/editor/contrib/clipboard/browser/clipboard.ts`)**:
-  - `editor.action.clipboardCutAction` (*Cut*), `editor.action.clipboardCopyAction` (*Copy*), `editor.action.clipboardPasteAction` (*Paste*) — constants exist in `src/vs/editor/contrib/clipboard/browser/clipboard.zig`, not registered in `CommandRegistry` or `shortcut_actions`.
-- **Suggest / IntelliSense (`vscode/src/vs/editor/contrib/suggest/browser/suggestController.ts`)**:
-  - `SuggestController` is instantiated in `src/tui/editorView.zig`, but its commands are not registered: `editor.action.triggerSuggest` (*Trigger Suggest*), `acceptSelectedSuggestion`, `hideSuggestWidget`, `toggleSuggestionDetails`, `toggleSuggestionFocus`, `selectNextSuggestion`/`Prev`/`Page`, `insertBestCompletion`, `editor.action.resetSuggestSize`.
-- **Cursor Undo (`vscode/src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts`)**:
-  - Ported in `src/vs/editor/contrib/cursorUndo/browser/cursorUndo.zig`, not wired to editor/workbench: `cursorUndo` (*Cursor Undo*), `cursorRedo` (*Cursor Redo*).
-- **Caret Operations (`vscode/src/vs/editor/contrib/caretOperations/browser/`)**:
-  - `editor.action.moveCarretLeftAction` (*Move Selected Text Left*) and `editor.action.moveCarretRightAction` (*Move Selected Text Right*) exist in `caretOperations.zig`, not registered.
-  - `editor.action.transposeLetters` (*Transpose Letters*, `transpose.ts`) is unported.
+- **Suggest / IntelliSense** (`suggest/browser/suggestController.ts`):
+  - `insertBestCompletion`, `editor.action.resetSuggestSize`.
 
 ### B. Missing Actions Inside Partially Ported `editor/contrib/` Modules
 
@@ -89,7 +93,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
   - `deleteAllLeft` / `deleteAllRight` (*Delete All Left / Right*)
   - Case transforms: `editor.action.transformToUppercase`, `transformToLowercase`, `transformToTitlecase`, `transformToSnakecase`, `transformToCamelcase`, `transformToPascalcase`, `transformToKebabcase`
 - **Find (`find/browser/findController.ts` & `findModel.ts`)**:
-  - `actions.findWithSelection`, `editor.action.nextMatchFindAction`, `editor.action.previousMatchFindAction`, `editor.action.nextSelectionMatchFindAction`, `editor.action.previousSelectionMatchFindAction`, `editor.action.goToMatchFindAction`, `editor.action.selectAllMatches`, `editor.action.replaceOne`, `editor.action.replaceAll`, `closeFindWidget`, `toggleFindCaseSensitive`, `toggleFindWholeWord`, `toggleFindRegex`, `toggleFindInSelection`, `togglePreserveCase`, `editor.actions.findWithArgs`.
+  - `editor.action.goToMatchFindAction`, `editor.actions.findWithArgs`.
 - **Indentation (`indentation/browser/indentation.ts`)**:
   - `editor.action.indentUsingSpaces`, `editor.action.indentUsingTabs`, `editor.action.changeTabDisplaySize`.
 - **Go to Symbol / Peek (`gotoSymbol/browser/goToCommands.ts`)**:
@@ -137,11 +141,8 @@ Selection-anchor actions were already registered in this checkout and are no lon
   - `workbench.action.toggleAuxiliaryBar` / `closeAuxiliaryBar` *(if secondary sidebar is added)*
   - `workbench.action.toggleEditorVisibility`, `workbench.action.customizeLayout`
 - **Editor Tab & Group Management**:
-  - `workbench.action.pinEditor`, `unpinEditor`, `keepEditor`, `closeEditorsToTheRight`, `closeUnmodifiedEditors`, `closeEditorsInGroup` *(wired only in `editorTabsControl.zig` right-click menu, not in `CommandRegistry`/palette)*
-  - `workbench.action.closeEditorsToTheLeft`, `closeAllGroups`, `closeEditorsInOtherGroups`, `closeEditorInAllGroups`
-  - `workbench.action.moveEditorLeftInGroup`, `moveEditorRightInGroup`, `moveEditorToStart`, `moveEditorToEnd`
-  - `workbench.action.toggleMaximizeEditorGroup`, `minimizeOtherEditors`, `toggleEditorWidths`
-  - `workbench.action.toggleEditorGroupLock`, `lockEditorGroup`, `unlockEditorGroup`
+  - `workbench.action.closeAllGroups`
+  - `workbench.action.minimizeOtherEditors`, `toggleEditorWidths`
   - `workbench.action.reopenWithEditor`, `workbench.action.toggleEditorType`
   - `workbench.action.editorLayoutSingle`, `TwoColumns`, `ThreeColumns`, `TwoRows`, `ThreeRows`, `TwoByTwoGrid`, `TwoColumnsBottom`, `TwoRowsRight`
   - `workbench.action.showAllEditors`, `showAllEditorsByMostRecentlyUsed`, `showEditorsInActiveGroup`, `openNextRecentlyUsedEditor`, `openPreviousRecentlyUsedEditor`

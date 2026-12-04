@@ -317,6 +317,20 @@ const platform_actions = @import("../../../../platform/actions/common/actions.zi
 pub const editor_actions = [_]platform_actions.Action2{
     EditorCommand.action(.{ .id = "actions.find", .title = "Find" }, false, startFindAction),
     EditorCommand.action(.{ .id = "editor.action.startFindReplaceAction", .title = "Replace" }, false, startReplaceAction),
+    findAction("actions.findWithSelection", "Find with Selection", .with_selection, true),
+    findAction("editor.action.nextMatchFindAction", "Find Next", .next, true),
+    findAction("editor.action.previousMatchFindAction", "Find Previous", .previous, true),
+    findAction("editor.action.nextSelectionMatchFindAction", "Find Next Selection", .next_selection, true),
+    findAction("editor.action.previousSelectionMatchFindAction", "Find Previous Selection", .previous_selection, true),
+    findAction("editor.action.selectAllMatches", "Select All Matches", .select_all, false),
+    findAction("editor.action.replaceOne", "Replace One", .replace, false),
+    findAction("editor.action.replaceAll", "Replace All", .replace_all, false),
+    findAction("closeFindWidget", "Close Find Widget", .close, false),
+    findAction("toggleFindCaseSensitive", "Toggle Find Case Sensitive", .case_sensitive, false),
+    findAction("toggleFindWholeWord", "Toggle Find Whole Word", .whole_word, false),
+    findAction("toggleFindRegex", "Toggle Find Regex", .regex, false),
+    findAction("toggleFindInSelection", "Toggle Find in Selection", .scope, false),
+    findAction("togglePreserveCase", "Toggle Preserve Case", .preserve_case, false),
 };
 
 fn startFindAction(editor: *Editor) !void {
@@ -325,4 +339,108 @@ fn startFindAction(editor: *Editor) !void {
 
 fn startReplaceAction(editor: *Editor) !void {
     if (editor.getContribution(FindController)) |controller| try controller.startReplace();
+}
+
+const FindOperation = enum {
+    with_selection,
+    next,
+    previous,
+    next_selection,
+    previous_selection,
+    select_all,
+    replace,
+    replace_all,
+    close,
+    case_sensitive,
+    whole_word,
+    regex,
+    scope,
+    preserve_case,
+};
+
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const editor_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
+fn findAction(comptime id: []const u8, comptime label: []const u8, comptime operation: FindOperation, comptime f1: bool) platform_actions.Action2 {
+    var descriptor = EditorCommand.action(.{ .id = id, .title = label }, operation == .replace or operation == .replace_all, struct {
+        fn run(editor: *Editor) !void {
+            const controller = editor.getContribution(FindController) orelse return;
+            if (!controller.model_attached) return;
+            try execute(controller, operation);
+        }
+    }.run);
+    descriptor.f1 = f1;
+    const key: ?keybindings.IKeybindings = switch (operation) {
+        .next => .{ .primary = @backingInt(key_codes.KeyCode.F3), .mac = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyG), .secondary = &.{@backingInt(key_codes.KeyCode.F3)} } },
+        .previous => .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F3), .mac = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyG), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F3)} } },
+        .next_selection => .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.F3) },
+        .previous_selection => .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F3) },
+        else => null,
+    };
+    descriptor.keybindings = if (key) |binding| &.{.{ .id = id, .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_focus, .bindings = binding }} else &.{};
+    return descriptor;
+}
+
+fn seedSelection(controller: *FindController, multiline: bool) !void {
+    const selection = controller.editor.getSelection();
+    const model = controller.editor.model;
+    if (!selection.isEmpty() and (multiline or selection.startLineNumber == selection.endLineNumber)) {
+        const text = try model.getValueInRange(Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn), null);
+        defer text.deinit();
+        try setSearchString(controller, text.items);
+    } else if (selection.isEmpty()) {
+        if (model.getWordAtPosition(selection.getPosition())) |word_value| {
+            var word = word_value;
+            defer word.deinit();
+            try setSearchString(controller, word.word.items);
+        }
+    }
+}
+
+fn setSearchString(controller: *FindController, text: []const u8) !void {
+    if (text.len == 0 or text.len >= 524288) return;
+    if (controller.state.isRegex()) {
+        var escaped = try strings.escapeRegExpCharacters(controller.allocator, text);
+        defer escaped.deinit();
+        try controller.find_widget.find_input.setValue(escaped.items);
+    } else try controller.find_widget.find_input.setValue(text);
+}
+
+fn execute(controller: *FindController, operation: FindOperation) !void {
+    const widget = controller.find_widget;
+    const state = controller.state;
+    switch (operation) {
+        .with_selection, .next, .previous, .next_selection, .previous_selection => {
+            const was_focused = widget.focused;
+            const was_visible = controller.isOpen();
+            if (operation == .with_selection or operation == .next_selection or operation == .previous_selection) {
+                try seedSelection(controller, operation == .with_selection);
+            }
+            if (!was_visible) {
+                try controller.open(false);
+                widget.focused = false;
+            }
+            if (operation == .with_selection) {
+                widget.focused = was_focused;
+                return;
+            }
+            if (operation == .next or operation == .next_selection) try controller.model.moveToNextMatch() else try controller.model.moveToPrevMatch();
+            controller.editor.pushUndoStop();
+            if (widget.close_on_result and was_visible and was_focused and state.current_match != null) controller.close();
+        },
+        .select_all => if (controller.isOpen()) {
+            try controller.model.selectAllMatches();
+            widget.focused = false;
+        },
+        .replace => if (controller.isOpen()) try controller.model.replace(),
+        .replace_all => if (controller.isOpen()) try controller.model.replaceAll(),
+        .close => if (controller.isOpen()) controller.close(),
+        .case_sensitive => state.change(.{ .match_case = !state.matchCase() }, false, true),
+        .whole_word => state.change(.{ .whole_word = !state.wholeWord() }, false, true),
+        .regex => state.change(.{ .is_regex = !state.isRegex() }, false, true),
+        .scope => widget.toggleSearchScope(),
+        .preserve_case => state.change(.{ .preserve_case = !state.preserveCase() }, false, true),
+    }
 }

@@ -351,10 +351,9 @@ pub const SuggestController = struct {
             if (!self.model.isOpen() and !self.host.has_editor_focus(self.host.context)) return false;
             self.host.focus_editor(self.host.context);
             if (self.model.isOpen()) {
-                self.cancel();
+                self.widget.toggleDetails();
             } else {
-                _ = try self.model.triggerExplicit(now_ms);
-                if (self.model.isOpen()) self.showWidget();
+                try self.triggerSuggest(now_ms);
             }
             return true;
         }
@@ -433,6 +432,24 @@ pub const SuggestController = struct {
                 return false;
             },
         }
+    }
+
+    pub fn triggerSuggest(self: *SuggestController, now_ms: i64) !void {
+        if (!self.model_attached or self.editor.isReadOnly() or self.model.isOpen()) return;
+        self.syncOptions();
+        self.host.focus_editor(self.host.context);
+        _ = try self.model.triggerExplicit(now_ms);
+        if (self.model.isOpen()) self.showWidget();
+    }
+
+    pub fn selectSuggestion(self: *SuggestController, delta: isize, page: bool) void {
+        if (!self.model.isOpen()) return;
+        if (page) {
+            _ = self.model.page(self.widget.visibleRows(), delta > 0);
+        } else {
+            _ = self.model.move(delta);
+        }
+        self.showWidget();
     }
 
     pub fn cancel(self: *SuggestController) void {
@@ -556,3 +573,51 @@ fn widgetRequestFrame(context: *anyopaque) void {
     const self: *SuggestController = @ptrCast(@alignCast(context));
     self.host.request_frame(self.host.context);
 }
+
+const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const clock = @import("../../../../base/common/timeCompat.zig");
+
+const Command = enum { trigger, accept, cancel, next, previous, next_page, previous_page, toggle_details, toggle_focus };
+
+fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime operation: Command) actions.Action2 {
+    var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = if (operation == .trigger or operation == .accept) &EditorCommand.writable else null }, operation == .trigger or operation == .accept, struct {
+        fn run(editor: *Editor) !void {
+            const controller = editor.getContribution(SuggestController) orelse return;
+            if (!controller.model_attached) return;
+            if (operation != .trigger and !controller.isOpen()) return;
+            switch (operation) {
+                .trigger => try controller.triggerSuggest(clock.milliTimestamp(editor.clockIo())),
+                .accept => if (controller.model.selectedItem() != null) {
+                    _ = try controller.acceptSelected();
+                },
+                .cancel => controller.cancel(),
+                .next => controller.selectSuggestion(1, false),
+                .previous => controller.selectSuggestion(-1, false),
+                .next_page => controller.selectSuggestion(1, true),
+                .previous_page => controller.selectSuggestion(-1, true),
+                .toggle_details => controller.widget.toggleDetails(),
+                .toggle_focus => {
+                    controller.widget.toggleDetailsFocus();
+                    if (!controller.widget.focused) controller.host.focus_editor(controller.host.context);
+                },
+            }
+        }
+    }.run);
+    // Focused suggestion widget already receives Tab/Enter/Escape/arrow keys.
+    // Keep these context-dependent commands out of the global palette.
+    action.f1 = operation == .trigger;
+    return action;
+}
+
+pub const editor_actions = [_]actions.Action2{
+    suggestAction("editor.action.triggerSuggest", "Trigger Suggest", .trigger),
+    suggestAction("acceptSelectedSuggestion", "Accept Selected Suggestion", .accept),
+    suggestAction("hideSuggestWidget", "Hide Suggest Widget", .cancel),
+    suggestAction("selectNextSuggestion", "Select Next Suggestion", .next),
+    suggestAction("selectPrevSuggestion", "Select Previous Suggestion", .previous),
+    suggestAction("selectNextPageSuggestion", "Select Next Page Suggestion", .next_page),
+    suggestAction("selectPrevPageSuggestion", "Select Previous Page Suggestion", .previous_page),
+    suggestAction("toggleSuggestionDetails", "Toggle Suggestion Details", .toggle_details),
+    suggestAction("toggleSuggestionFocus", "Toggle Suggestion Focus", .toggle_focus),
+};

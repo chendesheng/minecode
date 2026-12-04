@@ -735,6 +735,12 @@ pub fn applyViewSettings(
         any = any or previous != value;
         options.set(.doubleClickSelectsBlock, value);
     }
+    if (readBool(reader, "editor.columnSelection", language_id, resource)) |value| {
+        const previous = options.get(.columnSelection);
+        mark(changed, .columnSelection, previous != value);
+        any = any or previous != value;
+        options.set(.columnSelection, value);
+    }
     if (readString(reader, "editor.multiCursorModifier", language_id, resource)) |text| {
         if (parseMultiCursorModifier(text)) |value| {
             const previous = options.get(.multiCursorModifier);

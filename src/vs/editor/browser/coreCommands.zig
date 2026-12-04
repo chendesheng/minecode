@@ -223,7 +223,45 @@ fn coreAction(comptime id: []const u8, comptime title: []const u8, comptime oper
     return action;
 }
 
+const ColumnOperation = enum { left, right, up, down, page_up, page_down };
+
+const column_selection_mode = contextkey.Expr{ .Defined = "config.editor.columnSelection" };
+const column_selection_focus = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &text_input_focus, &column_selection_mode }) };
+
+fn columnAction(comptime id: []const u8, comptime title: []const u8, comptime operation: ColumnOperation, comptime key: keys.KeyCode) actions.Action2 {
+    var action = coreAction(id, title, struct {
+        fn run(editor: *Editor) !void {
+            if (!editor.hasModel()) return;
+            const old = editor.getCursorColumnSelectData();
+            const model = editor.view_lines.interface();
+            editor.pushUndoStop();
+            var result = try switch (operation) {
+                .left => ColumnSelection.columnSelectLeft(editor.allocator, &editor.cursor_config, model, old),
+                .right => ColumnSelection.columnSelectRight(editor.allocator, &editor.cursor_config, model, old),
+                .up, .page_up => ColumnSelection.columnSelectUp(editor.allocator, &editor.cursor_config, model, old, operation == .page_up),
+                .down, .page_down => ColumnSelection.columnSelectDown(editor.allocator, &editor.cursor_config, model, old, operation == .page_down),
+            };
+            defer result.deinit(editor.allocator);
+            try editor.applyColumnSelection(result);
+        }
+    }.run, .{ .primary = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | keys.KeyMod.Alt | @backingInt(key), .linux = .{ .primary = 0 } });
+    const rules = struct {
+        const values = [_]bindings.IKeybindingRule{
+            .{ .id = id, .weight = @backingInt(bindings.KeybindingWeight.EditorCore), .when = &text_input_focus, .bindings = .{ .primary = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | keys.KeyMod.Alt | @backingInt(key), .linux = .{ .primary = 0 } } },
+            .{ .id = id, .weight = @backingInt(bindings.KeybindingWeight.EditorCore) + 1, .when = &column_selection_focus, .bindings = .{ .primary = keys.KeyMod.Shift | @backingInt(key) } },
+        };
+    };
+    action.keybindings = &rules.values;
+    return action;
+}
+
 pub const editor_actions = [_]actions.Action2{
+    columnAction("cursorColumnSelectLeft", "Column Select Left", .left, .LeftArrow),
+    columnAction("cursorColumnSelectRight", "Column Select Right", .right, .RightArrow),
+    columnAction("cursorColumnSelectUp", "Column Select Up", .up, .UpArrow),
+    columnAction("cursorColumnSelectDown", "Column Select Down", .down, .DownArrow),
+    columnAction("cursorColumnSelectPageUp", "Column Select Page Up", .page_up, .PageUp),
+    columnAction("cursorColumnSelectPageDown", "Column Select Page Down", .page_down, .PageDown),
     EditorCommand.action(.{ .id = "undo", .title = "Undo" }, true, Editor.undo),
     EditorCommand.action(.{ .id = "redo", .title = "Redo" }, true, Editor.redo),
     EditorCommand.action(.{ .id = "editor.action.selectAll", .title = "Select All" }, false, Editor.selectAll),

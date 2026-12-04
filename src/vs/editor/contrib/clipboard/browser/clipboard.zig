@@ -69,3 +69,152 @@ test "clipboard: in-memory metadata round trip" {
     try std.testing.expectEqual(true, manager.get("hello").?.is_block.?);
     try std.testing.expect(manager.get("other") == null);
 }
+
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorCommand = editor_extensions.EditorCommand;
+const editor_extensions = @import("../../../browser/editorExtensions.zig");
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
+const config = @import("../../../../platform/configuration/common/configuration.zig");
+const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const Range = @import("../../../common/core/range.zig").Range;
+const Selection = @import("../../../common/core/selection.zig").Selection;
+const ICommand = @import("../../../common/editorCommon.zig").ICommand;
+const replace = @import("../../../common/commands/replaceCommand.zig");
+
+const Operation = enum { copy, cut, paste };
+
+fn selectionRange(selection: Selection) Range {
+    return Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
+}
+
+fn lessThan(_: void, left: Selection, right: Selection) bool {
+    return @import("../../../common/core/range.zig").compareRangesUsingStarts(&selectionRange(left), &selectionRange(right)) < 0;
+}
+
+fn emptySelectionClipboard(accessor: Accessor, editor: *Editor) bool {
+    const configuration = accessor.get(config.configuration_service_id) catch return true;
+    const value = configuration.getValueWithOverrides("editor.emptySelectionClipboard", .{ .override_identifier = editor.languageId(), .resource = editor.path }) orelse return true;
+    return value.* != .bool or value.bool;
+}
+
+fn runCopy(editor: *Editor, service: clipboard.IClipboardService, empty_selection: bool, cut: bool) !void {
+    const model = editor.getModel() orelse return;
+    const allocator = editor.allocator;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    std.mem.sort(Selection, selections, {}, lessThan);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var parts: std.ArrayList([]const u8) = .empty;
+    var all_empty = true;
+    for (selections) |selection| if (!selection.isEmpty()) {
+        all_empty = false;
+        break;
+    };
+    const eol = @import("../../../common/core/misc/eolCounter.zig").eolToString(model.getEOL());
+    if (all_empty and !empty_selection) return;
+    var last_line: usize = 0;
+    for (selections) |selection| {
+        if (all_empty) {
+            if (selection.startLineNumber == last_line) continue;
+            last_line = selection.startLineNumber;
+            const line = try model.getLineContent(last_line);
+            defer line.deinit();
+            try parts.append(a, try std.mem.concat(a, u8, &.{ line.items, eol }));
+        } else {
+            const text = try model.getValueInRange(selectionRange(selection), null);
+            defer text.deinit();
+            try parts.append(a, try a.dupe(u8, text.items));
+        }
+    }
+    const text = try std.mem.join(a, if (all_empty) "" else eol, parts.items);
+    try service.writeEditorText(.{ .text = text, .linewise = all_empty, .multicursor_text = if (parts.items.len > 1) parts.items else &.{} });
+    if (!cut) return;
+    const commands = try a.alloc(replace.ReplaceCommand, selections.len);
+    const interfaces = try a.alloc(?ICommand, selections.len);
+    var previous_cut: ?Range = null;
+    for (selections, commands, interfaces) |selection, *command, *iface| {
+        var range = selectionRange(selection);
+        if (range.isEmpty() and empty_selection) {
+            const line = selection.startLineNumber;
+            if (line < model.getLineCount()) {
+                range = Range.init(line, 1, line + 1, 1);
+            } else if (line > 1 and (previous_cut == null or previous_cut.?.endLineNumber != line)) {
+                range = Range.init(line - 1, model.getLineMaxColumn(line - 1), line, model.getLineMaxColumn(line));
+            } else {
+                range = Range.init(line, 1, line, model.getLineMaxColumn(line));
+            }
+        }
+        iface.* = null;
+        if (range.isEmpty()) continue;
+        previous_cut = range;
+        command.* = replace.ReplaceCommand.init(range, "", false);
+        iface.* = command.interface();
+    }
+    try editor.executeEditorCommands(interfaces);
+}
+
+fn runPaste(editor: *Editor, service: clipboard.IClipboardService, empty_selection: bool) !void {
+    const payload = service.readEditorText() orelse return;
+    if (payload.text.len == 0) return;
+    const allocator = editor.allocator;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    std.mem.sort(Selection, selections, {}, lessThan);
+    const commands = try allocator.alloc(replace.ReplaceCommand, selections.len);
+    defer allocator.free(commands);
+    const preserves = try allocator.alloc(replace.ReplaceCommandThatPreservesSelection, selections.len);
+    defer allocator.free(preserves);
+    const interfaces = try allocator.alloc(?ICommand, selections.len);
+    defer allocator.free(interfaces);
+    var split: std.ArrayList([]const u8) = .empty;
+    defer split.deinit(allocator);
+    var distributed = payload.multicursor_text;
+    if (distributed.len != selections.len and !payload.linewise and editor.multi_cursor_paste_spread and selections.len > 1) {
+        var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, payload.text, "\r\n"), '\n');
+        while (lines.next()) |line| try split.append(allocator, std.mem.trimEnd(u8, line, "\r"));
+        distributed = split.items;
+    }
+    const spread = selections.len > 1 and distributed.len == selections.len;
+    for (selections, commands, preserves, interfaces, 0..) |selection, *command, *preserve, *iface, index| {
+        const text = if (spread) distributed[index] else payload.text;
+        if (!spread and payload.linewise and empty_selection and selection.isEmpty() and std.mem.indexOfScalar(u8, text, '\n') == text.len - 1) {
+            preserve.* = replace.ReplaceCommandThatPreservesSelection.init(Range.init(selection.startLineNumber, 1, selection.startLineNumber, 1), text, selection, true);
+            iface.* = preserve.interface();
+        } else {
+            command.* = replace.ReplaceCommand.init(selectionRange(selection), text, false);
+            iface.* = command.interface();
+        }
+    }
+    try editor.executeEditorCommands(interfaces);
+}
+
+fn descriptor(comptime id: []const u8, comptime label: []const u8, comptime operation: Operation) actions.Action2 {
+    return .{
+        .command = .{ .id = id, .title = label, .precondition = if (operation != .copy) &EditorCommand.writable else null },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: Accessor) !void {
+                const code_editor = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+                const editor = code_editor.getFocusedCodeEditor() orelse code_editor.getActiveCodeEditor() orelse return;
+                if (operation != .copy and editor.isReadOnly()) return;
+                const service = try accessor.get(clipboard.clipboard_service_id);
+                const empty = emptySelectionClipboard(accessor, editor);
+                if (operation == .paste) {
+                    try runPaste(editor, service.*, empty);
+                } else {
+                    try runCopy(editor, service.*, empty, operation == .cut);
+                }
+            }
+        }.run,
+    };
+}
+
+pub const editor_actions = [_]actions.Action2{
+    descriptor(CutAction.id, CutAction.label, .cut),
+    descriptor(CopyAction.id, CopyAction.label, .copy),
+    descriptor(PasteAction.id, PasteAction.label, .paste),
+};

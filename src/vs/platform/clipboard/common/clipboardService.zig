@@ -4,9 +4,28 @@ const instantiation = @import("../../instantiation/common/instantiation.zig");
 
 pub const clipboard_service_id = instantiation.ServiceIdentifier(IClipboardService, "clipboardService");
 
+/// Synchronously borrowed native clipboard text with terminal-local metadata.
+pub const ClipboardText = struct {
+    text: []const u8,
+    linewise: bool = false,
+    multicursor_text: []const []const u8 = &.{},
+};
+
 pub const IClipboardService = struct {
     context: *anyopaque,
     write_text: *const fn (*anyopaque, []const u8) anyerror!void,
+    write_editor_text: ?*const fn (*anyopaque, ClipboardText) anyerror!void = null,
+    read_editor_text: ?*const fn (*anyopaque) ?ClipboardText = null,
+
+    pub fn writeEditorText(self: IClipboardService, value: ClipboardText) !void {
+        if (self.write_editor_text) |write| return write(self.context, value);
+        return self.writeText(value.text);
+    }
+
+    pub fn readEditorText(self: IClipboardService) ?ClipboardText {
+        const read = self.read_editor_text orelse return null;
+        return read(self.context);
+    }
 
     pub fn writeText(self: IClipboardService, text: []const u8) !void {
         try self.write_text(self.context, text);

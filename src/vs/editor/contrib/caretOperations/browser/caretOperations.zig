@@ -22,3 +22,32 @@ pub const MoveCaretRightAction = struct {
         return EditorAction.init(.{ .id = id, .label = label, .description = description, .context = context, .run = run });
     }
 };
+
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorCommand = editor_extensions.EditorCommand;
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const ICommand = @import("../../../common/editorCommon.zig").ICommand;
+const MoveCaretCommand = @import("moveCaretCommand.zig").MoveCaretCommand;
+
+fn move(comptime left: bool) fn (*Editor) anyerror!void {
+    return struct {
+        fn run(editor: *Editor) !void {
+            const selections = try editor.getSelections();
+            defer editor.allocator.free(selections);
+            const commands = try editor.allocator.alloc(MoveCaretCommand, selections.len);
+            defer editor.allocator.free(commands);
+            const interfaces = try editor.allocator.alloc(?ICommand, selections.len);
+            defer editor.allocator.free(interfaces);
+            for (selections, commands, interfaces) |selection, *command, *iface| {
+                command.* = MoveCaretCommand.init(selection, left);
+                iface.* = command.interface();
+            }
+            try editor.executeEditorCommands(interfaces);
+        }
+    }.run;
+}
+
+pub const editor_actions = [_]actions.Action2{
+    EditorCommand.action(.{ .id = MoveCaretLeftAction.id, .title = MoveCaretLeftAction.label, .precondition = &EditorCommand.writable }, true, move(true)),
+    EditorCommand.action(.{ .id = MoveCaretRightAction.id, .title = MoveCaretRightAction.label, .precondition = &EditorCommand.writable }, true, move(false)),
+};

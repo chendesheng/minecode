@@ -132,6 +132,14 @@ Open Next Editor and Open Next/Previous Editor in Group navigate tabs in
 the same group order as the editor service. The indexed editor commands are
 available to keybindings.
 
+The palette also offers Cut, Copy, Paste, Cursor Undo/Redo, Move Selected Text
+Left/Right, Transpose Letters, Toggle Column Selection Mode, find match
+navigation and replacement, Trigger Suggest, and editor-tab pinning, movement,
+closing, maximization and locking. Column selection supports rectangular
+selections with Shift and the configured cursor-navigation keys. Clipboard
+commands remember linewise and multicursor copy metadata within the window;
+external clipboard contents can be pasted using the terminal's paste action.
+
 ## Editor mouse navigation
 
 Click text to place the caret; Shift-click or drag extends the selection.
