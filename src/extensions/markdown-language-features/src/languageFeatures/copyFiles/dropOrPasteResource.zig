@@ -215,9 +215,11 @@ const TestDocument = struct {
     fn init(allocator: Allocator, uri: []const u8, text: []const u8) !TestDocument {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
-        const a = arena.allocator();
-        const parsed = try uri_mod.parse(a, uri);
-        return .{ .arena = arena, .doc = try ITextDocument.create(a, parsed, text) };
+        const parsed = try uri_mod.parse(arena.allocator(), uri);
+        // The arena is returned by value, so its allocator must not escape this
+        // frame. Parse the URI in the arena, but allocate the document's line
+        // starts from the stable outer allocator.
+        return .{ .arena = arena, .doc = try ITextDocument.create(allocator, parsed, text) };
     }
 
     fn deinit(self: *TestDocument) void {
