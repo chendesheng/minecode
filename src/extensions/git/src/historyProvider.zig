@@ -28,7 +28,7 @@ pub const GitHistoryProvider = struct {
     repository: *git_browser.GitRepository,
     interface_value: scm_history.ISCMHistoryProvider,
 
-    history_item_refs: std.array_list.Managed(scm_history.ISCMHistoryItemRef),
+    history_item_refs: std.ArrayList(scm_history.ISCMHistoryItemRef),
     ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
     remote_ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
     base_ref_observable: *observableModule.ObservableValue(?scm_history.ISCMHistoryItemRef, void),
@@ -49,7 +49,7 @@ pub const GitHistoryProvider = struct {
             .allocator = allocator,
             .repository = repository,
             .interface_value = undefined,
-            .history_item_refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(allocator),
+            .history_item_refs = .empty,
             .ref_observable = undefined,
             .remote_ref_observable = undefined,
             .base_ref_observable = undefined,
@@ -90,7 +90,7 @@ pub const GitHistoryProvider = struct {
         self.remote_ref_observable.destroy();
         self.base_ref_observable.destroy();
         self.ref_changes_observable.destroy();
-        self.history_item_refs.deinit();
+        self.history_item_refs.deinit(self.allocator);
         if (self.last_head_name) |value| self.allocator.free(value);
         self.allocator.destroy(self);
     }
@@ -154,14 +154,14 @@ pub const GitHistoryProvider = struct {
             return had_refs;
         };
 
-        var new_refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(self.allocator);
+        var new_refs: std.ArrayList(scm_history.ISCMHistoryItemRef) = .empty;
         errdefer {
             for (new_refs.items) |*ref| ref.deinit(self.allocator);
-            new_refs.deinit();
+            new_refs.deinit(self.allocator);
         }
         for (fetched) |reference| {
             const item_ref = try toHistoryItemRef(self.allocator, reference);
-            try new_refs.append(item_ref);
+            try new_refs.append(self.allocator, item_ref);
         }
         util.sortHistoryItemRefs(new_refs.items);
 
@@ -206,9 +206,9 @@ pub const GitHistoryProvider = struct {
 
         // Replace the provider state before publishing the delta so a delta
         // subscriber observes the new current refs, matching upstream.
-        const old_refs = self.history_item_refs;
+        var old_refs = self.history_item_refs;
         self.history_item_refs = new_refs;
-        new_refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(self.allocator);
+        new_refs = .empty;
 
         self.setCurrentRefs(local, remote, base);
         local_owned = false;
@@ -221,8 +221,8 @@ pub const GitHistoryProvider = struct {
         }
 
         for (old_refs.items) |*ref| ref.deinit(self.allocator);
-        old_refs.deinit();
-        new_refs.deinit();
+        old_refs.deinit(self.allocator);
+        new_refs.deinit(self.allocator);
 
         return changed_delta or changed_current;
     }
@@ -358,7 +358,7 @@ pub const GitHistoryProvider = struct {
         const refs = try self.repository.getRefs(allocator, query, CancellationToken.None);
         defer git_common.freeGitRefs(allocator, refs);
 
-        var result = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(allocator);
+        var result: std.ArrayList(scm_history.ISCMHistoryItemRef) = .empty;
         errdefer freeRefList(allocator, &result);
 
         for ([_]git_common.GitRefType{ .head, .remote_head, .tag }) |kind| {
@@ -369,10 +369,10 @@ pub const GitHistoryProvider = struct {
                     .tag => "Tag at ",
                     .head => "",
                 };
-                try result.append(try toHistoryItemRefWithDescription(allocator, reference, prefix));
+                try result.append(allocator, try toHistoryItemRefWithDescription(allocator, reference, prefix));
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn attachGit(self: *GitHistoryProvider, git: *Git) void {
@@ -529,15 +529,15 @@ pub const GitHistoryProvider = struct {
         }
         defer if (commits_owned) git_common.freeGitCommits(allocator, commits);
 
-        var items = std.array_list.Managed(scm_history.ISCMHistoryItem).init(allocator);
+        var items: std.ArrayList(scm_history.ISCMHistoryItem) = .empty;
         errdefer {
             for (items.items) |*item| item.deinit(allocator);
-            items.deinit();
+            items.deinit(allocator);
         }
         for (commits) |commit| {
-            try items.append(try commitToHistoryItem(allocator, commit, short_hash_length));
+            try items.append(allocator, try commitToHistoryItem(allocator, commit, short_hash_length));
         }
-        return items.toOwnedSlice();
+        return items.toOwnedSlice(allocator);
     }
 
     fn commitToHistoryItem(
@@ -675,9 +675,9 @@ pub const GitHistoryProvider = struct {
     }
 };
 
-fn freeRefList(allocator: Allocator, list: *std.array_list.Managed(scm_history.ISCMHistoryItemRef)) void {
+fn freeRefList(allocator: Allocator, list: *std.ArrayList(scm_history.ISCMHistoryItemRef)) void {
     for (list.items) |*reference| reference.deinit(allocator);
-    list.deinit();
+    list.deinit(allocator);
 }
 
 fn toHistoryItemRef(
@@ -742,7 +742,7 @@ fn resolveHistoryItemRefs(
     allocator: Allocator,
     commit: git_common.GitCommit,
 ) ![]scm_history.ISCMHistoryItemRef {
-    var refs = std.array_list.Managed(scm_history.ISCMHistoryItemRef).init(allocator);
+    var refs: std.ArrayList(scm_history.ISCMHistoryItemRef) = .empty;
     errdefer freeRefList(allocator, &refs);
 
     for (commit.ref_names) |raw| {
@@ -762,12 +762,12 @@ fn resolveHistoryItemRefs(
         }
     }
     std.sort.insertion(scm_history.ISCMHistoryItemRef, refs.items, {}, refLessThan);
-    return refs.toOwnedSlice();
+    return refs.toOwnedSlice(allocator);
 }
 
 fn appendResolvedRef(
     allocator: Allocator,
-    refs: *std.array_list.Managed(scm_history.ISCMHistoryItemRef),
+    refs: *std.ArrayList(scm_history.ISCMHistoryItemRef),
     id: []u8,
     name: []const u8,
     category: []const u8,
@@ -781,7 +781,7 @@ fn appendResolvedRef(
     errdefer allocator.free(owned_revision);
     const owned_category = try allocator.dupe(u8, category);
     errdefer allocator.free(owned_category);
-    try refs.append(.{
+    try refs.append(allocator, .{
         .id = id,
         .name = owned_name,
         .revision = owned_revision,

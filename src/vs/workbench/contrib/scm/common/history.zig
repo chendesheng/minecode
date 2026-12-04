@@ -176,9 +176,9 @@ pub const ISCMHistoryItem = struct {
 };
 
 pub const ISCMHistoryItemRefsChangeEventList = struct {
-    added: std.array_list.Managed(ISCMHistoryItemRef),
-    removed: std.array_list.Managed(ISCMHistoryItemRef),
-    modified: std.array_list.Managed(ISCMHistoryItemRef),
+    added: std.ArrayList(ISCMHistoryItemRef),
+    removed: std.ArrayList(ISCMHistoryItemRef),
+    modified: std.ArrayList(ISCMHistoryItemRef),
     silent: bool = false,
 };
 

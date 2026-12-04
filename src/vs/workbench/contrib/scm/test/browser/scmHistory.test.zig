@@ -1175,7 +1175,7 @@ test "scmHistory golden cells: merge history has no diagonal connectors" {
     // A chain of merge commits whose second parents are not part of the loaded
     // page: every row opens another lane, which used to rasterize as `╲` and
     // read as one long slope across the graph.
-    var items = std.array_list.Managed(history.ISCMHistoryItem).init(allocator);
+    var items: std.ArrayList(history.ISCMHistoryItem) = .empty;
     var index: usize = 10;
     while (index >= 1) : (index -= 1) {
         const id = try std.fmt.allocPrint(allocator, "m{d}", .{index});
@@ -1184,7 +1184,7 @@ test "scmHistory golden cells: merge history has no diagonal connectors" {
         const parents = try allocator.alloc([]const u8, 2);
         parents[0] = parent;
         parents[1] = side;
-        try items.append(.{
+        try items.append(allocator, .{
             .id = id,
             .parent_ids = parents,
             .subject = id,

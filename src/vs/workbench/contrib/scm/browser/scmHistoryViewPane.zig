@@ -483,7 +483,7 @@ pub const SCMHistoryViewPane = struct {
         const page_size = @max(self.config.page_size, 1);
         const wanted = page_size * @max(self.loaded_pages, 1);
 
-        var items = std.array_list.Managed(history.ISCMHistoryItem).init(arena);
+        var items: std.ArrayList(history.ISCMHistoryItem) = .empty;
         var pages: usize = 0;
         const cursor: ?[]const u8 = if (kind == .cursor) blk: {
             switch (self.load_more) {
@@ -504,7 +504,7 @@ pub const SCMHistoryViewPane = struct {
                 break;
             };
             if (page.len == 0) break;
-            try items.appendSlice(page);
+            try items.appendSlice(arena, page);
             if (cursor) |needle| {
                 var found = false;
                 for (page) |item| {
@@ -675,11 +675,11 @@ pub const SCMHistoryViewPane = struct {
     ) ![]history.ISCMHistoryItemRef {
         switch (self.filter_kind) {
             .auto => {
-                var refs = std.array_list.Managed(history.ISCMHistoryItemRef).init(arena);
-                if (provider.currentRef()) |ref| try refs.append(try ref.clone(arena));
-                if (provider.remoteRef()) |ref| try refs.append(try ref.clone(arena));
-                if (provider.baseRef()) |ref| try refs.append(try ref.clone(arena));
-                return refs.toOwnedSlice();
+                var refs: std.ArrayList(history.ISCMHistoryItemRef) = .empty;
+                if (provider.currentRef()) |ref| try refs.append(arena, try ref.clone(arena));
+                if (provider.remoteRef()) |ref| try refs.append(arena, try ref.clone(arena));
+                if (provider.baseRef()) |ref| try refs.append(arena, try ref.clone(arena));
+                return refs.toOwnedSlice(arena);
             },
             .all => {
                 return provider.provideHistoryItemRefs(arena, null) catch &.{};
@@ -691,11 +691,11 @@ pub const SCMHistoryViewPane = struct {
                 if (refs.len == 0) {
                     self.filter_kind = .auto;
                     self.clearFilterIds();
-                    var fallback = std.array_list.Managed(history.ISCMHistoryItemRef).init(arena);
-                    if (provider.currentRef()) |ref| try fallback.append(try ref.clone(arena));
-                    if (provider.remoteRef()) |ref| try fallback.append(try ref.clone(arena));
-                    if (provider.baseRef()) |ref| try fallback.append(try ref.clone(arena));
-                    return fallback.toOwnedSlice();
+                    var fallback: std.ArrayList(history.ISCMHistoryItemRef) = .empty;
+                    if (provider.currentRef()) |ref| try fallback.append(arena, try ref.clone(arena));
+                    if (provider.remoteRef()) |ref| try fallback.append(arena, try ref.clone(arena));
+                    if (provider.baseRef()) |ref| try fallback.append(arena, try ref.clone(arena));
+                    return fallback.toOwnedSlice(arena);
                 }
                 return refs;
             },

@@ -35,22 +35,24 @@ pub fn isDescendant(allocator: Allocator, parent: []const u8, descendant: []cons
 }
 
 pub const HistoryItemRefDelta = struct {
-    added: std.array_list.Managed(history.ISCMHistoryItemRef),
-    removed: std.array_list.Managed(history.ISCMHistoryItemRef),
-    modified: std.array_list.Managed(history.ISCMHistoryItemRef),
+    allocator: Allocator,
+    added: std.ArrayList(history.ISCMHistoryItemRef),
+    removed: std.ArrayList(history.ISCMHistoryItemRef),
+    modified: std.ArrayList(history.ISCMHistoryItemRef),
 
     pub fn init(allocator: Allocator) HistoryItemRefDelta {
         return .{
-            .added = std.array_list.Managed(history.ISCMHistoryItemRef).init(allocator),
-            .removed = std.array_list.Managed(history.ISCMHistoryItemRef).init(allocator),
-            .modified = std.array_list.Managed(history.ISCMHistoryItemRef).init(allocator),
+            .allocator = allocator,
+            .added = .empty,
+            .removed = .empty,
+            .modified = .empty,
         };
     }
 
     pub fn deinit(self: *HistoryItemRefDelta) void {
-        self.added.deinit();
-        self.removed.deinit();
-        self.modified.deinit();
+        self.added.deinit(self.allocator);
+        self.removed.deinit(self.allocator);
+        self.modified.deinit(self.allocator);
         self.* = undefined;
     }
 };
@@ -70,7 +72,7 @@ pub fn deltaHistoryItemRefs(
     errdefer delta.deinit();
 
     if (before.len == 0) {
-        try delta.added.appendSlice(after);
+        try delta.added.appendSlice(allocator, after);
         return delta;
     }
 
@@ -78,11 +80,11 @@ pub fn deltaHistoryItemRefs(
     var after_index: usize = 0;
     while (true) {
         if (before_index == before.len) {
-            try delta.added.appendSlice(after[after_index..]);
+            try delta.added.appendSlice(allocator, after[after_index..]);
             break;
         }
         if (after_index == after.len) {
-            try delta.removed.appendSlice(before[before_index..]);
+            try delta.removed.appendSlice(allocator, before[before_index..]);
             break;
         }
 
@@ -93,17 +95,17 @@ pub fn deltaHistoryItemRefs(
                 const before_revision = before_element.revision orelse "";
                 const after_revision = after_element.revision orelse "";
                 if (!std.mem.eql(u8, before_revision, after_revision)) {
-                    try delta.modified.append(after_element);
+                    try delta.modified.append(allocator, after_element);
                 }
                 before_index += 1;
                 after_index += 1;
             },
             .lt => {
-                try delta.removed.append(before_element);
+                try delta.removed.append(allocator, before_element);
                 before_index += 1;
             },
             .gt => {
-                try delta.added.append(after_element);
+                try delta.added.append(allocator, after_element);
                 after_index += 1;
             },
         }
