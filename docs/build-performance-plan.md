@@ -436,29 +436,18 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   type-erased `IEditorView`; now they are plain structs and tests recover the
   concrete terminal view from the interface context. This removes the second
   widget monomorphization from test binaries.
-- **Six hot element types are fully unmanaged.** `Position`, `FoldRange`,
-  `UnchangedRegion`, `LineRangeMapping`, `ModelDeltaDecoration` and the base
-  `Range` helper were migrated at every call site, including the
-  `ArrayList = std.array_list.Managed` aliases. The Debug binary's
-  `array_list.AlignedManaged` symbol count dropped from 6,017 to 5,974 and
-  and a follow-up pass migrated the aliased `ArrayList(Range)` uses in the
-  vim/helix engines, smart select, folding, word highlighter, view-model lines
-  and text-model search. All six type families are gone; the total
-  `AlignedManaged` count is now 5,906 (from 6,017). A second pass removed
-  every managed `u16`, `i32` and `[]const []const u8` list (encoding units,
-  observable recorder logs, menu snapshot groups) and the direct `u32`
-  lists; the few remaining `u32` symbols come from generic/test code and
-  dependencies. The menu registry's `MenuEntry` and the activity service/bar
-  `Activity` lists are unmanaged as well: the total `AlignedManaged` count is
-  now 5,663 (from 6,017). Thirteen element types are fully migrated; the
-  ordered/staged `CustomLine` lists and the keybinding resolver's alias,
-  map and lookup `ResolvedKeybindingItem` lists, the directory-tree
-  `TreeEntry` lists and the `glob.ExcludeEntry` lists were the latest
-  additions. Migrating the generic `LanguageFeatureRegistry(T)` storage made
-  the largest single cut, and the context-key expression lists followed: the
-  total is now 4,447 (from 6,017). The abstract tree's sticky-scroll node
-  lists removed the largest per-tree-type family (−117 symbols), and the
-  composite bar's item list followed.
+- **Twenty-two hot element types are fully unmanaged.** Whole-type migrations
+  replaced every `std.array_list.Managed` site (including aliases) for
+  `Position`, `FoldRange`, `UnchangedRegion`, `LineRangeMapping`,
+  `ModelDeltaDecoration`, `Range`, `OffsetRange`, `LineRange`, `Selection`,
+  `MenuEntry`, `Activity`, `CustomLine`, `ResolvedKeybindingItem`,
+  `TreeEntry`, `glob.ExcludeEntry`, `QuickPickItem`, `ScannedExtension`,
+  `ModelLineProjection`, `EditorWhitespace`, `InlineDecoration`,
+  `TerminalInstance`, `IHoverPart` and the shape of the generic
+  `LanguageFeatureRegistry(T)` and `BaseEdit(T)` storage. The latter two made
+  the largest cuts because they removed one family per instantiation. The
+  Debug binary's `array_list.AlignedManaged` symbol count is now **4,447,
+  down from 6,017**.
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
   `usize`/large struct lists are similar. Each type only removes the duplicate
@@ -529,12 +518,12 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (40 exception lines at the last measurement) are
-concentrated in a few hubs that need registries or type-erased contracts:
-`editorPane.zig` (20 workbench-contrib input/pane types),
+Remaining production edges (**40 exception lines** at the last measurement)
+are concentrated in three hubs that need the upstream pane/contribution
+registries: `editorPane.zig` (17 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
-`editorService.zig` (7 input/media/multi-diff types),
-`codeEditorWidgetTerminalInput.zig` (6), and the folding/sticky-scroll/ghost
-text adapters. Fully breaking them is the multi-PR ownership change the plan
-anticipated; each hub needs its factories moved to the owning contribution and
-a registry seam in the browser layer.
+`editorService.zig` (5 input/media/multi-diff types), and
+`terminalEditorView.zig` (2 sticky-scroll/ghost-text adapters). Fully breaking
+them is the multi-PR ownership change the plan anticipated; each hub needs its
+pane factories or editor contributions moved to the owning contribution and a
+registry seam in the browser layer.
