@@ -108,7 +108,7 @@ pub const ViewPaneContainer = struct {
     fixed_header_rect: ui.Rect = .{},
     fixed_header_focused: bool = false,
     visible: bool = false,
-    visibility: std.array_list.Managed(PaneVisibility),
+    visibility: std.ArrayList(PaneVisibility),
     model_listeners: [5]?SignalSubscription = @splat(null),
     on_title_area_update: Emitter(void),
     container_menu_action: ?views.TitleAction = null,
@@ -144,14 +144,14 @@ pub const ViewPaneContainer = struct {
             .io = io,
             .model = model,
             .panes = .empty,
-            .visibility = .init(allocator),
+            .visibility = .empty,
             .on_title_area_update = .init(allocator),
             .headers = .empty,
             .sections = .empty,
         };
         errdefer {
             self.panes.deinit(self.allocator);
-            self.visibility.deinit();
+            self.visibility.deinit(self.allocator);
             for (self.headers.items) |*header| header.deinit();
             self.headers.deinit(self.allocator);
             self.sections.deinit(self.allocator);
@@ -159,7 +159,7 @@ pub const ViewPaneContainer = struct {
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         }
         try self.panes.appendSlice(self.allocator, panes);
-        try self.visibility.resize(panes.len);
+        try self.visibility.resize(self.allocator, panes.len);
         @memset(self.visibility.items, .{});
         for (panes) |pane| try self.headers.append(allocator, view_pane.Header.init(allocator, pane.title));
         self.active_id = model.activeView();
@@ -177,7 +177,7 @@ pub const ViewPaneContainer = struct {
         self.setVisible(false);
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
-        self.visibility.deinit();
+        self.visibility.deinit(self.allocator);
         self.panes.deinit(self.allocator);
         for (self.headers.items) |*header| header.deinit();
         self.headers.deinit(self.allocator);
@@ -195,7 +195,7 @@ pub const ViewPaneContainer = struct {
     pub fn addPane(self: *ViewPaneContainer, pane: Pane) !void {
         if (self.paneIndex(pane.id) != null) return error.AlreadyRegistered;
         try self.panes.ensureUnusedCapacity(self.allocator, 1);
-        try self.visibility.ensureUnusedCapacity(1);
+        try self.visibility.ensureUnusedCapacity(self.allocator, 1);
         try self.headers.ensureUnusedCapacity(self.allocator, 1);
         self.panes.appendAssumeCapacity(pane);
         self.visibility.appendAssumeCapacity(.{});
