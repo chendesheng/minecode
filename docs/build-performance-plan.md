@@ -454,7 +454,8 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   ordered/staged `CustomLine` lists and the keybinding resolver's alias,
   map and lookup `ResolvedKeybindingItem` lists, the directory-tree
   `TreeEntry` lists and the `glob.ExcludeEntry` lists were the latest
-  additions; the total is now 5,603 (from 6,017).
+  additions. Migrating the generic `LanguageFeatureRegistry(T)` storage made
+  the largest single cut: the total is now 4,907 (from 6,017).
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
   `usize`/large struct lists are similar. Each type only removes the duplicate
