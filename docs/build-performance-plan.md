@@ -58,7 +58,7 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 | Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
 | `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **32 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
-| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **25 prod edges** | **Major divergence** (`editorPane` [20], `quickaccess` [3], `editorGroupView` [1], `textDiffEditor` [1]) |
+| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **24 prod edges** | **Major divergence** (`editorPane` [20], `quickaccess` [3], `textDiffEditor` [1]) |
 | `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **7 prod edges** | **Major divergence** (all in `editorService.zig`) |
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
 | `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
@@ -500,7 +500,8 @@ The diff editor's language-service bundle is now defined in
 `NativeInputServices.attach_language` as an opaque pointer, removing the
 widget's eight contribution-type imports. The editor title control likewise
 reads multi-diff context keys through a `MultiDiffView` callback bundle, so
-`workbench/browser` no longer names the multi-diff pane. The editor group also reuses the
+`workbench/browser` no longer names the multi-diff pane, and image-input
+copying moved behind `Tab.copyImageInput`. The editor group also reuses the
 shared cell-geometry helper, carries the active pane id in the window context,
 and no longer names the terminal instance type in its copy callback.
 `api/common/extHostProxy.zig` now owns every generated protocol lookup, and
@@ -508,7 +509,7 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (64 exception lines at the last measurement) are
+Remaining production edges (63 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
