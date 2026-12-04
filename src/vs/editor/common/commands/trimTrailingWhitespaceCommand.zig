@@ -87,20 +87,20 @@ pub fn trimTrailingWhitespace(
     trim_in_regexes_and_strings: bool,
 ) !ArrayList(ISingleEditOperation) {
     // Copy and sort the cursors ascending.
-    var sorted_cursors = ArrayList(Position).init(allocator);
-    defer sorted_cursors.deinit();
-    try sorted_cursors.appendSlice(cursors);
+    var sorted_cursors: std.ArrayList(Position) = .empty;
+    defer sorted_cursors.deinit(allocator);
+    try sorted_cursors.appendSlice(allocator, cursors);
     std.mem.sort(Position, sorted_cursors.items, {}, lessThanPosition);
 
     // Reduce multiple cursors on the same line and only keep the last one on the
     // line.
-    var deduped = ArrayList(Position).init(allocator);
-    defer deduped.deinit();
+    var deduped: std.ArrayList(Position) = .empty;
+    defer deduped.deinit(allocator);
     for (sorted_cursors.items) |cursor| {
         if (deduped.items.len > 0 and deduped.items[deduped.items.len - 1].lineNumber == cursor.lineNumber) {
             deduped.items[deduped.items.len - 1] = cursor;
         } else {
-            try deduped.append(cursor);
+            try deduped.append(allocator, cursor);
         }
     }
 

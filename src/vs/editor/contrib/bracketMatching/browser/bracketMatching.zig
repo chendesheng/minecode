@@ -182,10 +182,10 @@ pub const BracketMatchingController = struct {
 
         const version_id = self.model.getVersionId();
 
-        var positions = ArrayList(Position).init(self.allocator);
-        defer positions.deinit();
+        var positions: std.ArrayList(Position) = .empty;
+        defer positions.deinit(self.allocator);
         for (selections) |selection| {
-            if (selection.isEmpty()) try positions.append(selection.getStartPosition());
+            if (selection.isEmpty()) try positions.append(self.allocator, selection.getStartPosition());
         }
         if (positions.items.len > 1) {
             std.mem.sort(Position, positions.items, {}, struct {
