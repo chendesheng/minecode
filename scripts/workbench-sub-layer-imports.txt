@@ -68,8 +68,6 @@ src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/terminal/browser/terminalEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/terminal/browser/terminalInstance.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/webviewPanel/browser/webviewEditorInput.zig
-src/vs/workbench/browser/parts/editor/editorTitleControl.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig
-src/vs/workbench/browser/parts/editor/editorTitleControl.zig -> src/vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig
 src/vs/workbench/browser/parts/editor/textDiffEditor.zig -> src/vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/quickaccess/browser/commandsQuickAccess.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/search/browser/anythingQuickAccess.zig

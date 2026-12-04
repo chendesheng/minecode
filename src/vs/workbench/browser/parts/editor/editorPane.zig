@@ -1177,6 +1177,78 @@ pub const Tab = struct {
         if (self.image_preview) |pane| try pane.layout(@max(width, 1), @max(height, 1));
     }
 
+    /// Type-erased multi-diff state for the editor title control. The title
+    /// bar lives in `workbench/browser` and must not name the contribution's
+    /// pane, widget, file-list or context-key types.
+    pub fn multiDiffTitleView(self: *Tab) ?@import("./editorTitleControl.zig").MultiDiffView {
+        const pane = self.multi_diff orelse return null;
+        return .{
+            .context = pane,
+            .changed = &pane.changed,
+            .pane_id = @import("../../../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID,
+            .active_control = multiDiffActiveControl,
+            .get_context_key = multiDiffGetContextKey,
+            .all_collapsed = multiDiffAllCollapsed,
+            .render_side_by_side = multiDiffRenderSideBySide,
+            .file_list_available = multiDiffFileListAvailable,
+            .file_list_enabled = multiDiffFileListEnabled,
+            .file_list_visible = multiDiffFileListVisible,
+            .file_list_focused = multiDiffFileListFocused,
+            .file_list_view_mode = multiDiffFileListViewMode,
+            .file_list_position = multiDiffFileListPosition,
+        };
+    }
+
+    fn multiDiffActiveControl(context: *anyopaque) ?*DiffWidget {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.widget.activeControl();
+    }
+
+    fn multiDiffGetContextKey(context: *anyopaque, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.widget.impl.getContextKey(key);
+    }
+
+    fn multiDiffAllCollapsed(context: *anyopaque) bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.widget.impl.allCollapsed();
+    }
+
+    fn multiDiffRenderSideBySide(context: *anyopaque) ?bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.widget.impl.config.render_side_by_side;
+    }
+
+    fn multiDiffFileListAvailable(context: *anyopaque) bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.fileListAvailable();
+    }
+
+    fn multiDiffFileListEnabled(context: *anyopaque) bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.fileListEnabled();
+    }
+
+    fn multiDiffFileListVisible(context: *anyopaque) bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.fileListVisible();
+    }
+
+    fn multiDiffFileListFocused(context: *anyopaque) bool {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return pane.fileListFocused();
+    }
+
+    fn multiDiffFileListViewMode(context: *anyopaque) []const u8 {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return @tagName(pane.fileListViewMode());
+    }
+
+    fn multiDiffFileListPosition(context: *anyopaque) []const u8 {
+        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
+        return @tagName(pane.fileListPosition());
+    }
+
     /// getCodeEditor(activeEditorPane.getControl()) in the single-window
     /// terminal. A diff exposes its modified text control.
     pub fn codeEditorControl(self: *Tab) ?*Editor {

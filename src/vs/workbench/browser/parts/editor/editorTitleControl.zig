@@ -13,8 +13,26 @@ const menus = @import("../../../../platform/actions/common/menuService.zig");
 const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
 const View = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const DiffWidget = @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
-const MultiDiffPane = @import("../../../contrib/multiDiffEditor/browser/multiDiffEditor.zig").MultiDiffEditor;
-const multi_common = @import("../../../contrib/multiDiffEditor/common/multiDiffEditor.zig");
+const event_mod = @import("../../../../base/common/event.zig");
+
+/// Type-erased view of the multi-diff editor owned by the workbench. The
+/// browser title control reads context keys through this bundle so it does
+/// not name the contribution's pane, widget or file-list types.
+pub const MultiDiffView = struct {
+    context: *anyopaque,
+    changed: *event_mod.Emitter(void),
+    pane_id: []const u8,
+    active_control: *const fn (*anyopaque) ?*DiffWidget,
+    get_context_key: *const fn (*anyopaque, []const u8) ?contextkey.ContextKeyValue,
+    all_collapsed: *const fn (*anyopaque) bool,
+    render_side_by_side: *const fn (*anyopaque) ?bool,
+    file_list_available: *const fn (*anyopaque) bool,
+    file_list_enabled: *const fn (*anyopaque) bool,
+    file_list_visible: *const fn (*anyopaque) bool,
+    file_list_focused: *const fn (*anyopaque) bool,
+    file_list_view_mode: *const fn (*anyopaque) []const u8,
+    file_list_position: *const fn (*anyopaque) []const u8,
+};
 
 pub const Host = struct {
     menus: *menus.MenuService,
@@ -38,7 +56,7 @@ pub const EditorTitleControl = struct {
     host: ?Host = null,
     menu: ?*menus.Menu = null,
     widget: ?*DiffWidget = null,
-    multi_pane: ?*MultiDiffPane = null,
+    multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn attach(self: *EditorTitleControl, host: Host) !void {
@@ -67,11 +85,11 @@ pub const EditorTitleControl = struct {
         if (self.widget_listener) |listener| listener.dispose();
         self.widget_listener = null;
         self.widget = null;
-        self.multi_pane = null;
+        self.multi_view = null;
     }
 
     pub fn setActiveDiff(self: *EditorTitleControl, widget: ?*DiffWidget) !void {
-        if (self.menu == null or (self.widget == widget and self.multi_pane == null)) return;
+        if (self.menu == null or (self.widget == widget and self.multi_view == null)) return;
         self.detachWidget();
         if (widget) |value| {
             self.widget = value;
@@ -80,11 +98,14 @@ pub const EditorTitleControl = struct {
         try self.refresh();
     }
 
-    pub fn setActiveMultiDiff(self: *EditorTitleControl, widget: *MultiDiffPane) !void {
-        if (self.menu == null or self.multi_pane == widget) return;
+    pub fn setActiveMultiDiff(self: *EditorTitleControl, view: MultiDiffView) !void {
+        if (self.menu == null) return;
+        if (self.multi_view) |current| {
+            if (current.context == view.context) return;
+        }
         self.detachWidget();
-        self.multi_pane = widget;
-        self.widget_listener = try widget.changed.listenSignal(self, onWidgetChanged);
+        self.multi_view = view;
+        self.widget_listener = try view.changed.listenSignal(self, onWidgetChanged);
         try self.refresh();
     }
 
@@ -107,24 +128,25 @@ pub const EditorTitleControl = struct {
 
     fn getValue(ptr: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
         const self: *EditorTitleControl = @ptrCast(@alignCast(ptr));
-        const widget = self.widget orelse if (self.multi_pane) |multi| multi.widget.activeControl() else null;
-        if (std.mem.eql(u8, key, "isInDiffEditor") or std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = self.widget != null or self.multi_pane != null };
+        const multi_view = self.multi_view;
+        const widget = self.widget orelse if (multi_view) |view| view.active_control(view.context) else null;
+        if (std.mem.eql(u8, key, "isInDiffEditor") or std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = self.widget != null or multi_view != null };
         for ([_][]const u8{ "textCompareEditorActive", "activeCompareEditorCanSwap" }) |name| {
             if (std.mem.eql(u8, key, name)) return .{ .boolean = self.widget != null };
         }
         if (std.mem.eql(u8, key, "activeEditor")) {
-            if (self.multi_pane != null) return .{ .string = multi_common.MULTI_DIFF_EDITOR_ID };
+            if (multi_view) |view| return .{ .string = view.pane_id };
             return .{ .string = "" };
         }
-        if (std.mem.eql(u8, key, "inMultiDiffEditor")) return .{ .boolean = self.multi_pane != null };
-        if (std.mem.eql(u8, key, "multiDiffEditorAllCollapsed")) return .{ .boolean = if (self.multi_pane) |multi| multi.widget.impl.allCollapsed() else false };
-        if (std.mem.eql(u8, key, "multiDiffEditorRenderSideBySide")) return .{ .boolean = if (self.multi_pane) |multi| multi.widget.impl.config.render_side_by_side orelse true else true };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListAvailable")) return .{ .boolean = if (self.multi_pane) |multi| multi.fileListAvailable() else false };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListEnabled")) return .{ .boolean = if (self.multi_pane) |multi| multi.fileListEnabled() else false };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListVisible")) return .{ .boolean = if (self.multi_pane) |multi| multi.fileListVisible() else false };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListFocus")) return .{ .boolean = if (self.multi_pane) |multi| multi.fileListFocused() else false };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListViewMode")) return .{ .string = if (self.multi_pane) |multi| @tagName(multi.fileListViewMode()) else "list" };
-        if (std.mem.eql(u8, key, "multiDiffEditorFileListPosition")) return .{ .string = if (self.multi_pane) |multi| @tagName(multi.fileListPosition()) else "right" };
+        if (std.mem.eql(u8, key, "inMultiDiffEditor")) return .{ .boolean = multi_view != null };
+        if (std.mem.eql(u8, key, "multiDiffEditorAllCollapsed")) return .{ .boolean = if (multi_view) |view| view.all_collapsed(view.context) else false };
+        if (std.mem.eql(u8, key, "multiDiffEditorRenderSideBySide")) return .{ .boolean = if (multi_view) |view| view.render_side_by_side(view.context) orelse true else true };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListAvailable")) return .{ .boolean = if (multi_view) |view| view.file_list_available(view.context) else false };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListEnabled")) return .{ .boolean = if (multi_view) |view| view.file_list_enabled(view.context) else false };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListVisible")) return .{ .boolean = if (multi_view) |view| view.file_list_visible(view.context) else false };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListFocus")) return .{ .boolean = if (multi_view) |view| view.file_list_focused(view.context) else false };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListViewMode")) return .{ .string = if (multi_view) |view| view.file_list_view_mode(view.context) else "list" };
+        if (std.mem.eql(u8, key, "multiDiffEditorFileListPosition")) return .{ .string = if (multi_view) |view| view.file_list_position(view.context) else "right" };
         if (std.mem.eql(u8, key, "diffEditorHasChanges")) return .{ .boolean = if (widget) |value| value.context_state.has_changes else false };
         if (std.mem.eql(u8, key, "accessibleDiffViewerVisible")) return .{ .boolean = if (widget) |value| value.context_state.accessible_viewer_visible else false };
         if (std.mem.eql(u8, key, "diffEditorInlineMode")) return .{ .boolean = if (widget) |value| value.context_state.inline_mode else false };
@@ -138,7 +160,7 @@ pub const EditorTitleControl = struct {
             if (std.mem.eql(u8, key, "config.diffEditor.experimental.showMoves")) return .{ .boolean = state.show_moves };
             if (std.mem.eql(u8, key, "config.diffEditor.hideUnchangedRegions.enabled")) return .{ .boolean = state.hide_unchanged };
         }
-        if (self.multi_pane) |multi| if (multi.widget.impl.getContextKey(key)) |value| return value;
+        if (multi_view) |view| if (view.get_context_key(view.context, key)) |value| return value;
         return if (self.host) |host| host.parent_context.getValue(key) else .undefined_value;
     }
 
