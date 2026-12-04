@@ -559,3 +559,109 @@ test "message_channel: Worker port closes wake a blocked receive" {
     worker.close(std.testing.io);
     worker.terminate(std.testing.io);
 }
+
+test "message_channel: receiveBatch handles ring wrap-around and overflow in strict FIFO" {
+    const capacity = 4;
+    var channel: ui.SymmetricMessageChannel(u32, .{ .capacity = capacity }) = undefined;
+    channel.initInPlace(std.testing.allocator);
+    defer channel.deinit(std.testing.io);
+    var port = channel.port1();
+    var peer = channel.port2();
+
+    // Advance ring_head so subsequent writes wrap around index 0.
+    try port.postMessage(std.testing.io, 100);
+    try port.postMessage(std.testing.io, 101);
+    try std.testing.expectEqual(@as(u32, 100), try peer.receive(std.testing.io));
+    try std.testing.expectEqual(@as(u32, 101), try peer.receive(std.testing.io));
+
+    // Fill ring (4) + spill into overflow (6) = 10 items total.
+    for (0..10) |i| try port.postMessage(std.testing.io, @intCast(i));
+    try std.testing.expectEqual(@as(usize, 10), peer.pendingCount());
+
+    var batch: [7]u32 = undefined;
+    const n1 = try peer.receiveBatch(std.testing.io, &batch);
+    try std.testing.expectEqual(@as(usize, 7), n1);
+    for (0..7) |i| try std.testing.expectEqual(@as(u32, @intCast(i)), batch[i]);
+
+    const n2 = try peer.receiveBatch(std.testing.io, &batch);
+    try std.testing.expectEqual(@as(usize, 3), n2);
+    for (0..3) |i| try std.testing.expectEqual(@as(u32, @intCast(7 + i)), batch[i]);
+    try std.testing.expectEqual(@as(usize, 0), peer.pendingCount());
+}
+
+test "message_channel: WorkerIo fiber postMessageBlocking parks, wakes on receive, and cancels" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const serial = runtime.io();
+
+    var channel: ui.SymmetricMessageChannel(u32, .{ .capacity = 2 }) = undefined;
+    channel.initInPlace(std.testing.allocator);
+    defer channel.deinit(serial);
+    var port = channel.port1();
+    var peer = channel.port2();
+
+    try port.postMessage(serial, 1);
+    try port.postMessage(serial, 2);
+
+    const Probe = struct {
+        fn sendBlocking(io_val: Io, p: *@TypeOf(port), val: u32) (Io.QueueClosedError || Io.Cancelable)!void {
+            try p.postMessageBlocking(io_val, val);
+        }
+    };
+
+    // Park on full ring, then wake when peer pops one item.
+    var sender = try serial.concurrent(Probe.sendBlocking, .{ serial, &port, 3 });
+    try std.testing.expect(runtime.dispatch()); // parks in write_fiber_waiters
+    try std.testing.expectEqual(@as(u32, 1), try peer.receive(serial));
+    try sender.await(serial);
+    try std.testing.expectEqual(@as(u32, 2), try peer.receive(serial));
+    try std.testing.expectEqual(@as(u32, 3), try peer.receive(serial));
+
+    // Park on full ring and honor fiber cancellation.
+    try port.postMessage(serial, 10);
+    try port.postMessage(serial, 11);
+    var canceled_sender = try serial.concurrent(Probe.sendBlocking, .{ serial, &port, 12 });
+    try std.testing.expect(runtime.dispatch()); // parks in write_fiber_waiters
+    try std.testing.expectError(error.Canceled, canceled_sender.cancel(serial));
+}
+
+test "message_channel: WorkerIo fiber receiveTimeout expires, delivers, and cancels" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const serial = runtime.io();
+
+    var channel: ui.SymmetricMessageChannel(u32, .{ .capacity = 4 }) = undefined;
+    channel.initInPlace(std.testing.allocator);
+    defer channel.deinit(serial);
+    var port = channel.port1();
+    var peer = channel.port2();
+
+    const Probe = struct {
+        fn waitTimeout(io_val: Io, p: *@TypeOf(peer), ms: i64) !u32 {
+            return p.receiveTimeout(io_val, .fromMilliseconds(ms));
+        }
+        fn delayedPost(io_val: Io, p: *@TypeOf(port), val: u32) !void {
+            try io_val.sleep(.fromMilliseconds(2), .awake);
+            try p.postMessage(io_val, val);
+        }
+    };
+
+    // 1. Timeout expiration via WorkerIo's timer heap.
+    try std.testing.expectError(
+        error.Timeout,
+        runtime.run(Probe.waitTimeout, .{ serial, &peer, @as(i64, 3) }),
+    );
+
+    // 2. Message arriving before timeout wakes the fiber cleanly.
+    var poster = try serial.concurrent(Probe.delayedPost, .{ serial, &port, 99 });
+    defer poster.cancel(serial) catch {};
+    const received = try runtime.run(Probe.waitTimeout, .{ serial, &peer, @as(i64, 2000) });
+    try std.testing.expectEqual(@as(u32, 99), received);
+    try poster.await(serial);
+
+    // 3. Cancellation interrupts a parked receiveTimeout immediately.
+    var waiter = try serial.concurrent(Probe.waitTimeout, .{ serial, &peer, @as(i64, 60_000) });
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expectError(error.Canceled, waiter.cancel(serial));
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+}

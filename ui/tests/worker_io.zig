@@ -422,3 +422,369 @@ test "WorkerIo.Thread cleans up and propagates setup errors" {
         WorkerIo.Thread.start(Hooks, std.testing.allocator, std.testing.io, {}),
     );
 }
+
+test "WorkerIo group.cancel preserves caller fiber pending cancelation" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn sleeper(serial: Io) Io.Cancelable!void {
+            try serial.sleep(.fromSeconds(60), .awake);
+        }
+
+        fn parentAfterRecancel(serial: Io) !void {
+            var group: Io.Group = .init;
+            defer group.cancel(serial);
+            try group.concurrent(serial, sleeper, .{serial});
+            // Suspend until canceled by the caller, then re-arm cancelation
+            // before calling group.cancel. group.cancel must not swallow it.
+            serial.sleep(.fromSeconds(60), .awake) catch |err| switch (err) {
+                error.Canceled => {
+                    serial.recancel();
+                    group.cancel(serial);
+                    try std.testing.expectError(error.Canceled, serial.checkCancel());
+                    return;
+                },
+            };
+            return error.ExpectedCancel;
+        }
+
+        fn parentCanceledDuringGroupCancel(serial: Io, release_child: *Io.Event) !void {
+            const Child = struct {
+                fn uncancelableWait(child_io: Io, ev: *Io.Event) Io.Cancelable!void {
+                    ev.waitUncancelable(child_io);
+                }
+            };
+            var group: Io.Group = .init;
+            try group.concurrent(serial, Child.uncancelableWait, .{ serial, release_child });
+            // Parent suspends inside group.cancel while child waits on release_child.
+            group.cancel(serial);
+            // Caller canceled parent while it was suspended in group.cancel.
+            try std.testing.expectError(error.Canceled, serial.checkCancel());
+        }
+    };
+
+    var first = try io.concurrent(Probe.parentAfterRecancel, .{io});
+    try std.testing.expect(runtime.dispatch()); // parent starts and suspends on sleep
+    try std.testing.expect(runtime.dispatch()); // group sleeper starts and suspends
+    try first.cancel(io);
+
+    var release_child: Io.Event = .unset;
+    var second = try io.concurrent(Probe.parentCanceledDuringGroupCancel, .{ io, &release_child });
+    try std.testing.expect(runtime.dispatch()); // parent enters group.cancel and suspends
+    try std.testing.expect(runtime.dispatch()); // child enters waitUncancelable and suspends
+    var trigger = try io.concurrent(struct {
+        fn setLater(serial: Io, ev: *Io.Event) !void {
+            try serial.sleep(.fromMilliseconds(5), .awake);
+            ev.set(serial);
+        }
+    }.setLater, .{ io, &release_child });
+    defer trigger.cancel(io) catch {};
+    try second.cancel(io);
+    try trigger.await(io);
+}
+
+test "WorkerIo awaitTask does not double-deliver cancelation acknowledged by child" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn cancelableChild(serial: Io) Io.Cancelable!void {
+            try serial.sleep(.fromSeconds(60), .awake);
+        }
+
+        fn uncancelableChild(serial: Io) !u32 {
+            const old = serial.swapCancelProtection(.blocked);
+            defer _ = serial.swapCancelProtection(old);
+            try serial.sleep(.fromMilliseconds(5), .awake);
+            return 42;
+        }
+
+        fn parentAcknowledged(serial: Io) !void {
+            var child = try serial.concurrent(cancelableChild, .{serial});
+            defer child.cancel(serial) catch {};
+            child.await(serial) catch |err| switch (err) {
+                error.Canceled => {
+                    // Child already acknowledged cancelation; parent must not
+                    // observe a second error.Canceled here, yet recancel() must work.
+                    try serial.checkCancel();
+                    serial.recancel();
+                    try std.testing.expectError(error.Canceled, serial.checkCancel());
+                    return;
+                },
+            };
+            return error.ExpectedCancel;
+        }
+
+        fn parentUnacknowledged(serial: Io) !void {
+            var child = try serial.concurrent(uncancelableChild, .{serial});
+            defer _ = child.cancel(serial) catch 0;
+            const value = try child.await(serial);
+            try std.testing.expectEqual(@as(u32, 42), value);
+            // Child did not acknowledge cancelation; parent must still observe it.
+            try std.testing.expectError(error.Canceled, serial.checkCancel());
+        }
+    };
+
+    var ack = try io.concurrent(Probe.parentAcknowledged, .{io});
+    try std.testing.expect(runtime.dispatch()); // parent spawns child and awaits
+    try std.testing.expect(runtime.dispatch()); // child suspends on sleep
+    try ack.cancel(io);
+
+    var unack = try io.concurrent(Probe.parentUnacknowledged, .{io});
+    try std.testing.expect(runtime.dispatch()); // parent spawns child and awaits
+    try std.testing.expect(runtime.dispatch()); // child blocks cancel protection and sleeps
+    try unack.cancel(io);
+}
+
+test "WorkerIo cancelTask preserves caller fiber pending cancelation" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn sleeper(serial: Io) Io.Cancelable!void {
+            try serial.sleep(.fromSeconds(60), .awake);
+        }
+        fn parent(serial: Io) !void {
+            var child = try serial.concurrent(sleeper, .{serial});
+            defer child.cancel(serial) catch {};
+            serial.sleep(.fromSeconds(60), .awake) catch |err| switch (err) {
+                error.Canceled => {
+                    serial.recancel();
+                    try std.testing.expectError(error.Canceled, child.cancel(serial));
+                    try std.testing.expectError(error.Canceled, serial.checkCancel());
+                    return;
+                },
+            };
+            return error.ExpectedCancel;
+        }
+    };
+    var parent = try io.concurrent(Probe.parent, .{io});
+    try std.testing.expect(runtime.dispatch()); // parent starts and suspends on sleep
+    try std.testing.expect(runtime.dispatch()); // child starts and suspends on sleep
+    try parent.cancel(io);
+}
+
+test "WorkerIo swapCancelProtection defers cancelation until unblocked" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn task(serial: Io) !void {
+            const prev = serial.swapCancelProtection(.blocked);
+            try std.testing.expectEqual(Io.CancelProtection.unblocked, prev);
+            try serial.sleep(.fromMilliseconds(5), .awake);
+            try serial.checkCancel();
+            try std.testing.expectEqual(Io.CancelProtection.blocked, serial.swapCancelProtection(prev));
+            try std.testing.expectError(error.Canceled, serial.checkCancel());
+        }
+    };
+    var future = try io.concurrent(Probe.task, .{io});
+    try std.testing.expect(runtime.dispatch()); // enters blocked sleep
+    try future.cancel(io);
+}
+
+test "WorkerIo uncancelable wait completes when canceled and preserves cancelation" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn waiter(serial: Io, ev: *Io.Event) !void {
+            ev.waitUncancelable(serial);
+            try std.testing.expectError(error.Canceled, serial.checkCancel());
+        }
+        fn waker(serial: Io, ev: *Io.Event) !void {
+            try serial.sleep(.fromMilliseconds(5), .awake);
+            ev.set(serial);
+        }
+    };
+    var ev: Io.Event = .unset;
+    var waiter = try io.concurrent(Probe.waiter, .{ io, &ev });
+    try std.testing.expect(runtime.dispatch()); // waiter suspends in waitUncancelable
+    var waker = try io.concurrent(Probe.waker, .{ io, &ev });
+    defer waker.cancel(io) catch {};
+    try waiter.cancel(io);
+    try waker.await(io);
+}
+
+test "WorkerIo.Thread.start unwraps a caller WorkerIo backing and supports void setup" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const Context = struct { done: *Io.Event, backing: Io };
+    const Hooks = struct {
+        pub const State = struct {
+            io: Io,
+            done: *Io.Event,
+            backing: Io,
+        };
+        pub fn setup(state: *State, ctx: Context, io: Io) void {
+            state.* = .{ .io = io, .done = ctx.done, .backing = ctx.backing };
+        }
+        pub fn run(state: *State) void {
+            state.io.sleep(.fromMilliseconds(1), .awake) catch {};
+            state.done.set(state.backing);
+        }
+    };
+    const Runner = struct {
+        fn spawn(serial: Io, backing: Io) !void {
+            var done: Io.Event = .unset;
+            var thread = try WorkerIo.Thread.start(Hooks, std.testing.allocator, serial, Context{
+                .done = &done,
+                .backing = backing,
+            });
+            defer thread.join();
+            try done.wait(serial);
+        }
+    };
+    try runtime.run(Runner.spawn, .{ runtime.io(), std.testing.io });
+}
+
+test "WorkerIo reuses fiber stacks across sequential tasks and supports off-owner cancel queries" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        fn allocate(allocator: std.mem.Allocator, value: usize) !usize {
+            const buf = try allocator.alloc(u8, 64);
+            defer allocator.free(buf);
+            @memset(buf, @truncate(value));
+            return buf[0];
+        }
+        fn offOwner(serial: Io) Io.Cancelable!void {
+            const old = serial.swapCancelProtection(.blocked);
+            defer _ = serial.swapCancelProtection(old);
+            try serial.checkCancel();
+        }
+    };
+    for (0..8) |i| {
+        const result = try runtime.run(Probe.allocate, .{ std.testing.allocator, i });
+        try std.testing.expectEqual(i, result);
+    }
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    const noop = struct {
+        fn run() void {}
+    }.run;
+    for (0..6) |_| try group.concurrent(io, noop, .{});
+    try group.await(io);
+
+    try runtime.run(struct {
+        fn callOffOwner(serial: Io) !void {
+            try WorkerIo.workerCall(serial, Probe.offOwner, .{serial});
+        }
+    }.callOffOwner, .{io});
+}
+
+test "WorkerIo timer heap fires in deadline order and reports nextTimeoutMs without backing sleep" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+        fn sleep(_: ?*anyopaque, _: Io.Timeout) Io.Cancelable!void {
+            @panic("backing sleep should not be called for awake timers");
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    vtable.sleep = ClockState.sleep;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Log = struct {
+        items: [3]u32 = undefined,
+        len: usize = 0,
+        fn sleeper(serial: Io, ms: i64, id: u32, log: *@This()) !void {
+            try serial.sleep(.fromMilliseconds(ms), .awake);
+            log.items[log.len] = id;
+            log.len += 1;
+        }
+    };
+    var log: Log = .{};
+    var f30 = try io.concurrent(Log.sleeper, .{ io, @as(i64, 30), @as(u32, 30), &log });
+    defer f30.cancel(io) catch {};
+    var f10 = try io.concurrent(Log.sleeper, .{ io, @as(i64, 10), @as(u32, 10), &log });
+    defer f10.cancel(io) catch {};
+    var f20 = try io.concurrent(Log.sleeper, .{ io, @as(i64, 20), @as(u32, 20), &log });
+    defer f20.cancel(io) catch {};
+
+    // Dispatch all three so they park on the timer heap.
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expect(!runtime.hasReady());
+    try std.testing.expectEqual(@as(?i32, 10), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqual(@as(?i32, 5), runtime.nextTimeoutMs(5));
+
+    // Advance by 10ms -> 10ms timer fires first.
+    ClockState.now_ns += 10 * std.time.ns_per_ms;
+    try std.testing.expect(runtime.hasReady());
+    try std.testing.expectEqual(@as(?i32, 0), runtime.nextTimeoutMs(100));
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expectEqual(@as(usize, 1), log.len);
+    try std.testing.expectEqual(@as(u32, 10), log.items[0]);
+    try std.testing.expectEqual(@as(?i32, 10), runtime.nextTimeoutMs(100));
+
+    // Advance by 10ms -> 20ms timer fires second.
+    ClockState.now_ns += 10 * std.time.ns_per_ms;
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expectEqual(@as(usize, 2), log.len);
+    try std.testing.expectEqual(@as(u32, 20), log.items[1]);
+
+    // Advance by 10ms -> 30ms timer fires third.
+    ClockState.now_ns += 10 * std.time.ns_per_ms;
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expectEqual(@as(usize, 3), log.len);
+    try std.testing.expectEqual(@as(u32, 30), log.items[2]);
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+
+    try f10.await(io);
+    try f20.await(io);
+    try f30.await(io);
+}
+
+test "WorkerIo timer heap cancels many concurrent sleeps and sleep(.none) without backing threads" {
+    const NoSleep = struct {
+        fn sleep(_: ?*anyopaque, _: Io.Timeout) Io.Cancelable!void {
+            @panic("backing sleep should not be called");
+        }
+    };
+    var vtable = std.testing.io.vtable.*;
+    vtable.sleep = NoSleep.sleep;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Probe = struct {
+        fn sleepLong(serial: Io, seconds: i64, canceled: *usize) Io.Cancelable!void {
+            serial.sleep(.fromSeconds(seconds), .awake) catch |err| {
+                if (err == error.Canceled) canceled.* += 1;
+                return err;
+            };
+        }
+        fn sleepForever(serial: Io) Io.Cancelable!void {
+            try Io.Timeout.sleep(.none, serial);
+        }
+    };
+
+    var canceled: usize = 0;
+    var group: Io.Group = .init;
+    for (0..64) |i| {
+        try group.concurrent(io, Probe.sleepLong, .{ io, @as(i64, @intCast(60 + (i % 7))), &canceled });
+    }
+    for (0..64) |_| try std.testing.expect(runtime.dispatch());
+    try std.testing.expect(!runtime.hasReady());
+    group.cancel(io);
+    try std.testing.expectEqual(@as(usize, 64), canceled);
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+
+    var forever = try io.concurrent(Probe.sleepForever, .{io});
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expectError(error.Canceled, forever.cancel(io));
+}

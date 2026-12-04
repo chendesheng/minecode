@@ -463,7 +463,8 @@ const Runner = struct {
             .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
-            _ = std.posix.poll(&fds, -1) catch continue;
+            const timeout_ms = self.worker_io.nextTimeoutMs(-1) orelse -1;
+            const polled = std.posix.poll(&fds, timeout_ms) catch continue;
             const stdin_ready =
                 (fds[0].revents & (std.posix.POLL.IN | std.posix.POLL.HUP)) != 0;
 
@@ -475,8 +476,8 @@ const Runner = struct {
                 }
             }
 
-            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
-                self.wake.drain();
+            if (polled == 0 or (fds[2].revents & std.posix.POLL.IN) != 0) {
+                if ((fds[2].revents & std.posix.POLL.IN) != 0) self.wake.drain();
                 self.dispatchWindow();
                 // A completed image load invalidated the box tree and may have
                 // changed the scene's status text; rebuild and repaint.
@@ -540,7 +541,8 @@ const Runner = struct {
             .{ .fd = self.wake.read_fd, .events = std.posix.POLL.IN, .revents = 0 },
         };
         while (true) {
-            _ = std.posix.poll(&fds, -1) catch continue;
+            const timeout_ms = self.worker_io.nextTimeoutMs(-1) orelse -1;
+            const polled = std.posix.poll(&fds, timeout_ms) catch continue;
             const stdin_ready =
                 (fds[0].revents & (std.posix.POLL.IN | std.posix.POLL.HUP)) != 0;
 
@@ -553,8 +555,8 @@ const Runner = struct {
                 }
             }
 
-            if ((fds[2].revents & std.posix.POLL.IN) != 0) {
-                self.wake.drain();
+            if (polled == 0 or (fds[2].revents & std.posix.POLL.IN) != 0) {
+                if ((fds[2].revents & std.posix.POLL.IN) != 0) self.wake.drain();
                 self.dispatchWindow();
                 try self.rebuildScene();
                 try self.present(out);

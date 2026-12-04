@@ -62,25 +62,43 @@ pub inline fn switchTo(from: *Context, to: *Context) void {
     }
 }
 
+pub const Stack = if (windows) void else []align(std.heap.page_size_min) u8;
+
+pub fn allocStack() !Stack {
+    if (windows) return;
+    const page = std.heap.pageSize();
+    const mapping = try std.posix.mmap(null, stack_size + page, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
+    errdefer std.posix.munmap(mapping);
+    if (std.c.mprotect(@ptrCast(@alignCast(mapping.ptr)), page, .{}) != 0) return error.FiberInitializationFailed;
+    return mapping;
+}
+
+pub fn freeStack(stack: Stack) void {
+    if (!windows) std.posix.munmap(stack);
+}
+
 pub const Fiber = struct {
     context: Context,
     entry: Entry,
     argument: *anyopaque,
-    mapping: if (windows) void else []align(std.heap.page_size_min) u8,
+    mapping: Stack,
 
-    pub fn init(self: *Fiber, entry: Entry, argument: *anyopaque) !void {
+    pub fn init(self: *Fiber, entry: Entry, argument: *anyopaque, cached_stack: ?Stack) !void {
         self.entry = entry;
         self.argument = argument;
         if (windows) {
+            self.mapping = {};
             self.context = CreateFiberEx(0, stack_size, fiber_flag_float_switch, windowsEntry, self) orelse return error.FiberInitializationFailed;
             return;
         }
-        const page = std.heap.pageSize();
-        const mapping = try std.posix.mmap(null, stack_size + page, .{ .READ = true, .WRITE = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0);
-        errdefer std.posix.munmap(mapping);
-        if (std.c.mprotect(@ptrCast(@alignCast(mapping.ptr)), page, .{}) != 0) return error.FiberInitializationFailed;
+        const mapping = cached_stack orelse try allocStack();
         self.mapping = mapping;
         const top = @intFromPtr(mapping.ptr) + mapping.len;
+        if (builtin.cpu.arch == .x86_64) {
+            // Reused stacks may retain non-zero bytes in the sentinel return
+            // address slot; clear it so debug unwinders stop at the fiber base.
+            @as(*u64, @ptrFromInt(top - 8)).* = 0;
+        }
         self.context = switch (builtin.cpu.arch) {
             .aarch64, .riscv64 => .{ .sp = top, .fp = @intFromPtr(self), .pc = @intFromPtr(&posixEntry) },
             .x86_64 => .{ .rsp = top - 8, .rbp = @intFromPtr(self), .rip = @intFromPtr(&posixEntry) },
@@ -88,8 +106,14 @@ pub const Fiber = struct {
         };
     }
 
-    pub fn deinit(self: *Fiber) void {
-        if (windows) DeleteFiber(self.context) else std.posix.munmap(self.mapping);
+    pub fn deinit(self: *Fiber, keep_stack: bool) ?Stack {
+        if (windows) {
+            DeleteFiber(self.context);
+            return null;
+        }
+        if (keep_stack) return self.mapping;
+        freeStack(self.mapping);
+        return null;
     }
 
     fn windowsEntry(argument: ?*anyopaque) callconv(.winapi) void {

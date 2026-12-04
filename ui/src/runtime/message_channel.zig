@@ -1,13 +1,15 @@
 // Cross-worker messaging primitives modelled after the Node.js
 // `worker_threads` API: immutable zero-copy sharing (`Shared`, `SharedSlice`),
 // mutable ownership transfer (`Transfer`, `OwnedBuffer`), and
-// `MessageChannel` / `MessagePort` / `Worker` built on `std.Io.Queue`.
+// `MessageChannel` / `MessagePort` / `Worker`.
 //
 // `MessagePort.postMessage` is non-blocking like its JavaScript counterpart.
-// The `std.Io.Queue` ring buffer is the zero-allocation fast path; messages
+// An inline single-lock ring buffer is the zero-allocation fast path; messages
 // that do not fit spill into a strict-FIFO overflow deque instead of blocking
 // the sender, so two-way channels cannot deadlock. `postMessageBlocking` opts
-// into the queue's bounded backpressure for streaming producers.
+// into bounded backpressure for streaming producers. `WorkerIo` fibers park
+// directly on the channel and wake onto their owner thread without spawning a
+// backing pool task.
 //
 // This module is standalone: it only depends on `worker_io.zig` and the Zig
 // standard library.
@@ -583,21 +585,58 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
     return struct {
         const Self = @This();
 
-        const Pop = union(enum) {
-            item: T,
-            empty,
-            closed,
+        const FiberWait = struct {
+            channel: *Self,
+            backing: Io,
+            waiter: WorkerIo.FiberWaiter,
+            list: *std.DoublyLinkedList,
+            node: std.DoublyLinkedList.Node = .{},
+            timer: WorkerIo.Timer = .{},
+            linked: bool = true,
+            canceled: bool = false,
+            timed_out: bool = false,
+
+            fn cancel(ctx: *anyopaque) void {
+                const w: *@This() = @ptrCast(@alignCast(ctx));
+                _ = w.timer.cancel();
+                w.channel.state_mutex.lockUncancelable(w.backing);
+                var to_wake: ?WorkerIo.FiberWaiter = null;
+                if (w.linked) {
+                    w.list.remove(&w.node);
+                    w.linked = false;
+                    w.canceled = true;
+                    to_wake = w.waiter;
+                }
+                w.channel.state_mutex.unlock(w.backing);
+                if (to_wake) |waiter| waiter.wake();
+            }
+
+            fn onTimeout(ctx: *anyopaque) void {
+                const w: *@This() = @ptrCast(@alignCast(ctx));
+                w.channel.state_mutex.lockUncancelable(w.backing);
+                var to_wake: ?WorkerIo.FiberWaiter = null;
+                if (w.linked) {
+                    w.list.remove(&w.node);
+                    w.linked = false;
+                    w.timed_out = true;
+                    to_wake = w.waiter;
+                }
+                w.channel.state_mutex.unlock(w.backing);
+                if (to_wake) |waiter| waiter.wake();
+            }
         };
 
         allocator: Allocator = undefined,
         buffer: [capacity]T = undefined,
-        queue: Io.Queue(T) = undefined,
+        ring_head: usize = 0,
+        ring_len: usize = 0,
         state_mutex: Io.Mutex = .init,
         overflow: std.ArrayListUnmanaged(T) = .empty,
         overflow_head: usize = 0,
-        has_overflow: std.atomic.Value(bool) = .init(false),
-        overflow_drained: Io.Condition = .init,
         readable_cond: Io.Condition = .init,
+        writable_cond: Io.Condition = .init,
+        read_fiber_waiters: std.DoublyLinkedList = .{},
+        write_fiber_waiters: std.DoublyLinkedList = .{},
         closing: bool = false,
         closed: std.atomic.Value(bool) = .init(false),
         pending_count: std.atomic.Value(usize) = .init(0),
@@ -605,15 +644,20 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
         initialized: bool = false,
 
         pub fn initInPlace(self: *Self, allocator: Allocator) void {
-            self.* = .{
-                .allocator = allocator,
-                .queue = Io.Queue(T).init(&self.buffer),
-            };
+            self.* = .{ .allocator = allocator };
             self.initialized = true;
         }
 
-        fn overflowEmptyLocked(self: *const Self) bool {
+        inline fn overflowLenLocked(self: *const Self) usize {
+            return self.overflow.items.len - self.overflow_head;
+        }
+
+        inline fn overflowEmptyLocked(self: *const Self) bool {
             return self.overflow_head >= self.overflow.items.len;
+        }
+
+        inline fn syncPendingLocked(self: *Self) void {
+            self.pending_count.store(self.ring_len + self.overflowLenLocked(), .release);
         }
 
         fn compactOverflowLocked(self: *Self) void {
@@ -621,7 +665,6 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
             if (self.overflow_head >= self.overflow.items.len) {
                 self.overflow.clearRetainingCapacity();
                 self.overflow_head = 0;
-                self.has_overflow.store(false, .release);
                 return;
             }
             if (self.overflow_head * 2 >= self.overflow.items.len) {
@@ -632,225 +675,341 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
             }
         }
 
-        fn notifyLocked(self: *Self, io: Io) void {
-            self.readable_cond.broadcast(io);
-            if (self.wake) |wake| wake.notify(wake.context);
+        fn popFiberWaiterLocked(list: *std.DoublyLinkedList) ?WorkerIo.FiberWaiter {
+            const node = list.popFirst() orelse return null;
+            const wait: *FiberWait = @alignCast(@fieldParentPtr("node", node));
+            wait.linked = false;
+            return wait.waiter;
         }
 
-        /// Moves as many pending overflow items as fit into the ring buffer.
-        fn refillLocked(self: *Self, backing: Io) void {
-            if (self.closing) return;
-            while (!self.overflowEmptyLocked()) {
-                const added = self.queue.putUncancelable(backing, self.overflow.items[self.overflow_head..], 0) catch return;
-                if (added == 0) return;
-                self.overflow_head += added;
-                self.compactOverflowLocked();
-                if (self.overflowEmptyLocked()) {
-                    self.has_overflow.store(false, .release);
-                    self.overflow_drained.broadcast(backing);
-                    return;
-                }
+        fn wakeAllFiberWaitersLocked(self: *Self, backing: Io, list: *std.DoublyLinkedList) void {
+            while (popFiberWaiterLocked(list)) |waiter| {
+                self.state_mutex.unlock(backing);
+                waiter.wake();
+                self.state_mutex.lockUncancelable(backing);
             }
+        }
+
+        fn parkFiberLocked(self: *Self, io: Io, backing: Io, waiter: WorkerIo.FiberWaiter, list: *std.DoublyLinkedList) Io.Cancelable!void {
+            try io.checkCancel();
+            var wait_node: FiberWait = .{
+                .channel = self,
+                .backing = backing,
+                .waiter = waiter,
+                .list = list,
+            };
+            list.append(&wait_node.node);
+            WorkerIo.armPark(io, &wait_node, FiberWait.cancel);
+            self.state_mutex.unlock(backing);
+            WorkerIo.suspendParked(io);
+            self.state_mutex.lockUncancelable(backing);
+            if (wait_node.canceled) {
+                try io.checkCancel();
+            }
+        }
+
+        fn pushRingLocked(self: *Self, value: T) void {
+            const idx = (self.ring_head + self.ring_len) % capacity;
+            self.buffer[idx] = value;
+            self.ring_len += 1;
+        }
+
+        fn popOneLocked(self: *Self) ?T {
+            if (self.ring_len > 0) {
+                const item = self.buffer[self.ring_head];
+                self.ring_head += 1;
+                if (self.ring_head == capacity) self.ring_head = 0;
+                self.ring_len -= 1;
+                if (!self.overflowEmptyLocked()) {
+                    const next_item = self.overflow.items[self.overflow_head];
+                    self.overflow_head += 1;
+                    self.pushRingLocked(next_item);
+                    self.compactOverflowLocked();
+                }
+                self.syncPendingLocked();
+                return item;
+            }
+            if (!self.overflowEmptyLocked()) {
+                const item = self.overflow.items[self.overflow_head];
+                self.overflow_head += 1;
+                self.compactOverflowLocked();
+                self.syncPendingLocked();
+                return item;
+            }
+            return null;
+        }
+
+        fn popBatchLocked(self: *Self, dst: []T) usize {
+            var count: usize = 0;
+            // Bulk copy directly from the inline ring buffer (at most 2 wraps).
+            if (self.ring_len > 0 and count < dst.len) {
+                const to_take = @min(self.ring_len, dst.len - count);
+                const first = @min(to_take, capacity - self.ring_head);
+                @memcpy(dst[count .. count + first], self.buffer[self.ring_head .. self.ring_head + first]);
+                count += first;
+                self.ring_head += first;
+                if (self.ring_head == capacity) self.ring_head = 0;
+                const second = to_take - first;
+                if (second > 0) {
+                    @memcpy(dst[count .. count + second], self.buffer[0..second]);
+                    count += second;
+                    self.ring_head = second;
+                }
+                self.ring_len -= to_take;
+            }
+            // Pull additional items directly from overflow if the caller asked
+            // for more than was in the ring.
+            if (count < dst.len and !self.overflowEmptyLocked()) {
+                const avail = self.overflowLenLocked();
+                const to_take = @min(avail, dst.len - count);
+                @memcpy(dst[count .. count + to_take], self.overflow.items[self.overflow_head .. self.overflow_head + to_take]);
+                self.overflow_head += to_take;
+                count += to_take;
+            }
+            // Refill the ring from any remaining overflow items in bulk.
+            if (!self.overflowEmptyLocked() and self.ring_len < capacity) {
+                const to_move = @min(self.overflowLenLocked(), capacity - self.ring_len);
+                const tail = (self.ring_head + self.ring_len) % capacity;
+                const first = @min(to_move, capacity - tail);
+                @memcpy(self.buffer[tail .. tail + first], self.overflow.items[self.overflow_head .. self.overflow_head + first]);
+                self.overflow_head += first;
+                const second = to_move - first;
+                if (second > 0) {
+                    @memcpy(self.buffer[0..second], self.overflow.items[self.overflow_head .. self.overflow_head + second]);
+                    self.overflow_head += second;
+                }
+                self.ring_len += to_move;
+            }
+            if (count > 0) {
+                self.compactOverflowLocked();
+                self.syncPendingLocked();
+            }
+            return count;
+        }
+
+        fn wakeOneWriterLocked(self: *Self, backing: Io) ?WorkerIo.FiberWaiter {
+            if (!self.overflowEmptyLocked() or self.ring_len >= capacity) return null;
+            if (popFiberWaiterLocked(&self.write_fiber_waiters)) |waiter| return waiter;
+            self.writable_cond.signal(backing);
+            return null;
         }
 
         fn destroyPoppedLocked(self: *Self, value: *T) void {
             destroyValue(T, self.allocator, value);
         }
 
-        /// Pops the next ring item, or the next overflow item once the ring is
-        /// drained and the queue is closed (close never reorders buffered
-        /// messages).
-        fn tryPopLocked(self: *Self, backing: Io) Pop {
-            var buffer: [1]T = undefined;
-            const result = self.queue.getUncancelable(backing, &buffer, 0);
-            if (result) |count| {
-                if (count == 1) {
-                    _ = self.pending_count.fetchSub(1, .acq_rel);
-                    return .{ .item = buffer[0] };
-                }
-            } else |_| {
-                if (!self.overflowEmptyLocked()) {
-                    const item = self.overflow.items[self.overflow_head];
-                    self.overflow_head += 1;
-                    self.compactOverflowLocked();
-                    _ = self.pending_count.fetchSub(1, .acq_rel);
-                    return .{ .item = item };
-                }
-                return .closed;
-            }
-            if (!self.overflowEmptyLocked()) {
-                // The ring is empty but an earlier post could not be moved
-                // because the queue was closed in between.
-                const item = self.overflow.items[self.overflow_head];
-                self.overflow_head += 1;
-                self.compactOverflowLocked();
-                _ = self.pending_count.fetchSub(1, .acq_rel);
-                return .{ .item = item };
-            }
-            return .empty;
-        }
-
         pub fn post(self: *Self, io: Io, message: T) PostError!void {
             const backing = WorkerIo.backingIo(io);
             self.state_mutex.lockUncancelable(backing);
-            defer self.state_mutex.unlock(backing);
-            if (self.closing) return error.Closed;
-
-            if (!self.has_overflow.load(.acquire)) {
-                _ = self.pending_count.fetchAdd(1, .acq_rel);
-                if (self.queue.putUncancelable(backing, &.{message}, 0)) |count| {
-                    if (count == 1) {
-                        self.notifyLocked(backing);
-                        return;
-                    }
-                    _ = self.pending_count.fetchSub(1, .acq_rel);
-                } else |_| {
-                    _ = self.pending_count.fetchSub(1, .acq_rel);
-                    return error.Closed;
-                }
+            if (self.closing) {
+                self.state_mutex.unlock(backing);
+                return error.Closed;
             }
-
-            self.overflow.append(self.allocator, message) catch return error.OutOfMemory;
-            _ = self.pending_count.fetchAdd(1, .acq_rel);
-            self.has_overflow.store(true, .release);
-            self.notifyLocked(backing);
+            if (self.overflowEmptyLocked() and self.ring_len < capacity) {
+                self.pushRingLocked(message);
+            } else {
+                self.overflow.append(self.allocator, message) catch {
+                    self.state_mutex.unlock(backing);
+                    return error.OutOfMemory;
+                };
+            }
+            self.syncPendingLocked();
+            const reader = popFiberWaiterLocked(&self.read_fiber_waiters);
+            if (reader == null) self.readable_cond.signal(backing);
+            if (self.wake) |wake| wake.notify(wake.context);
+            self.state_mutex.unlock(backing);
+            if (reader) |waiter| waiter.wake();
         }
 
         /// Blocks until the queue has room (bounded backpressure). Wakes with
         /// `error.Closed` on close or `error.Canceled` on fiber cancellation.
         pub fn postBlocking(self: *Self, io: Io, message: T) (Io.QueueClosedError || Io.Cancelable)!void {
             const backing = WorkerIo.backingIo(io);
-            var locked = false;
+            self.state_mutex.lockUncancelable(backing);
             while (true) {
-                if (!locked) {
-                    self.state_mutex.lockUncancelable(backing);
-                    locked = true;
-                }
                 if (self.closing) {
                     self.state_mutex.unlock(backing);
                     return error.Closed;
                 }
-
-                if (!self.has_overflow.load(.acquire)) {
-                    // Fast path: reserve the accounting slot before making the
-                    // message visible so a concurrent consumer cannot
-                    // decrement below zero.
-                    _ = self.pending_count.fetchAdd(1, .acq_rel);
-                    if (self.queue.putUncancelable(backing, &.{message}, 0)) |count| {
-                        if (count == 1) {
-                            self.notifyLocked(backing);
-                            self.state_mutex.unlock(backing);
-                            return;
-                        }
-                        // Keep the accounting reservation: the blocking queue
-                        // insert below will make the message visible.
-                    } else |_| {
-                        _ = self.pending_count.fetchSub(1, .acq_rel);
-                        self.state_mutex.unlock(backing);
-                        return error.Closed;
-                    }
-
-                    // The ring is full. Release the state lock before waiting
-                    // on the queue so close()/the consumer can make progress.
+                if (self.overflowEmptyLocked() and self.ring_len < capacity) {
+                    self.pushRingLocked(message);
+                    self.syncPendingLocked();
+                    const reader = popFiberWaiterLocked(&self.read_fiber_waiters);
+                    if (reader == null) self.readable_cond.signal(backing);
+                    if (self.wake) |wake| wake.notify(wake.context);
                     self.state_mutex.unlock(backing);
-                    locked = false;
-                    self.queue.putOne(io, message) catch |err| {
-                        _ = self.pending_count.fetchSub(1, .acq_rel);
-                        return err;
-                    };
-                    self.state_mutex.lockUncancelable(backing);
-                    self.notifyLocked(backing);
-                    self.state_mutex.unlock(backing);
+                    if (reader) |waiter| waiter.wake();
                     return;
                 }
-
-                // Older overflowed messages must drain before this producer is
-                // allowed to enter the queue, preserving FIFO order.
-                self.overflow_drained.wait(io, &self.state_mutex) catch |err| switch (err) {
-                    error.Canceled => {
+                if (WorkerIo.currentWaiter(io)) |waiter| {
+                    self.parkFiberLocked(io, backing, waiter, &self.write_fiber_waiters) catch |err| {
                         self.state_mutex.unlock(backing);
-                        return error.Canceled;
-                    },
-                };
+                        return err;
+                    };
+                } else {
+                    self.writable_cond.wait(io, &self.state_mutex) catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                }
             }
         }
 
         pub fn receive(self: *Self, io: Io) (Io.QueueClosedError || Io.Cancelable)!T {
             const backing = WorkerIo.backingIo(io);
+            self.state_mutex.lockUncancelable(backing);
             while (true) {
-                self.state_mutex.lockUncancelable(backing);
-                self.refillLocked(backing);
-                switch (self.tryPopLocked(backing)) {
-                    .item => |item| {
-                        self.state_mutex.unlock(backing);
-                        return item;
-                    },
-                    .closed => {
-                        self.state_mutex.unlock(backing);
-                        return error.Closed;
-                    },
-                    .empty => {},
+                if (self.popOneLocked()) |item| {
+                    const writer = self.wakeOneWriterLocked(backing);
+                    self.state_mutex.unlock(backing);
+                    if (writer) |w| w.wake();
+                    return item;
                 }
-                self.state_mutex.unlock(backing);
-
-                const item = self.queue.getOne(io) catch |err| return err;
-                self.state_mutex.lockUncancelable(backing);
-                _ = self.pending_count.fetchSub(1, .acq_rel);
-                self.refillLocked(backing);
-                self.state_mutex.unlock(backing);
-                return item;
+                if (self.closing) {
+                    self.state_mutex.unlock(backing);
+                    return error.Closed;
+                }
+                if (WorkerIo.currentWaiter(io)) |waiter| {
+                    self.parkFiberLocked(io, backing, waiter, &self.read_fiber_waiters) catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                } else {
+                    self.readable_cond.wait(io, &self.state_mutex) catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                }
             }
         }
 
         pub fn tryReceive(self: *Self, io: Io) Io.QueueClosedError!?T {
             const backing = WorkerIo.backingIo(io);
             self.state_mutex.lockUncancelable(backing);
-            defer self.state_mutex.unlock(backing);
-            self.refillLocked(backing);
-            return switch (self.tryPopLocked(backing)) {
-                .item => |item| item,
-                .closed => error.Closed,
-                .empty => null,
-            };
+            if (self.popOneLocked()) |item| {
+                const writer = self.wakeOneWriterLocked(backing);
+                self.state_mutex.unlock(backing);
+                if (writer) |w| w.wake();
+                return item;
+            }
+            const is_closed = self.closing;
+            self.state_mutex.unlock(backing);
+            if (is_closed) return error.Closed;
+            return null;
         }
 
         pub fn receiveBatch(self: *Self, io: Io, buffer: []T) (Io.QueueClosedError || Io.Cancelable)!usize {
             if (buffer.len == 0) return 0;
-            buffer[0] = try self.receive(io);
-            var count: usize = 1;
-            while (count < buffer.len) {
-                const maybe_next = self.tryReceive(io) catch |err| switch (err) {
-                    error.Closed => break,
-                };
-                const next = maybe_next orelse break;
-                buffer[count] = next;
-                count += 1;
+            const backing = WorkerIo.backingIo(io);
+            self.state_mutex.lockUncancelable(backing);
+            while (true) {
+                const count = self.popBatchLocked(buffer);
+                if (count > 0) {
+                    var wake_buf: [16]WorkerIo.FiberWaiter = undefined;
+                    var wake_count: usize = 0;
+                    if (self.overflowEmptyLocked() and self.ring_len < capacity) {
+                        var slots = capacity - self.ring_len;
+                        while (slots > 0 and wake_count < wake_buf.len) {
+                            const waiter = popFiberWaiterLocked(&self.write_fiber_waiters) orelse break;
+                            wake_buf[wake_count] = waiter;
+                            wake_count += 1;
+                            slots -= 1;
+                        }
+                        if (slots > 0) {
+                            if (self.write_fiber_waiters.first != null) {
+                                self.wakeAllFiberWaitersLocked(backing, &self.write_fiber_waiters);
+                            }
+                            if (slots == 1) self.writable_cond.signal(backing) else self.writable_cond.broadcast(backing);
+                        }
+                    }
+                    self.state_mutex.unlock(backing);
+                    for (wake_buf[0..wake_count]) |waiter| waiter.wake();
+                    return count;
+                }
+                if (self.closing) {
+                    self.state_mutex.unlock(backing);
+                    return error.Closed;
+                }
+                if (WorkerIo.currentWaiter(io)) |waiter| {
+                    self.parkFiberLocked(io, backing, waiter, &self.read_fiber_waiters) catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                } else {
+                    self.readable_cond.wait(io, &self.state_mutex) catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                }
             }
-            return count;
         }
 
         pub fn receiveTimeout(self: *Self, io: Io, timeout: Io.Duration) ReceiveTimeoutError!T {
             const backing = WorkerIo.backingIo(io);
+            const deadline_ns: ?i96 = if (timeout.nanoseconds > 0)
+                Io.Clock.awake.now(backing).toNanoseconds() + timeout.nanoseconds
+            else
+                null;
             self.state_mutex.lockUncancelable(backing);
             while (true) {
-                self.refillLocked(backing);
-                switch (self.tryPopLocked(backing)) {
-                    .item => |item| {
-                        self.state_mutex.unlock(backing);
-                        return item;
-                    },
-                    .closed => {
-                        self.state_mutex.unlock(backing);
-                        return error.Closed;
-                    },
-                    .empty => {},
+                if (self.popOneLocked()) |item| {
+                    const writer = self.wakeOneWriterLocked(backing);
+                    self.state_mutex.unlock(backing);
+                    if (writer) |w| w.wake();
+                    return item;
                 }
-                if (timeout.nanoseconds <= 0) {
+                if (self.closing) {
+                    self.state_mutex.unlock(backing);
+                    return error.Closed;
+                }
+                const deadline = deadline_ns orelse {
                     self.state_mutex.unlock(backing);
                     return error.Timeout;
+                };
+                if (WorkerIo.currentWaiter(io)) |waiter| {
+                    io.checkCancel() catch |err| {
+                        self.state_mutex.unlock(backing);
+                        return err;
+                    };
+                    if (Io.Clock.awake.now(backing).toNanoseconds() >= deadline) {
+                        self.state_mutex.unlock(backing);
+                        return error.Timeout;
+                    }
+                    var wait_node: FiberWait = .{
+                        .channel = self,
+                        .backing = backing,
+                        .waiter = waiter,
+                        .list = &self.read_fiber_waiters,
+                    };
+                    if (wait_node.timer.start(io, deadline, &wait_node, FiberWait.onTimeout)) |_| {
+                        self.read_fiber_waiters.append(&wait_node.node);
+                        WorkerIo.armPark(io, &wait_node, FiberWait.cancel);
+                        self.state_mutex.unlock(backing);
+                        WorkerIo.suspendParked(io);
+                        _ = wait_node.timer.cancel();
+                        self.state_mutex.lockUncancelable(backing);
+                        if (wait_node.canceled) {
+                            self.state_mutex.unlock(backing);
+                            try io.checkCancel();
+                            self.state_mutex.lockUncancelable(backing);
+                            continue;
+                        }
+                        if (wait_node.timed_out) {
+                            if (self.popOneLocked()) |item| {
+                                const writer = self.wakeOneWriterLocked(backing);
+                                self.state_mutex.unlock(backing);
+                                if (writer) |w| w.wake();
+                                return item;
+                            }
+                            const is_closed = self.closing;
+                            self.state_mutex.unlock(backing);
+                            return if (is_closed) error.Closed else error.Timeout;
+                        }
+                        continue;
+                    } else |_| {}
                 }
                 self.readable_cond.waitTimeout(io, &self.state_mutex, .{
-                    .duration = .{ .raw = timeout, .clock = .awake },
+                    .deadline = .{ .raw = .fromNanoseconds(deadline), .clock = .awake },
                 }) catch |err| switch (err) {
                     error.Canceled => {
                         self.state_mutex.unlock(backing);
@@ -859,21 +1018,15 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
                     error.Timeout => {
                         // Re-check once under the lock so a message that raced
                         // the deadline is still delivered.
-                        self.refillLocked(backing);
-                        switch (self.tryPopLocked(backing)) {
-                            .item => |item| {
-                                self.state_mutex.unlock(backing);
-                                return item;
-                            },
-                            .closed => {
-                                self.state_mutex.unlock(backing);
-                                return error.Closed;
-                            },
-                            .empty => {
-                                self.state_mutex.unlock(backing);
-                                return error.Timeout;
-                            },
+                        if (self.popOneLocked()) |item| {
+                            const writer = self.wakeOneWriterLocked(backing);
+                            self.state_mutex.unlock(backing);
+                            if (writer) |w| w.wake();
+                            return item;
                         }
+                        const is_closed = self.closing;
+                        self.state_mutex.unlock(backing);
+                        return if (is_closed) error.Closed else error.Timeout;
                     },
                 };
             }
@@ -908,9 +1061,11 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
             if (!self.closing) {
                 self.closing = true;
                 self.closed.store(true, .release);
-                self.queue.close(backing);
-                self.overflow_drained.broadcast(backing);
-                self.notifyLocked(backing);
+                self.readable_cond.broadcast(backing);
+                self.writable_cond.broadcast(backing);
+                if (self.wake) |wake| wake.notify(wake.context);
+                self.wakeAllFiberWaitersLocked(backing, &self.read_fiber_waiters);
+                self.wakeAllFiberWaitersLocked(backing, &self.write_fiber_waiters);
             }
             self.state_mutex.unlock(backing);
         }
@@ -923,16 +1078,18 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
             if (!self.closing) {
                 self.closing = true;
                 self.closed.store(true, .release);
-                self.queue.close(backing);
-                self.overflow_drained.broadcast(backing);
+                self.readable_cond.broadcast(backing);
+                self.writable_cond.broadcast(backing);
+                self.wakeAllFiberWaitersLocked(backing, &self.read_fiber_waiters);
+                self.wakeAllFiberWaitersLocked(backing, &self.write_fiber_waiters);
             }
             self.state_mutex.unlock(backing);
 
-            var buffer: [1]T = undefined;
-            while (true) {
-                const count = self.queue.getUncancelable(backing, &buffer, 0) catch break;
-                if (count == 0) break;
-                self.destroyPoppedLocked(&buffer[0]);
+            while (self.ring_len > 0) {
+                self.destroyPoppedLocked(&self.buffer[self.ring_head]);
+                self.ring_head += 1;
+                if (self.ring_head == capacity) self.ring_head = 0;
+                self.ring_len -= 1;
             }
             for (self.overflow.items[self.overflow_head..]) |*item| {
                 self.destroyPoppedLocked(item);
@@ -940,7 +1097,6 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
             self.overflow.deinit(self.allocator);
             self.overflow = .empty;
             self.overflow_head = 0;
-            self.has_overflow.store(false, .release);
             self.pending_count.store(0, .release);
             self.initialized = false;
         }

@@ -14,6 +14,7 @@
 //   root fiber, then runs `Hooks.teardown` and `WorkerIo.deinit` on that
 //   thread before `stop`/`join` returns.
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
@@ -21,12 +22,18 @@ const native = @import("worker_fiber.zig");
 
 pub const WorkerIo = struct {
     const Self = @This();
+    const max_cached_tasks = 32;
+
     allocator: Allocator,
     backing: Io,
     owner: std.Thread.Id,
     root: native.Context,
     current: ?*Task = null,
     live: usize = 0,
+    free_tasks: ?*Task = null,
+    free_task_count: usize = 0,
+    free_group_state: ?*GroupState = null,
+    timers: std.ArrayListUnmanaged(*Timer) = .empty,
     mutex: Io.Mutex = .init,
     ready: Io.Condition = .init,
     head: ?*Task = null,
@@ -50,7 +57,7 @@ pub const WorkerIo = struct {
     pub fn init(allocator: Allocator, backing: Io, options: Options) !Self {
         return .{
             .allocator = allocator,
-            .backing = backing,
+            .backing = backingIo(backing),
             .owner = std.Thread.getCurrentId(),
             .root = try native.initRoot(),
             .wake = options.wake,
@@ -65,11 +72,24 @@ pub const WorkerIo = struct {
 
     /// Tears down the `WorkerIo` on its owner thread. Detaches any registered
     /// wake callback under lock, asserts that no fibers remain live or queued,
-    /// and releases the native root context.
+    /// releases any cached fiber stacks, and releases the native root context.
     pub fn deinit(self: *Self) void {
         self.assertOwner();
         self.setWake(null);
-        std.debug.assert(self.current == null and self.live == 0 and self.head == null);
+        std.debug.assert(self.current == null and self.live == 0 and self.head == null and self.timers.items.len == 0);
+        self.timers.deinit(self.allocator);
+        var free = self.free_tasks;
+        while (free) |task| {
+            free = task.next;
+            if (task.has_cached_stack) native.freeStack(task.fiber.mapping);
+            self.allocator.destroy(task);
+        }
+        self.free_tasks = null;
+        self.free_task_count = 0;
+        if (self.free_group_state) |state| {
+            self.allocator.destroy(state);
+            self.free_group_state = null;
+        }
         native.deinitRoot(&self.root);
         self.* = undefined;
     }
@@ -131,6 +151,9 @@ pub const WorkerIo = struct {
         ///
         /// Blocks until `setup` finishes. If `WorkerIo.init` or `setup` fails,
         /// the spawned thread is joined before returning the error.
+        ///
+        /// `allocator` must be thread-safe: startup teardown and the worker
+        /// thread's `WorkerIo` allocate/free concurrently with the caller.
         pub fn start(
             comptime Hooks: type,
             allocator: Allocator,
@@ -195,7 +218,7 @@ pub const WorkerIo = struct {
             const startup = try allocator.create(Startup);
             startup.* = .{
                 .allocator = allocator,
-                .backing = backing,
+                .backing = WorkerIo.backingIo(backing),
                 .context = context,
             };
             const handle = std.Thread.spawn(.{}, Startup.main, .{startup}) catch |err| {
@@ -232,11 +255,152 @@ pub const WorkerIo = struct {
         }
     };
 
-    /// Whether an event-loop turn can run a fiber without blocking.
-    pub fn hasReady(self: *Self) bool {
+    fn hasQueuedReady(self: *Self) bool {
         self.mutex.lockUncancelable(self.backing);
         defer self.mutex.unlock(self.backing);
         return self.head != null;
+    }
+
+    /// Whether an event-loop turn can run a fiber (or expired timer) without
+    /// blocking.
+    pub fn hasReady(self: *Self) bool {
+        if (self.owner == std.Thread.getCurrentId() and self.timers.items.len > 0) {
+            const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+            if (self.timers.items[0].deadline_ns <= now) return true;
+        }
+        return self.hasQueuedReady();
+    }
+
+    /// Returns milliseconds until the next runnable work or timer deadline,
+    /// clamped to `[0, max_ms]` when `max_ms >= 0` (unclamped when
+    /// `max_ms < 0`). Returns `null` when both the ready queue and timer heap
+    /// are empty. Host event loops (`poll` / `terminal_host.wait`) should pass
+    /// this as their wait timeout so `WorkerIo` timers fire without spawning
+    /// backing threads.
+    pub fn nextTimeoutMs(self: *Self, max_ms: i32) ?i32 {
+        self.assertOwner();
+        self.fireExpiredTimers();
+        if (self.hasQueuedReady()) return 0;
+        if (self.timers.items.len == 0) return null;
+        const earliest = self.timers.items[0].deadline_ns;
+        const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+        if (earliest <= now) return 0;
+        const diff_ns = earliest - now;
+        const diff_ms_i96 = @divTrunc(diff_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms);
+        const max_i96: i96 = if (max_ms >= 0) max_ms else std.math.maxInt(i32);
+        return @intCast(@min(diff_ms_i96, max_i96));
+    }
+
+    /// Owner-thread timer node stored on the waiting fiber's stack and tracked
+    /// in `WorkerIo`'s binary min-heap for O(log N) scheduling and cancelation.
+    pub const Timer = struct {
+        scheduler: *Self = undefined,
+        deadline_ns: i96 = 0,
+        context: *anyopaque = undefined,
+        on_fire: *const fn (*anyopaque) void = undefined,
+        heap_index: ?usize = null,
+
+        pub fn start(
+            self: *Timer,
+            serial: Io,
+            deadline_ns: i96,
+            context: *anyopaque,
+            on_fire: *const fn (*anyopaque) void,
+        ) Allocator.Error!void {
+            const scheduler = fromOpaque(serial.userdata);
+            scheduler.assertOwner();
+            std.debug.assert(self.heap_index == null);
+            self.* = .{
+                .scheduler = scheduler,
+                .deadline_ns = deadline_ns,
+                .context = context,
+                .on_fire = on_fire,
+                .heap_index = null,
+            };
+            try scheduler.pushTimer(self);
+        }
+
+        pub fn cancel(self: *Timer) bool {
+            if (self.heap_index == null) return false;
+            self.scheduler.assertOwner();
+            return self.scheduler.removeTimer(self);
+        }
+    };
+
+    fn siftUp(self: *Self, start: usize) void {
+        var idx = start;
+        const node = self.timers.items[idx];
+        while (idx > 0) {
+            const parent_idx = (idx - 1) / 2;
+            const parent = self.timers.items[parent_idx];
+            if (node.deadline_ns >= parent.deadline_ns) break;
+            self.timers.items[idx] = parent;
+            parent.heap_index = idx;
+            idx = parent_idx;
+        }
+        self.timers.items[idx] = node;
+        node.heap_index = idx;
+    }
+
+    fn siftDown(self: *Self, start: usize) void {
+        const len = self.timers.items.len;
+        var idx = start;
+        const node = self.timers.items[idx];
+        while (true) {
+            const left = idx * 2 + 1;
+            if (left >= len) break;
+            const right = left + 1;
+            var smallest = left;
+            if (right < len and self.timers.items[right].deadline_ns < self.timers.items[left].deadline_ns) {
+                smallest = right;
+            }
+            const child = self.timers.items[smallest];
+            if (node.deadline_ns <= child.deadline_ns) break;
+            self.timers.items[idx] = child;
+            child.heap_index = idx;
+            idx = smallest;
+        }
+        self.timers.items[idx] = node;
+        node.heap_index = idx;
+    }
+
+    fn pushTimer(self: *Self, timer: *Timer) Allocator.Error!void {
+        const idx = self.timers.items.len;
+        try self.timers.append(self.allocator, timer);
+        timer.heap_index = idx;
+        self.siftUp(idx);
+    }
+
+    fn removeTimer(self: *Self, timer: *Timer) bool {
+        const idx = timer.heap_index orelse return false;
+        timer.heap_index = null;
+        const last_idx = self.timers.items.len - 1;
+        const last = self.timers.pop().?;
+        if (idx == last_idx) return true;
+        self.timers.items[idx] = last;
+        last.heap_index = idx;
+        if (idx > 0 and last.deadline_ns < self.timers.items[(idx - 1) / 2].deadline_ns) {
+            self.siftUp(idx);
+        } else {
+            self.siftDown(idx);
+        }
+        return true;
+    }
+
+    fn popMinTimer(self: *Self) ?*Timer {
+        if (self.timers.items.len == 0) return null;
+        const min_timer = self.timers.items[0];
+        _ = self.removeTimer(min_timer);
+        return min_timer;
+    }
+
+    fn fireExpiredTimers(self: *Self) void {
+        if (self.timers.items.len == 0) return;
+        const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+        while (self.timers.items.len > 0 and self.timers.items[0].deadline_ns <= now) {
+            const timer = self.popMinTimer().?;
+            timer.on_fire(timer.context);
+        }
     }
 
     /// The callback may be invoked on a backing worker thread and must only
@@ -274,11 +438,34 @@ pub const WorkerIo = struct {
     }
 
     fn next(self: *Self, wait: bool) ?*Task {
+        self.fireExpiredTimers();
         self.mutex.lockUncancelable(self.backing);
         defer self.mutex.unlock(self.backing);
         while (self.head == null) {
             if (!wait) return null;
-            self.ready.waitUncancelable(self.backing, &self.mutex);
+            if (self.timers.items.len > 0) {
+                const earliest = self.timers.items[0].deadline_ns;
+                const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                if (earliest <= now) {
+                    self.mutex.unlock(self.backing);
+                    self.fireExpiredTimers();
+                    self.mutex.lockUncancelable(self.backing);
+                    continue;
+                }
+                const old = self.backing.swapCancelProtection(.blocked);
+                defer _ = self.backing.swapCancelProtection(old);
+                self.ready.waitTimeout(self.backing, &self.mutex, .{
+                    .deadline = .{ .raw = .fromNanoseconds(earliest), .clock = .awake },
+                }) catch |err| switch (err) {
+                    error.Timeout => {},
+                    error.Canceled => unreachable,
+                };
+                self.mutex.unlock(self.backing);
+                self.fireExpiredTimers();
+                self.mutex.lockUncancelable(self.backing);
+            } else {
+                self.ready.waitUncancelable(self.backing, &self.mutex);
+            }
         }
         const task = self.head.?;
         self.head = task.next;
@@ -286,8 +473,8 @@ pub const WorkerIo = struct {
         task.next = null;
         task.queued = false;
         // A native wake can be coalesced; preserve readiness for the next
-        // event-loop turn if this dispatch only consumed one runnable task.
-        if (self.head != null) if (self.wake) |wake| wake.notify(wake.context);
+        // event-loop turn if a non-blocking dispatch consumed one runnable task.
+        if (!wait and self.head != null) if (self.wake) |wake| wake.notify(wake.context);
         return task;
     }
 
@@ -318,22 +505,37 @@ pub const WorkerIo = struct {
     }
 
     const Bytes = struct {
-        allocation: []u8,
-        length: usize,
-        alignment: Alignment,
+        const inline_cap = 64;
+        const inline_align = 16;
+
+        inline_buf: [inline_cap]u8 align(inline_align) = undefined,
+        allocation: ?[]u8 = null,
+        length: usize = 0,
+        alignment: Alignment = .of(u8),
 
         fn init(allocator: Allocator, length: usize, alignment: Alignment) !Bytes {
-            const size = @max(length, 1);
-            const ptr = allocator.rawAlloc(size, alignment, @returnAddress()) orelse return error.OutOfMemory;
-            return .{ .allocation = ptr[0..size], .length = length, .alignment = alignment };
+            if (length == 0) return .{ .length = 0, .alignment = alignment };
+            if (length <= inline_cap and alignment.toByteUnits() <= inline_align) {
+                return .{ .length = length, .alignment = alignment };
+            }
+            const ptr = allocator.rawAlloc(length, alignment, @returnAddress()) orelse return error.OutOfMemory;
+            return .{ .allocation = ptr[0..length], .length = length, .alignment = alignment };
         }
 
-        fn slice(self: Bytes) []u8 {
-            return self.allocation[0..self.length];
+        fn slice(self: *Bytes) []u8 {
+            if (self.allocation) |buf| return buf[0..self.length];
+            if (self.length == 0) {
+                const empty: [*]u8 = @ptrFromInt(self.alignment.toByteUnits());
+                return empty[0..0];
+            }
+            return self.inline_buf[0..self.length];
         }
 
-        fn deinit(self: Bytes, allocator: Allocator) void {
-            allocator.rawFree(self.allocation, self.alignment, @returnAddress());
+        fn deinit(self: *Bytes, allocator: Allocator) void {
+            if (self.allocation) |buf| {
+                allocator.rawFree(buf, self.alignment, @returnAddress());
+                self.allocation = null;
+            }
         }
     };
 
@@ -342,11 +544,14 @@ pub const WorkerIo = struct {
         cancel: *const fn (*anyopaque) void,
     };
 
+    const CancelState = enum { none, canceling, canceled };
+
     const Task = struct {
         scheduler: *Self,
         fiber: native.Fiber = undefined,
-        args: Bytes,
-        result: Bytes,
+        has_cached_stack: bool = false,
+        args: Bytes = .{},
+        result: Bytes = .{},
         start: union(enum) {
             future: *const fn (*const anyopaque, *anyopaque) void,
             group: *const fn (*const anyopaque) void,
@@ -354,11 +559,12 @@ pub const WorkerIo = struct {
         next: ?*Task = null,
         queued: bool = false,
         done: bool = false,
-        canceled: bool = false,
+        cancel_state: CancelState = .none,
         cancel_protection: Io.CancelProtection = .unblocked,
         waiter: ?*Task = null,
         waiting: union(enum) { none, future: *Task, group: *GroupState, worker: WorkerWait } = .none,
         group: ?*GroupState = null,
+        group_prev: ?*Task = null,
         group_next: ?*Task = null,
 
         fn entry(context: *anyopaque) noreturn {
@@ -375,7 +581,7 @@ pub const WorkerIo = struct {
 
         fn requestCancel(self: *Task) void {
             if (self.done) return;
-            self.canceled = true;
+            self.cancel_state = .canceling;
             if (self.cancel_protection == .blocked) return;
             switch (self.waiting) {
                 .none => {},
@@ -388,25 +594,61 @@ pub const WorkerIo = struct {
 
     fn createTask(self: *Self, result_len: usize, result_alignment: Alignment, context: []const u8, context_alignment: Alignment, start: @FieldType(Task, "start")) !*Task {
         self.assertOwner();
-        const task = try self.allocator.create(Task);
-        errdefer self.allocator.destroy(task);
-        const args = try Bytes.init(self.allocator, context.len, context_alignment);
+        var cached_stack: ?native.Stack = null;
+        const task = if (self.free_tasks) |reused| blk: {
+            self.free_tasks = reused.next;
+            self.free_task_count -= 1;
+            if (reused.has_cached_stack) {
+                cached_stack = reused.fiber.mapping;
+                reused.has_cached_stack = false;
+            }
+            break :blk reused;
+        } else try self.allocator.create(Task);
+        errdefer {
+            if (cached_stack) |stack| {
+                task.fiber.mapping = stack;
+                task.has_cached_stack = true;
+                task.next = self.free_tasks;
+                self.free_tasks = task;
+                self.free_task_count += 1;
+            } else if (self.free_task_count < max_cached_tasks) {
+                task.has_cached_stack = false;
+                task.next = self.free_tasks;
+                self.free_tasks = task;
+                self.free_task_count += 1;
+            } else {
+                self.allocator.destroy(task);
+            }
+        }
+        var args = try Bytes.init(self.allocator, context.len, context_alignment);
         errdefer args.deinit(self.allocator);
         @memcpy(args.slice(), context);
-        const result = try Bytes.init(self.allocator, result_len, result_alignment);
+        var result = try Bytes.init(self.allocator, result_len, result_alignment);
         errdefer result.deinit(self.allocator);
         task.* = .{ .scheduler = self, .args = args, .result = result, .start = start };
-        try task.fiber.init(Task.entry, task);
+        try task.fiber.init(Task.entry, task, cached_stack);
         self.live += 1;
         return task;
     }
 
     fn destroyTask(self: *Self, task: *Task) void {
         std.debug.assert(task.done and !task.queued);
-        task.fiber.deinit();
         task.args.deinit(self.allocator);
         task.result.deinit(self.allocator);
         self.live -= 1;
+        if (self.free_task_count < max_cached_tasks) {
+            if (task.fiber.deinit(true)) |stack| {
+                task.fiber.mapping = stack;
+                task.has_cached_stack = true;
+            } else {
+                task.has_cached_stack = false;
+            }
+            task.next = self.free_tasks;
+            self.free_tasks = task;
+            self.free_task_count += 1;
+            return;
+        }
+        _ = task.fiber.deinit(false);
         self.allocator.destroy(task);
     }
 
@@ -427,18 +669,27 @@ pub const WorkerIo = struct {
         return @ptrCast(task);
     }
 
-    fn awaitTask(context: ?*anyopaque, future: *Io.AnyFuture, result: []u8, _: Alignment) void {
-        const self = fromOpaque(context);
+    fn awaitTaskInner(self: *Self, task: *Task, result: []u8, propagate_cancel: bool) void {
         self.assertOwner();
-        const task: *Task = @ptrCast(@alignCast(future));
         if (!task.done) {
             if (self.current) |current| {
                 std.debug.assert(task != current and task.waiter == null);
                 task.waiter = current;
-                current.waiting = .{ .future = task };
-                if (current.canceled and current.cancel_protection == .unblocked) task.requestCancel();
+                if (propagate_cancel) {
+                    current.waiting = .{ .future = task };
+                    if (current.cancel_state == .canceling and current.cancel_protection == .unblocked) {
+                        task.requestCancel();
+                    }
+                }
                 self.suspendFiber();
                 current.waiting = .none;
+                if (propagate_cancel and current.cancel_state == .canceling and current.cancel_protection == .unblocked and task.cancel_state == .canceled) {
+                    // The child acknowledged the propagated cancelation; mark
+                    // it acknowledged on the parent so the next cancelation
+                    // point does not fire a second time, while still allowing
+                    // `io.recancel()`.
+                    current.cancel_state = .canceled;
+                }
             } else while (!task.done) self.resumeTask(self.next(true).?);
         }
         std.debug.assert(task.done);
@@ -446,12 +697,18 @@ pub const WorkerIo = struct {
         self.destroyTask(task);
     }
 
-    fn cancelTask(context: ?*anyopaque, future: *Io.AnyFuture, result: []u8, result_alignment: Alignment) void {
+    fn awaitTask(context: ?*anyopaque, future: *Io.AnyFuture, result: []u8, _: Alignment) void {
+        const self = fromOpaque(context);
+        const task: *Task = @ptrCast(@alignCast(future));
+        self.awaitTaskInner(task, result, true);
+    }
+
+    fn cancelTask(context: ?*anyopaque, future: *Io.AnyFuture, result: []u8, _: Alignment) void {
         const self = fromOpaque(context);
         self.assertOwner();
         const task: *Task = @ptrCast(@alignCast(future));
         task.requestCancel();
-        awaitTask(context, future, result, result_alignment);
+        self.awaitTaskInner(task, result, false);
     }
 
     const GroupState = struct {
@@ -469,10 +726,21 @@ pub const WorkerIo = struct {
 
     fn groupState(self: *Self, group: *Io.Group) !*GroupState {
         if (group.token.load(.acquire)) |token| return @ptrCast(@alignCast(token));
-        const state = try self.allocator.create(GroupState);
+        const state = if (self.free_group_state) |cached| blk: {
+            self.free_group_state = null;
+            break :blk cached;
+        } else try self.allocator.create(GroupState);
         state.* = .{ .group = group };
         group.token.store(state, .release);
         return state;
+    }
+
+    fn releaseGroupState(self: *Self, state: *GroupState) void {
+        if (self.free_group_state == null) {
+            self.free_group_state = state;
+        } else {
+            self.allocator.destroy(state);
+        }
     }
 
     fn groupConcurrent(context: ?*anyopaque, group: *Io.Group, args: []const u8, args_alignment: Alignment, start: *const fn (*const anyopaque) void) Io.ConcurrentError!void {
@@ -482,14 +750,16 @@ pub const WorkerIo = struct {
         const task = self.createTask(0, .of(u8), args, args_alignment, .{ .group = start }) catch {
             if (state.head == null) {
                 group.token.store(null, .release);
-                self.allocator.destroy(state);
+                self.releaseGroupState(state);
             }
             return error.ConcurrencyUnavailable;
         };
         task.group = state;
+        task.group_prev = null;
         task.group_next = state.head;
+        if (state.head) |head| head.group_prev = task;
         state.head = task;
-        task.canceled = state.canceled;
+        task.cancel_state = if (state.canceled) .canceling else .none;
         self.enqueue(task);
     }
 
@@ -499,9 +769,8 @@ pub const WorkerIo = struct {
 
     fn finishGroupTask(self: *Self, task: *Task) void {
         const state = task.group.?;
-        var link = &state.head;
-        while (link.* != task) link = &link.*.?.group_next;
-        link.* = task.group_next;
+        if (task.group_prev) |prev| prev.group_next = task.group_next else state.head = task.group_next;
+        if (task.group_next) |next_task| next_task.group_prev = task.group_prev;
         self.destroyTask(task);
         if (state.head != null) return;
         state.group.token.store(null, .release);
@@ -511,38 +780,50 @@ pub const WorkerIo = struct {
             waiter.waiting = .none;
             self.enqueue(waiter);
         }
-        self.allocator.destroy(state);
+        self.releaseGroupState(state);
+    }
+
+    fn waitGroup(self: *Self, group: *Io.Group, state: *GroupState, propagate_cancel: bool) void {
+        if (self.current) |current| {
+            std.debug.assert(state.waiter == null);
+            state.waiter = current;
+            if (propagate_cancel) {
+                current.waiting = .{ .group = state };
+                if (current.cancel_state == .canceling and current.cancel_protection == .unblocked) {
+                    state.requestCancel();
+                }
+            }
+            self.suspendFiber();
+            current.waiting = .none;
+            return;
+        }
+        while (group.token.load(.acquire) != null) self.resumeTask(self.next(true).?);
     }
 
     fn groupAwait(context: ?*anyopaque, group: *Io.Group, token: *anyopaque) Io.Cancelable!void {
         const self = fromOpaque(context);
         self.assertOwner();
         const state: *GroupState = @ptrCast(@alignCast(token));
-        if (self.current) |current| {
-            std.debug.assert(state.waiter == null);
-            state.waiter = current;
-            current.waiting = .{ .group = state };
-            if (current.canceled and current.cancel_protection == .unblocked) state.requestCancel();
-            self.suspendFiber();
-            current.waiting = .none;
-            return checkCancel(context);
-        }
-        while (group.token.load(.acquire) != null) self.resumeTask(self.next(true).?);
+        self.waitGroup(group, state, true);
+        return checkCancel(context);
     }
 
     fn groupCancel(context: ?*anyopaque, group: *Io.Group, token: *anyopaque) void {
-        fromOpaque(context).assertOwner();
+        const self = fromOpaque(context);
+        self.assertOwner();
         const state: *GroupState = @ptrCast(@alignCast(token));
         state.requestCancel();
-        groupAwait(context, group, token) catch {};
+        self.waitGroup(group, state, false);
     }
 
     fn checkCancel(context: ?*anyopaque) Io.Cancelable!void {
         const self = fromOpaque(context);
-        self.assertOwner();
+        if (self.owner != std.Thread.getCurrentId()) {
+            return self.backing.vtable.checkCancel(self.backing.userdata);
+        }
         if (self.current) |current| {
-            if (current.canceled and current.cancel_protection == .unblocked) {
-                current.canceled = false;
+            if (current.cancel_state == .canceling and current.cancel_protection == .unblocked) {
+                current.cancel_state = .canceled;
                 return error.Canceled;
             }
         }
@@ -550,17 +831,161 @@ pub const WorkerIo = struct {
 
     fn recancel(context: ?*anyopaque) void {
         const self = fromOpaque(context);
-        self.assertOwner();
-        if (self.current) |current| current.canceled = true;
+        if (self.owner != std.Thread.getCurrentId()) {
+            self.backing.vtable.recancel(self.backing.userdata);
+            return;
+        }
+        if (self.current) |current| {
+            std.debug.assert(current.cancel_state == .canceled);
+            current.cancel_state = .canceling;
+        }
     }
 
     fn swapCancelProtection(context: ?*anyopaque, new: Io.CancelProtection) Io.CancelProtection {
         const self = fromOpaque(context);
-        self.assertOwner();
+        if (self.owner != std.Thread.getCurrentId()) {
+            return self.backing.vtable.swapCancelProtection(self.backing.userdata, new);
+        }
         const current = self.current orelse return .unblocked;
         const old = current.cancel_protection;
         current.cancel_protection = new;
         return old;
+    }
+
+    fn batchAwaitAsync(context: ?*anyopaque, batch: *Io.Batch) Io.Cancelable!void {
+        const self = fromOpaque(context);
+        if (builtin.os.tag != .windows) {
+            return self.forward("batchAwaitAsync", .{ context, batch });
+        }
+        // On Windows `Io.Threaded` ties overlapped batch completions to the
+        // submitting OS thread via APCs, which cannot survive dispatch across
+        // arbitrary backing pool threads. Drain submitted ops via `operate`
+        // so every wait stays cooperative and leaves `batch.pending` empty.
+        var tail_index = batch.completed.tail;
+        defer batch.completed.tail = tail_index;
+        var index = batch.submitted.head;
+        errdefer batch.submitted.head = index;
+        while (index != .none) {
+            const storage = &batch.storage[index.toIndex()];
+            const submission = &storage.submission;
+            const next_index = submission.node.next;
+            const result = try self.forward("operate", .{ context, submission.operation });
+            switch (tail_index) {
+                .none => batch.completed.head = index,
+                else => batch.storage[tail_index.toIndex()].completion.node.next = index,
+            }
+            storage.* = .{ .completion = .{ .node = .{ .next = .none }, .result = result } };
+            tail_index = index;
+            index = next_index;
+        }
+        batch.submitted = .empty;
+    }
+
+    fn batchAwaitConcurrent(context: ?*anyopaque, batch: *Io.Batch, timeout: Io.Timeout) Io.Batch.AwaitConcurrentError!void {
+        const self = fromOpaque(context);
+        if (builtin.os.tag != .windows) {
+            return self.forward("batchAwaitConcurrent", .{ context, batch, timeout });
+        }
+        try checkCancel(context);
+        return error.ConcurrencyUnavailable;
+    }
+
+    fn batchCancel(context: ?*anyopaque, batch: *Io.Batch) void {
+        const self = fromOpaque(context);
+        if (builtin.os.tag != .windows) {
+            self.forward("batchCancel", .{ context, batch });
+            return;
+        }
+        std.debug.assert(batch.pending.head == .none and batch.userdata == null);
+    }
+
+    fn sleepTask(context: ?*anyopaque, timeout: Io.Timeout) Io.Cancelable!void {
+        const self = fromOpaque(context);
+        if (self.owner != std.Thread.getCurrentId()) {
+            return self.backing.vtable.sleep(self.backing.userdata, timeout);
+        }
+        const current = self.current orelse {
+            if (self.live == 0 and self.timers.items.len == 0) {
+                return self.backing.vtable.sleep(self.backing.userdata, timeout);
+            }
+            const RootSleep = struct {
+                fn run(runtime: *Self, t: Io.Timeout) Io.Cancelable!void {
+                    return sleepTask(runtime, t);
+                }
+            };
+            const serial = self.io();
+            var future = serial.concurrent(RootSleep.run, .{ self, timeout }) catch {
+                return self.backing.vtable.sleep(self.backing.userdata, timeout);
+            };
+            return future.await(serial);
+        };
+        try checkCancel(self);
+
+        const SleepWait = struct {
+            scheduler: *Self,
+            task: *Task,
+            timer: Timer = .{},
+            fired: bool = false,
+            canceled: bool = false,
+
+            fn onFire(ctx: *anyopaque) void {
+                const w: *@This() = @ptrCast(@alignCast(ctx));
+                if (w.canceled) return;
+                w.fired = true;
+                w.scheduler.enqueue(w.task);
+            }
+
+            fn onCancel(ctx: *anyopaque) void {
+                const w: *@This() = @ptrCast(@alignCast(ctx));
+                if (w.fired or w.canceled) return;
+                _ = w.timer.cancel();
+                w.canceled = true;
+                w.scheduler.enqueue(w.task);
+            }
+        };
+
+        const deadline_ns: ?i96 = switch (timeout) {
+            .none => null,
+            .duration => |d| switch (d.clock) {
+                .awake, .boot, .real => blk: {
+                    if (d.raw.nanoseconds <= 0) return;
+                    break :blk Io.Clock.awake.now(self.backing).toNanoseconds() + d.raw.nanoseconds;
+                },
+                else => return self.forward("sleep", .{ context, timeout }),
+            },
+            .deadline => |ts| switch (ts.clock) {
+                .awake => blk: {
+                    const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                    if (ts.raw.nanoseconds <= now) return;
+                    break :blk ts.raw.nanoseconds;
+                },
+                else => return self.forward("sleep", .{ context, timeout }),
+            },
+        };
+
+        var wait_node: SleepWait = .{ .scheduler = self, .task = current };
+        if (deadline_ns) |deadline| {
+            wait_node.timer.start(self.io(), deadline, &wait_node, SleepWait.onFire) catch {
+                return self.forward("sleep", .{ context, timeout });
+            };
+        }
+        current.waiting = .{ .worker = .{ .context = &wait_node, .cancel = SleepWait.onCancel } };
+        self.suspendFiber();
+        current.waiting = .none;
+        _ = wait_node.timer.cancel();
+        if (wait_node.canceled) return checkCancel(self);
+    }
+
+    fn lockStderr(context: ?*anyopaque, terminal_mode: ?Io.Terminal.Mode) Io.Cancelable!Io.LockedStderr {
+        const self = fromOpaque(context);
+        if (self.owner == std.Thread.getCurrentId()) try checkCancel(context);
+        return self.backing.vtable.lockStderr(self.backing.userdata, terminal_mode);
+    }
+
+    fn tryLockStderr(context: ?*anyopaque, terminal_mode: ?Io.Terminal.Mode) Io.Cancelable!?Io.LockedStderr {
+        const self = fromOpaque(context);
+        if (self.owner == std.Thread.getCurrentId()) try checkCancel(context);
+        return self.backing.vtable.tryLockStderr(self.backing.userdata, terminal_mode);
     }
 
     /// A cooperative RPC can suspend only from a dispatched fiber: a root-level
@@ -568,8 +993,49 @@ pub const WorkerIo = struct {
     pub fn inFiber(serial: Io) bool {
         if (serial.vtable != &vtable) return false;
         const self = fromOpaque(serial.userdata);
-        self.assertOwner();
+        if (self.owner != std.Thread.getCurrentId()) return false;
         return self.current != null;
+    }
+
+    /// Thread-safe handle that wakes a parked `WorkerIo` fiber directly onto
+    /// its owner thread without spawning a backing thread-pool task.
+    pub const FiberWaiter = struct {
+        scheduler: *Self,
+        task: *Task,
+
+        pub fn wake(self: FiberWaiter) void {
+            self.scheduler.enqueue(self.task);
+        }
+    };
+
+    /// Returns a `FiberWaiter` for the currently executing fiber, or `null`
+    /// when `serial` is not a `WorkerIo` or is running outside a fiber.
+    pub fn currentWaiter(serial: Io) ?FiberWaiter {
+        if (serial.vtable != &vtable) return null;
+        const self = fromOpaque(serial.userdata);
+        if (self.owner != std.Thread.getCurrentId()) return null;
+        const current = self.current orelse return null;
+        return .{ .scheduler = self, .task = current };
+    }
+
+    /// Registers a cancelation callback for a fiber about to suspend via
+    /// `suspendParked`. The caller must hold its own synchronization lock so
+    /// a concurrent `FiberWaiter.wake` cannot race with registration.
+    pub fn armPark(serial: Io, context: *anyopaque, cancel_fn: *const fn (*anyopaque) void) void {
+        const self = fromOpaque(serial.userdata);
+        self.assertOwner();
+        const current = self.current.?;
+        current.waiting = .{ .worker = .{ .context = context, .cancel = cancel_fn } };
+    }
+
+    /// Suspends the current fiber after `armPark` and clears its wait hook on
+    /// resumption.
+    pub fn suspendParked(serial: Io) void {
+        const self = fromOpaque(serial.userdata);
+        self.assertOwner();
+        const current = self.current.?;
+        self.suspendFiber();
+        current.waiting = .none;
     }
 
     /// Whether `serial` is a `WorkerIo` fiber scheduler. Image loads use it to
@@ -611,9 +1077,11 @@ pub const WorkerIo = struct {
     fn executeWorker(self: *Self, comptime Fn: type, function: *const Fn, args: std.meta.ArgsTuple(Fn)) @typeInfo(Fn).@"fn".return_type.? {
         const Result = @typeInfo(Fn).@"fn".return_type.?;
         // Forwarding from an existing worker stays on it. Root-level waits
-        // enter a structured scope rather than block the scheduler.
+        // run inline when no sibling fibers exist, or enter a structured scope
+        // so sibling fibers can keep progressing while the wait runs.
         if (self.owner != std.Thread.getCurrentId()) return @call(.auto, function, args);
         const current = self.current orelse {
+            if (self.live == 0) return @call(.auto, function, args);
             const RootCall = struct {
                 fn run(runtime: *Self, run_function: *const Fn, original_args: std.meta.ArgsTuple(Fn)) Result {
                     return runtime.executeWorker(Fn, run_function, original_args);
@@ -623,7 +1091,8 @@ pub const WorkerIo = struct {
             var future = serial.concurrent(RootCall.run, .{ self, function, args }) catch return @call(.auto, function, args);
             return future.await(serial);
         };
-        if (comptime canCancel(Result)) {
+        const cancelable = comptime canCancel(Result);
+        if (cancelable) {
             try checkCancel(self);
         }
         const Work = struct {
@@ -670,8 +1139,10 @@ pub const WorkerIo = struct {
         };
         var work: Work = .{ .scheduler = self, .task = current, .function = function, .args = args };
         work.future = self.backing.concurrent(Work.run, .{&work}) catch return @call(.auto, function, args);
-        current.waiting = .{ .worker = .{ .context = &work, .cancel = Work.cancel } };
-        if (current.canceled and current.cancel_protection == .unblocked) Work.cancel(&work);
+        if (cancelable) {
+            current.waiting = .{ .worker = .{ .context = &work, .cancel = Work.cancel } };
+            if (current.cancel_state == .canceling and current.cancel_protection == .unblocked) Work.cancel(&work);
+        }
         self.suspendFiber();
         current.waiting = .none;
         if (work.cancellation) |*cancellation| {
@@ -679,9 +1150,11 @@ pub const WorkerIo = struct {
         } else {
             work.future.await(self.backing);
         }
-        if (comptime canCancel(Result)) {
+        if (cancelable) {
             if (work.result) |_| {} else |err| {
-                if (err == error.Canceled) current.canceled = false;
+                if (err == error.Canceled and current.cancel_state == .canceling) {
+                    current.cancel_state = .canceled;
+                }
             }
         }
         return work.result;
@@ -699,7 +1172,7 @@ pub const WorkerIo = struct {
     }
 
     fn immediate(comptime name: []const u8) bool {
-        const names = .{ "crashHandler", "now", "clockResolution", "futexWake", "lockStderr", "tryLockStderr", "unlockStderr", "processReplace", "processSetCurrentDir", "processSetCurrentPath" };
+        const names = .{ "crashHandler", "now", "clockResolution", "futexWake", "unlockStderr", "processReplace", "processSetCurrentDir", "processSetCurrentPath" };
         inline for (names) |item| if (std.mem.eql(u8, name, item)) return true;
         return false;
     }
@@ -747,7 +1220,25 @@ pub const WorkerIo = struct {
 
     const vtable: Io.VTable = makeVtable();
     fn makeVtable() Io.VTable {
-        const overrides = .{ .async = asyncTask, .concurrent = concurrentTask, .await = awaitTask, .cancel = cancelTask, .groupAsync = groupAsync, .groupConcurrent = groupConcurrent, .groupAwait = groupAwait, .groupCancel = groupCancel, .checkCancel = checkCancel, .recancel = recancel, .swapCancelProtection = swapCancelProtection };
+        const overrides = .{
+            .async = asyncTask,
+            .concurrent = concurrentTask,
+            .await = awaitTask,
+            .cancel = cancelTask,
+            .groupAsync = groupAsync,
+            .groupConcurrent = groupConcurrent,
+            .groupAwait = groupAwait,
+            .groupCancel = groupCancel,
+            .checkCancel = checkCancel,
+            .recancel = recancel,
+            .swapCancelProtection = swapCancelProtection,
+            .batchAwaitAsync = batchAwaitAsync,
+            .batchAwaitConcurrent = batchAwaitConcurrent,
+            .batchCancel = batchCancel,
+            .sleep = sleepTask,
+            .lockStderr = lockStderr,
+            .tryLockStderr = tryLockStderr,
+        };
         var result: Io.VTable = undefined;
         inline for (@typeInfo(Io.VTable).@"struct".field_names) |name| {
             @field(result, name) = if (@hasField(@TypeOf(overrides), name)) @field(overrides, name) else Forward(name).call;

@@ -126,14 +126,20 @@ pub const Queue = struct {
     }
 
     pub fn nextTimeout(self: *Queue, now: i64, maximum: i32) i32 {
-        if (self.scheduler) |scheduler| if (scheduler.hasReady()) return 0;
+        var limit = maximum;
+        if (self.scheduler) |scheduler| {
+            if (scheduler.nextTimeoutMs(limit)) |ms| {
+                if (ms == 0) return 0;
+                limit = @min(limit, ms);
+            }
+        }
         const worker = self.workerIo();
         self.mutex.lockUncancelable(worker);
         defer self.mutex.unlock(worker);
         if (self.idle.first != null) return 0;
-        const node = self.scheduled.first orelse return maximum;
+        const node = self.scheduled.first orelse return limit;
         const task: *Task = @alignCast(@fieldParentPtr("node", node));
-        return @intCast(std.math.clamp(task.at.? -| now, 0, maximum));
+        return @intCast(std.math.clamp(task.at.? -| now, 0, limit));
     }
 
     /// One batch per turn lets input and paint run between result batches.
