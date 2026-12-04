@@ -1443,6 +1443,38 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     json_bench_step.dependOn(&run_json_bench.step);
     test_step.dependOn(&json_bench_tests.step);
 
+    const markdown_bench_module = createTestRootModule(
+        b,
+        target,
+        optimize,
+        codegen,
+        onig,
+        vscode_textmate,
+        ui,
+        minimist,
+        markdown,
+        vscode_syntax,
+        ghostty_vt,
+        onig_paths,
+        onig_static,
+        true,
+        false,
+        bench_file,
+        "src/markdown_bench_tests.zig",
+    );
+    const markdown_bench_tests = b.addTest(.{
+        .name = "markdown_bench",
+        .root_module = markdown_bench_module,
+        .filters = &.{b.option([]const u8, "markdown-bench-filter", "Filter native Markdown language service benchmarks") orelse "benchmark: Markdown"},
+    });
+    applyCompileOptions(markdown_bench_tests, codegen);
+    const run_markdown_bench = std.Build.Step.Run.create(b, "run Markdown language service benchmarks");
+    run_markdown_bench.addArtifactArg(markdown_bench_tests);
+    run_markdown_bench.stdio = .inherit;
+    const markdown_bench_step = b.step("bench-markdown", "Run the native Markdown language service allocation and performance benchmarks");
+    markdown_bench_step.dependOn(&run_markdown_bench.step);
+    test_step.dependOn(&markdown_bench_tests.step);
+
     // Debug-build performance harness for the file-open/edit hot paths. The
     // tests are skipped in the normal suite unless this step enables them.
     const bench_tests = b.addTest(.{

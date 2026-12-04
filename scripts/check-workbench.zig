@@ -46,6 +46,7 @@ const test_registration_roots = [_][]const u8{
     "src/gallery_qualification_tests.zig",
     "src/json_bench_tests.zig",
     "src/json_tests.zig",
+    "src/markdown_bench_tests.zig",
     "src/watcher_tests.zig",
     "src/terminal_tests.zig",
     "src/model_bench_tests.zig",
