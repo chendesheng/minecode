@@ -11575,7 +11575,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &previous_f5));
     try std.testing.expectEqual(original_index, widget.current_change.?);
     const original = widget.original_editor;
-    try std.testing.expect(!widget.inline_mode);
+    try std.testing.expect(!widget.inlineMode());
     try wb.commands.execute("workbench.action.compareEditor.swapSides");
     try std.testing.expectEqual(original, widget.modified_editor);
     // Commit labels cannot be re-resolved as Git refs; refresh is a no-op.
@@ -11605,7 +11605,7 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     try std.testing.expect(tab.controllers.?.find.isOpen());
     try wb.commands.execute("diffEditor.setViewMode.inline");
     try finishConfigurationUpdates(wb);
-    try std.testing.expect(tab.diff.?.widget.inline_mode);
+    try std.testing.expect(tab.diff.?.widget.inlineMode());
     try wb.commands.execute("diffEditor.setViewMode.sideBySide");
     try finishConfigurationUpdates(wb);
     try std.testing.expect(tab.diff.?.widget.sideBySide());
@@ -12656,7 +12656,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .right }));
     try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .enter }));
     try finishConfigurationUpdates(wb);
-    try std.testing.expect(widget.inline_mode);
+    try std.testing.expect(widget.inlineMode());
 
     // Both upstream secondary title actions are registered and use the
     // active diff's context, not a global menu switch.
@@ -13269,7 +13269,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     try std.testing.expect(!multi.widget.impl.allCollapsed());
     try std.testing.expect(!keys_service.getValue("multiDiffEditorAllCollapsed").boolean);
     try wb.commands.execute("diffEditor.setViewMode.inline");
-    try std.testing.expect(multi.widget.activeControl().?.inline_mode);
+    try std.testing.expect(multi.widget.activeControl().?.inlineMode());
     try wb.commands.execute("diffEditor.setViewMode.sideBySide");
     try std.testing.expect(multi.widget.activeControl().?.sideBySide());
     var output: std.Io.Writer.Allocating = .init(allocator);

@@ -175,7 +175,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         modified_label: []u8,
         options_observable: *observableModule.ObservableValue(Options, void),
         accessibility_help_keybinding: ?[]u8 = null,
-        inline_mode: bool = false,
+        inline_mode_observable: *observableModule.ObservableValue(bool, void),
         width_based_layout: diff_editor_options.WidthBasedLayout = .{},
         smooth_resize: SmoothResize = .{},
 
@@ -521,6 +521,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer width_observable.destroy();
             const height_observable = try observableModule.observableValue(usize, void, allocator, "DiffEditorWidget.height", @max(height, 1), null);
             errdefer height_observable.destroy();
+            const inline_mode_observable = try observableModule.observableValue(bool, void, allocator, "DiffEditorWidget.inlineMode", false, null);
+            errdefer inline_mode_observable.destroy();
             self.* = .{
                 .allocator = allocator,
                 .io = io,
@@ -546,6 +548,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .modified_view = undefined,
                 .width_observable = width_observable,
                 .height_observable = height_observable,
+                .inline_mode_observable = inline_mode_observable,
             };
             return self;
         }
@@ -721,7 +724,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.original_label = original_label_copy;
             self.modified_label = modified_label_copy;
             self.options_observable.set(normalized_options, null, null);
-            self.inline_mode = is_inline;
+            self.inline_mode_observable.set(is_inline, null, null);
             self.focused = retained.focus;
             if (is_inline) self.focused = .modified;
             self.view_model = diff_model;
@@ -780,6 +783,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.options_observable.destroy();
             self.width_observable.destroy();
             self.height_observable.destroy();
+            self.inline_mode_observable.destroy();
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
             self.chrome.deinit();
@@ -947,7 +951,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             var config = self.decorations.currentConfig();
             config.render_indicators = self.currentOptions().render_indicators;
             config.show_empty_decorations = self.currentOptions().show_empty_decorations;
-            config.use_true_inline_view = self.currentOptions().use_true_inline_view and self.inline_mode;
+            config.use_true_inline_view = self.currentOptions().use_true_inline_view and self.inlineMode();
             const show_moves = self.currentOptions().show_moves and self.sideBySide();
             const compare = if (show_moves) self.view_model.movedTextToCompare() else null;
             self.zones.setCompareMove(if (compare) |index| &self.state().?.moved_texts[index] else null, self.focused == .original);
@@ -1007,6 +1011,14 @@ pub fn DiffEditorWidget(comptime View: type) type {
             return self.height_observable.observable();
         }
 
+        pub fn inlineMode(self: *const Self) bool {
+            return self.inline_mode_observable.get();
+        }
+
+        pub fn inlineModeObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+            return self.inline_mode_observable.observable();
+        }
+
         pub fn state(self: *const Self) ?*const DiffState {
             return if (self.hasModel()) self.view_model.stateRef() else null;
         }
@@ -1016,12 +1028,12 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         pub fn sideBySide(self: *const Self) bool {
-            return !self.inline_mode;
+            return !self.inlineMode();
         }
 
         fn setInlineMode(self: *Self, inline_mode: bool) !void {
-            if (self.inline_mode == inline_mode) return;
-            self.inline_mode = inline_mode;
+            if (self.inlineMode() == inline_mode) return;
+            self.inline_mode_observable.set(inline_mode, null, null);
             if (inline_mode) {
                 self.sash.cancelDrag();
                 self.view_model.setMovedTextToCompare(null);
@@ -1103,12 +1115,12 @@ pub fn DiffEditorWidget(comptime View: type) type {
             const resize_start = smooth_resize_start_width orelse self.smooth_resize.widthChanged(self.currentWidth(), width);
             self.width_based_layout.setWidth(self.currentOptions(), width, resize_start, false, smart_inline);
             const inline_mode = !self.width_based_layout.renderSideBySide(self.currentOptions(), false, smart_inline);
-            if (self.inline_mode != inline_mode) {
+            if (self.inlineMode() != inline_mode) {
                 self.setInlineMode(inline_mode) catch |err| {
                     self.modified_editor.setMessage("diff layout failed: {s}", .{@errorName(err)});
                 };
             }
-            self.gutter_toolbar.setInlineMode(self.inline_mode) catch {};
+            self.gutter_toolbar.setInlineMode(self.inlineMode()) catch {};
             self.hide_unchanged.setSideBySide(self.sideBySide());
             self.width_observable.set(@max(width, 1), null, null);
             self.height_observable.set(@max(height, 1), null, null);
@@ -1135,7 +1147,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         fn updateContextState(self: *Self, smart_inline: bool) void {
             const next: ContextState = .{
                 .has_changes = self.changeCount() > 0,
-                .inline_mode = self.inline_mode,
+                .inline_mode = self.inlineMode(),
                 .automatic_side_by_side = self.width_based_layout.renderSideBySideInAutomaticMode(self.currentOptions(), false, smart_inline),
                 .temporary_inline_mode = self.width_based_layout.temporaryInlineMode(),
                 .render_side_by_side = self.currentOptions().render_side_by_side,
@@ -1359,7 +1371,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             _ = self.original_view.setFocused(false);
             _ = self.modified_view.setFocused(was_focused);
             if (was_focused) self.modified_view.focusEditor();
-            if (self.inline_mode) self.original_view.detach();
+            if (self.inlineMode()) self.original_view.detach();
             try self.gutter_toolbar.setEditors(self.original_editor, self.modified_editor);
             self.layout(self.currentWidth(), self.currentHeight());
             if (self.current_change) |index| self.revealChange(index);

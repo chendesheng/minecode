@@ -682,7 +682,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(widget.original_editor.gutterGlyphWidth() + widget.original_editor.gutterNumberWidth(), widths.original);
             try testing.expectEqual(@as(usize, 28), widths.modified + widths.original);
             try testing.expectEqual(@as(usize, 2), widths.overview);
-            try testing.expect(widget.inline_mode);
+            try testing.expect(widget.inlineMode());
             var original = try widget.originalModel().getLineContent(1);
             defer original.deinit();
             try testing.expectEqualStrings("a", original.items);
@@ -700,7 +700,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(editor, widget.modified_editor);
             try testing.expectEqual(version, editor.model.getVersionId());
             widget.layout(30, 5);
-            try testing.expect(widget.inline_mode);
+            try testing.expect(widget.inlineMode());
             try testing.expectEqual(editor, widget.modified_editor);
             try testing.expectEqual(version, editor.model.getVersionId());
             const whitespace = try editor.viewLayout().getWhitespaces(allocator);
@@ -1540,7 +1540,7 @@ pub fn Tests(comptime View: type) type {
             );
             defer widget.destroy();
 
-            try std.testing.expect(widget.inline_mode);
+            try std.testing.expect(widget.inlineMode());
             try std.testing.expectEqual(@as(usize, 3), widget.lineCount());
             var line = try widget.modified_editor.model.getLineContent(2);
             defer line.deinit();

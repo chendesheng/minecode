@@ -113,7 +113,7 @@ pub fn Tests(comptime View: type) type {
             var options = view.widget.currentOptions();
             options.render_side_by_side = false;
             try testing.expect(try view.updateOptions(options));
-            try testing.expect(view.widget.inline_mode);
+            try testing.expect(view.widget.inlineMode());
             try testing.expectEqual(existing_widget, view.widget);
             try testing.expectEqual(original_model, view.widget.originalModel());
             try testing.expectEqual(modified_model, view.widget.modifiedModel());
