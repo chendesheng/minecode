@@ -533,6 +533,8 @@ pub const TerminalWorkbench = struct {
     sticky_definition_version: u64 = std.math.maxInt(u64),
     sticky_definition_present: bool = false,
     definitions_peek: ?*definitions_peek_mod.DefinitionsPeek = null,
+    list_search_surface: ?ui.Surface = null,
+    placeholder_surface: ?ui.Surface = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
@@ -596,6 +598,8 @@ pub const TerminalWorkbench = struct {
         self.sticky_definition_version = std.math.maxInt(u64);
         self.sticky_definition_present = false;
         self.definitions_peek = null;
+        self.list_search_surface = null;
+        self.placeholder_surface = null;
         self.allocator = allocator;
         self.view_factory = view_factory;
         self.io = io;
@@ -2090,6 +2094,10 @@ pub const TerminalWorkbench = struct {
             peek.deinit();
             self.definitions_peek = null;
         }
+        if (self.list_search_surface) |*surface| surface.deinit();
+        self.list_search_surface = null;
+        if (self.placeholder_surface) |*surface| surface.deinit();
+        self.placeholder_surface = null;
         if (self.language_status_contribution) |contribution| contribution.deinit();
         self.language_status_contribution = null;
         self.cancelJsonActivation();

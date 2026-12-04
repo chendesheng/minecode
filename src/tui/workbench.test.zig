@@ -16780,3 +16780,33 @@ test "Workbench: definitions peek lists targets with source previews" {
     try std.testing.expect(std.mem.indexOf(u8, text, "peek.txt:2:1") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "first line") != null);
 }
+
+test "Workbench: list-search and empty-view host overlays render through DOM" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const window = try TestWindow.init(allocator, io, &.{}, 64, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    if (!wb.geometry().sidebarShown()) try wb.commands.execute("workbench.action.toggleSidebarVisibility");
+    try std.testing.expect(wb.geometry().sidebarShown());
+    wb.list_search.active = true;
+    @memcpy(wb.list_search.query[0..3], "abc");
+    wb.list_search.query_len = 3;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const text = try frameText(allocator, &wb.frame);
+    defer allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
+    try std.testing.expect(wb.list_search_surface != null);
+
+    // An unknown active view exercises the host's empty-view fallback.
+    wb.list_search.active = false;
+    wb.activity_bar_part.active_id = "phase6-placeholder";
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    const placeholder = try frameText(allocator, &wb.frame);
+    defer allocator.free(placeholder);
+    try std.testing.expect(std.mem.indexOf(u8, placeholder, "Nothing to show here") != null);
+    try std.testing.expect(wb.placeholder_surface != null);
+}

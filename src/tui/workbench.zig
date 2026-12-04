@@ -366,21 +366,74 @@ fn paintActivityBar(self: *Workbench) void {
 
 /// Paints the `/` type-navigation query over the side bar title row, keeping
 /// the input on top of the section header as requested.
-fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) void {
+fn paintListSearch(self: *Workbench, sidebar_rect: ui.Rect) !void {
     const title = sidebar_part_mod.layout(&self.sidebar_part, sidebar_rect).title;
     if (title.h == 0) return;
     const x = ui.cell.snap(title.x);
     const y = ui.cell.snap(title.y);
     const width = ui.cell.snap(title.w);
     if (width == 0) return;
-    const style = ui.cell.PaintStyle{
-        .fg = ui.cell.packColor(self.themeColor("input.foreground", .{ 204, 204, 204 })),
-        .bg = ui.cell.packColor(self.themeColor("input.background", .{ 60, 60, 60 })),
-    };
-    self.frame.next.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1, style);
+    const foreground = self.themeColor("input.foreground", .{ 204, 204, 204 });
+    const background = self.themeColor("input.background", .{ 60, 60, 60 });
     const query = self.list_search.query[0..self.list_search.query_len];
-    _ = paintText(&self.frame.next, x + 1, y, x + width -| 1, "/", style);
-    _ = paintText(&self.frame.next, x + 2, y, x + width -| 1, query, style);
+    const segments = [_]HostTextSegment{
+        .{ .x = 1, .text = "/", .color = foreground },
+        .{ .x = 2, .text = query, .color = foreground },
+    };
+    try blitHostTextSurface(self, &self.list_search_surface, x, y, width, 1, background, &segments);
+}
+
+const HostTextSegment = struct { x: usize, text: []const u8, color: ui.Color };
+
+/// Host-level one-row/body overlays that are not inside a pane DOM surface.
+/// Keep a retained `ui.Surface` and blit its painted cells into the frame so
+/// the host compositor no longer writes these text runs directly.
+fn blitHostTextSurface(
+    self: *Workbench,
+    surface: *?ui.Surface,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    background: ui.Color,
+    segments: []const HostTextSegment,
+) !void {
+    if (width == 0 or height == 0) return;
+    if (surface.*) |*value| {
+        try value.resize(width, height);
+    } else {
+        surface.* = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = height });
+    }
+    const doc = surface.*.?.document();
+    doc.clear();
+    const root = try doc.createElement(.div);
+    root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = @floatFromInt(height) },
+        .background = background,
+    });
+    doc.setRoot(root);
+    for (segments) |segment| {
+        if (segment.x >= width) continue;
+        const node = try doc.createElement(.div);
+        node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(segment.x) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width -| segment.x) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = segment.color,
+        });
+        if (segment.text.len > 0) _ = try node.appendChild(try doc.createText(segment.text));
+        _ = try root.appendChild(node);
+    }
+    try surface.*.?.paintFrame();
+    try self.frame.next.blit(surface.*.?.grid(), x, y, width, height);
 }
 
 /// Draws UTF-8 text and returns the next cell column.
@@ -414,7 +467,7 @@ fn paintSidebarContents(self: *Workbench) !void {
         self.theme_palette,
         sidebarBadges(self, &badge_texts, &badges),
     );
-    if (self.list_search.active) paintListSearch(self, rect);
+    if (self.list_search.active) try paintListSearch(self, rect);
     const content = sidebar_part_mod.contentRect(&self.sidebar_part, rect);
     const active_id = self.activity_bar_part.active_id orelse "";
     if (std.mem.eql(u8, active_id, "explorer")) {
@@ -428,7 +481,7 @@ fn paintSidebarContents(self: *Workbench) !void {
                 .cell_borders = self.part.cell_borders,
             });
         } else {
-            renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, content, focused);
         }
     } else if (std.mem.eql(u8, active_id, "search")) {
         if (self.search_window.view) |view| {
@@ -438,7 +491,7 @@ fn paintSidebarContents(self: *Workbench) !void {
                 .border_capabilities = self.part.cell_border_capabilities,
             });
         } else {
-            renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, content, focused);
         }
     } else if (self.activeSidebarViewContainer()) |container| {
         // Every other side-bar container (Source Control, Extensions, …)
@@ -447,7 +500,7 @@ fn paintSidebarContents(self: *Workbench) !void {
         container.always_show_header_actions = if (self.configuration) |config| config.getBool("workbench.view.alwaysShowHeaderActions", false) else false;
         try container.render(&self.frame.next, content, focused, self.theme_palette);
     } else {
-        renderPlaceholder(self, content, focused);
+        try renderPlaceholder(self, content, focused);
     }
 }
 
@@ -517,22 +570,22 @@ fn renderPanel(self: *Workbench) !void {
         if (self.terminal_service) |service| {
             try self.terminal_tabbed_view.render(&self.frame.next, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
         } else {
-            renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, content, focused);
         }
     } else if (std.mem.eql(u8, active_id, @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID)) {
         if (self.output_view) |*view| view.render(&self.frame.next, content, self.focus == .output, self.theme_palette);
     } else if (std.mem.eql(u8, active_id, BulkEditPane.ID)) {
-        if (self.bulk_edit_preview) |*view| view.render(&self.frame.next, content, self.focus == .bulk_edit, self.theme_palette) else renderPlaceholder(self, content, focused);
+        if (self.bulk_edit_preview) |*view| view.render(&self.frame.next, content, self.focus == .bulk_edit, self.theme_palette) else try renderPlaceholder(self, content, focused);
     } else if (std.mem.eql(u8, active_id, PROBLEMS_CONTAINER_ID)) {
         if (self.problems_view) |*view| {
             try view.render(&self.frame.next, content, self.focus == .problems, .{ .show_header = false });
         } else {
-            renderPlaceholder(self, content, focused);
+            try renderPlaceholder(self, content, focused);
         }
     } else if (self.panel_part.getViewPaneContainer(active_id)) |container| {
         try container.render(&self.frame.next, content, self.focus == .panel, self.theme_palette);
     } else {
-        renderPlaceholder(self, content, focused);
+        try renderPlaceholder(self, content, focused);
     }
 }
 
@@ -600,17 +653,15 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     }
 }
 
-fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) void {
+fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) !void {
     const x = ui.cell.snap(rect.x);
     const y = ui.cell.snap(rect.y);
     const width = ui.cell.snap(rect.w);
     const height = ui.cell.snap(rect.h);
     if (width == 0 or height == 0) return;
 
-    const bg = ui.cell.PaintStyle{
-        .fg = ui.cell.packColor(self.themeColor("sideBar.foreground", .{ 190, 190, 190 })),
-        .bg = ui.cell.packColor(self.themeColor("sideBar.background", .{ 30, 30, 33 })),
-    };
+    const foreground = self.themeColor("sideBar.foreground", .{ 190, 190, 190 });
+    const background = self.themeColor("sideBar.background", .{ 30, 30, 33 });
     const active_id = self.activity_bar_part.active_id orelse "";
     const title = if (std.mem.eql(u8, active_id, "scm"))
         "Source Control is unavailable (no Git repository)"
@@ -619,10 +670,8 @@ fn renderPlaceholder(self: *Workbench, rect: ui.Rect, focused: bool) void {
         "No folder is open"
     else
         "Nothing to show here";
-    self.frame.next.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), bg);
-    // The side bar title is painted by the part; the placeholder only
-    // renders the container content.
-    drawPlainText(&self.frame.next, x + 1, y, width -| 2, title, bg);
+    const segments = [_]HostTextSegment{.{ .x = 1, .text = title, .color = foreground }};
+    try blitHostTextSurface(self, &self.placeholder_surface, x, y, width, height, background, &segments);
     _ = focused;
 }
 
