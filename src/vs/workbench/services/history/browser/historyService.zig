@@ -49,18 +49,18 @@ pub const EditorNavigationStackEntry = struct {
 
 pub const EditorNavigationStack = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(*EditorNavigationStackEntry),
+    entries: std.ArrayList(*EditorNavigationStackEntry),
     // Number of entries through the current entry, including it.
     cursor: usize = 0,
     previous_cursor: ?usize = null,
     max: usize = 50,
 
     pub fn init(allocator: Allocator) EditorNavigationStack {
-        return .{ .allocator = allocator, .entries = std.array_list.Managed(*EditorNavigationStackEntry).init(allocator) };
+        return .{ .allocator = allocator, .entries = .empty };
     }
 
     pub fn deinit(self: *EditorNavigationStack) void {
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn clear(self: *EditorNavigationStack) void {
@@ -131,7 +131,7 @@ pub const EditorNavigationStack = struct {
             _ = self.entries.orderedRemove(0);
             self.cursor -|= 1;
         }
-        self.entries.append(entry) catch return;
+        self.entries.append(self.allocator, entry) catch return;
         self.cursor = self.entries.items.len;
     }
 
@@ -184,11 +184,11 @@ pub const HistoryService = struct {
     history_loaded: bool = false,
     /// All navigation entries are owned by this pool and shared by the
     /// default, group and editor scoped stacks.
-    entries: std.array_list.Managed(*EditorNavigationStackEntry),
+    entries: std.ArrayList(*EditorNavigationStackEntry),
     default_stacks: EditorNavigationStacks,
     group_stacks: std.AutoHashMap(editor_common.GroupIdentifier, *EditorNavigationStacks),
     editor_stacks: std.StringHashMap(*EditorNavigationStacks),
-    closed_editors: std.array_list.Managed(ClosedEditor),
+    closed_editors: std.ArrayList(ClosedEditor),
     closed_batch_id: u64 = 0,
 
     editor_host: ?EditorHost = null,
@@ -487,11 +487,11 @@ pub const HistoryService = struct {
         return .{
             .allocator = allocator,
             .paths = std.array_list.Managed([]u8).init(allocator),
-            .entries = std.array_list.Managed(*EditorNavigationStackEntry).init(allocator),
+            .entries = .empty,
             .default_stacks = EditorNavigationStacks.init(allocator),
             .group_stacks = std.AutoHashMap(editor_common.GroupIdentifier, *EditorNavigationStacks).init(allocator),
             .editor_stacks = std.StringHashMap(*EditorNavigationStacks).init(allocator),
-            .closed_editors = std.array_list.Managed(ClosedEditor).init(allocator),
+            .closed_editors = .empty,
         };
     }
 
@@ -521,9 +521,9 @@ pub const HistoryService = struct {
         }
         self.editor_stacks.deinit();
         for (self.closed_editors.items) |closed| self.allocator.free(closed.path);
-        self.closed_editors.deinit();
+        self.closed_editors.deinit(self.allocator);
         for (self.entries.items) |entry| entry.deinit(self.allocator);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     /// Upstream `HistoryService` receives `IStorageService` through the
@@ -817,7 +817,7 @@ pub const HistoryService = struct {
         errdefer self.allocator.free(owned_path);
         entry.* = .{ .group_id = group_id, .path = owned_path, .selection = selection, .top_view_line = top_view_line };
         const stacks = try self.currentStacks(group_id, path);
-        try self.entries.append(entry);
+        try self.entries.append(self.allocator, entry);
         stacks.record(entry, reason);
         self.updateNavigationContext();
     }
@@ -846,7 +846,7 @@ pub const HistoryService = struct {
             const old = self.closed_editors.orderedRemove(0);
             self.allocator.free(old.path);
         }
-        try self.closed_editors.append(closed);
+        try self.closed_editors.append(self.allocator, closed);
     }
 
     pub fn clear(self: *HistoryService) void {
