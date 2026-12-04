@@ -572,6 +572,11 @@ pub const Extensions = struct {
         }
 
         fn destroy(self: *AsyncStart) void {
+            // Cancel joins the worker/boot fiber, whose deferred completion
+            // can post again after the first cancellation. Unlink both
+            // intrusive tasks only after their producers have stopped.
+            self.worker_completion.cancel();
+            self.boot_completion.cancel();
             for (self.paths) |entry| self.allocator.free(entry.path);
             self.allocator.free(self.paths);
             self.allocator.free(self.user_data_dir);
@@ -6959,6 +6964,36 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: disposing a partially started host unregisters providers and cancels editor work" {
             if (!build_options.e2e) return error.SkipZigTest;
             try verifySlowStartup(true);
+        }
+
+        test "Extensions: canceling asynchronous startup unlinks deferred completion" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(root);
+            const Probe = struct {
+                called: bool = false,
+                fn complete(context: *anyopaque, _: ?*Extensions, _: ?anyerror) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.called = true;
+                }
+            };
+            var probe = Probe{};
+            const pending = try Extensions.AsyncStart.start(a, io, window.workbench.extensionHostServices(), &.{.{ .path = "host/test-fixtures/slow-startup", .is_under_development = true }}, root, "host/dist", .{}, &probe, Probe.complete);
+            // Keep only the node's address for the assertion, not the freed
+            // AsyncStart payload. Cancel joins the not-yet-dispatched fiber.
+            const completion_node = &pending.worker_completion.node;
+            pending.cancel();
+            var cursor = window.workbench.window_events.scheduled.first;
+            while (cursor) |node| : (cursor = node.next) {
+                try std.testing.expect(node != completion_node);
+            }
+            try std.testing.expect(!probe.called);
         }
 
         fn verifySlowStartup(abort_start: bool) !void {
