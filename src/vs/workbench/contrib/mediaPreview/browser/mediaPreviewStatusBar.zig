@@ -159,7 +159,8 @@ pub const MediaPreviewStatus = struct {
                 } else |_| {}
             }
         }
-        self.update(if (pane) |active| active.imageStatusInfo() else null);
+        const info: ?*const Info = if (pane) |active| if (active.imageStatusInfo()) |ptr| @ptrCast(@alignCast(ptr)) else null else null;
+        self.update(if (info) |value| value.* else null);
     }
 
     pub fn update(self: *MediaPreviewStatus, info: ?Info) void {

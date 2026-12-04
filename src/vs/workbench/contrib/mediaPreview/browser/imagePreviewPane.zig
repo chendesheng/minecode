@@ -61,6 +61,7 @@ fn runImageLoad(job: *ImageLoadJob) image_preview_editor.LoadedImage {
 }
 
 pub const ImagePreviewPane = struct {
+    status_info_cache: media_status.Info = .{},
     allocator: Allocator,
     io: Io,
     /// Io used for interactive/reload loads. Null keeps the synchronous
@@ -263,6 +264,13 @@ pub const ImagePreviewPane = struct {
 
     pub fn currentScale(self: *const ImagePreviewPane) viewer_mod.Scale {
         return self.editor.viewer.scale;
+    }
+
+    /// Opaque-friendly accessor for the editor pane, which must not import
+    /// this contribution's status type.
+    pub fn statusInfoPtr(self: *ImagePreviewPane) *const media_status.Info {
+        self.status_info_cache = self.statusInfo();
+        return &self.status_info_cache;
     }
 
     pub fn statusInfo(self: *const ImagePreviewPane) media_status.Info {

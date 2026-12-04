@@ -1320,9 +1320,10 @@ pub const Tab = struct {
         return &pane.editor.on_did_change_metadata;
     }
 
-    pub fn imageStatusInfo(self: *Tab) ?@import("../../../contrib/mediaPreview/browser/mediaPreviewStatusBar.zig").Info {
+    /// Opaque image status snapshot owned by the media preview pane.
+    pub fn imageStatusInfo(self: *Tab) ?*const anyopaque {
         const pane = self.image_preview orelse return null;
-        return pane.statusInfo();
+        return @ptrCast(pane.statusInfoPtr());
     }
 
     pub fn handleSettingsKey(self: *Tab, event: *const ui.KeyEvent) !bool {

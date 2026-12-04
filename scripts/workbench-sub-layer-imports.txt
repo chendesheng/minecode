@@ -38,7 +38,6 @@ src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/markdown/browser/markdownPreviewConfig.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig
