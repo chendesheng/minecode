@@ -162,7 +162,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: derives show-moves and true-inline options" {
-            const widget = try DiffEditorWidget.create(View.init, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 1200, 8, .{ .show_moves = true, .use_true_inline_view = true });
+            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 1200, 8, .{ .show_moves = true, .use_true_inline_view = true });
             defer widget.destroy();
             try testing.expect(widget.sideBySide());
             try testing.expect(widget.showMoves());
