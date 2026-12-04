@@ -29,9 +29,9 @@ fn listOf(allocator: Allocator, items: []const *AstNode) !*AstNode {
 }
 
 fn testMerge(allocator: Allocator, lists: []const *AstNode) !void {
-    var clones = ArrayList(*AstNode).init(allocator);
-    defer clones.deinit();
-    for (lists) |list| try clones.append(try list.clone(allocator));
+    var clones: std.ArrayList(*AstNode) = .empty;
+    defer clones.deinit(allocator);
+    for (lists) |list| try clones.append(allocator, try list.clone(allocator));
 
     const merged_unflattened = (try concat23Trees(allocator, clones.items)) orelse try ast.makeEmptyList(allocator);
     const merged = try merged_unflattened.flattenLists(allocator);

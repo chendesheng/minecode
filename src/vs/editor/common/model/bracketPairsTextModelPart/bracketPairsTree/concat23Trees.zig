@@ -145,7 +145,7 @@ fn concat(allocator: Allocator, scratch: Allocator, node1: *AstNode, node2: *Ast
 const ParentStack = struct {
     inline_buf: [64]*AstNode = undefined,
     inline_len: usize = 0,
-    overflow: ?ArrayList(*AstNode) = null,
+    overflow: ?std.ArrayList(*AstNode) = null,
     scratch: Allocator,
 
     fn init(scratch: Allocator) ParentStack {
@@ -153,12 +153,12 @@ const ParentStack = struct {
     }
 
     fn deinit(self: *ParentStack) void {
-        if (self.overflow) |*list| list.deinit();
+        if (self.overflow) |*list| list.deinit(self.scratch);
     }
 
     fn append(self: *ParentStack, node: *AstNode) !void {
         if (self.overflow) |*list| {
-            try list.append(node);
+            try list.append(self.scratch, node);
             return;
         }
         if (self.inline_len < self.inline_buf.len) {
@@ -166,7 +166,7 @@ const ParentStack = struct {
             self.inline_len += 1;
             return;
         }
-        var list = try ArrayList(*AstNode).initCapacity(self.scratch, self.inline_buf.len * 2);
+        var list = try std.ArrayList(*AstNode).initCapacity(self.scratch, self.inline_buf.len * 2);
         list.appendSliceAssumeCapacity(&self.inline_buf);
         list.appendAssumeCapacity(node);
         self.overflow = list;

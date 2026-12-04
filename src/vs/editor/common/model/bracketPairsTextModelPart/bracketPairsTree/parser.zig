@@ -36,8 +36,8 @@ pub const Parser = struct {
     pub fn parseList(self: *Parser, opened: SmallImmutableSet, level: usize) !*AstNode {
         var inline_items: [8]*AstNode = undefined;
         var inline_len: usize = 0;
-        var overflow: ?ArrayList(*AstNode) = null;
-        defer if (overflow) |*list| list.deinit();
+        var overflow: ?std.ArrayList(*AstNode) = null;
+        defer if (overflow) |*list| list.deinit(self.scratch);
         while (true) {
             if (try self.tryReadChildFromCache(opened)) |cached| {
                 try appendChild(self.scratch, &inline_items, &inline_len, &overflow, cached);
@@ -64,11 +64,11 @@ pub const Parser = struct {
         scratch: Allocator,
         inline_items: *[8]*AstNode,
         inline_len: *usize,
-        overflow: *?ArrayList(*AstNode),
+        overflow: *?std.ArrayList(*AstNode),
         node: *AstNode,
     ) !void {
         if (overflow.*) |*list| {
-            try list.append(node);
+            try list.append(scratch, node);
             return;
         }
         if (inline_len.* < inline_items.len) {
@@ -76,7 +76,7 @@ pub const Parser = struct {
             inline_len.* += 1;
             return;
         }
-        var list = try ArrayList(*AstNode).initCapacity(scratch, inline_items.len * 2);
+        var list = try std.ArrayList(*AstNode).initCapacity(scratch, inline_items.len * 2);
         list.appendSliceAssumeCapacity(inline_items);
         list.appendAssumeCapacity(node);
         overflow.* = list;
