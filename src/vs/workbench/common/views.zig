@@ -100,7 +100,7 @@ pub const ViewRegistration = struct {
 /// and ViewContainerModel. View welcome-content contributions are not ported.
 pub const ViewsRegistry = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(RegisteredView),
+    entries: std.ArrayList(RegisteredView),
     on_views_registered: Emitter(ViewRegistration),
     on_views_deregistered: Emitter(ViewRegistration),
 
@@ -109,7 +109,7 @@ pub const ViewsRegistry = struct {
     pub fn init(allocator: Allocator) ViewsRegistry {
         return .{
             .allocator = allocator,
-            .entries = .init(allocator),
+            .entries = .empty,
             .on_views_registered = .init(allocator),
             .on_views_deregistered = .init(allocator),
         };
@@ -118,7 +118,7 @@ pub const ViewsRegistry = struct {
     pub fn deinit(self: *ViewsRegistry) void {
         self.on_views_registered.deinit();
         self.on_views_deregistered.deinit();
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn registerViews(self: *ViewsRegistry, descriptors: []const ViewDescriptor, container_id: []const u8) !void {
@@ -126,7 +126,7 @@ pub const ViewsRegistry = struct {
             if (self.getView(descriptor.id) != null) return error.AlreadyRegistered;
             for (descriptors[0..index]) |previous| if (std.mem.eql(u8, previous.id, descriptor.id)) return error.AlreadyRegistered;
         }
-        try self.entries.ensureUnusedCapacity(descriptors.len);
+        try self.entries.ensureUnusedCapacity(self.allocator, descriptors.len);
         for (descriptors) |descriptor| self.entries.appendAssumeCapacity(.{ .container_id = container_id, .descriptor = descriptor });
         try self.on_views_registered.fire(.{ .container_id = container_id, .views = descriptors });
     }
