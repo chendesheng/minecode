@@ -132,14 +132,14 @@ pub const InlineModelDecorationsComputer = struct {
         var decorations = ArrayList(ViewModelDecoration).init(self.allocator);
         errdefer decorations.deinit();
 
-        const inline_lists = try self.allocator.alloc(ArrayList(InlineDecoration), line_count);
+        const inline_lists = try self.allocator.alloc(std.ArrayList(InlineDecoration), line_count);
         var initialized_lists: usize = 0;
         errdefer {
-            for (inline_lists[0..initialized_lists]) |*list| list.deinit();
+            for (inline_lists[0..initialized_lists]) |*list| list.deinit(self.allocator);
             self.allocator.free(inline_lists);
         }
         for (inline_lists) |*list| {
-            list.* = ArrayList(InlineDecoration).init(self.allocator);
+            list.* = .empty;
             initialized_lists += 1;
         }
 
@@ -169,7 +169,7 @@ pub const InlineModelDecorationsComputer = struct {
                 const intersectedEnd = @min(endLineNumber, decoration_view_range.endLineNumber);
                 if (intersectedStart <= intersectedEnd) {
                     for (intersectedStart..intersectedEnd + 1) |line| {
-                        try inline_lists[line - startLineNumber].append(inline_decoration);
+                        try inline_lists[line - startLineNumber].append(self.allocator, inline_decoration);
                         if (options.affectsFont orelse false) {
                             hasVariableFonts[line - startLineNumber] = true;
                         }
@@ -184,7 +184,7 @@ pub const InlineModelDecorationsComputer = struct {
                         beforeContentClassName,
                         .Before,
                     );
-                    try inline_lists[decoration_view_range.startLineNumber - startLineNumber].append(inline_decoration);
+                    try inline_lists[decoration_view_range.startLineNumber - startLineNumber].append(self.allocator, inline_decoration);
                     if (options.affectsFont orelse false) {
                         hasVariableFonts[decoration_view_range.startLineNumber - startLineNumber] = true;
                     }
@@ -198,7 +198,7 @@ pub const InlineModelDecorationsComputer = struct {
                         afterContentClassName,
                         .After,
                     );
-                    try inline_lists[decoration_view_range.endLineNumber - startLineNumber].append(inline_decoration);
+                    try inline_lists[decoration_view_range.endLineNumber - startLineNumber].append(self.allocator, inline_decoration);
                     if (options.affectsFont orelse false) {
                         hasVariableFonts[decoration_view_range.endLineNumber - startLineNumber] = true;
                     }
@@ -215,11 +215,11 @@ pub const InlineModelDecorationsComputer = struct {
             self.allocator.free(inlineDecorations);
         }
         for (inline_lists, 0..) |*list, i| {
-            inlineDecorations[i] = try list.toOwnedSlice();
+            inlineDecorations[i] = try list.toOwnedSlice(self.allocator);
             converted_lists += 1;
         }
         const owned_decorations = try decorations.toOwnedSlice();
-        for (inline_lists) |*list| list.deinit();
+        for (inline_lists) |*list| list.deinit(self.allocator);
         self.allocator.free(inline_lists);
 
         return .{
@@ -294,14 +294,14 @@ pub const InjectedTextInlineDecorationsComputer = struct {
             return .{ .allocator = self.allocator, .lines = try self.allocator.alloc([]InlineDecoration, 0) };
 
         const breakOffsets = self.context.getBreakOffsets(self.context.context, modelLineNumber);
-        const lineInlineDecorations = try self.allocator.alloc(ArrayList(InlineDecoration), breakOffsets.len);
+        const lineInlineDecorations = try self.allocator.alloc(std.ArrayList(InlineDecoration), breakOffsets.len);
         var initialized: usize = 0;
         errdefer {
-            for (lineInlineDecorations[0..initialized]) |*list| list.deinit();
+            for (lineInlineDecorations[0..initialized]) |*list| list.deinit(self.allocator);
             self.allocator.free(lineInlineDecorations);
         }
         for (lineInlineDecorations) |*list| {
-            list.* = ArrayList(InlineDecoration).init(self.allocator);
+            list.* = .empty;
             initialized += 1;
         }
 
@@ -346,7 +346,7 @@ pub const InjectedTextInlineDecorationsComputer = struct {
                                 .RegularAffectingLetterSpacing
                             else
                                 .Regular;
-                            try lineInlineDecorations[outputLineIndex].append(InlineDecoration.init(range, inlineClassName, decoration_type));
+                            try lineInlineDecorations[outputLineIndex].append(self.allocator, InlineDecoration.init(range, inlineClassName, decoration_type));
                         }
                     }
                 }
@@ -369,10 +369,10 @@ pub const InjectedTextInlineDecorationsComputer = struct {
             self.allocator.free(lines);
         }
         for (lineInlineDecorations, 0..) |*list, i| {
-            lines[i] = try list.toOwnedSlice();
+            lines[i] = try list.toOwnedSlice(self.allocator);
             converted += 1;
         }
-        for (lineInlineDecorations) |*list| list.deinit();
+        for (lineInlineDecorations) |*list| list.deinit(self.allocator);
         self.allocator.free(lineInlineDecorations);
 
         return .{ .allocator = self.allocator, .lines = lines };

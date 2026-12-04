@@ -83,7 +83,7 @@ pub const ProjectedViewModelLines = struct {
     cursor_line_content: ArrayList(u8),
     view_line_content: ArrayList(u8),
     view_line_tokens: ?LineTokens,
-    view_line_inline_decorations: ArrayList(InlineDecoration),
+    view_line_inline_decorations: std.ArrayList(InlineDecoration),
 
     pub fn init(
         allocator: Allocator,
@@ -123,7 +123,7 @@ pub const ProjectedViewModelLines = struct {
             .cursor_line_content = ArrayList(u8).init(allocator),
             .view_line_content = ArrayList(u8).init(allocator),
             .view_line_tokens = null,
-            .view_line_inline_decorations = ArrayList(InlineDecoration).init(allocator),
+            .view_line_inline_decorations = .empty,
         };
         classifier_owned = false;
         projections_owned = false;
@@ -142,7 +142,7 @@ pub const ProjectedViewModelLines = struct {
         self.classifier.deinit();
         self.cursor_line_content.deinit();
         self.view_line_content.deinit();
-        self.view_line_inline_decorations.deinit();
+        self.view_line_inline_decorations.deinit(self.allocator);
         if (self.view_line_tokens) |*tokens| tokens.deinit();
         self.view_line_tokens = null;
     }
@@ -481,7 +481,7 @@ pub const ProjectedViewModelLines = struct {
                 });
                 var decorations = try computer.getInlineDecorations(info.model_line);
                 defer decorations.deinit();
-                try self.view_line_inline_decorations.appendSlice(decorations.lines[info.output_index]);
+                try self.view_line_inline_decorations.appendSlice(self.allocator, decorations.lines[info.output_index]);
                 result.inlineDecorations = self.view_line_inline_decorations.items;
             }
         }
