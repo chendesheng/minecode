@@ -12,7 +12,6 @@ const editor_options = @import("../../../common/config/editorOptions.zig");
 const terminal_editor_config = @import("../../config/terminalEditorConfiguration.zig");
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
-const StickyScrollHost = @import("../../../contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
 const theme_service = @import("../../../../platform/theme/common/themeService.zig");
 
 /// Terminal contribution callback for `View.applyEditorSettings`.
@@ -157,7 +156,7 @@ pub const IEditorView = struct {
         addConfigurationListener: *const fn (*anyopaque, ConfigurationListener) anyerror!void,
         removeConfigurationListener: *const fn (*anyopaque, ConfigurationListener) void,
         visibleRowOf: *const fn (*anyopaque, Position) ?usize,
-        stickyScrollHost: *const fn (*anyopaque) StickyScrollHost,
+        stickyScrollHost: *const fn (*anyopaque) *const anyopaque,
         interface: *const fn (*anyopaque) editorBrowser.IEditorKeyTarget,
         themeColors: *const fn (*anyopaque) ?theme_service.IColorTheme,
         lineStyleFunction: *const fn (*anyopaque) ViewLine.PartStyleFn,
@@ -347,7 +346,10 @@ pub const IEditorView = struct {
         return self.vtable.visibleRowOf(self.context, position);
     }
 
-    pub fn stickyScrollHost(self: *IEditorView) StickyScrollHost {
+    /// Opaque `StickyScrollHost` value owned by the concrete view; the
+    /// workbench casts it at the composition root without the browser view
+    /// importing the contribution.
+    pub fn stickyScrollHost(self: *IEditorView) *const anyopaque {
         return self.vtable.stickyScrollHost(self.context);
     }
 
@@ -554,9 +556,9 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.visibleRowOf(position);
             }
-            fn stickyScrollHost(context: *anyopaque) StickyScrollHost {
+            fn stickyScrollHost(context: *anyopaque) *const anyopaque {
                 const view: *Native = @ptrCast(@alignCast(context));
-                return view.stickyScrollHost();
+                return view.stickyScrollHostPtr();
             }
             fn interface(context: *anyopaque) editorBrowser.IEditorKeyTarget {
                 const view: *Native = @ptrCast(@alignCast(context));

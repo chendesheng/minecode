@@ -1915,7 +1915,7 @@ pub const Controllers = struct {
         errdefer editor.setFindController(null, null);
 
         self.view = view;
-        self.sticky_host = view.stickyScrollHost();
+        self.sticky_host = @as(*const StickyScrollHost, @ptrCast(@alignCast(view.stickyScrollHost()))).*;
         self.hover_sink = .{ .model = editor.model, .owner = 4 };
         self.word_sink = .{ .model = editor.model, .owner = 3 };
 

@@ -424,6 +424,7 @@ pub const View = struct {
     /// multi-group workbench disables it in favour of its status-bar part.
     status_bar_visible: bool = true,
     ghost_text: @import("../vs/editor/contrib/inlineCompletions/browser/ghostText.zig").GhostText,
+    sticky_host_storage: @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost = undefined,
     /// The retained editor subtree (viewport, windowed content, chrome).
     /// Ordinary refreshes update these nodes in place.
     document_ready: bool = false,
@@ -2041,6 +2042,11 @@ pub const View = struct {
             if (entry.contains(col, visible_row)) return null;
         }
         return .{ .row = visible_row, .col = col };
+    }
+
+    pub fn stickyScrollHostPtr(self: *View) *const anyopaque {
+        self.sticky_host_storage = self.stickyScrollHost();
+        return @ptrCast(&self.sticky_host_storage);
     }
 
     pub fn stickyScrollHost(self: *View) @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost {
