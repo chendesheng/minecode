@@ -561,7 +561,6 @@ pub const EditorService = struct {
 
 const Allocator = std.mem.Allocator;
 const TextFileRead = text_files.TextFileRead;
-const media_preview = @import("../../../contrib/mediaPreview/common/mediaPreview.zig");
 const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const HistoryService = @import("../../history/browser/historyService.zig").HistoryService;
 
@@ -605,6 +604,9 @@ pub const EditorOpening = struct {
         request_frame: *const fn (*anyopaque) void,
         show_status: *const fn (*anyopaque, []const u8) void,
         image_dimensions: *const fn (*anyopaque) ImageDimensions,
+        /// Contribution-supplied resource predicate; the service does not
+        /// import the media-preview contribution.
+        opens_in_image_preview: ?*const fn (*anyopaque, []const u8) bool = null,
     },
     next_multi_diff_source: usize = 0,
     multi_diff_source_services: ?struct {
@@ -1566,10 +1568,15 @@ pub const EditorOpening = struct {
         try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text.items, range.startColumn), last, converter.columnForUtf16Offset(last_text.items, range.endColumn)));
     }
 
+    fn opensInImagePreview(self: *const EditorOpening, path: []const u8) bool {
+        const predicate = self.host.opens_in_image_preview orelse return false;
+        return predicate(self.host.context, path);
+    }
+
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
         self.cancelPendingDiff();
         self.history.recordActiveNavigation(.USER);
-        if (!options.force_text and media_preview.opensInImagePreview(path)) {
+        if (!options.force_text and self.opensInImagePreview(path)) {
             if (self.findOpenImageInput(path)) |existing| {
                 return self.openExistingImageInput(path, existing, options);
             }
@@ -1678,7 +1685,7 @@ pub const EditorOpening = struct {
         self.clearStatusHint();
         // Image tabs load their payload through `ImagePreviewPane.initAsync`;
         // constructing the tab itself does no file I/O.
-        if (!options.force_text and media_preview.opensInImagePreview(path)) {
+        if (!options.force_text and self.opensInImagePreview(path)) {
             if (self.findOpenImageInput(path)) |existing| {
                 self.history.recordActiveNavigation(.USER);
                 self.openExistingImageInput(path, existing, options) catch |err| {

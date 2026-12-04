@@ -53,7 +53,6 @@ const LanguageFeaturesService = @import("../../../../editor/common/services/lang
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const WebviewInput = @import("../../../contrib/webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
 const groups = @import("../../../services/editor/common/editorGroupsService.zig");
-const topmost = @import("../../../contrib/markdown/browser/topmostLineMonitor.zig");
 const MarkdownPreview = @import("../../../contrib/markdown/browser/markdownPreview.zig").MarkdownPreview;
 const MarkdownPreviewConfig = @import("../../../contrib/markdown/browser/markdownPreviewConfig.zig").MarkdownPreviewConfig;
 const StickyScrollHost = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
@@ -1398,7 +1397,7 @@ pub const Tab = struct {
         preview.setConfig(config);
         preview.setThemeColors(palette);
         try preview.resize(self.last_width, self.last_height);
-        try preview.open(topmost.getVisibleLine(editor));
+        try preview.openFromEditor(editor);
         return preview;
     }
 

@@ -53,7 +53,6 @@ src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/markdown/browser/markdownPreview.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/markdown/browser/markdownPreviewConfig.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/markdown/browser/topmostLineMonitor.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewStatusBar.zig
@@ -72,6 +71,5 @@ src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/c
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/mediaPreview/common/mediaPreview.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig

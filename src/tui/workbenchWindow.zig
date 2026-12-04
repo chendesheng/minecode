@@ -1252,6 +1252,11 @@ pub const TerminalWorkbench = struct {
                         host.setStatusHint("{s}", .{message});
                     }
                 }.show,
+                .opens_in_image_preview = struct {
+                    fn call(_: *anyopaque, path: []const u8) bool {
+                        return @import("../vs/workbench/contrib/mediaPreview/common/mediaPreview.zig").opensInImagePreview(path);
+                    }
+                }.call,
                 .image_dimensions = struct {
                     fn dimensions(context: *anyopaque) editor_service_mod.EditorOpening.ImageDimensions {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

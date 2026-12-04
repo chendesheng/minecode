@@ -316,6 +316,10 @@ pub const MarkdownPreview = struct {
         self.dirty = true;
     }
 
+    pub fn openFromEditor(self: *MarkdownPreview, editor: *Editor) !void {
+        return self.open(topmost.getVisibleLine(editor));
+    }
+
     pub fn open(self: *MarkdownPreview, start_line: ?f64) !void {
         self.visible = true;
         if (self.content == null or self.last_version != self.editor.model.getVersionId()) {
