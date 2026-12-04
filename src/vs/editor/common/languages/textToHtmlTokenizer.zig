@@ -253,9 +253,9 @@ pub fn _tokenizeToString(
 
         LineTokens.convertToEndOffset(tokenization_result.tokens, line.len);
 
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
-        try tokens.appendSlice(tokenization_result.tokens);
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
+        try tokens.appendSlice(allocator, tokenization_result.tokens);
 
         var line_text = ArrayList(u8).init(allocator);
         errdefer line_text.deinit();

@@ -157,15 +157,15 @@ pub const SparseTokensStore = struct {
         const aLen = aTokens.getCount();
         const bLen = bTokens.getCount();
         var aIndex: usize = 0;
-        var result = ArrayList(TokenPacked).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(TokenPacked) = .empty;
+        errdefer result.deinit(self.allocator);
         var lastEndOffset: usize = 0;
 
         const emitToken = struct {
-            fn emit(list: *ArrayList(TokenPacked), last: *usize, endOffset: usize, metadata: TokenMetadata) !void {
+            fn emit(allocator: Allocator, list: *std.ArrayList(TokenPacked), last: *usize, endOffset: usize, metadata: TokenMetadata) !void {
                 if (endOffset <= last.*) return;
                 last.* = endOffset;
-                try list.append(.{ .endOffset = @intCast(endOffset), .metadata = metadata });
+                try list.append(allocator, .{ .endOffset = @intCast(endOffset), .metadata = metadata });
             }
         }.emit;
 
@@ -188,38 +188,38 @@ pub const SparseTokensStore = struct {
             const bMaskBits: u32 = @bitCast(bMask);
 
             while (aIndex < aLen and aTokens.getEndOffset(aIndex) <= bStartCharacter) {
-                try emitToken(&result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
+                try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
                 aIndex += 1;
             }
 
             if (aIndex < aLen and aTokens.getStartOffset(aIndex) < bStartCharacter) {
-                try emitToken(&result, &lastEndOffset, bStartCharacter, aTokens.getMetadata(aIndex));
+                try emitToken(self.allocator, &result, &lastEndOffset, bStartCharacter, aTokens.getMetadata(aIndex));
             }
 
             while (aIndex < aLen and aTokens.getEndOffset(aIndex) < bEndCharacter) {
                 const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(&result, &lastEndOffset, aTokens.getEndOffset(aIndex), metadata);
+                try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), metadata);
                 aIndex += 1;
             }
 
             if (aIndex < aLen) {
                 const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(&result, &lastEndOffset, bEndCharacter, metadata);
+                try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
                 if (aTokens.getEndOffset(aIndex) == bEndCharacter) aIndex += 1;
             } else {
                 const aMergeIndex = @min(if (aIndex == 0) 0 else aIndex - 1, aLen - 1);
                 const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aMergeIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(&result, &lastEndOffset, bEndCharacter, metadata);
+                try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
             }
         }
 
         while (aIndex < aLen) {
-            try emitToken(&result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
+            try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
             aIndex += 1;
         }
 
         var input = aTokens;
-        input._tokens.deinit();
+        input._tokens.deinit(input.allocator);
         input._tokens = result;
         return input;
     }

@@ -201,9 +201,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         // scratch arena so auto-closing queries never grow the document arena.
         const r = try safeTokenize(self.textModel().clockIo(), scratch, scratch, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineStartState);
 
-        var tokens = ArrayList(TokenPacked).init(self.textModel().getAllocator());
-        errdefer tokens.deinit();
-        try tokens.appendSlice(r.tokens);
+        const token_allocator = self.textModel().getAllocator();
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(token_allocator);
+        try tokens.appendSlice(token_allocator, r.tokens);
         var lineTokens = LineTokens.init(tokens, text, self._languageIdCodec);
         defer lineTokens.deinit();
 
@@ -228,9 +229,9 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         for (lines) |line| {
             self.super.resetScratch();
             const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, line, true, state);
-            var tokens = ArrayList(TokenPacked).init(allocator);
-            errdefer tokens.deinit();
-            try tokens.appendSlice(r.tokens);
+            var tokens: std.ArrayList(TokenPacked) = .empty;
+            errdefer tokens.deinit(allocator);
+            try tokens.appendSlice(allocator, r.tokens);
             var text = ArrayList(u8).init(allocator);
             errdefer text.deinit();
             try text.appendSlice(line);

@@ -11,29 +11,30 @@ const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 const ContiguousMultilineTokens = @import("./contiguousMultilineTokens.zig").ContiguousMultilineTokens;
 
 pub const ContiguousMultilineTokensBuilder = struct {
-    _tokens: ArrayList(ContiguousMultilineTokens),
+    allocator: Allocator,
+    _tokens: std.ArrayList(ContiguousMultilineTokens),
 
-    pub fn deserialize(allocator: Allocator, buff: *Io.Reader) !ArrayList(ContiguousMultilineTokens) {
+    pub fn deserialize(allocator: Allocator, buff: *Io.Reader) !std.ArrayList(ContiguousMultilineTokens) {
         const count = try buff.takeInt(u32, .big);
-        var result = ArrayList(ContiguousMultilineTokens).init(allocator);
+        var result: std.ArrayList(ContiguousMultilineTokens) = .empty;
         errdefer {
             for (result.items) |*item| item.deinit();
-            result.deinit();
+            result.deinit(allocator);
         }
         var i: usize = 0;
         while (i < count) : (i += 1) {
-            try ContiguousMultilineTokens.deserialize(buff, &result);
+            try ContiguousMultilineTokens.deserialize(allocator, buff, &result);
         }
         return result;
     }
 
     pub fn init(allocator: Allocator) ContiguousMultilineTokensBuilder {
-        return .{ ._tokens = ArrayList(ContiguousMultilineTokens).init(allocator) };
+        return .{ .allocator = allocator, ._tokens = .empty };
     }
 
     pub fn deinit(self: *ContiguousMultilineTokensBuilder) void {
         for (self._tokens.items) |*item| item.deinit();
-        self._tokens.deinit();
+        self._tokens.deinit(self.allocator);
     }
 
     pub fn add(self: *ContiguousMultilineTokensBuilder, lineNumber: usize, lineTokens: []const TokenPacked) !void {
@@ -44,10 +45,10 @@ pub const ContiguousMultilineTokensBuilder = struct {
                 return;
             }
         }
-        var block = ContiguousMultilineTokens.init(lineNumber, ArrayList(?ArrayList(TokenPacked)).init(self._tokens.allocator));
+        var block = ContiguousMultilineTokens.init(self.allocator, lineNumber, .empty);
         errdefer block.deinit();
         try block.appendLineTokens(lineTokens);
-        try self._tokens.append(block);
+        try self._tokens.append(self.allocator, block);
     }
 
     /// Borrowed view; the builder remains the owner and must outlive use.
@@ -57,7 +58,7 @@ pub const ContiguousMultilineTokensBuilder = struct {
 
     pub fn serialize(self: *const ContiguousMultilineTokensBuilder) !ArrayList(u8) {
         const size = try self._serializeSize();
-        var result = ArrayList(u8).init(self._tokens.allocator);
+        var result = ArrayList(u8).init(self.allocator);
         errdefer result.deinit();
         try result.resize(size);
         try self._serialize(result.items);

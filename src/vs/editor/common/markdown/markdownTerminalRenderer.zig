@@ -1589,18 +1589,18 @@ const FakeZigTokenizer = struct {
     }
 
     fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, state: IState) anyerror!languages.EncodedTokenizationResult {
-        var tokens = std.array_list.Managed(TokenPacked).init(allocator);
+        var tokens: std.ArrayList(TokenPacked) = .empty;
         var keyword = TokenMetadata.default;
         keyword.foreground = 8;
         if (std.mem.indexOf(u8, line, "//")) |comment_start| {
-            try tokens.append(.{ .endOffset = @intCast(comment_start), .metadata = keyword });
+            try tokens.append(allocator, .{ .endOffset = @intCast(comment_start), .metadata = keyword });
             var comment = TokenMetadata.default;
             comment.foreground = 5;
-            try tokens.append(.{ .endOffset = @intCast(line.len), .metadata = comment });
+            try tokens.append(allocator, .{ .endOffset = @intCast(line.len), .metadata = comment });
         } else {
-            try tokens.append(.{ .endOffset = @intCast(line.len), .metadata = keyword });
+            try tokens.append(allocator, .{ .endOffset = @intCast(line.len), .metadata = keyword });
         }
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
 };
 

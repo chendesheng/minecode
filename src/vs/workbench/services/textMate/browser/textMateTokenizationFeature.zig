@@ -780,8 +780,8 @@ fn tokensFromScopes(
     tokens: []const tm_main.IToken,
     theme: ?*tokenization.TokenTheme,
 ) ![]TokenPacked {
-    var result = ArrayList(TokenPacked).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(TokenPacked) = .empty;
+    errdefer result.deinit(allocator);
     const root_rule = if (theme) |active| active._match("") else null;
 
     for (tokens) |token| {
@@ -802,11 +802,11 @@ fn tokensFromScopes(
         if (result.items.len > 0 and result.items[result.items.len - 1].metadata == metadata) {
             // Keep the previous token's start offset; conversion extends it.
         } else {
-            try result.append(.{ .endOffset = @intCast(start), .metadata = metadata });
+            try result.append(allocator, .{ .endOffset = @intCast(start), .metadata = metadata });
         }
     }
-    if (result.items.len == 0) try result.append(.{ .endOffset = 0, .metadata = defaultMetadata() });
-    return result.toOwnedSlice();
+    if (result.items.len == 0) try result.append(allocator, .{ .endOffset = 0, .metadata = defaultMetadata() });
+    return result.toOwnedSlice(allocator);
 }
 
 fn applyThemeRule(

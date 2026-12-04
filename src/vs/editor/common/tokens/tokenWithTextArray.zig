@@ -16,7 +16,7 @@ pub const TokenWithTextArray = struct {
     _tokenInfo: ArrayList(TokenWithTextInfo),
 
     pub fn fromLineTokens(lineTokens: *const LineTokens) !TokenWithTextArray {
-        var tokenInfo = ArrayList(TokenWithTextInfo).init(lineTokens._tokens.allocator);
+        var tokenInfo = ArrayList(TokenWithTextInfo).init(lineTokens.allocator);
         errdefer tokenInfo.deinit();
         for (0..lineTokens.getCount()) |i| {
             try tokenInfo.append(.{

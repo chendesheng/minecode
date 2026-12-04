@@ -13,13 +13,13 @@ fn createLineTokens(allocator: std.mem.Allocator, text: []const u8, defs: []cons
     errdefer textList.deinit();
     try textList.appendSlice(text);
 
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    errdefer tokens.deinit();
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    errdefer tokens.deinit(allocator);
     for (defs, 0..) |def, i| {
         const end = if (i + 1 < defs.len) defs[i + 1].start else text.len;
         var metadata = TokenMetadata.default;
         metadata.foreground = def.foreground;
-        try tokens.append(TokenPacked.init(@intCast(end), metadata));
+        try tokens.append(allocator, TokenPacked.init(@intCast(end), metadata));
     }
     return LineTokens.init(tokens, textList, codec);
 }

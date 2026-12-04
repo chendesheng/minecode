@@ -16,52 +16,52 @@ const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 const LineTokens = @import("./lineTokens.zig").LineTokens;
 
 pub const ContiguousMultilineTokens = struct {
+    allocator: Allocator,
     _startLineNumber: usize,
-    _tokens: ArrayList(?ArrayList(TokenPacked)),
+    _tokens: std.ArrayList(?std.ArrayList(TokenPacked)),
 
-    pub fn init(startLineNumber: usize, tokens: ArrayList(?ArrayList(TokenPacked))) ContiguousMultilineTokens {
-        return .{ ._startLineNumber = startLineNumber, ._tokens = tokens };
+    pub fn init(allocator: Allocator, startLineNumber: usize, tokens: std.ArrayList(?std.ArrayList(TokenPacked))) ContiguousMultilineTokens {
+        return .{ .allocator = allocator, ._startLineNumber = startLineNumber, ._tokens = tokens };
     }
 
     pub fn deinit(self: *ContiguousMultilineTokens) void {
-        for (self._tokens.items) |*entry| deinitEntry(entry);
-        self._tokens.deinit();
+        for (self._tokens.items) |*entry| deinitEntry(self.allocator, entry);
+        self._tokens.deinit(self.allocator);
     }
 
-    fn deinitEntry(entry: *?ArrayList(TokenPacked)) void {
+    fn deinitEntry(allocator: Allocator, entry: *?std.ArrayList(TokenPacked)) void {
         if (entry.*) |*tokens| {
-            tokens.deinit();
+            tokens.deinit(allocator);
             entry.* = null;
         }
     }
 
-    pub fn deserialize(buff: *Io.Reader, result: *ArrayList(ContiguousMultilineTokens)) !void {
-        const allocator = result.allocator;
+    pub fn deserialize(allocator: Allocator, buff: *Io.Reader, result: *std.ArrayList(ContiguousMultilineTokens)) !void {
         const startLineNumber = try buff.takeInt(u32, .big);
         const count = try buff.takeInt(u32, .big);
 
-        var multilineTokens = ArrayList(?ArrayList(TokenPacked)).init(allocator);
+        var multilineTokens: std.ArrayList(?std.ArrayList(TokenPacked)) = .empty;
         errdefer {
-            for (multilineTokens.items) |*entry| deinitEntry(entry);
-            multilineTokens.deinit();
+            for (multilineTokens.items) |*entry| deinitEntry(allocator, entry);
+            multilineTokens.deinit(allocator);
         }
         var i: usize = 0;
         while (i < count) : (i += 1) {
             const byteCount = try buff.takeInt(u32, .big);
             const tokensCount: usize = byteCount / @sizeOf(TokenPacked);
-            var tokens = ArrayList(TokenPacked).init(allocator);
-            errdefer tokens.deinit();
+            var tokens: std.ArrayList(TokenPacked) = .empty;
+            errdefer tokens.deinit(allocator);
             var j: usize = 0;
             while (j < tokensCount) : (j += 1) {
                 // Upstream copies the `Uint32Array` bytes verbatim, so the
                 // token payload uses the host endianness (headers stay BE).
                 const offset = try buff.takeInt(u32, native_endian);
                 const metadata = try buff.takeInt(u32, native_endian);
-                try tokens.append(LineTokens.initTokenPacked(offset, @bitCast(metadata)));
+                try tokens.append(allocator, LineTokens.initTokenPacked(offset, @bitCast(metadata)));
             }
-            try multilineTokens.append(tokens);
+            try multilineTokens.append(allocator, tokens);
         }
-        try result.append(ContiguousMultilineTokens.init(startLineNumber, multilineTokens));
+        try result.append(allocator, ContiguousMultilineTokens.init(allocator, startLineNumber, multilineTokens));
     }
 
     pub fn getStartLineNumber(self: *const ContiguousMultilineTokens) usize {
@@ -86,10 +86,10 @@ pub const ContiguousMultilineTokens = struct {
     }
 
     pub fn appendLineTokens(self: *ContiguousMultilineTokens, lineTokens: []const TokenPacked) !void {
-        const allocator = self._tokens.allocator;
-        var owned = ArrayList(TokenPacked).fromOwnedSlice(allocator, try allocator.dupe(TokenPacked, lineTokens));
-        errdefer owned.deinit();
-        try self._tokens.append(owned);
+        const allocator = self.allocator;
+        var owned = std.ArrayList(TokenPacked).fromOwnedSlice(try allocator.dupe(TokenPacked, lineTokens));
+        errdefer owned.deinit(allocator);
+        try self._tokens.append(allocator, owned);
     }
 
     pub fn serializeSize(self: *const ContiguousMultilineTokens) !usize {
@@ -136,7 +136,7 @@ pub const ContiguousMultilineTokens = struct {
         if (range.startLineNumber >= start and range.startLineNumber - start >= count) return;
 
         if (range.startLineNumber < start and last >= count) {
-            for (self._tokens.items) |*entry| deinitEntry(entry);
+            for (self._tokens.items) |*entry| deinitEntry(self.allocator, entry);
             self._startLineNumber = 0;
             self._tokens.clearRetainingCapacity();
             return;
@@ -144,35 +144,35 @@ pub const ContiguousMultilineTokens = struct {
 
         if (range.startLineNumber == range.endLineNumber) {
             const index = range.startLineNumber - start;
-            try ContiguousTokensEditing.delete(&self._tokens.items[index], range.startColumn - 1, range.endColumn - 1);
+            try ContiguousTokensEditing.delete(self.allocator, &self._tokens.items[index], range.startColumn - 1, range.endColumn - 1);
             return;
         }
 
         if (range.startLineNumber >= start) {
             const first = range.startLineNumber - start;
-            try ContiguousTokensEditing.deleteEnding(&self._tokens.items[first], range.startColumn - 1);
+            try ContiguousTokensEditing.deleteEnding(self.allocator, &self._tokens.items[first], range.startColumn - 1);
 
             if (last < count) {
-                try ContiguousTokensEditing.deleteBeginning(&self._tokens.items[last], range.endColumn - 1);
-                try ContiguousTokensEditing.append(&self._tokens.items[first], &self._tokens.items[last]);
+                try ContiguousTokensEditing.deleteBeginning(self.allocator, &self._tokens.items[last], range.endColumn - 1);
+                try ContiguousTokensEditing.append(self.allocator, &self._tokens.items[first], &self._tokens.items[last]);
                 // The last line is merged into the first line.
                 var i = first + 1;
-                while (i <= last) : (i += 1) deinitEntry(&self._tokens.items[i]);
-                try self._tokens.replaceRange(first + 1, last - first, &[_]?ArrayList(TokenPacked){});
+                while (i <= last) : (i += 1) deinitEntry(self.allocator, &self._tokens.items[i]);
+                try self._tokens.replaceRange(self.allocator, first + 1, last - first, &[_]?std.ArrayList(TokenPacked){});
             } else {
-                var null_item: ?ArrayList(TokenPacked) = null;
-                try ContiguousTokensEditing.append(&self._tokens.items[first], &null_item);
+                var null_item: ?std.ArrayList(TokenPacked) = null;
+                try ContiguousTokensEditing.append(self.allocator, &self._tokens.items[first], &null_item);
                 var i = first + 1;
-                while (i < self._tokens.items.len) : (i += 1) deinitEntry(&self._tokens.items[i]);
-                try self._tokens.resize(first + 1);
+                while (i < self._tokens.items.len) : (i += 1) deinitEntry(self.allocator, &self._tokens.items[i]);
+                try self._tokens.resize(self.allocator, first + 1);
             }
         } else {
             // The first line does not survive.
             self._startLineNumber = range.startLineNumber;
-            try ContiguousTokensEditing.deleteBeginning(&self._tokens.items[last], range.endColumn - 1);
+            try ContiguousTokensEditing.deleteBeginning(self.allocator, &self._tokens.items[last], range.endColumn - 1);
             var i: usize = 0;
-            while (i < last) : (i += 1) deinitEntry(&self._tokens.items[i]);
-            try self._tokens.replaceRange(0, last, &[_]?ArrayList(TokenPacked){});
+            while (i < last) : (i += 1) deinitEntry(self.allocator, &self._tokens.items[i]);
+            try self._tokens.replaceRange(self.allocator, 0, last, &[_]?std.ArrayList(TokenPacked){});
         }
     }
 
@@ -192,7 +192,7 @@ pub const ContiguousMultilineTokens = struct {
             return;
         }
 
-        try ContiguousTokensEditing.deleteEnding(&self._tokens.items[index], position.column - 1);
+        try ContiguousTokensEditing.deleteEnding(self.allocator, &self._tokens.items[index], position.column - 1);
         ContiguousTokensEditing.insert(&self._tokens.items[index], position.column - 1, firstLineLength);
         // Upstream calls `_insertLines(position.lineNumber, eolCount)`; its
         // `arrayInsert` appends when the index is past the end, so clamp to
@@ -200,7 +200,7 @@ pub const ContiguousMultilineTokens = struct {
         const insert_index = @min(position.lineNumber, self._tokens.items.len);
         var i: usize = 0;
         while (i < eolCount) : (i += 1) {
-            try self._tokens.insert(insert_index + i, @as(?ArrayList(TokenPacked), null));
+            try self._tokens.insert(self.allocator, insert_index + i, @as(?std.ArrayList(TokenPacked), null));
         }
     }
 };

@@ -167,7 +167,7 @@ pub const Controller = struct {
         var token_blocks = ContiguousMultilineTokensBuilder.deserialize(self.allocator, &reader) catch return;
         defer {
             for (token_blocks.items) |*block| block.deinit();
-            token_blocks.deinit();
+            token_blocks.deinit(self.allocator);
         }
 
         var filtered = ContiguousMultilineTokensBuilder.init(self.allocator);

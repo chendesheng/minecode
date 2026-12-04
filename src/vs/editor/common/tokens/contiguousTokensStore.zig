@@ -19,32 +19,34 @@ const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 const ModelTokensChangedRange = @import("../textModelEvents.zig").ModelTokensChangedRange;
 
 pub const ContiguousTokensStore = struct {
-    _lineTokens: ArrayList(?ArrayList(TokenPacked)),
+    allocator: Allocator,
+    _lineTokens: std.ArrayList(?std.ArrayList(TokenPacked)),
     _len: usize,
     _languageIdCodec: *LanguageIdCodec,
 
     pub fn init(allocator: Allocator, languageIdCodec: *LanguageIdCodec) ContiguousTokensStore {
         return .{
-            ._lineTokens = ArrayList(?ArrayList(TokenPacked)).init(allocator),
+            .allocator = allocator,
+            ._lineTokens = .empty,
             ._len = 0,
             ._languageIdCodec = languageIdCodec,
         };
     }
 
     pub fn deinit(self: *ContiguousTokensStore) void {
-        for (self._lineTokens.items) |*entry| deinitEntry(entry);
-        self._lineTokens.deinit();
+        for (self._lineTokens.items) |*entry| deinitEntry(self.allocator, entry);
+        self._lineTokens.deinit(self.allocator);
     }
 
-    fn deinitEntry(entry: *?ArrayList(TokenPacked)) void {
+    fn deinitEntry(allocator: Allocator, entry: *?std.ArrayList(TokenPacked)) void {
         if (entry.*) |*tokens| {
-            tokens.deinit();
+            tokens.deinit(allocator);
             entry.* = null;
         }
     }
 
     pub fn flush(self: *ContiguousTokensStore) void {
-        for (self._lineTokens.items) |*entry| deinitEntry(entry);
+        for (self._lineTokens.items) |*entry| deinitEntry(self.allocator, entry);
         self._lineTokens.clearRetainingCapacity();
         self._len = 0;
     }
@@ -64,27 +66,27 @@ pub const ContiguousTokensStore = struct {
     /// Takes ownership of `lineText`.
     pub fn getTokens(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, lineText: @import("../../../base/common/strings.zig").String) !LineTokens {
         errdefer lineText.deinit();
-        return LineTokens.initString(try self.tokensForLine(topLevelLanguageId, lineIndex, lineText.items.len), lineText, self._languageIdCodec);
+        return LineTokens.initString(try self.tokensForLine(topLevelLanguageId, lineIndex, lineText.items.len), lineText, self._languageIdCodec, self.allocator);
     }
 
-    fn tokensForLine(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, length: usize) !ArrayList(TokenPacked) {
-        var tokens = ArrayList(TokenPacked).init(self._lineTokens.allocator);
-        errdefer tokens.deinit();
+    fn tokensForLine(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, length: usize) !std.ArrayList(TokenPacked) {
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(self.allocator);
 
         if (!self.hasDefaultTokens(lineIndex)) {
-            try tokens.appendSlice(self._lineTokens.items[lineIndex].?.items);
+            try tokens.appendSlice(self.allocator, self._lineTokens.items[lineIndex].?.items);
             return tokens;
         }
 
         const encodedLanguageId = try self._languageIdCodec.encodeLanguageId(topLevelLanguageId);
-        try tokens.append(.{
+        try tokens.append(self.allocator, .{
             .endOffset = @intCast(length),
             .metadata = getDefaultMetadata(encodedLanguageId),
         });
         return tokens;
     }
 
-    fn _massageTokens(allocator: Allocator, topLevelLanguageId: LanguageId, lineTextLength: usize, maybeTokens: ?[]const TokenPacked) !ArrayList(TokenPacked) {
+    fn _massageTokens(allocator: Allocator, topLevelLanguageId: LanguageId, lineTextLength: usize, maybeTokens: ?[]const TokenPacked) !std.ArrayList(TokenPacked) {
         if (lineTextLength == 0) {
             var hasDifferentLanguageId = false;
             if (maybeTokens) |tokens| {
@@ -97,14 +99,14 @@ pub const ContiguousTokensStore = struct {
 
             if (!hasDifferentLanguageId) {
                 // Upstream returns the shared EMPTY_LINE_TOKENS buffer.
-                return ArrayList(TokenPacked).init(allocator);
+                return .empty;
             }
         }
 
         if (maybeTokens == null or maybeTokens.?.len == 0) {
-            var tokens = ArrayList(TokenPacked).init(allocator);
-            errdefer tokens.deinit();
-            try tokens.append(.{
+            var tokens: std.ArrayList(TokenPacked) = .empty;
+            errdefer tokens.deinit(allocator);
+            try tokens.append(allocator, .{
                 .endOffset = @intCast(lineTextLength),
                 .metadata = getDefaultMetadata(@backingInt(topLevelLanguageId)),
             });
@@ -112,9 +114,9 @@ pub const ContiguousTokensStore = struct {
         }
 
         const source = maybeTokens.?;
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
-        try tokens.appendSlice(source);
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
+        try tokens.appendSlice(allocator, source);
 
         // Ensure the last token covers the end of the text.
         tokens.items[tokens.items.len - 1].endOffset = @intCast(lineTextLength);
@@ -123,7 +125,7 @@ pub const ContiguousTokensStore = struct {
 
     fn _ensureLine(self: *ContiguousTokensStore, lineIndex: usize) !void {
         while (lineIndex >= self._len) {
-            try self._lineTokens.append(null);
+            try self._lineTokens.append(self.allocator, null);
             self._len += 1;
         }
     }
@@ -134,35 +136,35 @@ pub const ContiguousTokensStore = struct {
         if (start + deleteCount > self._len) deleteCount = self._len - start;
 
         var i = start;
-        while (i < start + deleteCount) : (i += 1) deinitEntry(&self._lineTokens.items[i]);
-        try self._lineTokens.replaceRange(start, deleteCount, &[_]?ArrayList(TokenPacked){});
+        while (i < start + deleteCount) : (i += 1) deinitEntry(self.allocator, &self._lineTokens.items[i]);
+        try self._lineTokens.replaceRange(self.allocator, start, deleteCount, &[_]?std.ArrayList(TokenPacked){});
         self._len -= deleteCount;
     }
 
     fn _insertLines(self: *ContiguousTokensStore, insertIndex: usize, insertCount: usize) !void {
         if (insertCount == 0) return;
-        var lineTokens = ArrayList(?ArrayList(TokenPacked)).init(self._lineTokens.allocator);
-        defer lineTokens.deinit();
-        try lineTokens.resize(insertCount);
+        var lineTokens: std.ArrayList(?std.ArrayList(TokenPacked)) = .empty;
+        defer lineTokens.deinit(self.allocator);
+        try lineTokens.resize(self.allocator, insertCount);
         for (lineTokens.items) |*entry| entry.* = null;
-        try self._lineTokens.insertSlice(insertIndex, lineTokens.items);
+        try self._lineTokens.insertSlice(self.allocator, insertIndex, lineTokens.items);
         self._len += insertCount;
     }
 
     pub fn setTokens(self: *ContiguousTokensStore, topLevelLanguageId: []const u8, lineIndex: usize, lineTextLength: usize, maybeTokens: ?[]TokenPacked, checkEquality: bool) !bool {
         const encodedLanguageId: LanguageId = @fromBackingInt(try self._languageIdCodec.encodeLanguageId(topLevelLanguageId));
-        var tokens = try ContiguousTokensStore._massageTokens(self._lineTokens.allocator, encodedLanguageId, lineTextLength, maybeTokens);
-        errdefer tokens.deinit();
+        var tokens = try ContiguousTokensStore._massageTokens(self.allocator, encodedLanguageId, lineTextLength, maybeTokens);
+        errdefer tokens.deinit(self.allocator);
         try self._ensureLine(lineIndex);
 
-        const oldTokens = self._lineTokens.items[lineIndex];
+        var oldTokens = self._lineTokens.items[lineIndex];
         const changed = if (checkEquality)
             !ContiguousTokensStore._equals(if (oldTokens) |old| old.items else null, tokens.items)
         else
             false;
 
         self._lineTokens.items[lineIndex] = tokens;
-        if (oldTokens) |*old| old.deinit();
+        if (oldTokens) |*old| old.deinit(self.allocator);
         return changed;
     }
 
@@ -188,20 +190,20 @@ pub const ContiguousTokensStore = struct {
 
         if (range.startLineNumber == range.endLineNumber) {
             if (range.startColumn == range.endColumn) return;
-            try ContiguousTokensEditing.delete(&self._lineTokens.items[firstLineIndex], range.startColumn - 1, range.endColumn - 1);
+            try ContiguousTokensEditing.delete(self.allocator, &self._lineTokens.items[firstLineIndex], range.startColumn - 1, range.endColumn - 1);
             return;
         }
 
-        try ContiguousTokensEditing.deleteEnding(&self._lineTokens.items[firstLineIndex], range.startColumn - 1);
+        try ContiguousTokensEditing.deleteEnding(self.allocator, &self._lineTokens.items[firstLineIndex], range.startColumn - 1);
 
         const lastLineIndex = range.endLineNumber - 1;
         if (lastLineIndex < self._len) {
-            try ContiguousTokensEditing.deleteBeginning(&self._lineTokens.items[lastLineIndex], range.endColumn - 1);
-            try ContiguousTokensEditing.append(&self._lineTokens.items[firstLineIndex], &self._lineTokens.items[lastLineIndex]);
-            deinitEntry(&self._lineTokens.items[lastLineIndex]);
+            try ContiguousTokensEditing.deleteBeginning(self.allocator, &self._lineTokens.items[lastLineIndex], range.endColumn - 1);
+            try ContiguousTokensEditing.append(self.allocator, &self._lineTokens.items[firstLineIndex], &self._lineTokens.items[lastLineIndex]);
+            deinitEntry(self.allocator, &self._lineTokens.items[lastLineIndex]);
         } else {
-            var null_item: ?ArrayList(TokenPacked) = null;
-            try ContiguousTokensEditing.append(&self._lineTokens.items[firstLineIndex], &null_item);
+            var null_item: ?std.ArrayList(TokenPacked) = null;
+            try ContiguousTokensEditing.append(self.allocator, &self._lineTokens.items[firstLineIndex], &null_item);
         }
 
         try self._deleteLines(firstLineIndex + 1, range.endLineNumber - range.startLineNumber);
@@ -218,7 +220,7 @@ pub const ContiguousTokensStore = struct {
             return;
         }
 
-        try ContiguousTokensEditing.deleteEnding(&self._lineTokens.items[lineIndex], position.column - 1);
+        try ContiguousTokensEditing.deleteEnding(self.allocator, &self._lineTokens.items[lineIndex], position.column - 1);
         ContiguousTokensEditing.insert(&self._lineTokens.items[lineIndex], position.column - 1, firstLineLength);
 
         try self._insertLines(position.lineNumber, eolCount);

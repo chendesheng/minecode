@@ -236,8 +236,8 @@ test "tokensStore: partial tokens 1" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
-    var tokens = ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 12, .metadata = .default });
+    var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
     const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(10, aTokens);
     defer lineTokens.deinit();
@@ -265,10 +265,10 @@ test "tokensStore: addSparseTokens skips overlapping semantic tokens" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("f=1+a2");
-    var tokens = ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked).init(allocator);
+    var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
     var tmMetadata = @import("../../../common/encodedTokenAttributes.zig").TokenMetadata.default;
     tmMetadata.foreground = 3;
-    try tokens.append(.{ .endOffset = 6, .metadata = tmMetadata });
+    try tokens.append(allocator, .{ .endOffset = 6, .metadata = tmMetadata });
     const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(1, aTokens);
     defer lineTokens.deinit();
@@ -333,8 +333,8 @@ test "tokensStore: partial tokens 2" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
-    var tokens = ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 12, .metadata = .default });
+    var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
     const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(20, aTokens);
     defer lineTokens.deinit();
@@ -357,8 +357,8 @@ test "tokensStore: issue #94133 semantic colors removed by empty partial update"
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
-    var tokens = ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 12, .metadata = .default });
+    var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
     const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(1, aTokens);
     defer lineTokens.deinit();
@@ -489,8 +489,8 @@ test "tokensStore: partial tokens 3" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("enum Enum1 {");
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 12, .metadata = .default });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
     const aTokens = LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(5, aTokens);
     defer lineTokens.deinit();
@@ -522,11 +522,11 @@ test "tokensStore: issue #95949 identifiers stay non-bold" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("const hello = 123;");
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 5, .metadata = tmMetadata(5, FontStyle.Bold, 53) });
-    try tokens.append(.{ .endOffset = 14, .metadata = tmMetadata(1, FontStyle.None, 53) });
-    try tokens.append(.{ .endOffset = 17, .metadata = tmMetadata(6, FontStyle.None, 53) });
-    try tokens.append(.{ .endOffset = 18, .metadata = tmMetadata(1, FontStyle.None, 53) });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 5, .metadata = tmMetadata(5, FontStyle.Bold, 53) });
+    try tokens.append(allocator, .{ .endOffset = 14, .metadata = tmMetadata(1, FontStyle.None, 53) });
+    try tokens.append(allocator, .{ .endOffset = 17, .metadata = tmMetadata(6, FontStyle.None, 53) });
+    try tokens.append(allocator, .{ .endOffset = 18, .metadata = tmMetadata(1, FontStyle.None, 53) });
     const aTokens = LineTokens.init(tokens, text, &codec);
 
     var lineTokens = try store.addSparseTokens(1, aTokens);
@@ -581,8 +581,8 @@ test "tokensStore: setPartial keeps a piece when the first split half is empty" 
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("    test line text    ");
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 22, .metadata = .default });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 22, .metadata = .default });
     const aTokens = LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(11, aTokens);
     defer lineTokens.deinit();
@@ -653,8 +653,8 @@ test "tokensStore: upstream bug scenario" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("                        if (flags & ModifierFlags.Ambient) {");
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 60, .metadata = .default });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 60, .metadata = .default });
     const aTokens = LineTokens.init(tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(36451, aTokens);
     defer lineTokens.deinit();

@@ -31,7 +31,8 @@ pub const TokenPacked = packed struct(u64) {
 };
 
 pub const LineTokens = struct {
-    _tokens: ArrayList(TokenPacked),
+    allocator: Allocator,
+    _tokens: std.ArrayList(TokenPacked),
     _text: String,
     languageIdCodec: *LanguageIdCodec,
 
@@ -40,12 +41,12 @@ pub const LineTokens = struct {
     }
 
     /// Takes ownership of both `tokens` and `text`.
-    pub fn init(tokens: ArrayList(TokenPacked), text: ArrayList(u8), decoder: *LanguageIdCodec) LineTokens {
-        return initString(tokens, String.initOwned(text), decoder);
+    pub fn init(tokens: std.ArrayList(TokenPacked), text: ArrayList(u8), decoder: *LanguageIdCodec) LineTokens {
+        return initString(tokens, String.initOwned(text), decoder, text.allocator);
     }
 
     /// Takes ownership of `tokens` and `text` (borrowed or owned `String`).
-    pub fn initString(tokens: ArrayList(TokenPacked), text: String, decoder: *LanguageIdCodec) LineTokens {
+    pub fn initString(tokens: std.ArrayList(TokenPacked), text: String, decoder: *LanguageIdCodec, allocator: Allocator) LineTokens {
         // Upstream reports this through `onUnexpectedError` and keeps going.
         // There is no global error reporter in the port, so print the same
         // message instead of failing the assertion.
@@ -56,59 +57,59 @@ pub const LineTokens = struct {
         if (!matches) {
             std.debug.print("Token length and text length do not match!\n", .{});
         }
-        return .{ ._tokens = tokens, ._text = text, .languageIdCodec = decoder };
+        return .{ .allocator = allocator, ._tokens = tokens, ._text = text, .languageIdCodec = decoder };
     }
 
     pub fn deinit(self: *LineTokens) void {
-        self._tokens.deinit();
+        self._tokens.deinit(self.allocator);
         self._text.deinit();
     }
 
     /// Deep copy of the tokens and the text, allocated with `allocator`.
     pub fn clone(self: *const LineTokens, allocator: Allocator) !LineTokens {
-        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
-        errdefer tokens.deinit();
+        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
+        errdefer tokens.deinit(allocator);
         tokens.appendSliceAssumeCapacity(self._tokens.items);
 
         const text = try String.dupe(allocator, self.getLineContent());
-        return LineTokens.initString(tokens, text, self.languageIdCodec);
+        return LineTokens.initString(tokens, text, self.languageIdCodec, allocator);
     }
 
     /// A retained ViewLine shares borrowed piece-table text without copying, or
     /// copies an owned multi-piece line.
     pub fn retainForView(self: *const LineTokens, allocator: Allocator) !LineTokens {
         if (!self._text.isOwned()) {
-            var tokens = try ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
+            var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
             tokens.appendSliceAssumeCapacity(self._tokens.items);
-            return .{ ._tokens = tokens, ._text = self._text, .languageIdCodec = self.languageIdCodec };
+            return .{ .allocator = allocator, ._tokens = tokens, ._text = self._text, .languageIdCodec = self.languageIdCodec };
         }
         return self.clone(allocator);
     }
 
     pub fn createEmpty(allocator: Allocator, lineContent: ArrayList(u8), decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, 1);
-        errdefer tokens.deinit();
+        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, 1);
+        errdefer tokens.deinit(allocator);
         tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
         return LineTokens.init(tokens, lineContent, decoder);
     }
 
     pub fn createEmptyString(allocator: Allocator, lineContent: String, decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = try ArrayList(TokenPacked).initCapacity(allocator, 1);
-        errdefer tokens.deinit();
+        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, 1);
+        errdefer tokens.deinit(allocator);
         tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
-        return LineTokens.initString(tokens, lineContent, decoder);
+        return LineTokens.initString(tokens, lineContent, decoder, allocator);
     }
 
     pub fn createFromTextAndMetadata(allocator: Allocator, data: []const TokenTextMetadata, decoder: *LanguageIdCodec) !LineTokens {
         var fullText = ArrayList(u8).init(allocator);
         errdefer fullText.deinit();
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
 
         var offset: usize = 0;
         for (data) |item| {
             offset += item.text.len;
-            try tokens.append(initTokenPacked(offset, item.metadata));
+            try tokens.append(allocator, initTokenPacked(offset, item.metadata));
             try fullText.appendSlice(item.text);
         }
         return LineTokens.init(tokens, fullText, decoder);
@@ -196,11 +197,11 @@ pub const LineTokens = struct {
     }
 
     pub fn getClassName(self: *const LineTokens, tokenIndex: usize) !ArrayList(u8) {
-        return try self.getMetadata(tokenIndex).getClassNameFromMetadata(self._tokens.allocator);
+        return try self.getMetadata(tokenIndex).getClassNameFromMetadata(self.allocator);
     }
 
     pub fn getInlineStyle(self: *const LineTokens, tokenIndex: usize, colorMap: []const []const u8) !ArrayList(u8) {
-        return try self.getMetadata(tokenIndex).getInlineStyleFromMetadata(self._tokens.allocator, colorMap);
+        return try self.getMetadata(tokenIndex).getInlineStyleFromMetadata(self.allocator, colorMap);
     }
 
     pub fn getPresentation(self: *const LineTokens, tokenIndex: usize) TokenPresentation {
@@ -231,15 +232,15 @@ pub const LineTokens = struct {
 
     pub fn withInserted(self: *const LineTokens, insertTokens: []const InsertedToken) !LineTokens {
         if (insertTokens.len == 0) {
-            return self.clone(self._tokens.allocator);
+            return self.clone(self.allocator);
         }
 
         var nextOriginalTokenIdx: usize = 0;
         var nextInsertTokenIdx: usize = 0;
-        var text = ArrayList(u8).init(self._tokens.allocator);
+        var text = ArrayList(u8).init(self.allocator);
         errdefer text.deinit();
-        var newTokens = ArrayList(TokenPacked).init(self._tokens.allocator);
-        errdefer newTokens.deinit();
+        var newTokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer newTokens.deinit(self.allocator);
 
         var originalEndOffset: usize = 0;
         while (true) {
@@ -249,18 +250,18 @@ pub const LineTokens = struct {
             if (nextOriginalTokenEndOffset != null and (nextInsertToken == null or nextOriginalTokenEndOffset.? <= nextInsertToken.?.offset)) {
                 try text.appendSlice(self.getLineContent()[originalEndOffset..nextOriginalTokenEndOffset.?]);
                 const metadata = self.getMetadata(nextOriginalTokenIdx);
-                try newTokens.append(initTokenPacked(text.items.len, metadata));
+                try newTokens.append(self.allocator, initTokenPacked(text.items.len, metadata));
                 nextOriginalTokenIdx += 1;
                 originalEndOffset = nextOriginalTokenEndOffset.?;
             } else if (nextInsertToken) |insertToken| {
                 if (insertToken.offset > originalEndOffset) {
                     try text.appendSlice(self.getLineContent()[originalEndOffset..insertToken.offset]);
                     const metadata = self.getMetadata(nextOriginalTokenIdx);
-                    try newTokens.append(initTokenPacked(text.items.len, metadata));
+                    try newTokens.append(self.allocator, initTokenPacked(text.items.len, metadata));
                     originalEndOffset = insertToken.offset;
                 }
                 try text.appendSlice(insertToken.text);
-                try newTokens.append(initTokenPacked(text.items.len, insertToken.tokenMetadata));
+                try newTokens.append(self.allocator, initTokenPacked(text.items.len, insertToken.tokenMetadata));
                 nextInsertTokenIdx += 1;
             } else {
                 break;
@@ -271,7 +272,7 @@ pub const LineTokens = struct {
     }
 
     pub fn getTokensInRange(self: *const LineTokens, range: OffsetRange) !TokenArray {
-        var builder = TokenArrayBuilder.init(self._tokens.allocator);
+        var builder = TokenArrayBuilder.init(self.allocator);
 
         const startTokenIndex = self.findTokenIndexAtOffset(range.start);
         const endTokenIndex = self.findTokenIndexAtOffset(range.endExclusive);
@@ -297,14 +298,14 @@ pub const LineTokens = struct {
     }
 
     pub fn toString(self: *const LineTokens) !ArrayList(u8) {
-        var result: Io.Writer.Allocating = .init(self._tokens.allocator);
+        var result: Io.Writer.Allocating = .init(self.allocator);
         errdefer result.deinit();
         for (0..self.getCount()) |tokenIndex| {
             const className = try self.getClassName(tokenIndex);
             defer className.deinit();
             try result.writer.print("[{s}]{{{s}}}", .{ self.getTokenText(tokenIndex), className.items });
         }
-        return ArrayList(u8).fromOwnedSlice(self._tokens.allocator, try result.toOwnedSlice());
+        return ArrayList(u8).fromOwnedSlice(self.allocator, try result.toOwnedSlice());
     }
 };
 
@@ -549,7 +550,7 @@ pub const TokenArray = struct {
     }
 
     pub fn fromLineTokens(lineTokens: *const LineTokens) !TokenArray {
-        var tokenInfo = ArrayList(TokenInfo).init(lineTokens._tokens.allocator);
+        var tokenInfo = ArrayList(TokenInfo).init(lineTokens.allocator);
         errdefer tokenInfo.deinit();
         for (0..lineTokens.getCount()) |i| {
             try tokenInfo.append(TokenInfo{
@@ -561,8 +562,8 @@ pub const TokenArray = struct {
     }
 
     pub fn toLineTokens(self: *const TokenArray, allocator: Allocator, lineContent: []const u8, decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: std.ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
         var text = ArrayList(u8).init(allocator);
         errdefer text.deinit();
 
@@ -570,7 +571,7 @@ pub const TokenArray = struct {
         for (self._tokenInfo.items) |tokenInfo| {
             const end = offset + tokenInfo.length;
             try text.appendSlice(lineContent[offset..end]);
-            try tokens.append(LineTokens.initTokenPacked(text.items.len, tokenInfo.metadata));
+            try tokens.append(allocator, LineTokens.initTokenPacked(text.items.len, tokenInfo.metadata));
             offset = end;
         }
         return LineTokens.init(tokens, text, decoder);
@@ -640,7 +641,7 @@ pub const TokenArrayBuilder = struct {
     }
 
     pub fn deinit(self: *TokenArrayBuilder) void {
-        self._tokens.deinit();
+        self._tokens.deinit(self.allocator);
     }
 
     pub fn add(self: *TokenArrayBuilder, length: usize, metadata: TokenMetadata) !void {

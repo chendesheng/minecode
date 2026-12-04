@@ -12,25 +12,25 @@ const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 
 pub const EMPTY_LINE_TOKENS = &[_]TokenPacked{};
 pub const ContiguousTokensEditing = struct {
-    pub fn deleteBeginning(_lineTokens: *?ArrayList(TokenPacked), toChIndex: usize) !void {
+    pub fn deleteBeginning(allocator: Allocator, _lineTokens: *?std.ArrayList(TokenPacked), toChIndex: usize) !void {
         if (_lineTokens.* == null or _lineTokens.*.?.items.len == 0) {
             return;
         }
 
-        try ContiguousTokensEditing.delete(_lineTokens, 0, toChIndex);
+        try ContiguousTokensEditing.delete(allocator, _lineTokens, 0, toChIndex);
     }
 
-    pub fn deleteEnding(_lineTokens: *?ArrayList(TokenPacked), fromChIndex: usize) !void {
+    pub fn deleteEnding(allocator: Allocator, _lineTokens: *?std.ArrayList(TokenPacked), fromChIndex: usize) !void {
         if (_lineTokens.* == null or _lineTokens.*.?.items.len == 0) {
             return;
         }
 
         const lineTextLength = _lineTokens.*.?.getLast().endOffset;
         if (fromChIndex >= lineTextLength) return;
-        try ContiguousTokensEditing.delete(_lineTokens, fromChIndex, lineTextLength);
+        try ContiguousTokensEditing.delete(allocator, _lineTokens, fromChIndex, lineTextLength);
     }
 
-    pub fn delete(_lineTokens: *?ArrayList(TokenPacked), fromChIndex: usize, toChIndex: usize) !void {
+    pub fn delete(allocator: Allocator, _lineTokens: *?std.ArrayList(TokenPacked), fromChIndex: usize, toChIndex: usize) !void {
         if (_lineTokens.* == null or _lineTokens.*.?.items.len == 0 or fromChIndex >= toChIndex) {
             return;
         }
@@ -41,7 +41,7 @@ pub const ContiguousTokensEditing = struct {
 
         // special case: deleting everything
         if (fromChIndex == 0 and lineTokens.getLast().endOffset == toChIndex) {
-            try lineTokens.resize(0);
+            try lineTokens.resize(allocator, 0);
             return;
         }
 
@@ -89,13 +89,13 @@ pub const ContiguousTokensEditing = struct {
             return;
         }
 
-        try lineTokens.resize(dest);
+        try lineTokens.resize(allocator, dest);
     }
 
-    pub fn append(_lineTokens: *?ArrayList(TokenPacked), _otherTokens: *?ArrayList(TokenPacked)) !void {
+    pub fn append(allocator: Allocator, _lineTokens: *?std.ArrayList(TokenPacked), _otherTokens: *?std.ArrayList(TokenPacked)) !void {
         const other = _otherTokens.* orelse {
             // cannot determine combined line length...
-            if (_lineTokens.*) |*tokens| tokens.deinit();
+            if (_lineTokens.*) |*tokens| tokens.deinit(allocator);
             _lineTokens.* = null;
             return;
         };
@@ -104,28 +104,25 @@ pub const ContiguousTokensEditing = struct {
         if (_lineTokens.* == null) return;
         const lineTokens = &_lineTokens.*.?;
         if (lineTokens.items.len == 0) {
-            // Move the other list into this slot when possible; otherwise copy.
-            if (lineTokens.allocator.ptr == other.allocator.ptr) {
-                lineTokens.deinit();
-                _lineTokens.* = other;
-                _otherTokens.* = null;
-                return;
-            }
-            try lineTokens.appendSlice(other.items);
+            // Move the other list into this slot; both lists belong to the same
+            // store and share its allocator.
+            lineTokens.deinit(allocator);
+            _lineTokens.* = other;
+            _otherTokens.* = null;
             return;
         }
 
         const delta = lineTokens.items[lineTokens.items.len - 1].endOffset;
         // Copy first because appending may reallocate `lineTokens`.
-        const copied = try other.allocator.dupe(TokenPacked, other.items);
-        defer other.allocator.free(copied);
+        const copied = try allocator.dupe(TokenPacked, other.items);
+        defer allocator.free(copied);
         for (copied) |*token| {
             token.endOffset += delta;
         }
-        try lineTokens.appendSlice(copied);
+        try lineTokens.appendSlice(allocator, copied);
     }
 
-    pub fn insert(_lineTokens: *?ArrayList(TokenPacked), chIndex: usize, textLength: usize) void {
+    pub fn insert(_lineTokens: *?std.ArrayList(TokenPacked), chIndex: usize, textLength: usize) void {
         if (_lineTokens.* == null or _lineTokens.*.?.items.len == 0) {
             // nothing to do
             return;
@@ -149,14 +146,14 @@ pub const ContiguousTokensEditing = struct {
 
 test "ContiguousTokensEditing.delete skips tokens before the deleted range" {
     const allocator = std.testing.allocator;
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 2, .metadata = .default });
-    try tokens.append(.{ .endOffset = 4, .metadata = .default });
-    try tokens.append(.{ .endOffset = 10, .metadata = .default });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 2, .metadata = .default });
+    try tokens.append(allocator, .{ .endOffset = 4, .metadata = .default });
+    try tokens.append(allocator, .{ .endOffset = 10, .metadata = .default });
 
-    var optional: ?ArrayList(TokenPacked) = tokens;
-    defer if (optional) |*value| value.deinit();
-    try ContiguousTokensEditing.delete(&optional, 0, 8);
+    var optional: ?std.ArrayList(TokenPacked) = tokens;
+    defer if (optional) |*value| value.deinit(allocator);
+    try ContiguousTokensEditing.delete(allocator, &optional, 0, 8);
     const result = optional.?;
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
     try std.testing.expectEqual(@as(u32, 2), result.items[0].endOffset);
@@ -164,26 +161,26 @@ test "ContiguousTokensEditing.delete skips tokens before the deleted range" {
 
 test "ContiguousTokensEditing.append releases an empty destination buffer" {
     const allocator = std.testing.allocator;
-    var first: ?ArrayList(TokenPacked) = ArrayList(TokenPacked).init(allocator);
-    try first.?.append(.{ .endOffset = 4, .metadata = .default });
-    try ContiguousTokensEditing.delete(&first, 0, 4);
+    var first: ?std.ArrayList(TokenPacked) = .empty;
+    try first.?.append(allocator, .{ .endOffset = 4, .metadata = .default });
+    try ContiguousTokensEditing.delete(allocator, &first, 0, 4);
     try std.testing.expectEqual(@as(usize, 0), first.?.items.len);
 
-    var second: ?ArrayList(TokenPacked) = ArrayList(TokenPacked).init(allocator);
-    try second.?.append(.{ .endOffset = 4, .metadata = .default });
+    var second: ?std.ArrayList(TokenPacked) = .empty;
+    try second.?.append(allocator, .{ .endOffset = 4, .metadata = .default });
 
-    try ContiguousTokensEditing.append(&first, &second);
+    try ContiguousTokensEditing.append(allocator, &first, &second);
     var result = first.?;
-    defer result.deinit();
+    defer result.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
 }
 
 test "ContiguousTokensEditing.append frees the destination when other is null" {
     const allocator = std.testing.allocator;
-    var first: ?ArrayList(TokenPacked) = ArrayList(TokenPacked).init(allocator);
-    try first.?.append(.{ .endOffset = 4, .metadata = .default });
+    var first: ?std.ArrayList(TokenPacked) = .empty;
+    try first.?.append(allocator, .{ .endOffset = 4, .metadata = .default });
 
-    var none: ?ArrayList(TokenPacked) = null;
-    try ContiguousTokensEditing.append(&first, &none);
+    var none: ?std.ArrayList(TokenPacked) = null;
+    try ContiguousTokensEditing.append(allocator, &first, &none);
     try std.testing.expect(first == null);
 }

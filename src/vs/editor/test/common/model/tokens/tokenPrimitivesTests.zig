@@ -159,9 +159,9 @@ test "token primitives: line token accessors" {
 
     var text = ArrayList(u8).init(allocator);
     try text.appendSlice("abc def");
-    var tokens = ArrayList(TokenPacked).init(allocator);
-    try tokens.append(.{ .endOffset = 3, .metadata = metadata(1) });
-    try tokens.append(.{ .endOffset = 7, .metadata = metadata(2) });
+    var tokens: std.ArrayList(TokenPacked) = .empty;
+    try tokens.append(allocator, .{ .endOffset = 3, .metadata = metadata(1) });
+    try tokens.append(allocator, .{ .endOffset = 7, .metadata = metadata(2) });
     var line = LineTokens.init(tokens, text, &codec);
     defer line.deinit();
 
