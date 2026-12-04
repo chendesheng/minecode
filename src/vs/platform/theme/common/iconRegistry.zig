@@ -86,7 +86,7 @@ pub const IIconRegistry = struct {
 pub const IconRegistry = struct {
     allocator: Allocator,
     icons_by_id: std.StringHashMap(*IconContribution),
-    icon_order: std.array_list.Managed(*IconContribution),
+    icon_order: std.ArrayList(*IconContribution),
     icon_fonts_by_id: std.StringHashMap(*IconFont),
     on_did_change: Emitter(void),
 
@@ -94,7 +94,7 @@ pub const IconRegistry = struct {
         return .{
             .allocator = allocator,
             .icons_by_id = std.StringHashMap(*IconContribution).init(allocator),
-            .icon_order = std.array_list.Managed(*IconContribution).init(allocator),
+            .icon_order = .empty,
             .icon_fonts_by_id = std.StringHashMap(*IconFont).init(allocator),
             .on_did_change = Emitter(void).init(allocator),
         };
@@ -106,7 +106,7 @@ pub const IconRegistry = struct {
             if (contribution.description) |description| self.allocator.free(description);
             self.allocator.destroy(contribution);
         }
-        self.icon_order.deinit();
+        self.icon_order.deinit(self.allocator);
         self.icons_by_id.deinit();
         var fonts = self.icon_fonts_by_id.valueIterator();
         while (fonts.next()) |font| {
@@ -203,7 +203,7 @@ pub const IconRegistry = struct {
         };
         try self.icons_by_id.put(contribution.id, contribution);
         errdefer _ = self.icons_by_id.remove(contribution.id);
-        try self.icon_order.append(contribution);
+        try self.icon_order.append(self.allocator, contribution);
         errdefer _ = self.icon_order.pop();
         try self.on_did_change.fire({});
         return .{ .id = contribution.id };
