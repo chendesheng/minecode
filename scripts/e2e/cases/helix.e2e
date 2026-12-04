@@ -5,8 +5,12 @@ expect "ModalText"
 expect "NORMAL"
 type "iModalEdit"
 expect "ModalEditModalText"
+expect "modal.txt ●" --row 2
 press Escape
 expect "NORMAL"
 type ":w"
 press Enter
-expect-file modal.txt "ModalEditModalText\n"
+expect-all
+    expect-file modal.txt "ModalEditModalText\n"
+    expect "modal.txt ×" --row 2
+end

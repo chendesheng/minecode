@@ -253,8 +253,24 @@ class Session:
 
     def command(self, title):
         self.quick_open(">" + title)
-        self.pick_result(title)
-        self.send(ENTER)
+        # Fuzzy search can rank another command first (for example Close All
+        # Editor Groups above Close Editor Group). Click the exact visible
+        # label rather than accepting whichever row happens to be active.
+        self.wait(lambda: self.command_position(title) is not None,
+                  f"exact command result {title!r}")
+        self.click(*self.command_position(title))
+
+    def command_position(self, title):
+        top = self.screen.display[0]
+        left = top.rfind("╭", 0, self.screen.columns // 2)
+        for index, row in enumerate(self.picker_rows()):
+            # The right-aligned keybinding, if present, is separated from
+            # the label by the list's whitespace padding.
+            label = re.split(r" {2,}", row[1:-1].strip(), maxsplit=1)[0]
+            label = label.removesuffix(" ⚙")
+            if label == title or label.endswith(": " + title):
+                return index + 2, left + row.index(title)
+        return None
 
     def resize(self, cols, rows):
         frames = self.terminal.frames
