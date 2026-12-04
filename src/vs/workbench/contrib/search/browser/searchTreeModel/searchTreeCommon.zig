@@ -516,11 +516,11 @@ pub const FolderMatch = struct {
     }
 
     pub fn matches(self: *FolderMatch, allocator: Allocator) ![]Node {
-        var result = std.array_list.Managed(Node).init(allocator);
-        errdefer result.deinit();
-        for (self.files.items) |file| try result.append(.{ .file = file });
-        for (self.folders.items) |folder| try result.append(.{ .folder = folder });
-        return try result.toOwnedSlice();
+        var result: std.ArrayList(Node) = .empty;
+        errdefer result.deinit(allocator);
+        for (self.files.items) |file| try result.append(allocator, .{ .file = file });
+        for (self.folders.items) |folder| try result.append(allocator, .{ .folder = folder });
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn allDownstreamFiles(self: *FolderMatch, allocator: Allocator) ![]*FileMatch {
