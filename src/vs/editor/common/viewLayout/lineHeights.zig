@@ -84,24 +84,24 @@ pub const CustomLineHeightData = struct {
 /// release.
 const ArrayMap = struct {
     allocator: Allocator,
-    map: std.StringHashMap(ArrayList(*CustomLine)),
+    map: std.StringHashMap(std.ArrayList(*CustomLine)),
 
     fn init(allocator: Allocator) ArrayMap {
-        return .{ .allocator = allocator, .map = std.StringHashMap(ArrayList(*CustomLine)).init(allocator) };
+        return .{ .allocator = allocator, .map = std.StringHashMap(std.ArrayList(*CustomLine)).init(allocator) };
     }
 
     fn deinit(self: *ArrayMap) void {
         var it = self.map.valueIterator();
-        while (it.next()) |list| list.deinit();
+        while (it.next()) |list| list.deinit(self.allocator);
         self.map.deinit();
     }
 
     fn add(self: *ArrayMap, key: []const u8, value: *CustomLine) !void {
         const entry = try self.map.getOrPut(key);
         if (!entry.found_existing) {
-            entry.value_ptr.* = ArrayList(*CustomLine).init(self.allocator);
+            entry.value_ptr.* = .empty;
         }
-        try entry.value_ptr.append(value);
+        try entry.value_ptr.append(self.allocator, value);
     }
 
     fn get(self: *const ArrayMap, key: []const u8) ?[]const *CustomLine {
@@ -113,12 +113,12 @@ const ArrayMap = struct {
     fn remove(self: *ArrayMap, key: []const u8) ?[]*CustomLine {
         const entry = self.map.fetchRemove(key) orelse return null;
         var list = entry.value;
-        return list.toOwnedSlice() catch null;
+        return list.toOwnedSlice(self.allocator) catch null;
     }
 
     fn clear(self: *ArrayMap) void {
         var it = self.map.valueIterator();
-        while (it.next()) |list| list.deinit();
+        while (it.next()) |list| list.deinit(self.allocator);
         self.map.clearRetainingCapacity();
     }
 };
@@ -144,14 +144,14 @@ const ArrayMap = struct {
 pub const LineHeightsManager = struct {
     allocator: Allocator,
     _decorationIDToCustomLine: ArrayMap,
-    _orderedCustomLines: ArrayList(*CustomLine),
+    _orderedCustomLines: std.ArrayList(*CustomLine),
     _pendingChanges: ArrayList(PendingChange),
     _invalidIndex: ?usize,
     _defaultLineHeight: f64,
     _hasPending: bool,
     /// Owns every `CustomLine` ever allocated, so they can all be freed in one
     /// sweep; upstream relies on the garbage collector here.
-    _allocatedCustomLines: ArrayList(*CustomLine),
+    _allocatedCustomLines: std.ArrayList(*CustomLine),
     /// Owns the decoration id strings referenced by pending changes and
     /// `CustomLine` instances.
     _internedDecorations: std.StringHashMap(void),
@@ -160,12 +160,12 @@ pub const LineHeightsManager = struct {
         var self = LineHeightsManager{
             .allocator = allocator,
             ._decorationIDToCustomLine = ArrayMap.init(allocator),
-            ._orderedCustomLines = ArrayList(*CustomLine).init(allocator),
+            ._orderedCustomLines = .empty,
             ._pendingChanges = ArrayList(PendingChange).init(allocator),
             ._invalidIndex = null,
             ._defaultLineHeight = default_line_height,
             ._hasPending = false,
-            ._allocatedCustomLines = ArrayList(*CustomLine).init(allocator),
+            ._allocatedCustomLines = .empty,
             ._internedDecorations = std.StringHashMap(void).init(allocator),
         };
         errdefer self.deinit();
@@ -182,8 +182,8 @@ pub const LineHeightsManager = struct {
 
     pub fn deinit(self: *LineHeightsManager) void {
         for (self._allocatedCustomLines.items) |custom_line| self.allocator.destroy(custom_line);
-        self._allocatedCustomLines.deinit();
-        self._orderedCustomLines.deinit();
+        self._allocatedCustomLines.deinit(self.allocator);
+        self._orderedCustomLines.deinit(self.allocator);
         self._pendingChanges.deinit();
         self._decorationIDToCustomLine.deinit();
         var it = self._internedDecorations.keyIterator();
@@ -219,7 +219,7 @@ pub const LineHeightsManager = struct {
         const custom_line = try self.allocator.create(CustomLine);
         errdefer self.allocator.destroy(custom_line);
         custom_line.* = CustomLine.init(decoration_id, index, line_number, line_height, prefix_sum);
-        try self._allocatedCustomLines.append(custom_line);
+        try self._allocatedCustomLines.append(self.allocator, custom_line);
         return custom_line;
     }
 
@@ -298,8 +298,8 @@ pub const LineHeightsManager = struct {
         defer changes.deinit();
         self._hasPending = false;
 
-        var staged_inserts = ArrayList(*CustomLine).init(self.allocator);
-        defer staged_inserts.deinit();
+        var staged_inserts: std.ArrayList(*CustomLine) = .empty;
+        defer staged_inserts.deinit(self.allocator);
         var staged_id_map = ArrayMap.init(self.allocator);
         defer staged_id_map.deinit();
 
@@ -351,21 +351,21 @@ pub const LineHeightsManager = struct {
         startLineNumber: usize,
         endLineNumber: usize,
         lineHeight: f64,
-        stagedInserts: *ArrayList(*CustomLine),
+        stagedInserts: *std.ArrayList(*CustomLine),
         stagedIdMap: *ArrayMap,
     ) !void {
         try self.doRemoveCustomLineHeight(decorationId, stagedIdMap);
         var line_number = startLineNumber;
         while (line_number <= endLineNumber) : (line_number += 1) {
             const custom_line = try self.newCustomLine(decorationId, 0, line_number, lineHeight, 0);
-            try stagedInserts.append(custom_line);
+            try stagedInserts.append(self.allocator, custom_line);
             try stagedIdMap.add(decorationId, custom_line);
         }
     }
 
     fn flushStagedDecorationChanges(
         self: *LineHeightsManager,
-        stagedInserts: *ArrayList(*CustomLine),
+        stagedInserts: *std.ArrayList(*CustomLine),
         stagedIdMap: *ArrayMap,
     ) !void {
         if (stagedInserts.items.len == 0 and self._invalidIndex == null) return;
@@ -374,16 +374,16 @@ pub const LineHeightsManager = struct {
             if (pending_change.deleted) continue;
             const candidate = self.binarySearchOverOrderedCustomLinesArray(pending_change.lineNumber);
             const insertion_index = candidate.index;
-            try self._orderedCustomLines.insert(insertion_index, pending_change);
+            try self._orderedCustomLines.insert(self.allocator, insertion_index, pending_change);
             self._invalidIndex = @min(self._invalidIndex orelse insertion_index, insertion_index);
         }
         stagedInserts.clearRetainingCapacity();
         stagedIdMap.clear();
         const invalid_index = self._invalidIndex orelse return;
 
-        var new_ordered = ArrayList(*CustomLine).init(self.allocator);
+        var new_ordered: std.ArrayList(*CustomLine) = .empty;
         var new_ordered_assigned = false;
-        defer if (!new_ordered_assigned) new_ordered.deinit();
+        defer if (!new_ordered_assigned) new_ordered.deinit(self.allocator);
         var new_id_map = ArrayMap.init(self.allocator);
         var new_id_map_assigned = false;
         defer if (!new_id_map_assigned) new_id_map.deinit();
@@ -391,7 +391,7 @@ pub const LineHeightsManager = struct {
         const items = self._orderedCustomLines.items;
 
         for (items[0..invalid_index]) |custom_line| {
-            try new_ordered.append(custom_line);
+            try new_ordered.append(self.allocator, custom_line);
             try new_id_map.add(custom_line.decorationId, custom_line);
         }
 
@@ -424,11 +424,11 @@ pub const LineHeightsManager = struct {
                 custom_line.prefixSum = prefix_sum;
             }
             previous_special_line = custom_line;
-            try new_ordered.append(custom_line);
+            try new_ordered.append(self.allocator, custom_line);
             try new_id_map.add(custom_line.decorationId, custom_line);
         }
 
-        self._orderedCustomLines.deinit();
+        self._orderedCustomLines.deinit(self.allocator);
         self._orderedCustomLines = new_ordered;
         new_ordered_assigned = true;
         self._decorationIDToCustomLine.deinit();
@@ -497,9 +497,9 @@ pub const LineHeightsManager = struct {
             var decoration_ids_seen = std.StringHashMap(void).init(self.allocator);
             defer decoration_ids_seen.deinit();
 
-            var new_ordered = ArrayList(*CustomLine).init(self.allocator);
+            var new_ordered: std.ArrayList(*CustomLine) = .empty;
             var new_ordered_assigned = false;
-            defer if (!new_ordered_assigned) new_ordered.deinit();
+            defer if (!new_ordered_assigned) new_ordered.deinit(self.allocator);
             var new_id_map = ArrayMap.init(self.allocator);
             var new_id_map_assigned = false;
             defer if (!new_id_map_assigned) new_id_map.deinit();
@@ -508,7 +508,7 @@ pub const LineHeightsManager = struct {
             while (k < items.len) : (k += 1) {
                 const custom_line = items[k];
                 if (k < start_index) {
-                    try new_ordered.append(custom_line);
+                    try new_ordered.append(self.allocator, custom_line);
                     try new_id_map.add(custom_line.decorationId, custom_line);
                 } else if (k <= end_index) {
                     const decoration_id = custom_line.decorationId;
@@ -517,20 +517,20 @@ pub const LineHeightsManager = struct {
                         custom_line.lineNumber = fromLineNumber;
                         custom_line.prefixSum = prefix_sum_on_deleted_interval;
                         custom_line.maximumSpecialHeight = maximum_special_height_on_deleted_interval;
-                        try new_ordered.append(custom_line);
+                        try new_ordered.append(self.allocator, custom_line);
                         try new_id_map.add(custom_line.decorationId, custom_line);
                     }
                 } else {
                     custom_line.index = new_ordered.items.len;
                     custom_line.lineNumber -= delete_count;
                     custom_line.prefixSum -= total_height_deleted;
-                    try new_ordered.append(custom_line);
+                    try new_ordered.append(self.allocator, custom_line);
                     try new_id_map.add(custom_line.decorationId, custom_line);
                 }
                 try decoration_ids_seen.put(custom_line.decorationId, {});
             }
 
-            self._orderedCustomLines.deinit();
+            self._orderedCustomLines.deinit(self.allocator);
             self._orderedCustomLines = new_ordered;
             new_ordered_assigned = true;
             self._decorationIDToCustomLine.deinit();
@@ -553,7 +553,7 @@ pub const LineHeightsManager = struct {
         self: *LineHeightsManager,
         fromLineNumber: usize,
         toLineNumber: usize,
-        stagedInserts: *ArrayList(*CustomLine),
+        stagedInserts: *std.ArrayList(*CustomLine),
         stagedIdMap: *ArrayMap,
     ) !void {
         const insert_count = toLineNumber - fromLineNumber + 1;
