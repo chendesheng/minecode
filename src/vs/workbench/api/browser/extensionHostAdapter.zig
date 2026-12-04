@@ -7744,7 +7744,33 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
             const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
-            const queries = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.highlightQueries" } }}, null, 5000);
+            // Nested provider commands can require other window-owned tasks
+            // (model resolution, provider completions). The legacy
+            // requestSync harness only pumps RPC frames, so it can starve
+            // those tasks depending on the timing of the reply.
+            const Execute = struct {
+                fn run(host: *Extensions, allocator: Allocator, actor: proxyIdentifier.ProxyIdentifier, args: []const rpc.Arg, completed: *bool) !std.json.Value {
+                    defer completed.* = true;
+                    return host.host.requestAwait(host.services.window, allocator, actor, "$executeContributedCommand", args, null, 5_000);
+                }
+                fn call(host: *Extensions, allocator: Allocator, actor: proxyIdentifier.ProxyIdentifier, args: []const rpc.Arg) !std.json.Value {
+                    const queue = host.services.window;
+                    const serial = queue.io;
+                    var completed = false;
+                    var future = try serial.concurrent(run, .{ host, allocator, actor, args, &completed });
+                    defer if (!completed) {
+                        _ = future.cancel(serial) catch {};
+                    };
+                    const limit = time_compat.milliTimestamp(std.testing.io) + 7_000;
+                    while (!completed and time_compat.milliTimestamp(std.testing.io) < limit) {
+                        _ = queue.dispatch(time_compat.milliTimestamp(std.testing.io));
+                        time_compat.sleepMillis(std.testing.io, 1);
+                    }
+                    if (!completed) return error.HostTimeout;
+                    return future.await(serial);
+                }
+            };
+            const queries = try Execute.call(extensions, scratch.allocator(), command, &.{.{ .json = .{ .string = "fixture.highlightQueries" } }});
             var single_found = false;
             var multi_found = false;
             for (queries.array.items) |query| {
@@ -7758,7 +7784,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(single_found and multi_found);
             const original_uri = try std_uri.encodedResource(scratch.allocator(), diff.originalModel().uri());
-            const value = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeDocumentHighlights" } }, .{ .json = .{ .string = original_uri } } }, null, 5000);
+            const value = try Execute.call(extensions, scratch.allocator(), command, &.{ .{ .json = .{ .string = "fixture.executeDocumentHighlights" } }, .{ .json = .{ .string = original_uri } } });
             try std.testing.expectEqual(1, value.array.items.len);
             try std.testing.expectEqual(2, value.array.items[0].object.get("start").?.integer);
             try std.testing.expectEqual(6, value.array.items[0].object.get("end").?.integer);
@@ -7767,7 +7793,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const modified_uri = try std_uri.encodedResource(scratch.allocator(), diff.modifiedModel().uri());
             for ([_][]const u8{ original_uri, modified_uri }) |uri| {
                 for ([_]bool{ false, true }) |recursive| {
-                    const hovers = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeHovers" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .bool = recursive } } }, null, 5000);
+                    const hovers = try Execute.call(extensions, scratch.allocator(), command, &.{ .{ .json = .{ .string = "fixture.executeHovers" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .bool = recursive } } });
                     var found = false;
                     for (hovers.array.items) |item| {
                         for (item.object.get("contents").?.array.items) |value_item| {
@@ -7786,7 +7812,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // set on each genuine diff resource and preserves reversed selection.
             for ([_][]const u8{ original_uri, modified_uri }) |uri| {
                 for ([_]i64{ 0, 1 }) |count| {
-                    const actions = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "quickfix" } }, .{ .json = .{ .integer = count } } }, null, 5000);
+                    const actions = try Execute.call(extensions, scratch.allocator(), command, &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "quickfix" } }, .{ .json = .{ .integer = count } } });
                     const items = actions.object.get("items").?.array.items;
                     try std.testing.expectEqual(@as(usize, 1), items.len);
                     try std.testing.expectEqualStrings("Fixture quick fix", items[0].object.get("title").?.string);
@@ -7803,9 +7829,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     try std.testing.expectEqual(@as(i64, 6), query.get("anchor").?.integer);
                     try std.testing.expectEqual(@as(i64, 2), query.get("active").?.integer);
                 }
-                const disabled = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "refactor" } }, .{ .json = .{ .integer = 1 } } }, null, 5000);
+                const disabled = try Execute.call(extensions, scratch.allocator(), command, &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "refactor" } }, .{ .json = .{ .integer = 1 } } });
                 try std.testing.expectEqual(@as(usize, 0), disabled.object.get("items").?.array.items.len);
-                const source_actions = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "source" } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
+                const source_actions = try Execute.call(extensions, scratch.allocator(), command, &.{ .{ .json = .{ .string = "fixture.executeCodeActions" } }, .{ .json = .{ .string = uri } }, .{ .json = .{ .string = "source" } }, .{ .json = .{ .integer = 0 } } });
                 try std.testing.expectEqualStrings("Fixture source action", source_actions.object.get("items").?.array.items[0].object.get("title").?.string);
             }
             for (0..1000) |_| {
