@@ -47,15 +47,15 @@ fn toMappings(allocator: Allocator, edits: []const TextEditInfo) !ArrayList(Mapp
 
 /// Combines two sequential edit lists into one edit list that maps the state
 /// before the first edit directly to the state after the second edit.
-pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, second: []const TextEditInfo) !ArrayList(TextEditInfo) {
+pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, second: []const TextEditInfo) !std.ArrayList(TextEditInfo) {
     if (first.len == 0) {
-        var copy = ArrayList(TextEditInfo).init(allocator);
-        try copy.appendSlice(second);
+        var copy: std.ArrayList(TextEditInfo) = .empty;
+        try copy.appendSlice(allocator, second);
         return copy;
     }
     if (second.len == 0) {
-        var copy = ArrayList(TextEditInfo).init(allocator);
-        try copy.appendSlice(first);
+        var copy: std.ArrayList(TextEditInfo) = .empty;
+        try copy.appendSlice(allocator, first);
         return copy;
     }
 
@@ -65,8 +65,8 @@ pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, s
     defer secondMappings.deinit();
     try secondMappings.append(.{ .modified = false, .before = 0, .after = 0, .copy_all = true });
 
-    var result = ArrayList(TextEditInfo).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(TextEditInfo) = .empty;
+    errdefer result.deinit(allocator);
 
     var firstIdx: usize = 0;
     var curItem: ?Mapping = if (firstMappings.items.len > 0) firstMappings.items[0] else null;
@@ -82,13 +82,13 @@ pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, s
             var s0Length: length_mod.Length = 0;
             for (s0ToS1.items) |m| s0Length = length_mod.lengthAdd(s0Length, m.before);
             const s0End = length_mod.lengthAdd(s0offset, s0Length);
-            try pushEdit(&result, s0offset, s0End, s1ToS2.after);
+            try pushEdit(allocator, &result, s0offset, s0End, s1ToS2.after);
             s0offset = s0End;
         } else {
             for (s0ToS1.items) |s1| {
                 const start = s0offset;
                 s0offset = length_mod.lengthAdd(s0offset, s1.before);
-                if (s1.modified) try pushEdit(&result, start, s0offset, s1.after);
+                if (s1.modified) try pushEdit(allocator, &result, start, s0offset, s1.after);
             }
         }
     }
@@ -129,13 +129,13 @@ fn takeFirstMappings(
     }
 }
 
-fn pushEdit(result: *ArrayList(TextEditInfo), start: length_mod.Length, end: length_mod.Length, newLength: length_mod.Length) !void {
+fn pushEdit(allocator: Allocator, result: *std.ArrayList(TextEditInfo), start: length_mod.Length, end: length_mod.Length, newLength: length_mod.Length) !void {
     if (result.items.len > 0 and length_mod.lengthEquals(result.items[result.items.len - 1].endOffset, start)) {
         const last = &result.items[result.items.len - 1];
         last.endOffset = end;
         last.newLength = length_mod.lengthAdd(last.newLength, newLength);
     } else {
-        try result.append(.{ .startOffset = start, .endOffset = end, .newLength = newLength });
+        try result.append(allocator, .{ .startOffset = start, .endOffset = end, .newLength = newLength });
     }
 }
 
@@ -149,7 +149,7 @@ test "combineTextEditInfos: keeps older edits that follow the newest edit" {
     };
 
     var combined = try combineTextEditInfos(allocator, &first, &second);
-    defer combined.deinit();
+    defer combined.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), combined.items.len);
     try std.testing.expectEqual(length_mod.toLength(0, 0), combined.items[0].startOffset);

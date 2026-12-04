@@ -109,7 +109,7 @@ fn runTest(allocator: Allocator, seed: u64) !void {
     try applyInfos(allocator, s2.model, edits2.items);
 
     var combined = try combineTextEditInfos(allocator, edits1.items, edits2.items);
-    defer combined.deinit();
+    defer combined.deinit(allocator);
 
     for (combined.items) |edit| {
         const range = Range.fromPositions(

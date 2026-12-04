@@ -287,7 +287,7 @@ pub const FolderMatch = struct {
     parent_folder: ?*FolderMatch,
     heading: *TextSearchHeading,
     query: *const TextQuery,
-    folders: std.array_list.Managed(*FolderMatch),
+    folders: std.ArrayList(*FolderMatch),
     files: std.ArrayList(*FileMatch),
     folder_map: std.StringHashMap(*FolderMatch),
     file_map: std.StringHashMap(*FileMatch),
@@ -323,7 +323,7 @@ pub const FolderMatch = struct {
             .parent_folder = parent_folder,
             .heading = heading,
             .query = query,
-            .folders = std.array_list.Managed(*FolderMatch).init(allocator),
+            .folders = .empty,
             .files = .empty,
             .folder_map = std.StringHashMap(*FolderMatch).init(allocator),
             .file_map = std.StringHashMap(*FileMatch).init(allocator),
@@ -341,7 +341,7 @@ pub const FolderMatch = struct {
         while (owned_files.next()) |file| file.*.deinit();
         for (self.folders.items) |folder| folder.deinit();
         self.files.deinit(self.allocator);
-        self.folders.deinit();
+        self.folders.deinit(self.allocator);
         self.file_map.deinit();
         self.folder_map.deinit();
         self.on_change.deinit();
@@ -443,7 +443,7 @@ pub const FolderMatch = struct {
     }
 
     pub fn addFolder(self: *FolderMatch, folder: *FolderMatch) !void {
-        try self.folders.append(folder);
+        try self.folders.append(self.allocator, folder);
         try self.folder_map.put(folder.path, folder);
     }
 
@@ -574,7 +574,7 @@ pub const TextSearchHeading = struct {
     id: []u8,
     parent_result: *SearchResult,
     query: ?*const TextQuery = null,
-    folders: std.array_list.Managed(*FolderMatch),
+    folders: std.ArrayList(*FolderMatch),
     other: ?*FolderMatch = null,
     cached_complete: bool = false,
     on_change: Emitter(ChangeEvent),
@@ -586,7 +586,7 @@ pub const TextSearchHeading = struct {
             .allocator = allocator,
             .id = try std.fmt.allocPrint(allocator, "{s}{s}", .{ TEXT_SEARCH_HEADING_PREFIX, PLAIN_TEXT_SEARCH_RESULT_ID }),
             .parent_result = parent,
-            .folders = std.array_list.Managed(*FolderMatch).init(allocator),
+            .folders = .empty,
             .on_change = Emitter(ChangeEvent).init(allocator),
         };
         return self;
@@ -594,7 +594,7 @@ pub const TextSearchHeading = struct {
 
     pub fn deinit(self: *TextSearchHeading) void {
         self.setQuery(null);
-        self.folders.deinit();
+        self.folders.deinit(self.allocator);
         self.on_change.deinit();
         self.allocator.free(self.id);
         self.allocator.destroy(self);
@@ -625,7 +625,7 @@ pub const TextSearchHeading = struct {
                     true,
                     false,
                 ) catch continue;
-                self.folders.append(folder) catch {};
+                self.folders.append(self.allocator, folder) catch {};
             }
             self.other = FolderMatch.create(
                 self.allocator,
@@ -659,15 +659,15 @@ pub const TextSearchHeading = struct {
     }
 
     pub fn folderMatches(self: *TextSearchHeading, allocator: Allocator) ![]*FolderMatch {
-        var result = std.array_list.Managed(*FolderMatch).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*FolderMatch) = .empty;
+        errdefer result.deinit(allocator);
         for (self.folders.items) |folder| {
-            if (folder.recursiveMatchCount() > 0) try result.append(folder);
+            if (folder.recursiveMatchCount() > 0) try result.append(allocator, folder);
         }
         if (self.other) |folder| {
-            if (folder.recursiveMatchCount() > 0) try result.append(folder);
+            if (folder.recursiveMatchCount() > 0) try result.append(allocator, folder);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn matches(self: *TextSearchHeading, allocator: Allocator) ![]*FileMatch {

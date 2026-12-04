@@ -102,8 +102,8 @@ pub const BracketPairsTree = struct {
     tokens_buf: ArrayList(Token),
     initialAstWithoutTokens: ?ParsedDocument,
     astWithTokens: ParsedDocument,
-    queuedTextEditsForInitialAstWithoutTokens: ArrayList(TextEditInfo),
-    queuedTextEdits: ArrayList(TextEditInfo),
+    queuedTextEditsForInitialAstWithoutTokens: std.ArrayList(TextEditInfo),
+    queuedTextEdits: std.ArrayList(TextEditInfo),
     ids: StringIdProvider,
     onDidChange: Emitter(void),
 
@@ -150,8 +150,8 @@ pub const BracketPairsTree = struct {
             .tokens_buf = tokens_buf,
             .initialAstWithoutTokens = if (needs_initial) initial.retain() else null,
             .astWithTokens = initial,
-            .queuedTextEditsForInitialAstWithoutTokens = .init(allocator),
-            .queuedTextEdits = .init(allocator),
+            .queuedTextEditsForInitialAstWithoutTokens = .empty,
+            .queuedTextEdits = .empty,
             .ids = ids,
             .onDidChange = .init(allocator),
         };
@@ -160,8 +160,8 @@ pub const BracketPairsTree = struct {
     pub fn deinit(self: *BracketPairsTree) void {
         if (self.initialAstWithoutTokens) |*initial| initial.deinit();
         self.astWithTokens.deinit();
-        self.queuedTextEditsForInitialAstWithoutTokens.deinit();
-        self.queuedTextEdits.deinit();
+        self.queuedTextEditsForInitialAstWithoutTokens.deinit(self.allocator);
+        self.queuedTextEdits.deinit(self.allocator);
         self.tokens_buf.deinit();
         self.cached_tokens.deinit(self.allocator);
         deinitBracketsMap(&self.brackets);
@@ -192,8 +192,8 @@ pub const BracketPairsTree = struct {
                 try self.handleEdits(&single, true);
             }
         } else if (event.ranges.len > 1) {
-            var edits = try ArrayList(TextEditInfo).initCapacity(self.allocator, event.ranges.len);
-            defer edits.deinit();
+            var edits = try std.ArrayList(TextEditInfo).initCapacity(self.allocator, event.ranges.len);
+            defer edits.deinit(self.allocator);
             for (event.ranges) |range| {
                 if (range.fromLineNumber == 0 or range.toLineNumber < range.fromLineNumber) continue;
                 edits.appendAssumeCapacity(.{
@@ -218,8 +218,8 @@ pub const BracketPairsTree = struct {
             try self.handleEdits(&single, false);
             return;
         }
-        var edits = try ArrayList(TextEditInfo).initCapacity(self.allocator, change.changes.items.len);
-        defer edits.deinit();
+        var edits = try std.ArrayList(TextEditInfo).initCapacity(self.allocator, change.changes.items.len);
+        defer edits.deinit(self.allocator);
         for (change.changes.items) |c| {
             edits.appendAssumeCapacity(.{
                 .startOffset = toLength(c.range.startLineNumber - 1, c.range.startColumn - 1),
@@ -231,11 +231,11 @@ pub const BracketPairsTree = struct {
         try self.handleEdits(edits.items, false);
     }
 
-    fn appendEdits(self: *BracketPairsTree, queue: *ArrayList(TextEditInfo), edits: []const TextEditInfo) !void {
+    fn appendEdits(self: *BracketPairsTree, queue: *std.ArrayList(TextEditInfo), edits: []const TextEditInfo) !void {
         if (edits.len == 0) return;
-        if (queue.items.len == 0) return queue.appendSlice(edits);
+        if (queue.items.len == 0) return queue.appendSlice(self.allocator, edits);
         const combined = try combineTextEditInfos(self.allocator, queue.items, edits);
-        queue.deinit();
+        queue.deinit(self.allocator);
         queue.* = combined;
     }
 

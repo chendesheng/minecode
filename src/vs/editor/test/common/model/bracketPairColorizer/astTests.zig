@@ -255,7 +255,7 @@ test "ast: combine sequential edits" {
     var replace = [_]Edit{Edit.init(tree.toLength(0, 0), tree.toLength(0, 2), tree.toLength(0, 1))};
     var insert = [_]Edit{Edit.init(tree.toLength(0, 1), tree.toLength(0, 1), tree.toLength(0, 1))};
     var combined = try combine(allocator, &replace, &insert);
-    defer combined.deinit();
+    defer combined.deinit(allocator);
     try std.testing.expectEqual(1, combined.items.len);
     try std.testing.expectEqual(2, tree.lengthColumnCount(combined.items[0].newLength));
     try std.testing.expectEqual(0, tree.lengthColumnCount(combined.items[0].startOffset));
