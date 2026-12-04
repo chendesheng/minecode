@@ -299,9 +299,9 @@ fn plainText(allocator: Allocator, source: []const u8) ![]Line {
     while (iterator.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
         const expanded = try expandTabs(allocator, line);
-        var spans = std.array_list.Managed(Span).init(allocator);
+        var spans: std.ArrayList(Span) = .empty;
         if (expanded.len > 0) {
-            try spans.append(.{ .text = expanded, .style = .{ .color = text_color } });
+            try spans.append(allocator, .{ .text = expanded, .style = .{ .color = text_color } });
         }
         try lines.append(.{ .spans = spans.items });
     }
@@ -384,17 +384,17 @@ fn makeLine(
     rule: bool,
     no_wrap: bool,
 ) !Line {
-    var all = std.array_list.Managed(Span).init(allocator);
-    var continuation = std.array_list.Managed(Span).init(allocator);
+    var all: std.ArrayList(Span) = .empty;
+    var continuation: std.ArrayList(Span) = .empty;
     if (ctx.prefix.len > 0) {
         const prefix = Span{ .text = ctx.prefix, .style = ctx.prefix_style };
-        try all.append(prefix);
-        try continuation.append(prefix);
+        try all.append(allocator, prefix);
+        try continuation.append(allocator, prefix);
     }
-    try all.appendSlice(spans);
+    try all.appendSlice(allocator, spans);
     return .{
-        .spans = try all.toOwnedSlice(),
-        .continuation = try continuation.toOwnedSlice(),
+        .spans = try all.toOwnedSlice(allocator),
+        .continuation = try continuation.toOwnedSlice(allocator),
         .indent = textWidth(ctx.prefix) + extra_indent,
         .rule = rule,
         .no_wrap = no_wrap,
@@ -618,14 +618,14 @@ fn appendHighlightedCodeLine(
     expanded: []const u8,
     tokens: []const TokenPacked,
 ) !void {
-    var spans = std.array_list.Managed(Span).init(allocator);
-    try spans.append(.{ .text = "  ", .style = codeBlockStyle(ctx), .is_code = true });
+    var spans: std.ArrayList(Span) = .empty;
+    try spans.append(allocator, .{ .text = "  ", .style = codeBlockStyle(ctx), .is_code = true });
 
     var start: usize = 0;
     for (tokens) |token| {
         const end = @min(@max(start, token.endOffset), expanded.len);
         if (end > start) {
-            try spans.append(.{
+            try spans.append(allocator, .{
                 .text = expanded[start..end],
                 .style = tokenStyle(ctx, token.metadata),
                 .is_code = true,
@@ -634,10 +634,10 @@ fn appendHighlightedCodeLine(
         start = end;
     }
     if (start < expanded.len) {
-        try spans.append(.{ .text = expanded[start..], .style = codeBlockStyle(ctx), .is_code = true });
+        try spans.append(allocator, .{ .text = expanded[start..], .style = codeBlockStyle(ctx), .is_code = true });
     }
 
-    try out.append(try makeLine(allocator, ctx, try spans.toOwnedSlice(), 0, false, false));
+    try out.append(try makeLine(allocator, ctx, try spans.toOwnedSlice(allocator), 0, false, false));
 }
 
 fn codeBlockStyle(ctx: Context) ui.Style {
@@ -992,8 +992,8 @@ fn rowSpans(
     header: bool,
 ) ![]Span {
     const border_style = ui.Style{ .color = rule_color };
-    var spans = std.array_list.Managed(Span).init(allocator);
-    try spans.append(.{ .text = "│", .style = border_style });
+    var spans: std.ArrayList(Span) = .empty;
+    try spans.append(allocator, .{ .text = "│", .style = border_style });
 
     for (widths, 0..) |width, column| {
         const cell = if (column < cells.len) cells[column] else Cell{ .spans = &.{}, .width = 0 };
@@ -1008,27 +1008,27 @@ fn rowSpans(
         };
         const right_padding = padding - left_padding;
 
-        try spans.append(.{ .text = " ", .style = border_style });
+        try spans.append(allocator, .{ .text = " ", .style = border_style });
         if (left_padding > 0) {
-            try spans.append(.{ .text = try spaces(allocator, left_padding), .style = .{ .color = text_color } });
+            try spans.append(allocator, .{ .text = try spaces(allocator, left_padding), .style = .{ .color = text_color } });
         }
         for (clipped) |span| {
             var style = span.style;
             if (header) style.bold = true;
-            try spans.append(.{ .text = span.text, .style = style });
+            try spans.append(allocator, .{ .text = span.text, .style = style });
         }
         if (right_padding > 0) {
-            try spans.append(.{ .text = try spaces(allocator, right_padding), .style = .{ .color = text_color } });
+            try spans.append(allocator, .{ .text = try spaces(allocator, right_padding), .style = .{ .color = text_color } });
         }
-        try spans.append(.{ .text = " ", .style = border_style });
-        try spans.append(.{ .text = "│", .style = border_style });
+        try spans.append(allocator, .{ .text = " ", .style = border_style });
+        try spans.append(allocator, .{ .text = "│", .style = border_style });
     }
 
-    return try spans.toOwnedSlice();
+    return try spans.toOwnedSlice(allocator);
 }
 
 fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Span {
-    var result = std.array_list.Managed(Span).init(allocator);
+    var result: std.ArrayList(Span) = .empty;
     var used: usize = 0;
     for (spans) |span| {
         if (used >= limit) break;
@@ -1041,18 +1041,18 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
             const reserve: usize = if (remaining > 1) 1 else 0;
             const cut = splitAtWidth(span.text, remaining - reserve);
             if (cut > 0) {
-                try result.append(.{ .text = span.text[0..cut], .style = span.style });
+                try result.append(allocator, .{ .text = span.text[0..cut], .style = span.style });
                 used += textWidth(span.text[0..cut]);
             }
             if (reserve == 1 and used < limit) {
-                try result.append(.{ .text = "…", .style = .{ .dim = true, .color = text_color } });
+                try result.append(allocator, .{ .text = "…", .style = .{ .dim = true, .color = text_color } });
             }
             break;
         }
-        try result.append(span);
+        try result.append(allocator, span);
         used += textWidth(span.text);
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 const InlineBuilder = struct {
@@ -1061,14 +1061,14 @@ const InlineBuilder = struct {
     out: *std.array_list.Managed(Line),
     replace_newline: bool = false,
     link: ?[]const u8 = null,
-    spans: std.array_list.Managed(Span),
+    spans: std.ArrayList(Span),
 
     fn init(allocator: Allocator, ctx: Context, out: *std.array_list.Managed(Line)) InlineBuilder {
         return .{
             .allocator = allocator,
             .ctx = ctx,
             .out = out,
-            .spans = std.array_list.Managed(Span).init(allocator),
+            .spans = .empty,
         };
     }
 
@@ -1089,12 +1089,12 @@ const InlineBuilder = struct {
     fn appendChunk(self: *InlineBuilder, text: []const u8, style: ui.Style) !void {
         const expanded = try expandTabs(self.allocator, text);
         if (expanded.len == 0) return;
-        try self.spans.append(.{ .text = expanded, .style = style, .link = self.link });
+        try self.spans.append(self.allocator, .{ .text = expanded, .style = style, .link = self.link });
     }
 
     fn appendImage(self: *InlineBuilder, url: []const u8, alt: []const u8, title: ?[]const u8) !void {
         const expanded_alt = try expandTabs(self.allocator, alt);
-        try self.spans.append(.{
+        try self.spans.append(self.allocator, .{
             .text = expanded_alt,
             .style = .{ .dim = true, .color = text_color },
             .image = .{ .url = url, .alt = expanded_alt, .title = title },
@@ -1103,7 +1103,7 @@ const InlineBuilder = struct {
 
     fn softBreak(self: *InlineBuilder, style: ui.Style) !void {
         if (self.replace_newline or (self.ctx.mode == .document and !self.ctx.preview_breaks)) {
-            try self.spans.append(.{ .text = " ", .style = style, .link = self.link });
+            try self.spans.append(self.allocator, .{ .text = " ", .style = style, .link = self.link });
             return;
         }
         try self.flush();
@@ -1111,7 +1111,7 @@ const InlineBuilder = struct {
 
     fn hardBreak(self: *InlineBuilder) !void {
         if (self.replace_newline) {
-            try self.spans.append(.{ .text = " ", .style = .{ .color = text_color } });
+            try self.spans.append(self.allocator, .{ .text = " ", .style = .{ .color = text_color } });
             return;
         }
         try self.flush();
@@ -1128,7 +1128,7 @@ const InlineBuilder = struct {
     }
 
     fn takeSpans(self: *InlineBuilder) ![]Span {
-        return try self.spans.toOwnedSlice();
+        return try self.spans.toOwnedSlice(self.allocator);
     }
 };
 
@@ -1302,13 +1302,13 @@ const Token = struct {
 pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const Span {
     const limit = @max(width, 1);
     var rows = std.array_list.Managed([]const Span).init(allocator);
-    var row = std.array_list.Managed(Span).init(allocator);
+    var row: std.ArrayList(Span) = .empty;
     var row_width: usize = 0;
 
     var tokens = std.array_list.Managed(Token).init(allocator);
     for (line.spans) |span| try tokenize(&tokens, span);
     if (tokens.items.len == 0) {
-        try rows.append(try row.toOwnedSlice());
+        try rows.append(try row.toOwnedSlice(allocator));
         return try rows.toOwnedSlice();
     }
 
@@ -1325,32 +1325,32 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
                 // Keep indentation at the start of a row (code blocks rely on
                 // it), but do not start a wrapped prose row with a space.
                 if (token.is_code) {
-                    try row.append(.{ .text = token.text, .style = token.style, .link = token.link });
+                    try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
                     row_width += token.width;
                 }
                 continue;
             }
             const next_width = if (index + 1 < tokens.items.len) tokens.items[index + 1].width else 0;
             if (row_width + token.width + next_width > active_limit) {
-                try rows.append(try row.toOwnedSlice());
-                row = std.array_list.Managed(Span).init(allocator);
+                try rows.append(try row.toOwnedSlice(allocator));
+                row = .empty;
                 row_width = 0;
                 continue;
             }
-            try row.append(.{ .text = token.text, .style = token.style, .link = token.link });
+            try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
             row_width += token.width;
             continue;
         }
 
         if (token.width <= active_limit -| row_width) {
-            try row.append(.{ .text = token.text, .style = token.style, .link = token.link });
+            try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
             row_width += token.width;
             continue;
         }
 
         if (row_width > 0) {
-            try rows.append(try row.toOwnedSlice());
-            row = std.array_list.Managed(Span).init(allocator);
+            try rows.append(try row.toOwnedSlice(allocator));
+            row = .empty;
             row_width = 0;
         }
 
@@ -1364,15 +1364,15 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
         while (remaining.len > 0) {
             const split = splitAtWidth(remaining, split_limit);
             if (split == 0) break;
-            try row.append(.{ .text = remaining[0..split], .style = token.style, .link = token.link });
+            try row.append(allocator, .{ .text = remaining[0..split], .style = token.style, .link = token.link });
             remaining = remaining[split..];
-            try rows.append(try row.toOwnedSlice());
-            row = std.array_list.Managed(Span).init(allocator);
+            try rows.append(try row.toOwnedSlice(allocator));
+            row = .empty;
             row_width = 0;
         }
     }
 
-    if (row.items.len > 0) try rows.append(try row.toOwnedSlice());
+    if (row.items.len > 0) try rows.append(try row.toOwnedSlice(allocator));
     if (rows.items.len == 0) try rows.append(&.{});
     return try rows.toOwnedSlice();
 }

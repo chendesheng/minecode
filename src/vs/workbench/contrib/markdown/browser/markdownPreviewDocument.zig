@@ -290,8 +290,8 @@ fn appendLineSegments(
     width: usize,
     options: BuildOptions,
 ) !void {
-    var segment = std.array_list.Managed(Span).init(allocator);
-    defer segment.deinit();
+    var segment: std.ArrayList(Span) = .empty;
+    defer segment.deinit(allocator);
 
     for (line.spans) |span| {
         if (span.image) |image| {
@@ -304,7 +304,7 @@ fn appendLineSegments(
                 continue;
             }
         }
-        try segment.append(span);
+        try segment.append(allocator, span);
     }
     if (segment.items.len > 0) {
         try flushLineSegment(allocator, rows, links, line, segment.items, width);
@@ -378,18 +378,18 @@ fn imageCells(spec: *const ImageSpec, width: usize, options: BuildOptions) Image
 }
 
 fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]const Span {
-    var result = std.array_list.Managed(Span).init(allocator);
-    try result.appendSlice(line.continuation);
+    var result: std.ArrayList(Span) = .empty;
+    try result.appendSlice(allocator, line.continuation);
     var continuation_width: usize = 0;
     for (line.continuation) |span| continuation_width += markdown.textWidth(span.text);
     const padding = line.indent -| continuation_width;
     if (padding > 0) {
         const spaces = try allocator.alloc(u8, padding);
         @memset(spaces, ' ');
-        try result.append(.{ .text = spaces });
+        try result.append(allocator, .{ .text = spaces });
     }
-    try result.appendSlice(spans);
-    return try result.toOwnedSlice();
+    try result.appendSlice(allocator, spans);
+    return try result.toOwnedSlice(allocator);
 }
 
 fn collectLinks(
