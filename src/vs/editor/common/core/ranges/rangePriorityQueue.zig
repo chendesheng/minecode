@@ -12,14 +12,15 @@ const usizeSub = @import("../../../../base/common/utils.zig").usizeSub;
 
 const Self = @This();
 
-_ranges: ArrayList(OffsetRange),
+allocator: Allocator,
+_ranges: std.ArrayList(OffsetRange),
 
 pub fn init(allocator: Allocator) Self {
-    return Self{ ._ranges = ArrayList(OffsetRange).init(allocator) };
+    return Self{ .allocator = allocator, ._ranges = .empty };
 }
 
-pub fn deinit(self: *const Self) void {
-    self._ranges.deinit();
+pub fn deinit(self: *Self) void {
+    self._ranges.deinit(self.allocator);
 }
 
 pub fn getRanges(self: *const Self) []OffsetRange {
@@ -60,14 +61,14 @@ pub fn delete(self: *Self, value: usize) !void {
                 self._ranges.items[idx] = OffsetRange.init(range.start, value);
             } else {
                 self._ranges.items[idx] = OffsetRange.init(range.start, value);
-                try self._ranges.insert(idx + 1, OffsetRange.init(value + 1, range.endExclusive));
+                try self._ranges.insert(self.allocator, idx + 1, OffsetRange.init(value + 1, range.endExclusive));
             }
         }
     }
 }
 
 pub fn addRange(self: *Self, range: OffsetRange) !void {
-    try OffsetRange.addRange(range, &self._ranges);
+    try OffsetRange.addRange(range, &self._ranges, self.allocator);
 }
 
 pub fn addRangeAndResize(self: *Self, range: OffsetRange, newLength: usize) !void {
@@ -88,7 +89,7 @@ pub fn addRangeAndResize(self: *Self, range: OffsetRange, newLength: usize) !voi
     if (idxFirstMightBeIntersecting == idxFirstIsAfter) {
         const newRange = OffsetRange.init(range.start, range.start + newLength);
         if (!newRange.isEmpty()) {
-            try self._ranges.insert(idxFirstMightBeIntersecting, newRange);
+            try self._ranges.insert(self.allocator, idxFirstMightBeIntersecting, newRange);
         }
     } else {
         const start = @min(range.start, self._ranges.items[idxFirstMightBeIntersecting].start);
@@ -96,9 +97,9 @@ pub fn addRangeAndResize(self: *Self, range: OffsetRange, newLength: usize) !voi
 
         const newRange = OffsetRange.init(start, usizeAdd(endEx, delta));
         if (!newRange.isEmpty()) {
-            try self._ranges.replaceRange(idxFirstMightBeIntersecting, idxFirstIsAfter - idxFirstMightBeIntersecting, &[_]OffsetRange{newRange});
+            try self._ranges.replaceRange(self.allocator, idxFirstMightBeIntersecting, idxFirstIsAfter - idxFirstMightBeIntersecting, &[_]OffsetRange{newRange});
         } else {
-            try self._ranges.replaceRange(idxFirstMightBeIntersecting, idxFirstIsAfter - idxFirstMightBeIntersecting, &[_]OffsetRange{});
+            try self._ranges.replaceRange(self.allocator, idxFirstMightBeIntersecting, idxFirstIsAfter - idxFirstMightBeIntersecting, &[_]OffsetRange{});
         }
     }
 }

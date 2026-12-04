@@ -607,24 +607,24 @@ pub fn removeCommonSuffixAndPrefix(string_edit: *const StringEdit, allocator: Al
 /// Applies the edit to the given ranges. `sorted_ranges` must be sorted and
 /// disjoint.
 pub fn applyEditsToRanges(allocator: Allocator, sorted_ranges: []const OffsetRange, string_edit: *const StringEdit) ![]OffsetRange {
-    var ranges = ArrayList(OffsetRange).init(allocator);
-    defer ranges.deinit();
-    try ranges.appendSlice(sorted_ranges);
+    var ranges: std.ArrayList(OffsetRange) = .empty;
+    defer ranges.deinit(allocator);
+    try ranges.appendSlice(allocator, sorted_ranges);
 
-    var result = ArrayList(OffsetRange).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(OffsetRange) = .empty;
+    errdefer result.deinit(allocator);
 
     var offset: isize = 0;
     for (string_edit.replacements) |replacement| {
         while (ranges.items.len > 0 and ranges.items[0].endExclusive < replacement.replaceRange.start) {
             const range = ranges.orderedRemove(0);
-            try result.append(range.delta(offset));
+            try result.append(allocator, range.delta(offset));
         }
 
-        var intersecting = ArrayList(OffsetRange).init(allocator);
-        defer intersecting.deinit();
+        var intersecting: std.ArrayList(OffsetRange) = .empty;
+        defer intersecting.deinit(allocator);
         while (ranges.items.len > 0 and ranges.items[0].intersectsOrTouches(replacement.replaceRange)) {
-            try intersecting.append(ranges.orderedRemove(0));
+            try intersecting.append(allocator, ranges.orderedRemove(0));
         }
 
         var i = intersecting.items.len;
@@ -648,17 +648,17 @@ pub fn applyEditsToRanges(allocator: Allocator, sorted_ranges: []const OffsetRan
             // back to the queue (which then adds offset again), remove it here.
             range = range.delta(-(replacement.getLengthDelta()));
 
-            try ranges.insert(0, range);
+            try ranges.insert(allocator, 0, range);
         }
 
         offset += replacement.getLengthDelta();
     }
 
     while (ranges.items.len > 0) {
-        try result.append(ranges.orderedRemove(0).delta(offset));
+        try result.append(allocator, ranges.orderedRemove(0).delta(offset));
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Data associated with a replacement that can survive normalized edits.

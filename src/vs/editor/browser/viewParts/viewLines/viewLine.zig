@@ -183,8 +183,8 @@ pub const ViewLine = struct {
         decorations.appendSlice(actual_inline_decorations) catch return false;
         self.allocator.free(actual_inline_decorations);
 
-        var selection_ranges = std.array_list.Managed(OffsetRange).init(self.allocator);
-        defer selection_ranges.deinit();
+        var selection_ranges: std.ArrayList(OffsetRange) = .empty;
+        defer selection_ranges.deinit(self.allocator);
 
         const render_whitespace = if (self.options.experimental_whitespace_rendering == .off)
             self.options.render_whitespace
@@ -200,7 +200,7 @@ pub const ViewLine = struct {
                     decorations.append(LineDecoration.init(start_column, end_column, "inline-selected-text", .Regular)) catch return false;
                 }
                 if (render_whitespace == .selection) {
-                    selection_ranges.append(OffsetRange.init(start_column - 1, end_column - 1)) catch return false;
+                    selection_ranges.append(self.allocator, OffsetRange.init(start_column - 1, end_column - 1)) catch return false;
                 }
             }
         }
@@ -209,7 +209,7 @@ pub const ViewLine = struct {
         // The terminal renderer uses the same input equality contract.
         const owned_decorations = decorations.toOwnedSlice() catch return false;
         errdefer self.allocator.free(owned_decorations);
-        const owned_selections = selection_ranges.toOwnedSlice() catch return false;
+        const owned_selections = selection_ranges.toOwnedSlice(self.allocator) catch return false;
         errdefer self.allocator.free(owned_selections);
 
         // The view model reuses its line-content and token buffers, so a

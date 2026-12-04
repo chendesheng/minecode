@@ -22,7 +22,7 @@ pub const OffsetRange = struct {
         return OffsetRange{ .start = start, .endExclusive = endExclusive };
     }
 
-    pub fn addRange(range: OffsetRange, sortedRanges: *ArrayList(OffsetRange)) !void {
+    pub fn addRange(range: OffsetRange, sortedRanges: *std.ArrayList(OffsetRange), allocator: Allocator) !void {
         var i: usize = 0;
         while (i < sortedRanges.items.len and sortedRanges.items[i].endExclusive < range.start) {
             i += 1;
@@ -32,11 +32,11 @@ pub const OffsetRange = struct {
             j += 1;
         }
         if (i == j) {
-            try sortedRanges.insert(i, range);
+            try sortedRanges.insert(allocator, i, range);
         } else {
             const start = @min(range.start, sortedRanges.items[i].start);
             const end = @max(range.endExclusive, sortedRanges.items[j - 1].endExclusive);
-            try sortedRanges.replaceRange(i, j - i, &[_]OffsetRange{.init(start, end)});
+            try sortedRanges.replaceRange(allocator, i, j - i, &[_]OffsetRange{.init(start, end)});
         }
     }
 
@@ -242,14 +242,15 @@ test "OffsetRange: withMargin" {
 }
 
 pub const OffsetRangeSet = struct {
-    sortedRanges: ArrayList(OffsetRange),
+    allocator: Allocator,
+    sortedRanges: std.ArrayList(OffsetRange),
 
     pub fn init(allocator: Allocator) OffsetRangeSet {
-        return OffsetRangeSet{ .sortedRanges = ArrayList(OffsetRange).init(allocator) };
+        return OffsetRangeSet{ .allocator = allocator, .sortedRanges = .empty };
     }
 
     pub fn deinit(self: *OffsetRangeSet) void {
-        self.sortedRanges.deinit();
+        self.sortedRanges.deinit(self.allocator);
     }
 
     pub fn getRanges(self: OffsetRangeSet) []OffsetRange {
@@ -266,11 +267,11 @@ pub const OffsetRangeSet = struct {
             j += 1;
         }
         if (i == j) {
-            try self.sortedRanges.insert(i, range);
+            try self.sortedRanges.insert(self.allocator, i, range);
         } else {
             const start = @min(range.start, self.sortedRanges.items[i].start);
             const end = @max(range.endExclusive, self.sortedRanges.items[j - 1].endExclusive);
-            try self.sortedRanges.replaceRange(i, j - i, &[_]OffsetRange{OffsetRange.init(start, end)});
+            try self.sortedRanges.replaceRange(self.allocator, i, j - i, &[_]OffsetRange{OffsetRange.init(start, end)});
         }
     }
 
@@ -295,7 +296,7 @@ pub const OffsetRangeSet = struct {
 
     pub fn intersectWithRange(self: *OffsetRangeSet, other: OffsetRange) !OffsetRangeSet {
         // TODO use binary search + slice
-        var result = OffsetRangeSet.init(self.sortedRanges.allocator);
+        var result = OffsetRangeSet.init(self.allocator);
         for (self.sortedRanges.items) |range| {
             if (range.intersect(other)) |intersection| {
                 try result.addRange(intersection);
