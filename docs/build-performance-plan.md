@@ -436,13 +436,19 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   type-erased `IEditorView`; now they are plain structs and tests recover the
   concrete terminal view from the interface context. This removes the second
   widget monomorphization from test binaries.
-- Pending: migrating high-fan-in `std.array_list.Managed` sites to unmanaged
-  containers. The binary still contains both `array_list.Aligned` and
-  `array_list.AlignedManaged` instantiations for the same element types (for
-  example 4/4 for `[]const u8`, 3/2 for `Range`). Because a type only
-  disappears when *every* site migrates, this is a whole-type migration:
-  `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones. It
-  should land as separate, reviewable commits per element type.
+- **Six hot element types are fully unmanaged.** `Position`, `FoldRange`,
+  `UnchangedRegion`, `LineRangeMapping`, `ModelDeltaDecoration` and the base
+  `Range` helper were migrated at every call site, including the
+  `ArrayList = std.array_list.Managed` aliases. The Debug binary's
+  `array_list.AlignedManaged` symbol count dropped from 6,017 to 5,974 and
+  five of the six type families disappeared entirely; `Range` retains 58
+  symbols reached through generic helpers and ten files that alias
+  `Managed` as `ArrayList`, so it needs a follow-up aliased-site pass.
+- Pending: the remaining high-fan-in types are much larger migrations:
+  `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
+  `usize`/large struct lists are similar. Each type only removes the duplicate
+  family when *every* site migrates, so they should land as separate commits
+  per element type.
 
 ### Phase 4 — partially implemented
 
