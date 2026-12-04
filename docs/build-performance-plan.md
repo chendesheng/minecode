@@ -59,7 +59,7 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
 | `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **19 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
 | `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **17 prod edges** | **Major divergence** (`editorPane` [17]) |
-| `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **5 prod edges** | **Major divergence** (all in `editorService.zig`) |
+| `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **4 prod edges** | **Major divergence** (all in `editorService.zig`) |
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
 | `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
 | `workbench/common → workbench/services` | Present (part of upstream core workbench SCC) | 3 prod edges | Matches upstream |
@@ -523,7 +523,7 @@ Remaining production edges (**40 exception lines** at the last measurement)
 are concentrated in three hubs that need the upstream pane/contribution
 registries: `editorPane.zig` (17 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
-`editorService.zig` (5 input/media/multi-diff types), and
+`editorService.zig` (4 extension/multi-diff types), and
 `terminalEditorView.zig` (2 sticky-scroll/ghost-text adapters). Fully breaking
 them is the multi-PR ownership change the plan anticipated; each hub needs its
 pane factories or editor contributions moved to the owning contribution and a
