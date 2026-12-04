@@ -80,8 +80,8 @@ pub const UnchangedRegion = struct {
     pub fn fromDiffs(allocator: Allocator, changes: []const range_mapping.LineRangeMapping, original_line_count: usize, modified_line_count: usize, min_hidden_line_count: usize, min_context: usize) ![]UnchangedRegion {
         const inverse = try range_mapping.LineRangeMapping.inverse(allocator, changes, original_line_count, modified_line_count);
         defer allocator.free(inverse);
-        var result = std.array_list.Managed(UnchangedRegion).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(UnchangedRegion) = .empty;
+        errdefer result.deinit(allocator);
         for (inverse) |mapping| {
             var original_start = mapping.original.startLineNumber;
             var modified_start = mapping.modified.startLineNumber;
@@ -100,9 +100,9 @@ pub const UnchangedRegion = struct {
                 modified_start += min_context;
                 length -= min_context * 2;
             } else continue;
-            try result.append(.{ .original_line_number = original_start, .modified_line_number = modified_start, .line_count = length });
+            try result.append(allocator, .{ .original_line_number = original_start, .modified_line_number = modified_start, .line_count = length });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn originalUnchangedRange(self: UnchangedRegion) LineRange {

@@ -29,8 +29,8 @@ pub fn intersects(one: Range, other: Range) bool {
 
 /// The parts of `one` outside `other`, in order.
 pub fn relativeComplement(allocator: std.mem.Allocator, one: Range, other: Range) ![]Range {
-    var result: std.array_list.Managed(Range) = .init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Range) = .empty;
+    errdefer result.deinit(allocator);
     const first = Range{
         .start = one.start,
         .end = @min(other.start, one.end),
@@ -39,7 +39,7 @@ pub fn relativeComplement(allocator: std.mem.Allocator, one: Range, other: Range
         .start = @max(other.end, one.start),
         .end = one.end,
     };
-    if (!isEmpty(first)) try result.append(first);
-    if (!isEmpty(second)) try result.append(second);
-    return result.toOwnedSlice();
+    if (!isEmpty(first)) try result.append(allocator, first);
+    if (!isEmpty(second)) try result.append(allocator, second);
+    return result.toOwnedSlice(allocator);
 }

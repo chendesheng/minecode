@@ -132,12 +132,12 @@ pub const Renderer = struct {
         const keys = try scanSettingKeys(self.allocator, text.items);
         defer self.allocator.free(keys);
 
-        var decorations = std.array_list.Managed(model_mod.ModelDeltaDecoration).init(self.allocator);
-        defer decorations.deinit();
-        try decorations.ensureTotalCapacity(keys.len);
+        var decorations: std.ArrayList(model_mod.ModelDeltaDecoration) = .empty;
+        defer decorations.deinit(self.allocator);
+        try decorations.ensureTotalCapacity(self.allocator, keys.len);
         for (keys) |entry| {
             const is_known = self.registry.properties.get(entry.key) != null;
-            try decorations.append(.{
+            try decorations.append(self.allocator, .{
                 .range = Range.init(entry.line, 1, entry.line, 1),
                 .options = if (is_known) &self.known_options else &self.unknown_options,
             });

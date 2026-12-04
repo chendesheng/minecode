@@ -387,8 +387,8 @@ pub const PieceTreeTextBuffer = struct {
 
         // Delta encode operations
         var single_rev_range: [1]Range = undefined;
-        var heap_reverse_ranges = ArrayList(Range).init(allocator);
-        defer heap_reverse_ranges.deinit();
+        var heap_reverse_ranges: std.ArrayList(Range) = .empty;
+        defer heap_reverse_ranges.deinit(allocator);
         var need_auto_ws = false;
         if (recordTrimAutoWhitespace) {
             for (ops_slice) |op| {
@@ -704,8 +704,9 @@ fn _getInverseEditRangeSingle(op: ValidatedEditOperation) Range {
 }
 
 // Assumes `operations` are validated and sorted ascending
-fn _getInverseEditRanges(allocator: Allocator, operators: []ValidatedEditOperation) !ArrayList(Range) {
-    var result = try std.array_list.Managed(Range).initCapacity(allocator, operators.len);
+fn _getInverseEditRanges(allocator: Allocator, operators: []ValidatedEditOperation) !std.ArrayList(Range) {
+    var result = try std.ArrayList(Range).initCapacity(allocator, operators.len);
+    errdefer result.deinit(allocator);
 
     var prevOpEndLineNumber: usize = 0;
     var prevOpEndColumn: usize = 0;
@@ -761,7 +762,7 @@ fn _getInverseEditRanges(allocator: Allocator, operators: []ValidatedEditOperati
 
         prevOpEndLineNumber = resultRange.endLineNumber;
         prevOpEndColumn = resultRange.endColumn;
-        try result.append(resultRange);
+        try result.append(allocator, resultRange);
         prevOp = op;
     }
 

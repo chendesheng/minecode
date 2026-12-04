@@ -228,51 +228,51 @@ pub const DiffEditorDecorations = struct {
     }
 
     pub fn updateWithMoveState(self: *DiffEditorDecorations, state: *const DiffState, show_moves: bool, active: ?usize, compare: ?usize) !void {
-        var original_decorations = std.array_list.Managed(ModelDeltaDecoration).init(self.allocator);
-        defer original_decorations.deinit();
-        var modified_decorations = std.array_list.Managed(ModelDeltaDecoration).init(self.allocator);
-        defer modified_decorations.deinit();
+        var original_decorations: std.ArrayList(ModelDeltaDecoration) = .empty;
+        defer original_decorations.deinit(self.allocator);
+        var modified_decorations: std.ArrayList(ModelDeltaDecoration) = .empty;
+        defer modified_decorations.deinit(self.allocator);
         var injected: std.ArrayList(*ModelDecorationOptions) = .empty;
         errdefer self.freeInjectedOptions(&injected);
         if (compare) |index| {
             for (state.moved_texts[index].changes) |change| {
-                if (change.original.toInclusiveRange()) |range| try original_decorations.append(.{ .range = range, .options = &self.line_delete });
-                if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = &self.line_insert });
+                if (change.original.toInclusiveRange()) |range| try original_decorations.append(self.allocator, .{ .range = range, .options = &self.line_delete });
+                if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(self.allocator, .{ .range = range, .options = &self.line_insert });
                 for (change.inner_changes orelse &.{}) |inner| {
-                    try original_decorations.append(.{ .range = inner.originalRange, .options = &self.char_delete });
-                    try modified_decorations.append(.{ .range = inner.modifiedRange, .options = &self.char_insert });
+                    try original_decorations.append(self.allocator, .{ .range = inner.originalRange, .options = &self.char_delete });
+                    try modified_decorations.append(self.allocator, .{ .range = inner.modifiedRange, .options = &self.char_insert });
                 }
             }
         } else for (state.mappings) |mapping| {
             const change = mapping.line_range_mapping;
-            if (change.original.toInclusiveRange()) |range| try original_decorations.append(.{ .range = range, .options = &self.line_delete });
-            if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = &self.line_insert });
+            if (change.original.toInclusiveRange()) |range| try original_decorations.append(self.allocator, .{ .range = range, .options = &self.line_delete });
+            if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(self.allocator, .{ .range = range, .options = &self.line_insert });
             if (change.original.isEmpty() or change.modified.isEmpty()) {
-                if (change.original.toInclusiveRange()) |range| try original_decorations.append(.{ .range = range, .options = &self.whole_line_char_delete });
-                if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = &self.whole_line_char_insert });
+                if (change.original.toInclusiveRange()) |range| try original_decorations.append(self.allocator, .{ .range = range, .options = &self.whole_line_char_delete });
+                if (change.modified.toInclusiveRange()) |range| try modified_decorations.append(self.allocator, .{ .range = range, .options = &self.whole_line_char_insert });
                 continue;
             }
             const use_inline = self.currentConfig().use_true_inline_view and zones.allowsTrueInlineDiffRendering(change);
             for (change.inner_changes orelse &.{}) |inner| {
                 if (change.original.contains(inner.originalRange.startLineNumber)) {
                     const option = if (inner.originalRange.isEmpty() and self.currentConfig().show_empty_decorations) &self.char_delete_empty else &self.char_delete;
-                    try original_decorations.append(.{ .range = inner.originalRange, .options = option });
+                    try original_decorations.append(self.allocator, .{ .range = inner.originalRange, .options = option });
                 }
                 if (change.modified.contains(inner.modifiedRange.startLineNumber)) {
                     const option = if (inner.modifiedRange.isEmpty() and self.currentConfig().show_empty_decorations and !use_inline) &self.char_insert_empty else &self.char_insert;
-                    try modified_decorations.append(.{ .range = inner.modifiedRange, .options = option });
+                    try modified_decorations.append(self.allocator, .{ .range = inner.modifiedRange, .options = option });
                 }
                 if (use_inline) {
                     try injected.ensureUnusedCapacity(self.allocator, 1);
                     const option = try self.createInjectedOption(inner.originalRange);
                     injected.appendAssumeCapacity(option);
-                    try modified_decorations.append(.{ .range = inner.modifiedRange, .options = option });
+                    try modified_decorations.append(self.allocator, .{ .range = inner.modifiedRange, .options = option });
                 }
             }
         }
         if (show_moves) for (state.moved_texts, 0..) |moved, index| {
-            if (moved.lineRangeMapping.original.toInclusiveRange()) |range| try original_decorations.append(.{ .range = range, .options = if (active == index) &self.moved_original_active else &self.moved_original });
-            if (moved.lineRangeMapping.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = if (active == index) &self.moved_modified_active else &self.moved_modified });
+            if (moved.lineRangeMapping.original.toInclusiveRange()) |range| try original_decorations.append(self.allocator, .{ .range = range, .options = if (active == index) &self.moved_original_active else &self.moved_original });
+            if (moved.lineRangeMapping.modified.toInclusiveRange()) |range| try modified_decorations.append(self.allocator, .{ .range = range, .options = if (active == index) &self.moved_modified_active else &self.moved_modified });
         };
         const set = try self.allocator.create(DecorationSet);
         errdefer self.allocator.destroy(set);

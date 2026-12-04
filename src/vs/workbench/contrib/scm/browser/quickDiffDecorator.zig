@@ -246,8 +246,8 @@ pub const QuickDiffDecorator = struct {
             return;
         }
 
-        var decorations = std.array_list.Managed(ModelDeltaDecoration).init(self.allocator);
-        defer decorations.deinit();
+        var decorations: std.ArrayList(ModelDeltaDecoration) = .empty;
+        defer decorations.deinit(self.allocator);
 
         const primary_id = for (self.quick_model.quickDiffs()) |quick| {
             if (quick.kind == .primary) break quick.id;
@@ -276,7 +276,7 @@ pub const QuickDiffDecorator = struct {
             const primary = quick.kind == .primary or quick.kind == .contributed;
 
             switch (change_type) {
-                .add => try decorations.append(.{
+                .add => try decorations.append(self.allocator, .{
                     .range = Range.init(start_line, 1, end_line, 1),
                     .options = if (primary)
                         (if (self.config.gutter_pattern.added) &self.added_pattern_options else &self.added_options)
@@ -286,12 +286,12 @@ pub const QuickDiffDecorator = struct {
                 .delete => {
                     const line = @max(start_line, 1);
                     const column = self.model.getLineMaxColumn(line);
-                    try decorations.append(.{
+                    try decorations.append(self.allocator, .{
                         .range = Range.init(line, column, line, column),
                         .options = if (primary) &self.deleted_options else &self.deleted_secondary_options,
                     });
                 },
-                .modify => try decorations.append(.{
+                .modify => try decorations.append(self.allocator, .{
                     .range = Range.init(start_line, 1, end_line, 1),
                     .options = if (primary)
                         (if (self.config.gutter_pattern.modified) &self.modified_pattern_options else &self.modified_options)

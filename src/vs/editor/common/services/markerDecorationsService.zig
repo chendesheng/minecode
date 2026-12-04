@@ -138,7 +138,7 @@ pub const MarkerDecorationsService = struct {
     allocator: Allocator,
     marker_service: *MarkerService,
     models: std.array_list.Managed(*ModelEntry),
-    suppressed: std.StringHashMap(*std.array_list.Managed(Range)),
+    suppressed: std.StringHashMap(*std.ArrayList(Range)),
     on_did_change_marker: Emitter(*TextModel),
     on_did_change_marker_limit: Emitter(*TextModel),
     listener: ?Emitter(markerChangeEventType()).ListenerId = null,
@@ -153,7 +153,7 @@ pub const MarkerDecorationsService = struct {
             .allocator = allocator,
             .marker_service = marker_service,
             .models = std.array_list.Managed(*ModelEntry).init(allocator),
-            .suppressed = std.StringHashMap(*std.array_list.Managed(Range)).init(allocator),
+            .suppressed = std.StringHashMap(*std.ArrayList(Range)).init(allocator),
             .on_did_change_marker = Emitter(*TextModel).init(allocator),
             .on_did_change_marker_limit = Emitter(*TextModel).init(allocator),
         };
@@ -174,7 +174,7 @@ pub const MarkerDecorationsService = struct {
         self.models.deinit();
         var suppressed = self.suppressed.valueIterator();
         while (suppressed.next()) |list| {
-            list.*.deinit();
+            list.*.deinit(self.allocator);
             self.allocator.destroy(list.*);
         }
         self.suppressed.deinit();
@@ -293,12 +293,12 @@ pub const MarkerDecorationsService = struct {
         const entry = self.entryFor(model) orelse return error.ModelNotRegistered;
         var list = self.suppressed.get(entry.key);
         if (list == null) {
-            const created = try self.allocator.create(std.array_list.Managed(Range));
-            created.* = std.array_list.Managed(Range).init(self.allocator);
+            const created = try self.allocator.create(std.ArrayList(Range));
+            created.* = .empty;
             try self.suppressed.put(entry.key, created);
             list = created;
         }
-        try list.?.append(range);
+        try list.?.append(self.allocator, range);
         try self.updateEntry(entry);
         const registration = try self.allocator.create(SuppressionRegistration);
         registration.* = .{ .service = self, .key = try self.allocator.dupe(u8, entry.key), .range = range };
@@ -322,7 +322,7 @@ pub const MarkerDecorationsService = struct {
             }
             if (list.items.len == 0) {
                 _ = service.suppressed.remove(registration.key);
-                list.deinit();
+                list.deinit(service.allocator);
                 service.allocator.destroy(list);
             }
         }
@@ -397,10 +397,10 @@ const MarkerDecorations = struct {
         }
         if (old_ids.items.len == 0 and added.items.len == 0) return false;
 
-        var new_decorations = std.array_list.Managed(ModelDeltaDecoration).init(self.allocator);
-        defer new_decorations.deinit();
+        var new_decorations: std.ArrayList(ModelDeltaDecoration) = .empty;
+        defer new_decorations.deinit(self.allocator);
         for (added.items) |marker| {
-            try new_decorations.append(.{
+            try new_decorations.append(self.allocator, .{
                 .range = try self.createDecorationRange(marker),
                 .options = optionsFor(marker),
             });

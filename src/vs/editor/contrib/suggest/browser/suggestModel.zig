@@ -522,9 +522,9 @@ pub const SuggestModel = struct {
         self.editor.pushUndoStop();
         try self.editor.applyTextEdits(edits.items, &.{});
         self.editor.pushUndoStop();
-        var cursors = std.array_list.Managed(Position).init(self.allocator);
-        defer cursors.deinit();
-        for (targets.items) |offset| try cursors.append(self.editor.model.getPositionAt(offset));
+        var cursors: std.ArrayList(Position) = .empty;
+        defer cursors.deinit(self.allocator);
+        for (targets.items) |offset| try cursors.append(self.allocator, self.editor.model.getPositionAt(offset));
         if (cursors.items.len > 0) {
             try self.editor.setCursorPosition(cursors.items[0]);
             if (cursors.items.len > 1) {

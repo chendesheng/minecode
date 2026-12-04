@@ -617,12 +617,12 @@ pub const QuickDiffModel = struct {
         for (self.quick_diffs) |quick| {
             var changes = std.array_list.Managed(IChange).init(allocator);
             defer changes.deinit();
-            var changes2 = std.array_list.Managed(LineRangeMapping).init(allocator);
-            defer changes2.deinit();
+            var changes2: std.ArrayList(LineRangeMapping) = .empty;
+            defer changes2.deinit(allocator);
             for (self.all_changes.items) |change| {
                 if (!std.mem.eql(u8, change.provider_id, quick.id)) continue;
                 try changes.append(change.change);
-                try changes2.append(change.change2.toLineRangeMapping());
+                try changes2.append(allocator, change.change2.toLineRangeMapping());
             }
             try results.append(.{
                 .provider_id = quick.id,
@@ -630,7 +630,7 @@ pub const QuickDiffModel = struct {
                 .original = try std.Uri.parse(quick.original.resource_uri),
                 .modified = self.model.uri(),
                 .changes = try changes.toOwnedSlice(),
-                .changes2 = try changes2.toOwnedSlice(),
+                .changes2 = try changes2.toOwnedSlice(allocator),
             });
         }
         return results.toOwnedSlice();

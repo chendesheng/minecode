@@ -257,9 +257,9 @@ pub const Controller = struct {
     pub fn toggleLine(self: *Controller, line: usize, levels: usize) !void {
         const region = self.folding_model.getRegionAtLine(line) orelse return;
         const do_collapse = !region.isCollapsed;
-        var indexes = std.array_list.Managed(usize).init(self.allocator);
-        defer indexes.deinit();
-        try indexes.append(region.regionIndex);
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
+        try indexes.append(self.allocator, region.regionIndex);
         if (levels > 1) {
             const inside = try self.folding_model.getRegionsInside(region, levels - 1);
             defer self.allocator.free(inside);
@@ -318,13 +318,13 @@ pub const Controller = struct {
     /// Port of `FoldRangeFromSelectionAction`: create collapsed user-defined
     /// ranges from multi-line selections and move each cursor to line start.
     pub fn createManualRanges(self: *Controller, selections: []const Selection) !void {
-        var ranges = std.array_list.Managed(FoldRange).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(FoldRange) = .empty;
+        defer ranges.deinit(self.allocator);
         for (selections) |selection| {
             var end_line = selection.endLineNumber;
             if (selection.endColumn == 1 and end_line > 1) end_line -= 1;
             if (end_line <= selection.startLineNumber) continue;
-            try ranges.append(.{
+            try ranges.append(self.allocator, .{
                 .startLineNumber = selection.startLineNumber,
                 .endLineNumber = end_line,
                 .isCollapsed = true,
@@ -346,23 +346,23 @@ pub const Controller = struct {
 
     pub fn foldRecursively(self: *Controller, line: usize) !void {
         const region = self.folding_model.getRegionAtLine(line) orelse return;
-        var indexes = std.array_list.Managed(usize).init(self.allocator);
-        defer indexes.deinit();
-        try indexes.append(region.regionIndex);
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
+        try indexes.append(self.allocator, region.regionIndex);
         const inside = try self.folding_model.getRegionsInside(region, std.math.maxInt(usize));
         defer self.allocator.free(inside);
-        for (inside) |child| try indexes.append(child.regionIndex);
+        for (inside) |child| try indexes.append(self.allocator, child.regionIndex);
         self.folding_model.setCollapsed(indexes.items, true);
     }
 
     pub fn unfoldRecursively(self: *Controller, line: usize) !void {
         const region = self.folding_model.getRegionAtLine(line) orelse return;
-        var indexes = std.array_list.Managed(usize).init(self.allocator);
-        defer indexes.deinit();
-        try indexes.append(region.regionIndex);
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
+        try indexes.append(self.allocator, region.regionIndex);
         const inside = try self.folding_model.getRegionsInside(region, std.math.maxInt(usize));
         defer self.allocator.free(inside);
-        for (inside) |child| try indexes.append(child.regionIndex);
+        for (inside) |child| try indexes.append(self.allocator, child.regionIndex);
         self.folding_model.setCollapsed(indexes.items, false);
     }
 
