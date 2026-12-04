@@ -224,6 +224,8 @@ pub const HostManager = struct {
             .queue = .init(allocator),
             .io_state = undefined,
             .io = undefined,
+            .ext_host_commands = options.ext_host_commands,
+            .ext_host_extension_service = options.ext_host_extension_service,
         };
         self.io_state = std.Io.Threaded.init(std.heap.page_allocator, .{ .environ = processEnviron() });
         self.io = self.io_state.io();
