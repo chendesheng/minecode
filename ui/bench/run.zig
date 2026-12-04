@@ -35,6 +35,7 @@ const scenarios = [_]harness.Scenario{
     @import("scenarios/input.zig").scenario,
     @import("scenarios/composite.zig").scenario,
     @import("scenarios/overlays.zig").scenario,
+    @import("scenarios/runtime.zig").scenario,
     calibration.scenario,
 };
 

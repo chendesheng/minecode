@@ -81,7 +81,7 @@ pub const CountingAllocator = struct {
     }
 
     pub fn reset(self: *CountingAllocator) void {
-        self.total = 0;
+        @atomicStore(usize, &self.total, 0, .monotonic);
     }
 
     const vtable = Allocator.VTable{
@@ -95,8 +95,8 @@ pub const CountingAllocator = struct {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
         const result = self.child.vtable.alloc(self.child.ptr, len, alignment, ret_addr);
         if (result != null) {
-            self.total += len;
-            self.live += len;
+            _ = @atomicRmw(usize, &self.total, .Add, len, .monotonic);
+            _ = @atomicRmw(usize, &self.live, .Add, len, .monotonic);
         }
         return result;
     }
@@ -117,17 +117,25 @@ pub const CountingAllocator = struct {
 
     fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
         const self: *CountingAllocator = @ptrCast(@alignCast(ctx));
-        self.live = self.live -| memory.len;
+        subSaturating(&self.live, memory.len);
         self.child.vtable.free(self.child.ptr, memory, alignment, ret_addr);
+    }
+
+    fn subSaturating(counter: *usize, delta: usize) void {
+        var cur = @atomicLoad(usize, counter, .monotonic);
+        while (true) {
+            const next = cur -| delta;
+            cur = @cmpxchgWeak(usize, counter, cur, next, .monotonic, .monotonic) orelse return;
+        }
     }
 
     fn accountResize(self: *CountingAllocator, old_len: usize, new_len: usize) void {
         if (new_len > old_len) {
             const delta = new_len - old_len;
-            self.total += delta;
-            self.live += delta;
+            _ = @atomicRmw(usize, &self.total, .Add, delta, .monotonic);
+            _ = @atomicRmw(usize, &self.live, .Add, delta, .monotonic);
         } else {
-            self.live = self.live -| (old_len - new_len);
+            subSaturating(&self.live, old_len - new_len);
         }
     }
 };
@@ -177,7 +185,7 @@ pub const Context = struct {
             const elapsed = nowNs(self.io) - start;
             samples[index] = elapsed;
             byte_samples[index] = if (self.counting) |counting|
-                @intCast(counting.total)
+                @intCast(@atomicLoad(usize, &counting.total, .monotonic))
             else
                 0;
         }
