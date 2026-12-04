@@ -317,18 +317,20 @@ const CacheEntry = struct {
 };
 
 const PieceTreeSearchCache = struct {
+    allocator: Allocator,
     _limit: usize,
-    _cache: ArrayList(CacheEntry),
+    _cache: std.ArrayList(CacheEntry),
 
     fn init(allocator: Allocator, limit: usize) PieceTreeSearchCache {
         return .{
+            .allocator = allocator,
             ._limit = limit,
-            ._cache = ArrayList(CacheEntry).init(allocator),
+            ._cache = .empty,
         };
     }
 
     fn deinit(self: *const PieceTreeSearchCache) void {
-        self._cache.deinit();
+        self.allocator.free(self._cache.allocatedSlice());
     }
 
     fn get(self: *const PieceTreeSearchCache, offset: usize) ?CacheEntry {
@@ -375,7 +377,7 @@ const PieceTreeSearchCache = struct {
         if (self._cache.items.len >= self._limit) {
             _ = self._cache.orderedRemove(0);
         }
-        try self._cache.append(nodePosition);
+        try self._cache.append(self.allocator, nodePosition);
     }
 
     fn validate(self: *PieceTreeSearchCache, offset: usize) void {
