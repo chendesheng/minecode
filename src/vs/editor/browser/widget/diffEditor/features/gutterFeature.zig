@@ -89,6 +89,7 @@ const IAction = @import("../../../../../base/common/actions.zig").IAction;
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const ObservableCodeEditor = @import("../../codeEditor/observableCodeEditor.zig").ObservableCodeEditor;
 const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
+const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 const SelectionEvent = @import("../../../../common/cursorEvents.zig").ICursorSelectionChangedEvent;
 const URI = @import("../../../../../base/common/uri.zig").URI;
 
@@ -119,6 +120,7 @@ pub const DiffGutterToolbar = struct {
     selection_menu: ?*menu_api.Menu = null,
     observable_editor: ?*ObservableCodeEditor = null,
     selections_reaction: ?*runOnChangeModule.RunOnChange([]Selection, void) = null,
+    has_actions_observable: ?*observableModule.ObservableValue(bool, void) = null,
     original_uri: []const u8 = "",
     modified_uri: []const u8 = "",
     selected_mapping: ?view_model.DetailedLineRangeMapping = null,
@@ -160,6 +162,7 @@ pub const DiffGutterToolbar = struct {
         _ = try self.selection_menu.?.onDidChange.listenSignal(self, onMenuChanged);
         self.observable_editor = try ObservableCodeEditor.init(self.allocator, self.modified);
         self.selections_reaction = try runOnChangeModule.runOnChange([]Selection, void, self.allocator, self.observable_editor.?.selectionsObservable(), self, onSelectionsChanged);
+        self.has_actions_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.hasActions", self.computeHasActions(), null);
         try self.updateSelection();
         host.changed(host.context, true);
     }
@@ -171,6 +174,8 @@ pub const DiffGutterToolbar = struct {
         self.selections_reaction = null;
         if (self.observable_editor) |observable_editor| observable_editor.deinit();
         self.observable_editor = null;
+        if (self.has_actions_observable) |observable| observable.destroy();
+        self.has_actions_observable = null;
         for ([_]?*menu_api.Menu{ self.hunk_menu, self.selection_menu }) |menu| if (menu) |value| {
             value.deinit();
             self.allocator.destroy(value);
@@ -225,6 +230,7 @@ pub const DiffGutterToolbar = struct {
     }
 
     fn onMenuChanged(self: *DiffGutterToolbar) !void {
+        if (self.has_actions_observable) |observable| observable.set(self.computeHasActions(), null, null);
         if (self.host) |host| host.changed(host.context, true);
     }
 
@@ -258,8 +264,16 @@ pub const DiffGutterToolbar = struct {
         if (selected.range_mappings.len > 0) self.selected_mapping = try view_model.DetailedLineRangeMapping.fromRangeMappings(self.allocator, selected.range_mappings);
     }
 
-    pub fn hasActions(self: *const DiffGutterToolbar) bool {
+    fn computeHasActions(self: *const DiffGutterToolbar) bool {
         return if (self.hunk_menu) |menu| menu.getActions().len > 0 else false;
+    }
+
+    pub fn hasActions(self: *const DiffGutterToolbar) bool {
+        return if (self.has_actions_observable) |observable| observable.get() else self.computeHasActions();
+    }
+
+    pub fn hasActionsObservable(self: *DiffGutterToolbar) ?@import("../../../../../base/common/observableInternal/base.zig").Observable(bool) {
+        return if (self.has_actions_observable) |observable| observable.observable() else null;
     }
 
     pub fn setHovered(self: *DiffGutterToolbar, hovered: bool) bool {
