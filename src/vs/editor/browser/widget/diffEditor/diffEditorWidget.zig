@@ -227,7 +227,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         sync_top_line: bool = true,
         message: ?[]u8 = null,
         is_pasting: bool = false,
-        width: usize = 0,
+        width_observable: *observableModule.ObservableValue(usize, void),
         height: usize = 0,
 
         pub const NativeInputServices = struct {
@@ -517,6 +517,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer destroyEditor(modified);
             const options_observable = try observableModule.observableValue(Options, void, allocator, "DiffEditorWidget.options", options.normalize(), null);
             errdefer options_observable.destroy();
+            const width_observable = try observableModule.observableValue(usize, void, allocator, "DiffEditorWidget.width", @max(width, 1), null);
+            errdefer width_observable.destroy();
             self.* = .{
                 .allocator = allocator,
                 .io = io,
@@ -540,7 +542,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .modified_editor = modified,
                 .original_view = undefined,
                 .modified_view = undefined,
-                .width = @max(width, 1),
+                .width_observable = width_observable,
                 .height = @max(height, 1),
             };
             return self;
@@ -774,6 +776,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.code_editor_service = null;
             _ = self.detachModel(null);
             self.options_observable.destroy();
+            self.width_observable.destroy();
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
             self.chrome.deinit();
@@ -927,7 +930,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 }
                 try self.updateDiffDecorations();
             }
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.height);
             if (options.only_show_accessible_diff_viewer and !self.accessible_viewer.visible()) try self.openAccessibleViewer();
             try self.accessible_viewer.setCanClose(!options.only_show_accessible_diff_viewer);
             return true;
@@ -958,7 +961,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.zones.beginBatch();
             errdefer {
                 self.zones.endBatch();
-                self.layout(self.width, self.height);
+                self.layout(self.currentWidth(), self.height);
             }
             const was_accessible = self.accessible_viewer.visible();
             self.accessible_viewer.close();
@@ -977,12 +980,20 @@ pub fn DiffEditorWidget(comptime View: type) type {
             try self.revert_buttons.update();
             if (was_accessible) try self.openAccessibleViewer();
             self.zones.endBatch();
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.height);
             self.on_did_update_diff.fire({}) catch {};
         }
 
         pub fn currentOptions(self: *const Self) Options {
             return self.options_observable.get();
+        }
+
+        pub fn currentWidth(self: *const Self) usize {
+            return self.width_observable.get();
+        }
+
+        pub fn widthObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(usize) {
+            return self.width_observable.observable();
         }
 
         pub fn state(self: *const Self) ?*const DiffState {
@@ -1033,14 +1044,14 @@ pub fn DiffEditorWidget(comptime View: type) type {
             const widths = self.paneWidths();
             return .{
                 .sash_left = widths.original,
-                .content_width = self.width -| widths.overview -| widths.gutter -| widths.moves -| widths.toolbar,
+                .content_width = self.currentWidth() -| widths.overview -| widths.gutter -| widths.moves -| widths.toolbar,
                 .enabled = self.hasModel() and self.sideBySide() and self.currentOptions().enable_split_view_resizing,
             };
         }
 
         fn capturedSashChanged(context: *anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(context));
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.height);
         }
 
         fn capturedDeletedSelectionChanged(context: *anyopaque) void {
@@ -1060,7 +1071,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         /// A host can pass the initial width of a continuous resize gesture.
         pub fn layoutWithResizeStart(self: *Self, width: usize, height: usize, smooth_resize_start_width: ?usize) void {
             if (!self.hasModel()) {
-                self.width = @max(width, 1);
+                self.width_observable.set(@max(width, 1), null, null);
                 self.height = @max(height, 1);
                 return;
             }
@@ -1073,12 +1084,12 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 self.laying_out = false;
                 if (self.layout_pending) {
                     self.layout_pending = false;
-                    self.layoutWithResizeStart(self.width, self.height, smooth_resize_start_width);
+                    self.layoutWithResizeStart(self.currentWidth(), self.height, smooth_resize_start_width);
                 }
             }
             self.zones.beginBatch();
             const smart_inline = self.isSimpleDiff();
-            const resize_start = smooth_resize_start_width orelse self.smooth_resize.widthChanged(self.width, width);
+            const resize_start = smooth_resize_start_width orelse self.smooth_resize.widthChanged(self.currentWidth(), width);
             self.width_based_layout.setWidth(self.currentOptions(), width, resize_start, false, smart_inline);
             const inline_mode = !self.width_based_layout.renderSideBySide(self.currentOptions(), false, smart_inline);
             if (self.inline_mode != inline_mode) {
@@ -1088,7 +1099,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             }
             self.gutter_toolbar.setInlineMode(self.inline_mode) catch {};
             self.hide_unchanged.setSideBySide(self.sideBySide());
-            self.width = @max(width, 1);
+            self.width_observable.set(@max(width, 1), null, null);
             self.height = @max(height, 1);
             self.moved_blocks.setEnabled(self.currentOptions().show_moves and self.sideBySide()) catch {};
             self.revert_buttons.setEnabled(self.currentOptions().render_margin_revert_icon and self.sideBySide() and !self.currentOptions().read_only and !self.currentOptions().render_gutter_menu) catch {};
@@ -1105,7 +1116,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.original_view.invalidate();
             self.modified_view.invalidate();
             self.overview.invalidate();
-            self.accessible_viewer.layout(self.width, self.height) catch {};
+            self.accessible_viewer.layout(self.currentWidth(), self.height) catch {};
             if (self.sync_top_line) self.syncTopLines();
             self.updateContextState(smart_inline);
         }
@@ -1134,18 +1145,18 @@ pub fn DiffEditorWidget(comptime View: type) type {
 
         pub fn resetWidthBasedLayout(self: *Self) void {
             self.width_based_layout.resetWidthBasedLayout();
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.height);
         }
 
         pub const PaneWidths = diff_editor_editors.PaneWidths;
 
         pub fn paneWidths(self: *const Self) PaneWidths {
-            const overview = if (self.currentOptions().render_overview_ruler and self.width >= (if (self.sideBySide()) @as(usize, 3) else 1) + overview_feature.width) overview_feature.width else 0;
+            const overview = if (self.currentOptions().render_overview_ruler and self.currentWidth() >= (if (self.sideBySide()) @as(usize, 3) else 1) + overview_feature.width) overview_feature.width else 0;
             const minimum: usize = if (self.sideBySide()) 3 else 1;
-            const toolbar = if (self.currentOptions().render_gutter_menu and self.gutter_toolbar.hasActions() and self.width >= overview + minimum + gutter_feature.toolbar_width) gutter_feature.toolbar_width else 0;
-            const moved_width = if (self.sideBySide()) @min(self.moved_blocks.width(), self.width -| overview -| toolbar -| 3) else 0;
+            const toolbar = if (self.currentOptions().render_gutter_menu and self.gutter_toolbar.hasActions() and self.currentWidth() >= overview + minimum + gutter_feature.toolbar_width) gutter_feature.toolbar_width else 0;
+            const moved_width = if (self.sideBySide()) @min(self.moved_blocks.width(), self.currentWidth() -| overview -| toolbar -| 3) else 0;
             var result = diff_editor_editors.computePaneWidths(
-                self.width - overview - moved_width - toolbar,
+                self.currentWidth() - overview - moved_width - toolbar,
                 self.sideBySide(),
                 self.sash_layout.getRatio(self.currentOptions().split_view_default_ratio, self.currentOptions().enable_split_view_resizing),
                 self.currentOptions().split_view_default_ratio,
@@ -1339,7 +1350,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             if (was_focused) self.modified_view.focusEditor();
             if (self.inline_mode) self.original_view.detach();
             try self.gutter_toolbar.setEditors(self.original_editor, self.modified_editor);
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.height);
             if (self.current_change) |index| self.revealChange(index);
             if (accessible) try self.openAccessibleViewer();
             if (!self.view_model.isDiffUpToDate()) self.view_model.requestRecompute(0);
@@ -1414,7 +1425,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.screen_x = x;
             self.screen_y = y;
             if (w == 0 or h == 0) return;
-            if (self.width != w or self.height != h) self.layout(w, h);
+            if (self.currentWidth() != w or self.height != h) self.layout(w, h);
             if (self.accessible_viewer.visible()) {
                 try self.accessible_viewer.paint(&frame.next, x, y);
                 return;
@@ -1489,7 +1500,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         pub fn pointerAt(self: *Self, x: usize, y: usize) !ui.Pointer {
             if (self.accessible_viewer.visible()) return .default;
             const widths = self.paneWidths();
-            if (widths.overview > 0 and x >= self.width - widths.overview) return .default;
+            if (widths.overview > 0 and x >= self.currentWidth() - widths.overview) return .default;
             const toolbar_left = widths.toolbarLeft(self.sideBySide());
             if (x >= toolbar_left and x < toolbar_left + widths.toolbar) return self.gutter_toolbar.pointerAt(x - toolbar_left, y, self.height);
             if (self.sideBySide()) {
@@ -1541,7 +1552,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
 
         fn onGutterChange(context: *anyopaque, layout_changed: bool) void {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (layout_changed) self.layout(self.width, self.height);
+            if (layout_changed) self.layout(self.currentWidth(), self.height);
             self.modified_view.invalidate();
         }
 
@@ -1681,7 +1692,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             defer if (!dispatched and event.kind == .move) if (target) |handler| if (handler.leave) |leave| leave(handler.context);
             if (self.accessible_viewer.visible()) {
                 if (event.kind == .down and event.button == .left) {
-                    if (event.y == 0 and event.x >= self.width -| 3 and self.width >= 3 and self.accessible_viewer.can_close) {
+                    if (event.y == 0 and event.x >= self.currentWidth() -| 3 and self.currentWidth() >= 3 and self.accessible_viewer.can_close) {
                         self.closeAccessibleViewer(false);
                     } else {
                         try self.accessible_viewer.selectAtRow(event.y);
@@ -1698,7 +1709,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             if (self.hide_unchanged.dispatchDrag(event)) return true;
             defer if (event.kind == .down) self.hide_unchanged.captureDragStart(event.y);
             const widths = self.paneWidths();
-            if (self.overview.drag != null or (widths.overview > 0 and event.x >= self.width - widths.overview and self.sash.drag == null)) {
+            if (self.overview.drag != null or (widths.overview > 0 and event.x >= self.currentWidth() - widths.overview and self.sash.drag == null)) {
                 if (self.overview.dispatchMouse(self.modified_editor, event, self.height)) {
                     if (self.sideBySide()) self.syncScrollFromPane(.modified);
                     return true;
@@ -1719,9 +1730,9 @@ pub fn DiffEditorWidget(comptime View: type) type {
             }
             if (event.kind == .up) self.gutter_toolbar.pressed = null;
             if (self.sideBySide() or self.sash.drag != null) {
-                switch (self.sash.dispatchMouse(&self.sash_layout, event, widths.original, self.width -| widths.overview -| widths.gutter -| widths.moves -| widths.toolbar, self.sideBySide() and self.currentOptions().enable_split_view_resizing, @import("../../../../base/common/timeCompat.zig").milliTimestamp(self.modified_editor.clockIo()))) {
+                switch (self.sash.dispatchMouse(&self.sash_layout, event, widths.original, self.currentWidth() -| widths.overview -| widths.gutter -| widths.moves -| widths.toolbar, self.sideBySide() and self.currentOptions().enable_split_view_resizing, @import("../../../../base/common/timeCompat.zig").milliTimestamp(self.modified_editor.clockIo()))) {
                     .changed => {
-                        self.layout(self.width, self.height);
+                        self.layout(self.currentWidth(), self.height);
                         return true;
                     },
                     .handled => return true,
@@ -1815,7 +1826,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             if (self.laying_out) {
                 self.layout_pending = true;
             } else {
-                self.layout(self.width, self.height);
+                self.layout(self.currentWidth(), self.height);
             }
         }
 
@@ -1940,7 +1951,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .style_fn = self.modified_view.lineStyleFunction(),
                 .decoration_bits_fn = self.modified_view.decorationBitsFunction(),
             };
-            try self.accessible_viewer.show(state_value.mappings, self.original_editor, self.modified_editor, self.width, self.height, !self.currentOptions().only_show_accessible_diff_viewer, paint_args, self.modified_view.themeColors());
+            try self.accessible_viewer.show(state_value.mappings, self.original_editor, self.modified_editor, self.currentWidth(), self.height, !self.currentOptions().only_show_accessible_diff_viewer, paint_args, self.modified_view.themeColors());
             self.original_view.detach();
             self.modified_view.detach();
             self.updateContextState(self.isSimpleDiff());
