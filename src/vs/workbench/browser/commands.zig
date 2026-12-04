@@ -92,7 +92,7 @@ pub const CommandRegistry = struct {
     pub fn registerCommand(self: *CommandRegistry, command: platform_commands.Command, descriptor: actions.ICommandAction, options: CommandOptions) !void {
         if (!std.mem.eql(u8, command.id, descriptor.id)) return error.CommandIdMismatch;
         try self.registrations.ensureUnusedCapacity(self.allocator, 1);
-        try self.platform.commands.ensureUnusedCapacity(1);
+        try self.platform.commands.ensureUnusedCapacity(self.platform.allocator, 1);
         const previous_command = self.platform.get(command.id);
         try self.platform.register(command);
         errdefer if (previous_command) |old| self.platform.register(old) catch unreachable else self.platform.unregister(command.id);

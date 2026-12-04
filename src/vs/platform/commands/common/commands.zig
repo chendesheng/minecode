@@ -45,17 +45,17 @@ pub const Command = struct {
 
 pub const CommandRegistry = struct {
     allocator: Allocator,
-    commands: std.array_list.Managed(Command),
+    commands: std.ArrayList(Command),
 
     pub fn init(allocator: Allocator) CommandRegistry {
         return .{
             .allocator = allocator,
-            .commands = std.array_list.Managed(Command).init(allocator),
+            .commands = .empty,
         };
     }
 
     pub fn deinit(self: *CommandRegistry) void {
-        self.commands.deinit();
+        self.commands.deinit(self.allocator);
     }
 
     pub fn register(self: *CommandRegistry, command: Command) !void {
@@ -65,7 +65,7 @@ pub const CommandRegistry = struct {
                 return;
             }
         }
-        try self.commands.append(command);
+        try self.commands.append(self.allocator, command);
     }
 
     /// Upstream CommandsRegistry.registerCommandAlias. Static Zig command
