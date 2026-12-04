@@ -497,18 +497,18 @@ const ResourceEditStack = struct {
     }
 
     pub fn createSnapshot(self: *const ResourceEditStack, resource: Uri) !ResourceEditStackSnapshot {
-        var elements = ArrayList(u64).init(self.getAllocator());
+        var elements: std.ArrayList(u64) = .empty;
 
         for (self._past.items) |element| {
-            try elements.append(element.id());
+            try elements.append(self.getAllocator(), element.id());
         }
         var future_index = self._future.items.len;
         while (future_index > 0) {
             future_index -= 1;
-            try elements.append(self._future.items[future_index].id());
+            try elements.append(self.getAllocator(), self._future.items[future_index].id());
         }
 
-        return ResourceEditStackSnapshot{ .resource = resource, .elements = elements };
+        return ResourceEditStackSnapshot{ .allocator = self.getAllocator(), .resource = resource, .elements = elements };
     }
 
     pub fn restoreSnapshot(self: *ResourceEditStack, snapshot: ResourceEditStackSnapshot) void {
@@ -676,21 +676,22 @@ const ResourceEditStack = struct {
 };
 
 const EditStackSnapshot = struct {
+    allocator: Allocator,
     editStacks: ArrayList(*ResourceEditStack),
-    _versionIds: ArrayList(u64),
+    _versionIds: std.ArrayList(u64),
 
     pub fn init(editStacks: ArrayList(*ResourceEditStack)) !EditStackSnapshot {
-        var versionIds = ArrayList(u64).init(editStacks.allocator);
-        errdefer versionIds.deinit();
+        var versionIds: std.ArrayList(u64) = .empty;
+        errdefer versionIds.deinit(editStacks.allocator);
         for (editStacks.items) |editStack| {
-            try versionIds.append(editStack.versionId);
+            try versionIds.append(editStacks.allocator, editStack.versionId);
         }
-        return EditStackSnapshot{ .editStacks = editStacks, ._versionIds = versionIds };
+        return EditStackSnapshot{ .allocator = editStacks.allocator, .editStacks = editStacks, ._versionIds = versionIds };
     }
 
     pub fn deinit(self: *EditStackSnapshot) void {
         self.editStacks.deinit();
-        self._versionIds.deinit();
+        self._versionIds.deinit(self.allocator);
     }
 
     pub fn isValid(self: *const EditStackSnapshot) bool {
@@ -1026,7 +1027,7 @@ pub const UndoRedoService = struct {
         if (self._editStacks.get(strResource.items)) |*editStack| {
             return try editStack.createSnapshot(resource);
         }
-        return ResourceEditStackSnapshot{ .resource = resource, .elements = ArrayList(u64).init(self._editStacks.allocator) };
+        return ResourceEditStackSnapshot{ .allocator = self._editStacks.allocator, .resource = resource, .elements = .empty };
     }
 
     pub fn restoreSnapshot(self: *UndoRedoService, snapshot: ResourceEditStackSnapshot) !void {

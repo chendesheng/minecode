@@ -365,18 +365,18 @@ const MarkerDecorations = struct {
     }
 
     fn deinit(self: *MarkerDecorations) void {
-        var ids = std.array_list.Managed(u64).init(self.allocator);
-        defer ids.deinit();
+        var ids: std.ArrayList(u64) = .empty;
+        defer ids.deinit(self.allocator);
         var iterator = self.by_decoration.keyIterator();
-        while (iterator.next()) |id| ids.append(id.*) catch {};
+        while (iterator.next()) |id| ids.append(self.allocator, id.*) catch {};
         _ = self.model.deltaDecorations(ids.items, &.{}, OWNER_ID) catch {};
         self.by_marker.deinit();
         self.by_decoration.deinit();
     }
 
     fn update(self: *MarkerDecorations, markers_list: []const *Marker) !bool {
-        var old_ids = std.array_list.Managed(u64).init(self.allocator);
-        defer old_ids.deinit();
+        var old_ids: std.ArrayList(u64) = .empty;
+        defer old_ids.deinit(self.allocator);
         var added: std.ArrayList(*Marker) = .empty;
         defer added.deinit(self.allocator);
 
@@ -393,7 +393,7 @@ const MarkerDecorations = struct {
                     break;
                 }
             }
-            if (!still_present) try old_ids.append(entry.value_ptr.*);
+            if (!still_present) try old_ids.append(self.allocator, entry.value_ptr.*);
         }
         if (old_ids.items.len == 0 and added.items.len == 0) return false;
 

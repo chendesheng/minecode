@@ -2278,7 +2278,7 @@ pub const TextModel = struct {
         self._onDidChangeDecorations.beginDeferredEmit();
         defer self._onDidChangeDecorations.endDeferredEmit();
 
-        var result = try ArrayList(u64).initCapacity(self.getAllocator(), newDecorationsLen);
+        var result = try std.ArrayList(u64).initCapacity(self.getAllocator(), newDecorationsLen);
         while (oldDecorationIndex < oldDecorationsLen or newDecorationIndex < newDecorationsLen) {
             var node: ?*IntervalNode = null;
 
@@ -2374,7 +2374,7 @@ pub const TextModel = struct {
             }
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
     //#endregion

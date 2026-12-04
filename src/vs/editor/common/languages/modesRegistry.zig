@@ -55,7 +55,7 @@ const Registration = struct {
 pub const EditorModesRegistry = struct {
     allocator: Allocator,
     _languages: ArrayList(ILanguageExtensionPoint),
-    _ids: ArrayList(u64),
+    _ids: std.ArrayList(u64),
     _registrations: ArrayList(*Registration),
     _onDidChangeLanguages: Emitter(void),
     _next_id: u64,
@@ -64,7 +64,7 @@ pub const EditorModesRegistry = struct {
         return .{
             .allocator = allocator,
             ._languages = ArrayList(ILanguageExtensionPoint).init(allocator),
-            ._ids = ArrayList(u64).init(allocator),
+            ._ids = .empty,
             ._registrations = ArrayList(*Registration).init(allocator),
             ._onDidChangeLanguages = Emitter(void).init(allocator),
             ._next_id = 0,
@@ -76,7 +76,7 @@ pub const EditorModesRegistry = struct {
             self.allocator.destroy(registration);
         }
         self._registrations.deinit();
-        self._ids.deinit();
+        self._ids.deinit(self.allocator);
         self._languages.deinit();
         self._onDidChangeLanguages.deinit();
     }
@@ -96,7 +96,7 @@ pub const EditorModesRegistry = struct {
         self._next_id += 1;
         try self._languages.append(def);
         errdefer _ = self._languages.pop();
-        try self._ids.append(self._next_id);
+        try self._ids.append(self.allocator, self._next_id);
         errdefer _ = self._ids.pop();
         try self._registrations.append(registration);
         errdefer _ = self._registrations.pop();

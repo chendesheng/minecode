@@ -8,6 +8,7 @@
 // once, and `split_fn` transfers freshly allocated per-resource elements back
 // to the service.
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 const Uri = std.Uri;
 pub const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
@@ -202,11 +203,12 @@ pub const WorkspaceUndoRedoElement = struct {
 };
 
 pub const ResourceEditStackSnapshot = struct {
+    allocator: Allocator,
     resource: Uri,
-    elements: ArrayList(u64),
+    elements: std.ArrayList(u64),
 
     pub fn deinit(self: *ResourceEditStackSnapshot) void {
-        self.elements.deinit();
+        self.elements.deinit(self.allocator);
     }
 };
 
