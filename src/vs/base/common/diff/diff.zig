@@ -11,7 +11,7 @@ const diffChange = @import("diffChange.zig");
 
 pub const DiffChange = diffChange.DiffChange;
 
-const Changes = std.array_list.Managed(DiffChange);
+const Changes = std.ArrayList(DiffChange);
 
 const MAX_SAFE_SMALL_INTEGER: isize = 1 << 30;
 const MIN_SAFE_SMALL_INTEGER: isize = -(1 << 30);
@@ -227,13 +227,13 @@ const DiffChangeHelper = struct {
     m_modifiedCount: isize = 0,
 
     fn init(allocator: Allocator) DiffChangeHelper {
-        return .{ .allocator = allocator, .changes = Changes.init(allocator) };
+        return .{ .allocator = allocator, .changes = .empty };
     }
 
     /// Marks the beginning of the next change in the set of differences.
     fn markNextChange(self: *DiffChangeHelper) !void {
         if (self.m_originalCount > 0 or self.m_modifiedCount > 0) {
-            try self.changes.append(DiffChange.init(
+            try self.changes.append(self.allocator, DiffChange.init(
                 self.m_originalStart,
                 self.m_originalCount,
                 self.m_modifiedStart,
@@ -280,7 +280,7 @@ const DiffChangeHelper = struct {
 
     fn take(self: *DiffChangeHelper) Changes {
         const result = self.changes;
-        self.changes = Changes.init(self.allocator);
+        self.changes = .empty;
         return result;
     }
 };
@@ -621,13 +621,13 @@ pub const LcsDiff = struct {
         // In the special case where we either have all insertions or all
         // deletions or the sequences are identical.
         if (original_start > original_end or modified_start > modified_end) {
-            var changes = Changes.init(allocator);
+            var changes: Changes = .empty;
             if (modified_start <= modified_end) {
                 std.debug.assert(original_start == original_end + 1);
-                try changes.append(DiffChange.init(original_start, 0, modified_start, modified_end - modified_start + 1));
+                try changes.append(allocator, DiffChange.init(original_start, 0, modified_start, modified_end - modified_start + 1));
             } else if (original_start <= original_end) {
                 std.debug.assert(modified_start == modified_end + 1);
-                try changes.append(DiffChange.init(original_start, original_end - original_start + 1, modified_start, 0));
+                try changes.append(allocator, DiffChange.init(original_start, original_end - original_start + 1, modified_start, 0));
             }
             return changes;
         }
@@ -679,8 +679,8 @@ pub const LcsDiff = struct {
             // We didn't have time to finish the first half, so we don't have
             // time to compute this half. Consider the entire rest of the
             // sequence different.
-            var right_changes = Changes.init(allocator);
-            try right_changes.append(DiffChange.init(
+            var right_changes: Changes = .empty;
+            try right_changes.append(allocator, DiffChange.init(
                 mid_original + 1,
                 original_end - (mid_original + 1) + 1,
                 mid_modified + 1,
@@ -690,8 +690,8 @@ pub const LcsDiff = struct {
         }
 
         // If we hit here, we quit early, and so can't return anything meaningful.
-        var changes = Changes.init(allocator);
-        try changes.append(DiffChange.init(
+        var changes: Changes = .empty;
+        try changes.append(allocator, DiffChange.init(
             original_start,
             original_end - original_start + 1,
             modified_start,
@@ -784,8 +784,8 @@ pub const LcsDiff = struct {
                 modified_start_point = @max(modified_start_point, last_forward_change.getModifiedEnd());
             }
 
-            var changes = Changes.init(allocator);
-            try changes.append(DiffChange.init(
+            var changes: Changes = .empty;
+            try changes.append(allocator, DiffChange.init(
                 original_start_point,
                 original_end - original_start_point + 1,
                 modified_start_point,
@@ -1066,8 +1066,8 @@ pub const LcsDiff = struct {
                     original_start += 1;
                     modified_start += 1;
 
-                    var changes = Changes.init(allocator);
-                    try changes.append(DiffChange.init(
+                    var changes: Changes = .empty;
+                    try changes.append(allocator, DiffChange.init(
                         original_start,
                         original_end - original_start + 1,
                         modified_start,
@@ -1450,18 +1450,18 @@ pub const LcsDiff = struct {
             // we might recurse in the middle of a change thereby splitting it
             // into two changes. Here in the combining stage, we detect and
             // fuse those changes back together.
-            var result = Changes.init(allocator);
-            try result.ensureTotalCapacity(left.items.len + right.items.len - 1);
-            try result.appendSlice(left.items[0 .. left.items.len - 1]);
-            try result.append(merged_change.?);
-            try result.appendSlice(right.items[1..]);
+            var result: Changes = .empty;
+            try result.ensureTotalCapacity(allocator, left.items.len + right.items.len - 1);
+            try result.appendSlice(allocator, left.items[0 .. left.items.len - 1]);
+            try result.append(allocator, merged_change.?);
+            try result.appendSlice(allocator, right.items[1..]);
             return result;
         }
 
-        var result = Changes.init(allocator);
-        try result.ensureTotalCapacity(left.items.len + right.items.len);
-        try result.appendSlice(left.items);
-        try result.appendSlice(right.items);
+        var result: Changes = .empty;
+        try result.ensureTotalCapacity(allocator, left.items.len + right.items.len);
+        try result.appendSlice(allocator, left.items);
+        try result.appendSlice(allocator, right.items);
         return result;
     }
 
@@ -1610,9 +1610,9 @@ test "LcsDiff prettifying a trailing insertion can merge the last two changes" {
     var modified = TestSequence{ .elements = &.{ 3, 2, 2 } };
     var diff = try LcsDiff.init(allocator, original.sequence(), modified.sequence(), null);
     defer diff.deinit();
-    var changes = Changes.init(allocator);
-    defer changes.deinit();
-    try changes.appendSlice(&.{ DiffChange.init(0, 1, 0, 1), DiffChange.init(2, 0, 2, 1) });
+    var changes: Changes = .empty;
+    defer changes.deinit(allocator);
+    try changes.appendSlice(allocator, &.{ DiffChange.init(0, 1, 0, 1), DiffChange.init(2, 0, 2, 1) });
     diff.prettifyChanges(&changes);
     try std.testing.expectEqualSlices(DiffChange, &.{DiffChange.init(0, 1, 0, 2)}, changes.items);
 }
@@ -1829,8 +1829,8 @@ test "diffChangeHelper" {
     helper.addModifiedElement(0, 1);
     try helper.markNextChange();
     helper.addOriginalElement(5, 4);
-    const changes = try helper.getChanges();
-    defer changes.deinit();
+    var changes = try helper.getChanges();
+    defer changes.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), changes.items.len);
     try std.testing.expect(changes.items[0].eql(DiffChange.init(0, 1, 0, 1)));
     try std.testing.expect(changes.items[1].eql(DiffChange.init(5, 1, 4, 0)));
@@ -1839,8 +1839,8 @@ test "diffChangeHelper" {
     reverse_helper.addOriginalElement(3, 3);
     try reverse_helper.markNextChange();
     reverse_helper.addModifiedElement(6, 6);
-    const reversed = try reverse_helper.getReverseChanges();
-    defer reversed.deinit();
+    var reversed = try reverse_helper.getReverseChanges();
+    defer reversed.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), reversed.items.len);
     try std.testing.expect(reversed.items[0].eql(DiffChange.init(6, 0, 6, 1)));
     try std.testing.expect(reversed.items[1].eql(DiffChange.init(3, 1, 3, 0)));
