@@ -255,6 +255,27 @@ test "WorkerIo detached jobs run on the backing pool and resume the owner" {
     try std.testing.expectEqual(std.Thread.getCurrentId(), try g.await(b));
 }
 
+test "WorkerIo repeatedly suspends and resumes after detached calls" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const Probe = struct {
+        fn increment(value: u64) u64 {
+            return value + 1;
+        }
+        fn run(serial: Io, start: u64) u64 {
+            var value = start;
+            for (0..500) |_| {
+                value = WorkerIo.workerCall(serial, increment, .{value});
+            }
+            return value;
+        }
+    };
+    for (0..4) |i| {
+        const start: u64 = @intCast(i);
+        try std.testing.expectEqual(start + 500, runtime.run(Probe.run, .{ runtime.io(), start }));
+    }
+}
+
 test "WorkerIo fibers support allocator stack tracing" {
     const Probe = struct {
         fn allocate(allocator: std.mem.Allocator) !void {

@@ -103,8 +103,8 @@ jobs:
             $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
             exit $code
           }
-      - name: Test optimized WorkerIo fibers on Apple Silicon
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+      - name: Test optimized WorkerIo fibers on POSIX
+        if: runner.os != 'Windows'
         working-directory: ui
         shell: bash
         run: |

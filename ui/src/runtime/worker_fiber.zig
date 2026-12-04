@@ -1,6 +1,6 @@
 // Terminal adaptation: stackful, thread-affine contexts for WorkerIo. On POSIX
-// use Zig's standard fiber context switch and a guarded stack; on Windows use
-// native fibers, which also maintain the thread's stack bounds.
+// use a guarded stack and Zig's fiber context (with a System V ABI switch on
+// x86_64); on Windows use native fibers, which maintain the stack bounds.
 const std = @import("std");
 const builtin = @import("builtin");
 const windows = builtin.os.tag == .windows;
@@ -46,7 +46,8 @@ pub fn leaveRoot(owns_conversion: bool) void {
     }
 }
 
-// Instantiate the context switch at the switch site. Its asm clobbers the
+// For AArch64 and RISC-V, instantiate the context switch at the switch site.
+// Its asm clobbers the
 // callee-saved registers (and AArch64 LR), so the compiler spills the current
 // fiber's live values to that fiber's stack and reloads them when it resumes.
 // A noinline wrapper hides those clobbers from the caller: under optimization
@@ -56,10 +57,50 @@ pub fn leaveRoot(owns_conversion: bool) void {
 pub inline fn switchTo(from: *Context, to: *Context) void {
     if (windows) {
         SwitchToFiber(to.*);
+    } else if (builtin.cpu.arch == .x86_64) {
+        // Use the System V ABI at the switch boundary. Zig 0.17.1's inline
+        // std.Io.fiber.contextSwitch ties its message input/output to RSI;
+        // optimized callers can omit loading RSI after a preceding call.
+        const switch_context: *const fn (*Context, *Context) callconv(.c) void = @ptrCast(&switchX86);
+        switch_context(from, to);
     } else {
         const message: std.Io.fiber.Switch = .{ .old = from, .new = to };
         _ = std.Io.fiber.contextSwitch(&message);
     }
+}
+
+// Called with the POSIX x86_64 C ABI (RDI = from, RSI = to). Save the
+// callee-saved registers on the outgoing fiber's own stack. A new fiber
+// starts at posixEntry; a suspended fiber resumes at the local label and
+// restores those registers before returning to its caller.
+fn switchX86() callconv(.naked) void {
+    asm volatile (
+        \\ pushq %%rbx
+        \\ pushq %%r12
+        \\ pushq %%r13
+        \\ pushq %%r14
+        \\ pushq %%r15
+        \\ subq $8, %%rsp
+        \\ stmxcsr 0(%%rsp)
+        \\ fnstcw 4(%%rsp)
+        \\ movq %%rsp, 0(%%rdi)
+        \\ movq %%rbp, 8(%%rdi)
+        \\ leaq 0f(%%rip), %%rax
+        \\ movq %%rax, 16(%%rdi)
+        \\ movq 0(%%rsi), %%rsp
+        \\ movq 8(%%rsi), %%rbp
+        \\ jmpq *16(%%rsi)
+        \\ 0:
+        \\ ldmxcsr 0(%%rsp)
+        \\ fldcw 4(%%rsp)
+        \\ addq $8, %%rsp
+        \\ popq %%r15
+        \\ popq %%r14
+        \\ popq %%r13
+        \\ popq %%r12
+        \\ popq %%rbx
+        \\ retq
+    );
 }
 
 pub const Stack = if (windows) void else []align(std.heap.page_size_min) u8;
