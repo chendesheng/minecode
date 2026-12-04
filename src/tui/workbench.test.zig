@@ -18034,17 +18034,23 @@ test "Workbench: markdown links open beside when configured" {
     try tab.editor.setPosition(.{ .lineNumber = 3, .column = 12 });
 
     const initial_groups = workbench.groupCount();
+    const target_uri = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = target_path });
+    defer allocator.free(target_uri);
     try workbench.commands.execute("editor.action.openLink");
     const deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
         if (workbench.groupCount() > initial_groups and workbench.activeTab() != null) {
-            if (std.mem.eql(u8, workbench.activeTab().?.editor.path, target_path)) break;
+            const active_uri = try std_uri.resourceKey(allocator, workbench.activeTab().?.editor.model.uri());
+            defer allocator.free(active_uri);
+            if (std.mem.eql(u8, active_uri, target_uri)) break;
         }
         time_compat.sleepMillis(io, 1);
     }
     try std.testing.expect(workbench.groupCount() > initial_groups);
-    try std.testing.expectEqualStrings(target_path, workbench.activeTab().?.editor.path);
+    const active_uri = try std_uri.resourceKey(allocator, workbench.activeTab().?.editor.model.uri());
+    defer allocator.free(active_uri);
+    try std.testing.expectEqualStrings(target_uri, active_uri);
 }
 
 test "Workbench: markdown extract rename command opens rename at the definition" {
