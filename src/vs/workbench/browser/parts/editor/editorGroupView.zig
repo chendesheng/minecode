@@ -354,7 +354,6 @@ pub fn EditorGroupView(comptime View: type) type {
         /// the source document while creating a new independent view.
         pub fn copyEditor(self: *Self, tab: View, options: @import("../../../common/editor/editorGroupModel.zig").EditorOpenOptions, host: CopyEditorHost) !View {
             const TabType = @typeInfo(View).pointer.child;
-            const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
             if (tab.terminalInstance()) |parent| {
                 const copy = try host.create_terminal(host.context, self, @ptrCast(parent));
                 if (options.index) |index| _ = try self.group.model.moveEditor(copy.input, index);
@@ -390,7 +389,7 @@ pub fn EditorGroupView(comptime View: type) type {
             }
 
             if (tab.image_input) |image_input| {
-                const copied_input = try ImagePreviewEditorInput.init(self.allocator, image_input.path);
+                const copied_input = try TabType.copyImageInput(self.allocator, image_input);
                 var input_owned = true;
                 errdefer if (input_owned) copied_input.deinit();
                 var tab_owned: ?View = null;

@@ -378,6 +378,12 @@ pub const Tab = struct {
     /// with an empty model so the many workbench paths that read
     /// `tab.editor.path`/`view` keep working; it is read-only and never saved,
     /// and `paint`/`layoutCells` route to the image pane instead.
+    /// Copies an image input for `copyEditor`. The group view stays generic
+    /// over the tab type, so this keeps the media-preview input out of it.
+    pub fn copyImageInput(allocator: Allocator, input: *ImagePreviewEditorInput) !*ImagePreviewEditorInput {
+        return ImagePreviewEditorInput.init(allocator, input.path);
+    }
+
     pub fn initImage(
         factory: EditorViewFactory,
         allocator: Allocator,

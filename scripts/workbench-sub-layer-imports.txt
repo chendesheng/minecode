@@ -47,7 +47,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig
 src/vs/editor/browser/widget/codeEditor/terminalViewHost.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
-src/vs/workbench/browser/parts/editor/editorGroupView.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
