@@ -503,14 +503,14 @@ pub const WorkbenchContextKeysHandler = struct {
         if (self.active_editor) |editor| self.updateHoverState(editor);
     }
 
-    fn updateSnippetState(self: *@This(), state: @import("../../editor/contrib/snippet/browser/snippetController2.zig").SnippetState) void {
+    fn updateSnippetState(self: *@This(), state: @import("../../editor/common/snippetState.zig").SnippetState) void {
         self.window_keys.in_snippet_mode.set(.{ .boolean = state.in_snippet_mode });
         self.window_keys.has_next_tabstop.set(.{ .boolean = state.has_next_tabstop });
         self.window_keys.has_prev_tabstop.set(.{ .boolean = state.has_prev_tabstop });
         self.window_keys.in_snippet_choice.set(.{ .boolean = state.in_snippet_choice });
     }
 
-    fn onSnippetStateChanged(state: @import("../../editor/contrib/snippet/browser/snippetController2.zig").SnippetState, self: *@This()) !void {
+    fn onSnippetStateChanged(state: @import("../../editor/common/snippetState.zig").SnippetState, self: *@This()) !void {
         self.updateSnippetState(state);
     }
 

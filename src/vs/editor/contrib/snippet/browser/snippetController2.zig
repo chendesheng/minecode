@@ -12,12 +12,7 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 const observableBase = @import("../../../../base/common/observableInternal/base.zig");
 
-pub const SnippetState = struct {
-    in_snippet_mode: bool = false,
-    has_next_tabstop: bool = false,
-    has_prev_tabstop: bool = false,
-    in_snippet_choice: bool = false,
-};
+pub const SnippetState = @import("../../../common/snippetState.zig").SnippetState;
 
 pub const SnippetController2 = struct {
     pub const ID = "snippetController2";

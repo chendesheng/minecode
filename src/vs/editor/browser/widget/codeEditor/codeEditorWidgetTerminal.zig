@@ -201,7 +201,7 @@ const ReplaceCursorComputer = struct {
     }
 };
 
-pub const SnippetState = @import("../../../contrib/snippet/browser/snippetController2.zig").SnippetState;
+pub const SnippetState = @import("../../../common/snippetState.zig").SnippetState;
 
 pub const TextEditApplyOptions = struct {
     undo_stop_before: bool = true,
