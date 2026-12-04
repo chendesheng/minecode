@@ -815,7 +815,7 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     // Open the post-paste picker and pick the custom, non-default edit.
     fixture.host.changePasteType(editor);
     const picker = fixture.quick_input.pickerRef();
-    try testing.expect(picker.visible);
+    try testing.expect(picker.isVisible());
     try testing.expect(picker.items.items.len >= 2);
     // The currently applied edit stays the active/default picker selection.
     try testing.expectEqualStrings("Insert Markdown Link", picker.activeItem().?.label);
@@ -835,7 +835,7 @@ test "paste/drop host: picker selects a non-default paste edit and cancel keeps 
     // Cancelling the picker keeps the already-applied default edit.
     try expectValue(editor, "custom");
     fixture.host.changePasteType(editor);
-    try testing.expect(fixture.quick_input.pickerRef().visible);
+    try testing.expect(fixture.quick_input.pickerRef().isVisible());
     fixture.quick_input.hide();
     try expectValue(editor, "custom");
 }
@@ -853,10 +853,10 @@ test "paste/drop host: closing the editor dismisses a pending picker without lea
 
     _ = try fixture.host.paste(editor, "https://www.microsoft.com/");
     fixture.host.changePasteType(editor);
-    try testing.expect(fixture.quick_input.pickerRef().visible);
+    try testing.expect(fixture.quick_input.pickerRef().isVisible());
 
     destroyEditor(fixture, editor);
-    try testing.expect(!fixture.quick_input.pickerRef().visible);
+    try testing.expect(!fixture.quick_input.pickerRef().isVisible());
 }
 
 test "paste/drop host: update-pasted-links uses the resource-scoped config" {
@@ -907,7 +907,7 @@ test "paste/drop host: drop variant picker selects a non-default drop edit" {
 
     fixture.host.changeDropType(editor);
     const picker = fixture.quick_input.pickerRef();
-    try testing.expect(picker.visible);
+    try testing.expect(picker.isVisible());
     var custom_row: ?usize = null;
     for (picker.items.items, 0..) |item, index| switch (item) {
         .item => |value| if (std.mem.eql(u8, value.label, "Custom drop")) {
