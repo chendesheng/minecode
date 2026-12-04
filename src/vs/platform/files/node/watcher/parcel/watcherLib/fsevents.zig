@@ -207,15 +207,23 @@ pub const Backend = struct {
         self.start_mutex.lockUncancelable(self.io);
         self.stop_requested = true;
         self.start_condition.broadcast(self.io);
+        const run_loop = self.run_loop;
         self.start_mutex.unlock(self.io);
 
-        if (self.run_loop) |run_loop| {
-            CFRunLoopStop(run_loop);
-            CFRunLoopWakeUp(run_loop);
+        // `run_loop` stays retained until after `thread.join()` so stopping
+        // and waking it from here cannot race with `CFRelease` on the worker
+        // thread (which traps in CoreFoundation on macOS).
+        if (run_loop) |loop| {
+            CFRunLoopStop(loop);
+            CFRunLoopWakeUp(loop);
         }
         if (self.thread) |thread| {
             thread.join();
             self.thread = null;
+        }
+        if (self.run_loop) |loop| {
+            CFRelease(loop);
+            self.run_loop = null;
         }
     }
 
@@ -486,8 +494,6 @@ fn runLoopMain(self: *Backend) void {
         if (stop) break;
         self.io.sleep(.fromMilliseconds(10), .awake) catch {};
     }
-    CFRelease(run_loop);
-    self.run_loop = null;
 }
 
 fn fseventsCallback(
@@ -561,4 +567,14 @@ fn mtimeNs(ts: std.c.timespec) i64 {
 
 fn isDirFromMode(mode: std.c.mode_t) bool {
     return (mode & std.c.S.IFMT) == std.c.S.IFDIR;
+}
+
+test "FSEvents Backend: rapid create and stop does not race CFRunLoop release" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    for (0..32) |_| {
+        const backend = try Backend.create(allocator, io);
+        backend.deinit();
+        allocator.destroy(backend);
+    }
 }
