@@ -505,9 +505,11 @@ const attachment_and_uri_yield = [_]languages.DropYieldTo{
 };
 
 fn serviceKindToEditKind(kind: HierarchicalKind) ?shared.EditKind {
+    if (kind.value.len == 0 or std.mem.eql(u8, kind.value, "markdown")) return .base_link;
     for ([_]shared.EditKind{ .base_link, .link, .image, .audio, .video, .text, .uri }) |candidate| {
         if (std.mem.eql(u8, candidate.value(), kind.value)) return candidate;
     }
+    if (std.mem.startsWith(u8, kind.value, "markdown.link.")) return .base_link;
     return null;
 }
 
@@ -518,9 +520,11 @@ const OwnedPasteEdit = struct {
     edits: []languages.DocumentPasteEdit,
     workspace_edit: ?languages.WorkspaceEdit = null,
     resource_edit: ?*drop_resource.Edit = null,
+    owned_yield_to: ?[]languages.DropYieldTo = null,
 
     fn dispose(self: *OwnedPasteEdit) void {
         if (self.workspace_edit) |edit| freeWorkspaceEdit(self.allocator, edit);
+        if (self.owned_yield_to) |yield_to| self.allocator.free(yield_to);
         self.allocator.free(self.edits);
         if (self.resource_edit) |edit| {
             edit.deinit();
@@ -536,6 +540,7 @@ const PasteSessionEdit = struct {
     insert_text: languages.DocumentInsertText = .{ .plain = "" },
     workspace_edit: ?languages.WorkspaceEdit = null,
     yield_to: ?[]const languages.DropYieldTo = null,
+    owned_yield_to: ?[]languages.DropYieldTo = null,
     resource_edit: ?*drop_resource.Edit = null,
 };
 
@@ -547,7 +552,7 @@ fn makePasteSession(allocator: Allocator, value: PasteSessionEdit) !languages.Do
         .kind = value.kind,
         .insert_text = value.insert_text,
         .additional_edit = value.workspace_edit,
-        .yield_to = value.yield_to,
+        .yield_to = value.yield_to orelse if (value.owned_yield_to) |owned| owned else null,
     };
     const holder = try allocator.create(OwnedPasteEdit);
     holder.* = .{
@@ -555,6 +560,7 @@ fn makePasteSession(allocator: Allocator, value: PasteSessionEdit) !languages.Do
         .edits = edits,
         .workspace_edit = value.workspace_edit,
         .resource_edit = value.resource_edit,
+        .owned_yield_to = value.owned_yield_to,
     };
     return .{
         .edits = edits,
@@ -616,11 +622,11 @@ fn prepareUpdateLinks(
     };
     const config = bundle.configFor(arena, document_uri);
     var provider = update_pasted.MdUpdatePastedLinksProvider.init(&config, bundle.resolveWorkspace(arena));
-    const json = provider.prepareDocumentPaste(allocator, &document) catch {
+    const json = provider.prepareDocumentPaste(bundle.allocator, &document) catch {
         callback.complete(callback.context, null);
         return null;
     };
-    if (self.last_metadata) |old| allocator.free(old);
+    if (self.last_metadata) |old| bundle.allocator.free(old);
     self.last_metadata = json;
 
     var prepared = data_transfer.VSDataTransfer.init(allocator);
@@ -822,18 +828,22 @@ fn providePasteUrl(
         callback.complete(callback.context, null);
         return null;
     };
-    const kinds = arena.alloc(languages.DropYieldTo, paste_edit.yield_to.len) catch {
-        freeWorkspaceEdit(allocator, workspace_edit);
-        callback.complete(callback.context, null);
-        return null;
-    };
-    for (paste_edit.yield_to, kinds) |kind, *out| out.* = .{ .kind = HierarchicalKind.init(kind.value()) };
+    const owned_yield_to: ?[]languages.DropYieldTo = if (paste_edit.yield_to.len > 0) blk: {
+        const kinds = allocator.alloc(languages.DropYieldTo, paste_edit.yield_to.len) catch {
+            freeWorkspaceEdit(allocator, workspace_edit);
+            callback.complete(callback.context, null);
+            return null;
+        };
+        for (paste_edit.yield_to, kinds) |kind, *out| out.* = .{ .kind = HierarchicalKind.init(kind.value()) };
+        break :blk kinds;
+    } else null;
     const session = makePasteSession(allocator, .{
         .title = paste_edit.label(),
         .kind = HierarchicalKind.init(paste_edit.kind().value()),
         .workspace_edit = workspace_edit,
-        .yield_to = if (kinds.len == 0) null else kinds,
+        .owned_yield_to = owned_yield_to,
     }) catch {
+        if (owned_yield_to) |kinds| allocator.free(kinds);
         freeWorkspaceEdit(allocator, workspace_edit);
         callback.complete(callback.context, null);
         return null;
@@ -967,7 +977,7 @@ fn providePasteResource(
             const single = list.entries[0];
             const is_http = std.ascii.eqlIgnoreCase(single.uri.scheme, "http") or
                 std.ascii.eqlIgnoreCase(single.uri.scheme, "https");
-            const requested_base_link = if (paste_context.only) |only| if (serviceKindToEditKind(only)) |kind| shared.EditKind.base_link.contains(kind) else false else false;
+            const requested_base_link = if (paste_context.only) |only| if (serviceKindToEditKind(only)) |kind| kind.contains(shared.EditKind.base_link) else false else false;
             if (list.entries.len == 1 and is_http and !requested_base_link) {
                 if (transfer.get(mimes.Mimes.text)) |text_item| {
                     const plain = text_item.asString(arena) catch "";
@@ -980,6 +990,7 @@ fn providePasteResource(
             const media_snippets = bundle.mediaSnippets(arena, document_uri);
             var edit = shared.createInsertUriListEdit(allocator, &extension_doc, service_ranges, &list, .{
                 .link_kind_hint = if (context_only) |kind| .{ .kind = kind } else null,
+                .workspace_folders = bundle.workspaceFolders(arena),
                 .video_snippet = media_snippets.video,
                 .audio_snippet = media_snippets.audio,
             }) catch {
@@ -1031,9 +1042,11 @@ const OwnedDropEdit = struct {
     edits: []languages.DocumentDropEdit,
     workspace_edit: ?languages.WorkspaceEdit = null,
     resource_edit: ?*drop_resource.Edit = null,
+    owned_yield_to: ?[]languages.DropYieldTo = null,
 
     fn dispose(self: *OwnedDropEdit) void {
         if (self.workspace_edit) |edit| freeWorkspaceEdit(self.allocator, edit);
+        if (self.owned_yield_to) |yield_to| self.allocator.free(yield_to);
         self.allocator.free(self.edits);
         if (self.resource_edit) |edit| {
             edit.deinit();
@@ -1049,6 +1062,7 @@ const DropSessionEdit = struct {
     insert_text: languages.DocumentInsertText = .{ .plain = "" },
     workspace_edit: ?languages.WorkspaceEdit = null,
     yield_to: ?[]const languages.DropYieldTo = null,
+    owned_yield_to: ?[]languages.DropYieldTo = null,
     resource_edit: ?*drop_resource.Edit = null,
 };
 
@@ -1060,7 +1074,7 @@ fn makeDropSession(allocator: Allocator, value: DropSessionEdit) !languages.Docu
         .kind = value.kind,
         .insert_text = value.insert_text,
         .additional_edit = value.workspace_edit,
-        .yield_to = value.yield_to,
+        .yield_to = value.yield_to orelse if (value.owned_yield_to) |owned| owned else null,
     };
     const holder = try allocator.create(OwnedDropEdit);
     holder.* = .{
@@ -1068,6 +1082,7 @@ fn makeDropSession(allocator: Allocator, value: DropSessionEdit) !languages.Docu
         .edits = edits,
         .workspace_edit = value.workspace_edit,
         .resource_edit = value.resource_edit,
+        .owned_yield_to = value.owned_yield_to,
     };
     return .{
         .edits = edits,
@@ -1212,6 +1227,7 @@ fn provideDrop(
             }
             const media_snippets = bundle.mediaSnippets(arena, document_uri);
             var edit = shared.createInsertUriListEdit(allocator, &extension_doc, &drop_ranges, &list, .{
+                .workspace_folders = bundle.workspaceFolders(arena),
                 .video_snippet = media_snippets.video,
                 .audio_snippet = media_snippets.audio,
             }) catch {
@@ -1276,12 +1292,22 @@ fn provideDrop(
                 callback.complete(callback.context, null);
                 return null;
             };
+            const owned_yield_to: ?[]languages.DropYieldTo = if (value.yield_to.len > 0) blk: {
+                const kinds = allocator.alloc(languages.DropYieldTo, value.yield_to.len) catch {
+                    freeWorkspaceEdit(allocator, workspace_edit);
+                    callback.complete(callback.context, null);
+                    return null;
+                };
+                for (value.yield_to, kinds) |kind, *out| out.* = .{ .kind = HierarchicalKind.init(kind.value()) };
+                break :blk kinds;
+            } else null;
             const session = makeDropSession(allocator, .{
                 .title = value.label(),
                 .kind = HierarchicalKind.init(value.kind().value()),
                 .workspace_edit = workspace_edit,
-                .yield_to = &attachment_yield,
+                .owned_yield_to = owned_yield_to,
             }) catch {
+                if (owned_yield_to) |kinds| allocator.free(kinds);
                 freeWorkspaceEdit(allocator, workspace_edit);
                 callback.complete(callback.context, null);
                 return null;

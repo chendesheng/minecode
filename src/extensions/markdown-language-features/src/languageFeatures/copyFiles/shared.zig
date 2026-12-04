@@ -380,17 +380,20 @@ fn getDesiredLinkKind(uri: SnippetUri, options: UriListSnippetOptions) DesiredLi
 
 fn getRelativeMdPath(arena: Allocator, dir: ?URI, file: URI) !?[]const u8 {
     const document_dir = dir orelse return null;
-    if (!std.mem.eql(u8, document_dir.scheme, file.scheme)) return null;
-    if (!std.mem.eql(u8, document_dir.authority, file.authority)) return null;
+    if (!std.ascii.eqlIgnoreCase(document_dir.scheme, file.scheme)) return null;
+    if (!std.ascii.eqlIgnoreCase(document_dir.authority, file.authority)) return null;
 
-    if (std.mem.eql(u8, file.scheme, uri_mod.Schemes.file)) {
-        const dir_path = try uri_mod.fsPath(arena, document_dir);
-        const file_path = try uri_mod.fsPath(arena, file);
-        const relative = try std.fs.path.relativeAlloc(arena, ".", null, dir_path, file_path);
-        for (relative) |*ch| {
-            if (ch.* == '\\') ch.* = '/';
+    if (std.ascii.eqlIgnoreCase(file.scheme, uri_mod.Schemes.file)) {
+        if (comptime @import("builtin").os.tag == .windows) {
+            const dir_path = try uri_mod.nativeFsPath(arena, document_dir);
+            const file_path = try uri_mod.nativeFsPath(arena, file);
+            const relative = try std.fs.path.relativeAlloc(arena, ".", null, dir_path, file_path);
+            for (relative) |*ch| {
+                if (ch.* == '\\') ch.* = '/';
+            }
+            return try uri_mod.normalizePosix(arena, relative);
         }
-        return try uri_mod.normalizePosix(arena, relative);
+        return try uri_mod.posixRelative(arena, document_dir.path, file.path);
     }
 
     return try uri_mod.posixRelative(arena, document_dir.path, file.path);

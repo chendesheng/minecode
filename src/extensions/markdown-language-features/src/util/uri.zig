@@ -28,6 +28,7 @@ pub const normalizePosix = native.normalizePosix;
 pub const posixRelative = native.posixRelative;
 pub const joinPath = native.joinPath;
 pub const fsPath = native.fsPath;
+pub const nativeFsPath = native.nativeFsPath;
 
 pub const Schemes = struct {
     pub const http = "http";
@@ -89,9 +90,10 @@ fn appendEncoded(
 
 fn appendAuthority(out: *std.array_list.Managed(u8), authority: []const u8) !void {
     const digits = "0123456789ABCDEF";
-    for (authority) |raw| {
-        // `URI.toString` lowercases the authority.
-        const ch = std.ascii.toLower(raw);
+    const at_index = std.mem.indexOfScalar(u8, authority, '@');
+    for (authority, 0..) |raw, idx| {
+        // Only lowercase the host portion (after any `userinfo@`), matching `URI.toString`.
+        const ch = if (at_index != null and idx <= at_index.?) raw else std.ascii.toLower(raw);
         const allowed = std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or
             ch == '.' or ch == '~' or ch == '!' or ch == '\'' or ch == '(' or
             ch == ')' or ch == '*' or ch == '[' or ch == ']' or ch == ':' or ch == '@';

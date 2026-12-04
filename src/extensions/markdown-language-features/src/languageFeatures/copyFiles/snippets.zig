@@ -124,8 +124,18 @@ fn resolveVariableAt(
 
 const max_groups = 10;
 
+const CharClass = enum {
+    space,
+    not_space,
+    digit,
+    not_digit,
+    word,
+    not_word,
+};
+
 const Node = union(enum) {
     literal: u8,
+    char_class: CharClass,
     any,
     anchor_start,
     anchor_end,
@@ -171,8 +181,21 @@ const AstParser = struct {
             '\\' => {
                 self.index += 1;
                 if (self.index >= self.pattern.len) return error.InvalidTransformPattern;
-                node = .{ .literal = self.pattern[self.index] };
+                const esc = self.pattern[self.index];
                 self.index += 1;
+                node = switch (esc) {
+                    's' => .{ .char_class = .space },
+                    'S' => .{ .char_class = .not_space },
+                    'd' => .{ .char_class = .digit },
+                    'D' => .{ .char_class = .not_digit },
+                    'w' => .{ .char_class = .word },
+                    'W' => .{ .char_class = .not_word },
+                    'n' => .{ .literal = '\n' },
+                    'r' => .{ .literal = '\r' },
+                    't' => .{ .literal = '\t' },
+                    '\\', '.', '^', '$', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '/' => .{ .literal = esc },
+                    else => return error.InvalidTransformPattern,
+                };
             },
             '.' => {
                 self.index += 1;
@@ -217,6 +240,7 @@ const AstParser = struct {
 
 const Inst = union(enum) {
     char: u8,
+    char_class: CharClass,
     any,
     anchor_start,
     anchor_end,
@@ -226,6 +250,26 @@ const Inst = union(enum) {
     jump: usize,
     match,
 };
+
+fn matchesCharClass(class: CharClass, ch: u8) bool {
+    const is_space = ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n' or ch == 0x0b or ch == 0x0c;
+    const is_digit = ch >= '0' and ch <= '9';
+    const is_word = isWord(ch);
+    return switch (class) {
+        .space => is_space,
+        .not_space => !is_space,
+        .digit => is_digit,
+        .not_digit => !is_digit,
+        .word => is_word,
+        .not_word => !is_word,
+    };
+}
+
+fn utf8Step(text: []const u8, pos: usize) usize {
+    if (pos >= text.len) return 0;
+    const seq_len = std.unicode.utf8ByteSequenceLength(text[pos]) catch return 1;
+    return if (pos + seq_len <= text.len) seq_len else 1;
+}
 
 const Compiler = struct {
     insts: *std.array_list.Managed(Inst),
@@ -237,6 +281,7 @@ const Compiler = struct {
     fn compileNode(self: *Compiler, node: *const Node) TransformError!void {
         switch (node.*) {
             .literal => |ch| try self.insts.append(.{ .char = ch }),
+            .char_class => |class| try self.insts.append(.{ .char_class = class }),
             .any => try self.insts.append(.any),
             .anchor_start => try self.insts.append(.anchor_start),
             .anchor_end => try self.insts.append(.anchor_end),
@@ -329,8 +374,17 @@ fn runTransform(
                 pos += 1;
                 pc += 1;
             },
-            .any => {
-                if (pos >= text.len) {
+            .char_class => |class| {
+                const step = utf8Step(text, pos);
+                const matched = if (step == 0)
+                    false
+                else if (step == 1)
+                    matchesCharClass(class, text[pos])
+                else switch (class) {
+                    .not_space, .not_digit, .not_word => true,
+                    .space, .digit, .word => false,
+                };
+                if (!matched) {
                     if (stack.pop()) |frame| {
                         pc = frame.pc;
                         pos = frame.pos;
@@ -339,7 +393,20 @@ fn runTransform(
                     }
                     return null;
                 }
-                pos += 1;
+                pos += step;
+                pc += 1;
+            },
+            .any => {
+                if (pos >= text.len or text[pos] == '\n' or text[pos] == '\r') {
+                    if (stack.pop()) |frame| {
+                        pc = frame.pc;
+                        pos = frame.pos;
+                        captures = frame.captures;
+                        continue;
+                    }
+                    return null;
+                }
+                pos += utf8Step(text, pos);
                 pc += 1;
             },
             .anchor_start => {
@@ -423,11 +490,13 @@ pub fn applyTransform(
     var stack = std.array_list.Managed(Frame).init(arena);
     var match: ?Match = null;
     var start: usize = 0;
-    while (start <= input.len) : (start += 1) {
+    while (true) {
         if (try runTransform(insts.items, input, start, &stack)) |found| {
             match = found;
             break;
         }
+        if (start >= input.len) break;
+        start += utf8Step(input, start);
     }
 
     const found = match orelse return try arena.dupe(u8, input);
@@ -502,4 +571,11 @@ test "snippets: resolve variables and transforms" {
     try testing.expectEqualStrings("img.gif", try resolveVariables(arena, "${fileName/.png/.gif/}", &vars, false));
     try testing.expectEqualStrings("png.img", try resolveVariables(arena, "${fileName/(.+)\\.(.+)/$2.$1/}", &vars, false));
     try testing.expectEqualStrings("x/y", try resolveVariables(arena, "${fileName/(.+)/x\\/y/}", &vars, false));
+
+    // Character classes (\s, \d, \w) and UTF-8 codepoint stepping for `.`.
+    try vars.put("spaced", "hello   123");
+    try testing.expectEqualStrings("hello-123", try resolveVariables(arena, "${spaced/\\s+/-/}", &vars, false));
+    try testing.expectEqualStrings("hello   NUM", try resolveVariables(arena, "${spaced/\\d+/NUM/}", &vars, false));
+    try vars.put("utf8", "café.png");
+    try testing.expectEqualStrings("café-ok", try resolveVariables(arena, "${utf8/(.+)\\.png/$1-ok/}", &vars, false));
 }

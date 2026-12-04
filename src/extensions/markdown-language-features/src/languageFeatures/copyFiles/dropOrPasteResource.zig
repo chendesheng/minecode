@@ -100,7 +100,10 @@ fn mediaKindForTransferEntry(mime: []const u8, file: data_transfer.IDataTransfer
     if (!std.ascii.eqlIgnoreCase(mime, "files")) return null;
     const extension_with_dot = uri_mod.pathExtname(file.name);
     const extension = if (extension_with_dot.len > 0) extension_with_dot[1..] else "";
-    return mimes.mediaKindForExtension(extension);
+    if (extension.len > 32) return null;
+    var lower_buf: [32]u8 = undefined;
+    for (extension, 0..) |ch, idx| lower_buf[idx] = std.ascii.toLower(ch);
+    return mimes.mediaKindForExtension(lower_buf[0..extension.len]);
 }
 
 fn statMissing(_: *const anyopaque, _: URI) anyerror!copy_files.FileStat {
@@ -114,9 +117,15 @@ fn existsFromStat(context: *const anyopaque, uri: URI) anyerror!bool {
 }
 
 fn toStdUri(arena: Allocator, uri: URI) !std.Uri {
-    // The native file service decodes `std.Uri` path components at the
-    // provider boundary, so keep the URI's existing escaping unchanged.
-    return std.Uri.parse(try uri.toString(arena));
+    // Construct typed components directly so literal `#`, `?`, or `%` in paths
+    // are not re-parsed as URI delimiters.
+    return .{
+        .scheme = try arena.dupe(u8, uri.scheme),
+        .host = if (uri.authority.len > 0) .{ .raw = try arena.dupe(u8, uri.authority) } else null,
+        .path = .{ .raw = try arena.dupe(u8, uri.path) },
+        .query = if (uri.query.len > 0) .{ .raw = try arena.dupe(u8, uri.query) } else null,
+        .fragment = if (uri.fragment.len > 0) .{ .raw = try arena.dupe(u8, uri.fragment) } else null,
+    };
 }
 
 /// Port of `ResourcePasteOrDropProvider.createEditForMediaFiles`.
@@ -161,7 +170,7 @@ pub fn createEditForMediaFiles(
             }
         }
 
-        if (token.isCancellationRequested()) continue;
+        if (token.isCancellationRequested()) return null;
         const extension_token = extension_cancellation.CancellationToken{ .cancelled = token.isCancellationRequested() };
         const new_path = (try generator.getNewFilePath(arena, document_uri, file.name, .{
             .config = options.config,

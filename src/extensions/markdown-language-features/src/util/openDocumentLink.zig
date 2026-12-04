@@ -282,7 +282,8 @@ pub fn prepareOpenRequest(
         range_selection = getRangeFromPositionOrRange(target.position_or_range);
         if (range_selection == null) {
             if (uri.fragment.len > 0) {
-                range_selection = getSelectionFromLocationFragment(uri.fragment);
+                const decoded_fragment = decodeUriComponent(arena, uri.fragment) catch uri.fragment;
+                range_selection = getSelectionFromLocationFragment(decoded_fragment);
             } else if (try getLocationFragmentFromLinkText(arena, link_text)) |location_fragment| {
                 uri = uri.withFragment(location_fragment);
                 range_selection = getSelectionFromLocationFragment(location_fragment);

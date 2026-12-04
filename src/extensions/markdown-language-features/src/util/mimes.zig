@@ -14,8 +14,8 @@ pub const MediaKind = enum(u8) {
 };
 
 pub fn getMediaKindForMime(mime: []const u8) ?MediaKind {
-    const slash = std.mem.indexOfScalar(u8, mime, '/') orelse return null;
-    const root = mime[0..slash];
+    const slash = std.mem.indexOfScalar(u8, mime, '/');
+    const root = if (slash) |idx| mime[0..idx] else mime;
     if (std.ascii.eqlIgnoreCase(root, "image")) return .image;
     if (std.ascii.eqlIgnoreCase(root, "video")) return .video;
     if (std.ascii.eqlIgnoreCase(root, "audio")) return .audio;

@@ -165,9 +165,16 @@ fn shouldSmartPasteForSelection(
 // --- hand-written equivalents of `smartPasteLineRegexes` -----------------
 
 fn containsMarkdownLink(text: []const u8) bool {
-    const close = std.mem.indexOf(u8, text, "](") orelse return false;
-    if (std.mem.indexOfScalar(u8, text[0..close], '[') == null) return false;
-    return std.mem.indexOfScalar(u8, text[close + 2 ..], ')') != null;
+    var cursor: usize = 0;
+    while (std.mem.indexOfPos(u8, text, cursor, "](")) |close| {
+        if (std.mem.indexOfScalar(u8, text[0..close], '[') != null and
+            std.mem.indexOfScalar(u8, text[close + 2 ..], ')') != null)
+        {
+            return true;
+        }
+        cursor = close + 2;
+    }
+    return false;
 }
 
 fn isWhitespace(ch: u8) bool {
@@ -187,6 +194,8 @@ fn linePatternContains(line: []const u8, character: usize) bool {
     while (std.mem.indexOfScalarPos(u8, line, search, '[')) |open| {
         if (markdownLinkAt(line, open)) |span| {
             if (spanContains(span, character)) return true;
+            search = span.end;
+            continue;
         }
         search = open + 1;
     }

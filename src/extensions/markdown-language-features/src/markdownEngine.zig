@@ -57,6 +57,7 @@ fn collectTokens(tokens: *std.array_list.Managed(smart.Token), node: *markdown.N
         .yaml => try appendBlock(tokens, node, .yaml_frontmatter),
         .toml => try appendBlock(tokens, node, .toml_frontmatter),
         .math => try appendBlock(tokens, node, .math_block),
+        .table, .thematic_break, .footnote_definition, .definition => try appendBlock(tokens, node, .other),
         else => {},
     }
 

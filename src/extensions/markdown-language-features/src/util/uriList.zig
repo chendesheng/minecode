@@ -22,8 +22,8 @@ pub const UriList = struct {
         errdefer entries.deinit();
         var lines = std.mem.splitSequence(u8, str, "\r\n");
         while (lines.next()) |raw_line| {
+            if (std.mem.startsWith(u8, raw_line, "#")) continue;
             const line = std.mem.trim(u8, raw_line, " \t\r\n");
-            if (std.mem.startsWith(u8, line, "#")) continue;
             const uri = uri_mod.parse(arena, line) catch continue;
             try entries.append(.{ .uri = uri, .str = try arena.dupe(u8, line) });
         }

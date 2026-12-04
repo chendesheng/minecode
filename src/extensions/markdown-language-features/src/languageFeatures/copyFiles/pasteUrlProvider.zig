@@ -76,12 +76,13 @@ pub fn provideDocumentPasteEdits(
     const uri_text = (try smart.findValidUriInText(arena, pasted_text)) orelse return null;
     const list = try uri_list.UriList.from(arena, uri_text);
 
-    const edit = (try shared.createInsertUriListEdit(allocator, doc, ranges, &list, .{
+    var edit = (try shared.createInsertUriListEdit(allocator, doc, ranges, &list, .{
         .link_kind_hint = if (context_only) |kind| .{ .kind = kind } else null,
         .preserve_absolute_uris = true,
         .video_snippet = video_snippet,
         .audio_snippet = audio_snippet,
     })) orelse return null;
+    errdefer edit.deinit();
 
     const should_insert = try smart.shouldInsertMarkdownLinkByDefault(
         arena,
