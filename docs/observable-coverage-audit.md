@@ -232,8 +232,9 @@ comparison at the pinned upstream commit classifies the files as follows:
      side-by-side state, decoration configuration, gutter inline/current-diff/
      selected-mapping states and overview-ruler markers are observable
      (landed); the width-based layout width/mode/smart-inline state is
-     observable, while the remaining derived option getters still compute
-     from the normalized options snapshot.
+     observable; `showMoves` and `useTrueInlineView` are derived from the
+     options/inline observables and consumed by decorations and moved blocks.
+     The remaining option getters read fields of the normalized snapshot.
   2. `diffEditor/utils.ts` decoration/style helpers.
   3. `diffEditorOptions.ts` derived option graph.
   4. `diffEditorWidget.ts`, gutter, overview ruler and accessible viewer;
