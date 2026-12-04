@@ -31,7 +31,7 @@ pub const PendingRemove = struct {
 const PendingChanges = struct {
     allocator: Allocator,
     has_pending: bool,
-    inserts: ArrayList(*EditorWhitespace),
+    inserts: std.ArrayList(*EditorWhitespace),
     changes: ArrayList(PendingChange),
     removes: ArrayList(PendingRemove),
 
@@ -39,21 +39,21 @@ const PendingChanges = struct {
         return .{
             .allocator = allocator,
             .has_pending = false,
-            .inserts = ArrayList(*EditorWhitespace).init(allocator),
+            .inserts = .empty,
             .changes = ArrayList(PendingChange).init(allocator),
             .removes = ArrayList(PendingRemove).init(allocator),
         };
     }
 
     fn deinit(self: *PendingChanges) void {
-        self.inserts.deinit();
+        self.inserts.deinit(self.allocator);
         self.changes.deinit();
         self.removes.deinit();
     }
 
     fn insert(self: *PendingChanges, whitespace: *EditorWhitespace) !void {
         self.has_pending = true;
-        try self.inserts.append(whitespace);
+        try self.inserts.append(self.allocator, whitespace);
     }
 
     fn change(self: *PendingChanges, pending_change: PendingChange) !void {
@@ -181,7 +181,7 @@ pub const LinesLayout = struct {
     _instanceId: u8,
     _pendingChanges: PendingChanges,
     _lastWhitespaceId: usize,
-    _arr: ArrayList(*EditorWhitespace),
+    _arr: std.ArrayList(*EditorWhitespace),
     /// Number of leading whitespaces with a valid cumulative height.
     _validPrefixLength: usize,
     /// `null` is the marker for "not computed yet".
@@ -191,7 +191,7 @@ pub const LinesLayout = struct {
     _paddingBottom: f64,
     _lineHeightsManager: LineHeightsManager,
     /// Owns every `EditorWhitespace` ever created (upstream relies on the GC).
-    _allocatedWhitespaces: ArrayList(*EditorWhitespace),
+    _allocatedWhitespaces: std.ArrayList(*EditorWhitespace),
     /// Owns every generated whitespace id.
     _allocatedIds: ArrayList([]u8),
 
@@ -209,20 +209,20 @@ pub const LinesLayout = struct {
             ._instanceId = strings.singleLetterHash(instance_count),
             ._pendingChanges = PendingChanges.init(allocator),
             ._lastWhitespaceId = 0,
-            ._arr = ArrayList(*EditorWhitespace).init(allocator),
+            ._arr = .empty,
             ._validPrefixLength = 0,
             ._minWidth = null,
             ._lineCount = lineCount,
             ._paddingTop = paddingTop,
             ._paddingBottom = paddingBottom,
             ._lineHeightsManager = undefined,
-            ._allocatedWhitespaces = ArrayList(*EditorWhitespace).init(allocator),
+            ._allocatedWhitespaces = .empty,
             ._allocatedIds = ArrayList([]u8).init(allocator),
         };
         errdefer {
             self._pendingChanges.deinit();
-            self._arr.deinit();
-            self._allocatedWhitespaces.deinit();
+            self._arr.deinit(allocator);
+            self._allocatedWhitespaces.deinit(allocator);
             self._allocatedIds.deinit();
         }
         self._lineHeightsManager = try LineHeightsManager.init(allocator, defaultLineHeight, customLineHeightData);
@@ -232,9 +232,9 @@ pub const LinesLayout = struct {
     pub fn deinit(self: *LinesLayout) void {
         self._lineHeightsManager.deinit();
         self._pendingChanges.deinit();
-        self._arr.deinit();
+        self._arr.deinit(self.allocator);
         for (self._allocatedWhitespaces.items) |whitespace| self.allocator.destroy(whitespace);
-        self._allocatedWhitespaces.deinit();
+        self._allocatedWhitespaces.deinit(self.allocator);
         for (self._allocatedIds.items) |id| self.allocator.free(id);
         self._allocatedIds.deinit();
     }
@@ -331,7 +331,7 @@ pub const LinesLayout = struct {
         };
         const whitespace = try self.allocator.create(EditorWhitespace);
         whitespace.* = EditorWhitespace.init(id, afterLineNumber, ordinal, @trunc(heightInPx), @trunc(minWidth));
-        self._allocatedWhitespaces.append(whitespace) catch |err| {
+        self._allocatedWhitespaces.append(self.allocator, whitespace) catch |err| {
             self.allocator.destroy(whitespace);
             return err;
         };
@@ -365,24 +365,25 @@ pub const LinesLayout = struct {
         defer to_change.deinit();
         for (changes) |change| try to_change.put(change.id, change);
 
-        var result = ArrayList(*EditorWhitespace).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*EditorWhitespace) = .empty;
+        errdefer result.deinit(self.allocator);
 
-        try applyRemoveAndChange(&to_remove, &to_change, self._arr.items, &result);
-        try applyRemoveAndChange(&to_remove, &to_change, inserts, &result);
+        try applyRemoveAndChange(self.allocator, &to_remove, &to_change, self._arr.items, &result);
+        try applyRemoveAndChange(self.allocator, &to_remove, &to_change, inserts, &result);
 
         std.mem.sort(*EditorWhitespace, result.items, {}, lessThan);
 
-        self._arr.deinit();
+        self._arr.deinit(self.allocator);
         self._arr = result;
         self._validPrefixLength = 0;
     }
 
     fn applyRemoveAndChange(
+        allocator: Allocator,
         to_remove: *const std.StringHashMap(void),
         to_change: *const std.StringHashMap(PendingChange),
         whitespaces: []const *EditorWhitespace,
-        result: *ArrayList(*EditorWhitespace),
+        result: *std.ArrayList(*EditorWhitespace),
     ) !void {
         for (whitespaces) |whitespace| {
             if (to_remove.contains(whitespace.id)) continue;
@@ -390,13 +391,13 @@ pub const LinesLayout = struct {
                 whitespace.afterLineNumber = change.newAfterLineNumber;
                 whitespace.height = change.newHeight;
             }
-            try result.append(whitespace);
+            try result.append(allocator, whitespace);
         }
     }
 
     fn insertWhitespace(self: *LinesLayout, whitespace: *EditorWhitespace) !void {
         const insert_index = findInsertionIndex(self._arr.items, whitespace.afterLineNumber, whitespace.ordinal);
-        try self._arr.insert(insert_index, whitespace);
+        try self._arr.insert(self.allocator, insert_index, whitespace);
         self._validPrefixLength = @min(self._validPrefixLength, insert_index);
     }
 
