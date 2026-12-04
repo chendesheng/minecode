@@ -21,18 +21,18 @@ pub const CompositeBarItem = struct {
 
 pub const CompositeBarModel = struct {
     allocator: Allocator,
-    items: std.array_list.Managed(CompositeBarItem),
+    items: std.ArrayList(CompositeBarItem),
     active_id: ?[]const u8 = null,
 
     pub fn init(allocator: Allocator) CompositeBarModel {
         return .{
             .allocator = allocator,
-            .items = std.array_list.Managed(CompositeBarItem).init(allocator),
+            .items = .empty,
         };
     }
 
     pub fn deinit(self: *CompositeBarModel) void {
-        self.items.deinit();
+        self.items.deinit(self.allocator);
     }
 
     /// Adds or updates an item. Existing items keep their position and become
@@ -67,16 +67,16 @@ pub const CompositeBarModel = struct {
                 if (self.items.items[index].visible) remaining -= 1;
                 index += 1;
             }
-            try self.items.insert(index, item);
+            try self.items.insert(self.allocator, index, item);
         } else if (order == null) {
-            try self.items.append(item);
+            try self.items.append(self.allocator, item);
         } else {
             var index: usize = 0;
             while (index < self.items.items.len) : (index += 1) {
                 const existing_order = self.items.items[index].order orelse break;
                 if (existing_order >= order.?) break;
             }
-            try self.items.insert(index, item);
+            try self.items.insert(self.allocator, index, item);
         }
         return true;
     }
@@ -123,9 +123,9 @@ pub const CompositeBarModel = struct {
 
         const source = self.items.orderedRemove(from_index.?);
         const insert_index = @min(to_index.?, self.items.items.len);
-        self.items.insert(insert_index, source) catch {
+        self.items.insert(self.allocator, insert_index, source) catch {
             // Keep the source in the model when the insert cannot be served.
-            self.items.append(source) catch {};
+            self.items.append(self.allocator, source) catch {};
             return false;
         };
         self.items.items[insert_index].pinned = true;
@@ -186,23 +186,23 @@ pub const CompositeBarModel = struct {
 
     /// Visible items in bar order. The returned slice is owned by the caller.
     pub fn visibleItems(self: *const CompositeBarModel, allocator: Allocator) ![]CompositeBarItem {
-        var result = std.array_list.Managed(CompositeBarItem).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(CompositeBarItem) = .empty;
+        errdefer result.deinit(allocator);
         for (self.items.items) |item| {
-            if (item.visible) try result.append(item);
+            if (item.visible) try result.append(allocator, item);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Visible and pinned items in bar order. The returned slice is owned by
     /// the caller.
     pub fn pinnedItems(self: *const CompositeBarModel, allocator: Allocator) ![]CompositeBarItem {
-        var result = std.array_list.Managed(CompositeBarItem).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(CompositeBarItem) = .empty;
+        errdefer result.deinit(allocator);
         for (self.items.items) |item| {
-            if (item.visible and item.pinned) try result.append(item);
+            if (item.visible and item.pinned) try result.append(allocator, item);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 };
 
