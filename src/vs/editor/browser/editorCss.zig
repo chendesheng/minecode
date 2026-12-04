@@ -15,7 +15,7 @@ const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
 // Core view parts (the margin) paint folding decorations, so this sheet stays
 // with the core registry; the other contribution sheets live in
 // `editor/contrib/editorContribCss.zig`.
-const folding_css = @import("../contrib/folding/browser/folding_css.zig");
+const folding_css = @import("./viewParts/margin/folding_css.zig");
 pub const diff_editor = @import("widget/diffEditor/style_css.zig");
 pub const multi_diff_editor = @import("widget/multiDiffEditor/style_css.zig");
 pub const hover_widget = @import("../../base/browser/ui/hover/hoverWidget_css.zig");
