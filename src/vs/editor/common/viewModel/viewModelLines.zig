@@ -60,7 +60,7 @@ pub const ProjectedViewModelLines = struct {
     allocator: Allocator,
     model: *TextModel,
     classifier: WrappingCharacterClassifier,
-    projections: ArrayList(ModelLineProjection),
+    projections: std.ArrayList(ModelLineProjection),
     prefix: ConstantTimePrefixSumComputer,
     wrapping_column: usize,
     tab_size: usize,
@@ -101,9 +101,9 @@ pub const ProjectedViewModelLines = struct {
         var classifier_owned = true;
         defer if (classifier_owned) classifier.deinit();
 
-        var projections = ArrayList(ModelLineProjection).init(allocator);
+        var projections: std.ArrayList(ModelLineProjection) = .empty;
         var projections_owned = true;
-        defer if (projections_owned) projections.deinit();
+        defer if (projections_owned) projections.deinit(allocator);
 
         var prefix = try ConstantTimePrefixSumComputer.init(allocator, &.{});
         var prefix_owned = true;
@@ -135,7 +135,7 @@ pub const ProjectedViewModelLines = struct {
 
     pub fn deinit(self: *ProjectedViewModelLines) void {
         for (self.projections.items) |*projection| projection.deinit();
-        self.projections.deinit();
+        self.projections.deinit(self.allocator);
         self.prefix.deinit();
         self.hidden_ranges.deinit(self.allocator);
         self.model.getAllocator().free(self.hidden_decoration_ids);
@@ -240,18 +240,18 @@ pub const ProjectedViewModelLines = struct {
 
     fn constructLines(self: *ProjectedViewModelLines, only_wrapping_column_changed: bool) !void {
         self.rebuild_all_count += 1;
-        var new_projections = ArrayList(ModelLineProjection).init(self.allocator);
+        var new_projections: std.ArrayList(ModelLineProjection) = .empty;
         var projections_owned = true;
         defer if (projections_owned) {
             for (new_projections.items) |*projection| projection.deinit();
-            new_projections.deinit();
+            new_projections.deinit(self.allocator);
         };
 
         var counts = ArrayList(usize).init(self.allocator);
         defer counts.deinit();
 
         const line_count = self.model.getLineCount();
-        try new_projections.ensureTotalCapacityPrecise(line_count);
+        try new_projections.ensureTotalCapacityPrecise(self.allocator, line_count);
         try counts.ensureTotalCapacityPrecise(line_count);
         const decorations = try self.model.getInjectedTextDecorations(0);
         defer self.model.getAllocator().free(decorations);
@@ -265,7 +265,7 @@ pub const ProjectedViewModelLines = struct {
             while (injection_index < injected.items.len and injected.items[injection_index].lineNumber == line_number) : (injection_index += 1) {}
             var projection = try self.computeProjection(line_number, previous, injected.items[start..injection_index]);
             const view_line_count = projection.getViewLineCount();
-            new_projections.append(projection) catch |err| {
+            new_projections.append(self.allocator, projection) catch |err| {
                 projection.deinit();
                 return err;
             };
@@ -275,7 +275,7 @@ pub const ProjectedViewModelLines = struct {
         const new_prefix = try ConstantTimePrefixSumComputer.init(self.allocator, counts.items);
 
         for (self.projections.items) |*projection| projection.deinit();
-        self.projections.deinit();
+        self.projections.deinit(self.allocator);
         self.projections = new_projections;
         projections_owned = false;
         self.prefix.deinit();
@@ -364,11 +364,11 @@ pub const ProjectedViewModelLines = struct {
 
     fn insertLines(self: *ProjectedViewModelLines, from_line: usize, to_line: usize) !void {
         const start_index = from_line - 1;
-        var new_projections = ArrayList(ModelLineProjection).init(self.allocator);
+        var new_projections: std.ArrayList(ModelLineProjection) = .empty;
         var projections_owned = true;
         defer if (projections_owned) {
             for (new_projections.items) |*projection| projection.deinit();
-            new_projections.deinit();
+            new_projections.deinit(self.allocator);
         };
 
         var counts = ArrayList(usize).init(self.allocator);
@@ -378,16 +378,16 @@ pub const ProjectedViewModelLines = struct {
         while (line_number <= to_line) : (line_number += 1) {
             var projection = try self.computeProjectionForLine(line_number);
             const view_line_count = projection.getViewLineCount();
-            new_projections.append(projection) catch |err| {
+            new_projections.append(self.allocator, projection) catch |err| {
                 projection.deinit();
                 return err;
             };
             try counts.append(view_line_count);
         }
 
-        try self.projections.insertSlice(start_index, new_projections.items);
+        try self.projections.insertSlice(self.allocator, start_index, new_projections.items);
         projections_owned = false;
-        new_projections.deinit();
+        new_projections.deinit(self.allocator);
         try self.prefix.insertValues(start_index, counts.items);
     }
 

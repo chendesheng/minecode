@@ -102,12 +102,12 @@ pub fn scanExtensionsFromLocation(
         try candidates.append(child);
     }
 
-    var extensions: std.array_list.Managed(ScannedExtension) = .init(allocator);
+    var extensions: std.ArrayList(ScannedExtension) = .empty;
     errdefer {
         for (extensions.items) |*extension| extension.deinit(allocator);
-        extensions.deinit();
+        extensions.deinit(allocator);
     }
-    try extensions.ensureTotalCapacity(candidates.items.len);
+    try extensions.ensureTotalCapacity(allocator, candidates.items.len);
 
     if (candidates.items.len >= 4) {
         const Slot = struct {
@@ -154,7 +154,7 @@ pub fn scanExtensionsFromLocation(
 
     // Make sure extensions are in the same order always, like upstream.
     std.mem.sort(ScannedExtension, extensions.items, {}, lessThanLocation);
-    return extensions.toOwnedSlice();
+    return extensions.toOwnedSlice(allocator);
 }
 
 /// Scans roots that are either one extension or a collection of extensions,
@@ -168,17 +168,17 @@ pub fn scanExtensionsFromRoots(
     roots: []const []const u8,
     extension_type: ExtensionType,
 ) ![]ScannedExtension {
-    var extensions: std.array_list.Managed(ScannedExtension) = .init(allocator);
+    var extensions: std.ArrayList(ScannedExtension) = .empty;
     errdefer {
         for (extensions.items) |*extension| extension.deinit(allocator);
-        extensions.deinit();
+        extensions.deinit(allocator);
     }
 
     for (roots) |root| {
         const absolute = std.Io.Dir.cwd().realPathFileAlloc(io, root, allocator) catch continue;
         defer allocator.free(absolute);
         if (try scanExtension(allocator, io, absolute, extension_type)) |extension| {
-            extensions.append(extension) catch |err| {
+            extensions.append(allocator, extension) catch |err| {
                 var owned = extension;
                 owned.deinit(allocator);
                 return err;
@@ -190,7 +190,7 @@ pub fn scanExtensionsFromRoots(
         // the slice that holds them is temporary.
         defer allocator.free(children);
         for (children, 0..) |extension, index| {
-            extensions.append(extension) catch |err| {
+            extensions.append(allocator, extension) catch |err| {
                 for (children[index..]) |*remaining| remaining.deinit(allocator);
                 return err;
             };
@@ -198,7 +198,7 @@ pub fn scanExtensionsFromRoots(
     }
 
     std.mem.sort(ScannedExtension, extensions.items, {}, lessThanLocation);
-    return extensions.toOwnedSlice();
+    return extensions.toOwnedSlice(allocator);
 }
 
 /// Port of `AbstractExtensionsScannerService.scanAllExtensions`: scans the
