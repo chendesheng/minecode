@@ -33,7 +33,7 @@ pub const WorkbenchPhase = enum {
 
 pub const WorkbenchContributions = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(Entry),
+    entries: std.ArrayList(Entry),
     lifecycle: ?lifecycle_mod.ILifecycleService = null,
 
     const Entry = struct {
@@ -45,12 +45,12 @@ pub const WorkbenchContributions = struct {
     pub fn init(allocator: Allocator) WorkbenchContributions {
         return .{
             .allocator = allocator,
-            .entries = std.array_list.Managed(Entry).init(allocator),
+            .entries = .empty,
         };
     }
 
     pub fn deinit(self: *WorkbenchContributions) void {
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn register(
@@ -60,7 +60,7 @@ pub const WorkbenchContributions = struct {
         run_fn: *const fn (context: *anyopaque) anyerror!void,
     ) !void {
         if (self.lifecycle) |service| return service.when(phase.toLifecyclePhase(), .{ .context = context, .run = run_fn });
-        try self.entries.append(.{
+        try self.entries.append(self.allocator, .{
             .phase = phase,
             .context = context,
             .run_fn = run_fn,
