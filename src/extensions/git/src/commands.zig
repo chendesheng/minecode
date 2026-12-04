@@ -1830,7 +1830,7 @@ pub const CommandContribution = struct {
         for (remotes) |remote| {
             if (remote.is_read_only) continue;
             const name = try arena.dupe(u8, remote.name);
-            try items.append(arena,  .{ .item = .{ .id = name, .label = name } });
+            try items.append(arena, .{ .item = .{ .id = name, .label = name } });
         }
         if (items.items.len == 0) {
             self.status("No remote to publish to", .{});
