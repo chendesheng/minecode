@@ -577,11 +577,7 @@ const WorkerState = struct {
         } });
     }
 
-    fn emptyListing(self: *WorkerState, arena: ?*std.heap.ArenaAllocator, message: ?[]u8) Listing {
-        if (arena) |owned| {
-            owned.deinit();
-            self.client.allocator.destroy(owned);
-        }
+    fn emptyListing(self: *WorkerState, message: ?[]u8) Listing {
         return .{
             .allocator = self.client.allocator,
             .cache_allocator = self.client.allocator,
@@ -592,13 +588,13 @@ const WorkerState = struct {
 
     fn buildListing(self: *WorkerState, session: *Session, session_epoch: u64) Listing {
         const client = self.client;
-        if (session.folders.len == 0) return self.emptyListing(null, null);
+        if (session.folders.len == 0) return self.emptyListing(null);
 
         var folder_infos = std.array_list.Managed(search.FolderInfo).init(client.allocator);
         defer folder_infos.deinit();
         for (session.folders) |folder| {
             folder_infos.append(.{ .resource = folder.resource, .name = folder.name }) catch {
-                return self.emptyListing(null, null);
+                return self.emptyListing(null);
             };
         }
 
@@ -606,8 +602,16 @@ const WorkerState = struct {
         // path field. A per-session arena turns those into a handful of chunk
         // allocations, which matters in debug builds where the general-purpose
         // allocator records stack traces for every allocation.
-        const arena = client.allocator.create(std.heap.ArenaAllocator) catch return self.emptyListing(null, null);
+        const arena = client.allocator.create(std.heap.ArenaAllocator) catch return self.emptyListing(null);
         arena.* = std.heap.ArenaAllocator.init(client.allocator);
+        // The walker borrows this arena. On cancellation/error, release
+        // its allocations before releasing the arena itself; on success
+        // the listing takes ownership of the arena.
+        var adopted = false;
+        defer if (!adopted) {
+            arena.deinit();
+            client.allocator.destroy(arena);
+        };
         const arena_allocator = arena.allocator();
 
         // Multi-root listings prefix result search paths with the folder name,
@@ -616,7 +620,7 @@ const WorkerState = struct {
             .max_results = client.max_cached_files,
             .settings = session.settings,
         }) catch {
-            return self.emptyListing(arena, null);
+            return self.emptyListing(null);
         };
         defer query.deinit();
 
@@ -626,7 +630,7 @@ const WorkerState = struct {
                 "Go to File could not prepare the search: {s}",
                 .{@errorName(err)},
             ) catch null;
-            return self.emptyListing(arena, message);
+            return self.emptyListing(message);
         };
         defer walker.deinit();
 
@@ -636,13 +640,13 @@ const WorkerState = struct {
         // session before the walker became visible to the main thread.
         if (client.session_epoch.load(.acquire) != session_epoch) {
             self.setWalker(null);
-            return self.emptyListing(arena, null);
+            return self.emptyListing(null);
         }
 
         const outcome = walker.walk() catch |err| {
             self.setWalker(null);
             if (client.session_epoch.load(.acquire) != session_epoch) {
-                return self.emptyListing(arena, null);
+                return self.emptyListing(null);
             }
             const message: ?[]u8 = switch (err) {
                 error.RipgrepNotFound => client.allocator.dupe(u8, MISSING_RIPGREP_MESSAGE) catch null,
@@ -653,11 +657,12 @@ const WorkerState = struct {
                     .{@errorName(err)},
                 ) catch null,
             };
-            return self.emptyListing(arena, message);
+            return self.emptyListing(message);
         };
 
         self.setWalker(null);
 
+        adopted = true;
         return self.adoptListing(session, outcome, arena, arena_allocator);
     }
 

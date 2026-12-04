@@ -217,6 +217,14 @@ test "FileSearchWorker: endSession cancels a sleeping listing quickly" {
     const ready = try std.fs.path.join(allocator, &.{ root, "ready.txt" });
     defer allocator.free(ready);
     const body = try std.fmt.allocPrint(allocator,
+        // Fill more than a pipe buffer before the readiness marker. This
+        // guarantees the walker owns partial matches when cancellation
+        // interrupts the next read.
+        \\i=0
+        \\while [ "$i" -lt 20000 ]; do
+        \\  printf 'partial-%06d-abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz.txt\n' "$i"
+        \\  i=$((i+1))
+        \\done
         \\sleep 5 &
         \\echo "$!" > "{s}"
         \\wait "$!"
