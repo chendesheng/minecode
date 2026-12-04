@@ -90,6 +90,18 @@
             .url = "git+https://github.com/vrischmann/zig-sqlite#1eba1e490629897e71dc3a23aad6fe9a319e0c82",
             .hash = "sqlite-3.48.0-F2R_azOoDgB4eu7BHE5c8WtBnKufFQnhD1xqD5TgTxg4",
         },
+        // SQLite's Translate-C/Aro dependencies use Codeberg Git URLs.
+        // Supply immutable archives with the exact upstream hashes at the
+        // root so Zig resolves the same packages without Git negotiation.
+        // Keep these mirrors in sync with sqlite's pinned dependency graph.
+        .translate_c = .{
+            .url = "https://codeberg.org/ziglang/translate-c/archive/cfac21f3199b2b02ce3fd7db652aa456421fe4ab.tar.gz",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
+        },
+        .aro = .{
+            .url = "https://codeberg.org/ziglang/arocc/archive/630d99ed60fe61ccabe721f1af60881f8b2adde3.tar.gz",
+            .hash = "aro-0.0.0-JSD1QvCRNwC2O1Jkop9TO6sXb1U1vhrH8FnYK1VdEMKn",
+        },
     },
 
     // Specifies the set of files and directories that are included in this package.
