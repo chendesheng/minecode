@@ -75,7 +75,7 @@ pub const leading_ellipsis_width: usize = 2;
 
 pub const BreadcrumbsWidget = struct {
     allocator: std.mem.Allocator,
-    items: std.array_list.Managed(Item),
+    items: std.ArrayList(Item),
     hits: std.array_list.Managed(Hit),
     on_did_select_item: Emitter(usize),
     on_did_focus_item: Emitter(usize),
@@ -89,7 +89,7 @@ pub const BreadcrumbsWidget = struct {
     pub fn init(allocator: std.mem.Allocator) BreadcrumbsWidget {
         return .{
             .allocator = allocator,
-            .items = std.array_list.Managed(Item).init(allocator),
+            .items = .empty,
             .hits = std.array_list.Managed(Hit).init(allocator),
             .on_did_select_item = Emitter(usize).init(allocator),
             .on_did_focus_item = Emitter(usize).init(allocator),
@@ -98,7 +98,7 @@ pub const BreadcrumbsWidget = struct {
     }
 
     pub fn deinit(self: *BreadcrumbsWidget) void {
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         self.hits.deinit();
         self.on_did_select_item.deinit();
         self.on_did_focus_item.deinit();
@@ -124,7 +124,7 @@ pub const BreadcrumbsWidget = struct {
 
     pub fn setItems(self: *BreadcrumbsWidget, items: []const Item) !void {
         self.items.clearRetainingCapacity();
-        try self.items.appendSlice(items);
+        try self.items.appendSlice(self.allocator, items);
         self.hits.clearRetainingCapacity();
         self.focused = null;
         self.selected = null;
