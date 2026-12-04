@@ -6996,6 +6996,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // it receives the explicit release command below.
             try std.testing.expect(extension_host.eager_start_request != null);
             const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
+            // CodeLens is an AfterFirstRender contribution. In particular,
+            // the partial-start path can return before the window has had
+            // an idle turn to instantiate it.
+            const contribution_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (editor.getInstantiatedContribution(Lens) == null and time_compat.milliTimestamp(std.testing.io) < contribution_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                time_compat.sleepMillis(std.testing.io, 10);
+            }
             const lens = editor.getInstantiatedContribution(Lens) orelse return error.CodeLensContributionMissing;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while ((!registry.has(editor.model) or lens.pending_fetch == null) and time_compat.milliTimestamp(std.testing.io) < deadline) {
