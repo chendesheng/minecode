@@ -51,9 +51,16 @@ pub const TextDocument = struct {
     fn computeLineStarts(allocator: Allocator, text: []const u8) ![]usize {
         var starts = std.array_list.Managed(usize).init(allocator);
         errdefer starts.deinit();
+        try starts.ensureTotalCapacity(text.len / 32 + 2);
         try starts.append(0);
-        for (text, 0..) |byte, index| {
-            if (byte == '\n') try starts.append(index + 1);
+        var index: usize = 0;
+        while (std.mem.indexOfAnyPos(u8, text, index, "\n\r")) |found| {
+            if (text[found] == '\r' and found + 1 < text.len and text[found + 1] == '\n') {
+                index = found + 2;
+            } else {
+                index = found + 1;
+            }
+            try starts.append(index);
         }
         return starts.toOwnedSlice();
     }
@@ -80,6 +87,7 @@ pub const TextDocument = struct {
     }
 
     pub fn positionAt(self: *const TextDocument, offset_in: usize) Position {
+        if (self.line_starts.len == 0) return .{ .line = 0, .character = 0 };
         const offset = @min(offset_in, self.text.len);
         var low: usize = 0;
         var high: usize = self.line_starts.len;
@@ -115,7 +123,7 @@ pub const TextDocument = struct {
         const last = self.line_starts.len - 1;
         return Range.fromPositions(
             Position.create(0, 0),
-            Position.create(last, self.lineEnd(last) - self.lineStarts[last]),
+            Position.create(last, self.lineEnd(last) - self.line_starts[last]),
         );
     }
 };

@@ -60,8 +60,8 @@ const Group = struct {
 };
 
 const PendingRename = struct {
-    old_uri: URI,
-    new_uri: URI,
+    old_uri: []const u8,
+    new_uri: []const u8,
 };
 
 /// Port of `WorkspaceEditBuilder`.
@@ -82,16 +82,15 @@ pub const Builder = struct {
 
     pub fn replace(self: *Builder, resource: URI, range: Range, new_text: []const u8) !void {
         const arena = self.arena.allocator();
-        const uri_text = try resource.toString(arena);
-        const entry = try self.group_index.getOrPut(arena, uri_text);
-        var index: usize = undefined;
-        if (entry.found_existing) {
-            index = entry.value_ptr.*;
-        } else {
+        const uri_text = try resource.withoutFragment().toString(arena);
+        const index = if (self.group_index.get(uri_text)) |existing|
+            existing
+        else blk: {
+            const next = self.groups.items.len;
             try self.groups.append(arena, .{ .uri = uri_text });
-            index = self.groups.items.len - 1;
-            entry.value_ptr.* = index;
-        }
+            try self.group_index.put(arena, uri_text, next);
+            break :blk next;
+        };
         try self.groups.items[index].edits.append(arena, .{
             .range = range,
             .new_text = try arena.dupe(u8, new_text),
@@ -99,7 +98,11 @@ pub const Builder = struct {
     }
 
     pub fn renameFile(self: *Builder, old_uri: URI, new_uri: URI) !void {
-        try self.renames.append(self.arena.allocator(), .{ .old_uri = old_uri, .new_uri = new_uri });
+        const arena = self.arena.allocator();
+        try self.renames.append(arena, .{
+            .old_uri = try old_uri.withoutFragment().toString(arena),
+            .new_uri = try new_uri.withoutFragment().toString(arena),
+        });
     }
 
     pub fn finish(self: *Builder) !WorkspaceEdit {
@@ -134,10 +137,8 @@ pub const Builder = struct {
         }
 
         for (self.renames.items, 0..) |rename, index| {
-            edit.file_renames[index] = .{
-                .old_uri = try allocator.dupe(u8, try rename.old_uri.toString(self.arena.allocator())),
-                .new_uri = try allocator.dupe(u8, try rename.new_uri.toString(self.arena.allocator())),
-            };
+            edit.file_renames[index].old_uri = try allocator.dupe(u8, rename.old_uri);
+            edit.file_renames[index].new_uri = try allocator.dupe(u8, rename.new_uri);
         }
         return edit;
     }

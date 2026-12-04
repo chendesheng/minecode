@@ -116,11 +116,14 @@ pub const SmartSelectTokens = struct {
     table_cells: []TableCellSpan,
 };
 
+const max_recursion_depth: usize = 512;
+
 const Context = struct {
     arena: Allocator,
     document: *const TextDocument,
     tokens: std.array_list.Managed(Token),
     inline_code: std.array_list.Managed(Range),
+    depth: usize = 0,
 };
 
 /// Parses `document.text` and builds the upstream token subset. The caller
@@ -159,6 +162,58 @@ pub fn parse(allocator: Allocator, document: *const TextDocument) ParseError!Par
     };
 }
 
+/// Compact token/no-link representation without retaining the `markdown-zig` AST.
+/// Used by persistent workspace caches that only need tokens and no-link ranges.
+pub const CompactParsed = struct {
+    tokens: []Token,
+    no_link_ranges: NoLinkRanges,
+};
+
+pub fn parseCompact(
+    out_arena: Allocator,
+    scratch_allocator: Allocator,
+    document: *const TextDocument,
+) ParseError!CompactParsed {
+    var ast_arena_state = std.heap.ArenaAllocator.init(scratch_allocator);
+    defer ast_arena_state.deinit();
+    const ast_arena = ast_arena_state.allocator();
+
+    const root = try markdown.parse(ast_arena, document.text, .{
+        .gfm = true,
+        .max_nesting = 512,
+    });
+
+    var context = Context{
+        .arena = ast_arena,
+        .document = document,
+        .tokens = std.array_list.Managed(Token).init(ast_arena),
+        .inline_code = std.array_list.Managed(Range).init(ast_arena),
+    };
+    try collectTokens(&context, root);
+
+    const tokens = try cloneTokens(out_arena, context.tokens.items);
+    const no_link_ranges = try no_link.compute(out_arena, tokens, context.inline_code.items);
+    return .{
+        .tokens = tokens,
+        .no_link_ranges = no_link_ranges,
+    };
+}
+
+fn cloneTokens(arena: Allocator, source: []const Token) Allocator.Error![]Token {
+    if (source.len == 0) return &.{};
+    const out = try arena.alloc(Token, source.len);
+    for (source, 0..) |token, idx| {
+        out[idx] = .{
+            .type = token.type,
+            .markup = if (token.markup.len > 0) try arena.dupe(u8, token.markup) else "",
+            .content = if (token.content.len > 0) try arena.dupe(u8, token.content) else "",
+            .map = token.map,
+            .children = if (token.children.len > 0) try cloneTokens(arena, token.children) else &.{},
+        };
+    }
+    return out;
+}
+
 /// Builds the smart-selection view of the parsed AST. The caller owns the
 /// returned slices through the arena passed in (they borrow the document and
 /// the AST, neither of which is copied).
@@ -188,6 +243,7 @@ const SmartSelectContext = struct {
     blocks: std.array_list.Managed(SmartSelectToken),
     inline_spans: std.array_list.Managed(InlineSpan),
     table_cells: std.array_list.Managed(TableCellSpan),
+    depth: usize = 0,
 };
 
 const RawInlineSpan = struct {
@@ -203,9 +259,13 @@ const InlineCollectContext = struct {
     source: []const u8,
     spans: *std.array_list.Managed(RawInlineSpan),
     claims: *std.AutoHashMap(usize, usize),
+    depth: usize = 0,
 };
 
 fn collectSmartSelectBlock(context: *SmartSelectContext, node: *markdown.Node) ParseError!void {
+    if (context.depth >= max_recursion_depth) return;
+    context.depth += 1;
+    defer context.depth -= 1;
     switch (node.data) {
         .heading => {
             // Headings are selected through their table-of-contents section,
@@ -294,6 +354,9 @@ fn appendDocumentInlineSpans(context: *SmartSelectContext, raw_spans: []const Ra
 }
 
 fn collectInlineNode(context: *InlineCollectContext, node: *markdown.Node) ParseError!void {
+    if (context.depth >= max_recursion_depth) return;
+    context.depth += 1;
+    defer context.depth -= 1;
     switch (node.data) {
         .inline_code => {
             const position = node.position orelse return;
@@ -332,23 +395,22 @@ fn appendEmphasisInlineSpan(
 ) ParseError!void {
     const source = context.source;
     if (content_start >= content_end or content_end > source.len) return;
-    const marker = emphasisMarker(source, content_start, content_end) orelse return;
 
     const claimed_open = context.claims.get(content_start) orelse 0;
     const claimed_close = context.claims.get(content_end) orelse 0;
+    if (claimed_open > content_start or content_end + claimed_close > source.len) return;
+    const open_pos = content_start - claimed_open;
+    const close_pos = content_end + claimed_close;
+    const marker = emphasisMarker(source, open_pos, close_pos, required) orelse return;
 
     var full_start = content_start;
-    if (content_start >= claimed_open + required and
-        countMarkerRunBefore(source, content_start, marker) >= claimed_open + required)
-    {
-        full_start = content_start - claimed_open - required;
+    if (open_pos >= required and countMarkerRunBefore(source, open_pos, marker) >= required) {
+        full_start = open_pos - required;
     }
 
     var full_end = content_end;
-    if (content_end + claimed_close + required <= source.len and
-        countMarkerRunAfter(source, content_end, marker) >= claimed_close + required)
-    {
-        full_end = content_end + claimed_close + required;
+    if (close_pos + required <= source.len and countMarkerRunAfter(source, close_pos, marker) >= required) {
+        full_end = close_pos + required;
     }
 
     try context.claims.put(content_start, claimed_open + required);
@@ -382,9 +444,19 @@ fn appendCodeInlineSpan(context: *InlineCollectContext, start: usize, end: usize
     });
 }
 
-fn emphasisMarker(source: []const u8, start: usize, end: usize) ?u8 {
-    if (start > 0 and (source[start - 1] == '*' or source[start - 1] == '_')) return source[start - 1];
-    if (end < source.len and (source[end] == '*' or source[end] == '_')) return source[end];
+fn emphasisMarker(source: []const u8, open_pos: usize, close_pos: usize, required: usize) ?u8 {
+    // Prefer a marker that matches on both sides of the span (fixes `*__a__ b*`
+    // where `open_pos` sits next to `_` while `close_pos` sits next to `*`).
+    for ([_]u8{ '*', '_' }) |candidate| {
+        if (open_pos >= required and close_pos + required <= source.len and
+            countMarkerRunBefore(source, open_pos, candidate) >= required and
+            countMarkerRunAfter(source, close_pos, candidate) >= required)
+        {
+            return candidate;
+        }
+    }
+    if (open_pos > 0 and (source[open_pos - 1] == '*' or source[open_pos - 1] == '_')) return source[open_pos - 1];
+    if (close_pos < source.len and (source[close_pos] == '*' or source[close_pos] == '_')) return source[close_pos];
     return null;
 }
 
@@ -436,16 +508,11 @@ fn collectSmartSelectRow(context: *SmartSelectContext, line: usize) ParseError!v
 }
 
 fn collectTableCells(context: *SmartSelectContext, line: usize, text: []const u8) ParseError!void {
-    var pipes = std.array_list.Managed(usize).init(context.arena);
-    for (text, 0..) |byte, index| {
-        if (byte == '|' and (index == 0 or text[index - 1] != '\\')) {
-            try pipes.append(index);
-        }
-    }
-    if (pipes.items.len < 2) return;
-    for (0..pipes.items.len - 1) |index| {
-        const start = pipes.items[index];
-        const end = pipes.items[index + 1] + 1;
+    const pipes = try findTablePipeOffsets(context.arena, text);
+    if (pipes.len < 2) return;
+    for (0..pipes.len - 1) |index| {
+        const start = pipes[index];
+        const end = pipes[index + 1] + 1;
         try context.table_cells.append(.{
             .line = line,
             .start = start,
@@ -456,7 +523,49 @@ fn collectTableCells(context: *SmartSelectContext, line: usize, text: []const u8
     }
 }
 
+fn findTablePipeOffsets(arena: Allocator, text: []const u8) ParseError![]usize {
+    var pipes = std.array_list.Managed(usize).init(arena);
+    var index: usize = 0;
+    var backticks: usize = 0;
+    while (index < text.len) {
+        if (text[index] == '\\' and backticks == 0 and index + 1 < text.len) {
+            index += 2;
+            continue;
+        }
+        if (text[index] == '`') {
+            var run: usize = 0;
+            while (index + run < text.len and text[index + run] == '`') : (run += 1) {}
+            if (backticks == 0) {
+                backticks = run;
+            } else if (backticks == run) {
+                backticks = 0;
+            }
+            index += run;
+            continue;
+        }
+        if (text[index] == '|' and backticks == 0) {
+            try pipes.append(index);
+        }
+        index += 1;
+    }
+    return pipes.toOwnedSlice();
+}
+
 fn collectRowInlineSpans(context: *SmartSelectContext, line: usize, text: []const u8) ParseError!void {
+    const pipes = try findTablePipeOffsets(context.arena, text);
+    if (pipes.len >= 2) {
+        for (0..pipes.len - 1) |index| {
+            const cell_start = pipes[index] + 1;
+            const cell_end = pipes[index + 1];
+            if (cell_start >= cell_end) continue;
+            try collectCellInlineSpans(context, line, cell_start, text[cell_start..cell_end]);
+        }
+        return;
+    }
+    try collectCellInlineSpans(context, line, 0, text);
+}
+
+fn collectCellInlineSpans(context: *SmartSelectContext, line: usize, base_col: usize, text: []const u8) ParseError!void {
     const prefix = "x ";
     const synthetic = try std.mem.concat(context.arena, u8, &.{ prefix, text });
     const root = try markdown.parse(context.arena, synthetic, .{
@@ -476,18 +585,18 @@ fn collectRowInlineSpans(context: *SmartSelectContext, line: usize, text: []cons
     while (child) |next| : (child = next.next) try collectInlineNode(&inline_context, next);
 
     for (raw.items) |span| {
-        if (span.start < prefix.len or span.end < prefix.len or span.content_start < prefix.len) continue;
+        if (span.start < prefix.len or span.end < prefix.len or span.content_start < prefix.len or span.content_end < prefix.len) continue;
         const start = span.start - prefix.len;
         const end = span.end - prefix.len;
         const content_start = span.content_start - prefix.len;
-        const content_end = span.content_end -| prefix.len;
-        if (start > text.len or end > text.len) continue;
+        const content_end = span.content_end - prefix.len;
+        if (start > text.len or end > text.len or content_start > content_end) continue;
         try context.inline_spans.append(.{
             .kind = span.kind,
-            .start = .{ .line = line, .character = start },
-            .end = .{ .line = line, .character = end },
-            .content_start = .{ .line = line, .character = content_start },
-            .content_end = .{ .line = line, .character = content_end },
+            .start = .{ .line = line, .character = base_col + start },
+            .end = .{ .line = line, .character = base_col + end },
+            .content_start = .{ .line = line, .character = base_col + content_start },
+            .content_end = .{ .line = line, .character = base_col + content_end },
         });
     }
 }
@@ -509,6 +618,9 @@ fn isTableSeparatorRow(line: []const u8) bool {
 }
 
 fn collectTokens(context: *Context, node: *markdown.Node) ParseError!void {
+    if (context.depth >= max_recursion_depth) return;
+    context.depth += 1;
+    defer context.depth -= 1;
     // Inline code spans are needed for the no-link ranges even when they live
     // inside a heading whose inline tokens are built separately.
     if (node.data == .inline_code) {
@@ -541,6 +653,9 @@ fn collectTokens(context: *Context, node: *markdown.Node) ParseError!void {
             try appendBlockWithChildren(context, node, .list_item_open, .list_item_close);
         },
         .table => {
+            if (blockMap(node)) |map| {
+                try collectTableInlineCode(context, map);
+            }
             try appendBlockWithChildren(context, node, .table_open, .table_close);
         },
         .blockquote => {
@@ -566,8 +681,55 @@ fn appendBlockWithChildren(
     try context.tokens.append(.{ .type = close_type });
 }
 
+fn collectTableInlineCode(context: *Context, map: [2]usize) ParseError!void {
+    var line = map[0];
+    while (line < map[1] and line < context.document.lineCount()) : (line += 1) {
+        const text = context.document.getLine(line);
+        if (isTableSeparatorRow(text)) continue;
+        var index: usize = 0;
+        while (index < text.len) {
+            if (text[index] == '\\' and index + 1 < text.len) {
+                index += 2;
+                continue;
+            }
+            if (text[index] != '`') {
+                index += 1;
+                continue;
+            }
+            const open_start = index;
+            var run: usize = 0;
+            while (index + run < text.len and text[index + run] == '`') : (run += 1) {}
+            var scan = open_start + run;
+            var found_end: ?usize = null;
+            while (scan < text.len) {
+                if (text[scan] == '`') {
+                    var close_run: usize = 0;
+                    while (scan + close_run < text.len and text[scan + close_run] == '`') : (close_run += 1) {}
+                    if (close_run == run) {
+                        found_end = scan + close_run;
+                        break;
+                    }
+                    scan += close_run;
+                    continue;
+                }
+                scan += 1;
+            }
+            if (found_end) |end| {
+                try context.inline_code.append(.{
+                    .start = .{ .line = line, .character = open_start },
+                    .end = .{ .line = line, .character = end },
+                });
+                index = end;
+            } else {
+                index = open_start + run;
+            }
+        }
+    }
+}
+
 fn appendHeading(context: *Context, node: *markdown.Node, depth: u8) !void {
     const position = node.position orelse return;
+    if (position.start.line == 0) return;
     const map = [2]usize{ position.start.line - 1, position.end.line };
     const markup: []const u8 = if (position.end.line > position.start.line)
         // Setext heading: the AST keeps the underline in the heading range.
@@ -602,9 +764,20 @@ fn repeatedHash(arena: Allocator, depth: u8) ![]const u8 {
 /// native AST exposes. Emphasis/link wrappers contribute their children; raw
 /// HTML and image text are intentionally excluded, like the upstream switch.
 fn appendInlineToken(context: *Context, node: *markdown.Node, out: *std.array_list.Managed(Token)) !void {
+    if (context.depth >= max_recursion_depth) return;
+    context.depth += 1;
+    defer context.depth -= 1;
     switch (node.data) {
         .text => |text| try out.append(.{ .type = .text, .content = text }),
-        .inline_code => |code| try out.append(.{ .type = .code_inline, .content = code }),
+        .inline_code => |code| {
+            if (node.position) |pos| {
+                try context.inline_code.append(.{
+                    .start = context.document.positionAt(pos.start.offset),
+                    .end = context.document.positionAt(pos.end.offset),
+                });
+            }
+            try out.append(.{ .type = .code_inline, .content = code });
+        },
         .image, .image_reference, .html, .break_ => {},
         else => {
             var child = node.first_child;
@@ -622,12 +795,13 @@ const CodeToken = struct {
 /// the only kinds returned.
 fn codeToken(document: *const TextDocument, node: *markdown.Node) ?CodeToken {
     const position = node.position orelse return null;
+    if (position.start.line == 0) return null;
     const fenced = isFencedCode(document, position.start.offset);
     var map = [2]usize{ position.start.line - 1, position.end.line };
     if (!fenced) {
-        // Indented code positions may include one trailing blank line, which
-        // markdown-it's `code_block` map does not include.
-        while (map[1] > position.start.line and isBlank(document.getLine(map[1] - 1))) {
+        // Indented code positions may include trailing blank (or blockquote-
+        // blank `>`) lines, which markdown-it's `code_block` map omits.
+        while (map[1] > position.start.line and isBlankOrBlockquoteBlank(document.getLine(map[1] - 1))) {
             map[1] -= 1;
         }
     }
@@ -673,14 +847,17 @@ fn isAutolinkHtml(html: []const u8) bool {
     return true;
 }
 
-fn isBlank(line: []const u8) bool {
-    for (line) |char| if (char != ' ' and char != '\t') return false;
+fn isBlankOrBlockquoteBlank(line: []const u8) bool {
+    for (line) |char| {
+        if (char != ' ' and char != '\t' and char != '>') return false;
+    }
     return true;
 }
 
 /// A fenced block's AST start offset points at the fence marker after any
 /// container prefixes (`> `, list indentation). Up to three spaces are allowed
-/// before three or more backticks/tildes.
+/// before three or more backticks/tildes, unless a tab already contributed
+/// indentation before those spaces (indented code in a list item).
 fn isFencedCode(document: *const TextDocument, offset: usize) bool {
     if (offset >= document.text.len) return false;
     const rest = document.text[offset..];
@@ -688,6 +865,7 @@ fn isFencedCode(document: *const TextDocument, offset: usize) bool {
     const line = rest[0..line_end];
     var index: usize = 0;
     while (index < line.len and index < 3 and line[index] == ' ') index += 1;
+    if (index > 0 and offset > 0 and document.text[offset - 1] == '\t') return false;
     if (index >= line.len) return false;
     const marker = line[index];
     if (marker != '`' and marker != '~') return false;

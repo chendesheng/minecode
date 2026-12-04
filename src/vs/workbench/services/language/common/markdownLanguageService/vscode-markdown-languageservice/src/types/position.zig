@@ -14,9 +14,11 @@ pub const Position = struct {
     }
 
     pub fn translate(self: Position, line_delta: isize, character_delta: isize) Position {
+        const next_line = @as(isize, @intCast(self.line)) + line_delta;
+        const next_char = @as(isize, @intCast(self.character)) + character_delta;
         return .{
-            .line = @intCast(@as(isize, @intCast(self.line)) + line_delta),
-            .character = @intCast(@as(isize, @intCast(self.character)) + character_delta),
+            .line = if (next_line < 0) 0 else @intCast(next_line),
+            .character = if (next_char < 0) 0 else @intCast(next_char),
         };
     }
 };

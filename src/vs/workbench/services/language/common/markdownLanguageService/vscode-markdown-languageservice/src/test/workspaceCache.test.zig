@@ -35,7 +35,7 @@ const Value = struct {
     }
 };
 
-fn getValue(allocator: Allocator, document: *const TextDocument, _: IWorkspace) !Value {
+fn getValue(allocator: Allocator, _: Allocator, document: *const TextDocument, _: IWorkspace) !Value {
     return .{ .allocator = allocator, .text = try allocator.dupe(u8, document.text) };
 }
 

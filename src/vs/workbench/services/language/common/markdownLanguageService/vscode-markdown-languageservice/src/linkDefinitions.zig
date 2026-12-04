@@ -71,8 +71,10 @@ pub fn collect(allocator: Allocator, document: *const TextDocument, ranges: *con
         if (ranges.contains(.{ .line = line_number, .character = 0 })) continue;
         const line = document.getLine(line_number);
         const parsed = parseDefinitionLine(line) orelse continue;
+        const label = try allocator.dupe(u8, parsed.label);
+        errdefer allocator.free(label);
         try items.append(.{
-            .label = try allocator.dupe(u8, parsed.label),
+            .label = label,
             .source_range = Range.create(line_number, 0, line_number, line.len),
             .label_range = Range.create(
                 line_number,
@@ -100,7 +102,7 @@ pub fn parseDefinitionLine(line: []const u8) ?ParsedDefinition {
     var label_end: ?usize = null;
     while (index < line.len) {
         const char = line[index];
-        if (char == '\\' and index + 1 < line.len and (line[index + 1] == ']' or line[index + 1] == '[')) {
+        if (char == '\\' and index + 1 < line.len and (line[index + 1] == '\\' or line[index + 1] == ']' or line[index + 1] == '[')) {
             index += 2;
             continue;
         }
@@ -127,7 +129,7 @@ pub fn parseDefinitionLine(line: []const u8) ?ParsedDefinition {
         var close = index + 1;
         var found = false;
         while (close < line.len) {
-            if (line[close] == '\\' and close + 1 < line.len and (line[close + 1] == '<' or line[close + 1] == '>')) {
+            if (line[close] == '\\' and close + 1 < line.len and (line[close + 1] == '\\' or line[close + 1] == '<' or line[close + 1] == '>')) {
                 close += 2;
                 continue;
             }

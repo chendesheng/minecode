@@ -119,7 +119,7 @@ fn EntryStore(comptime T: type) type {
     return struct {
         const Self = @This();
         const EntryT = CacheEntry(T);
-        const ValueFn = *const fn (allocator: Allocator, document: *const TextDocument, workspace: IWorkspace) anyerror!T;
+        const ValueFn = *const fn (allocator: Allocator, scratch_allocator: Allocator, document: *const TextDocument, workspace: IWorkspace) anyerror!T;
         const ValueDeinitFn = *const fn (allocator: Allocator, value: *T) void;
 
         allocator: Allocator,
@@ -180,7 +180,7 @@ fn EntryStore(comptime T: type) type {
                 entry.document = null;
             }
             if (hydrate) {
-                entry.value = try self.get_value(arena, &entry.document.?.document, self.workspace);
+                entry.value = try self.get_value(arena, self.allocator, &entry.document.?.document, self.workspace);
             }
             return entry;
         }
@@ -214,7 +214,7 @@ fn EntryStore(comptime T: type) type {
                     .text = opened.document.text,
                 });
             }
-            entry.value = try self.get_value(entry.arena.allocator(), &entry.document.?.document, self.workspace);
+            entry.value = try self.get_value(entry.arena.allocator(), self.allocator, &entry.document.?.document, self.workspace);
             return &entry.value.?;
         }
 
@@ -260,13 +260,10 @@ fn EntryStore(comptime T: type) type {
             const replacement = try self.makeEntry(info, false);
             errdefer self.entryDeinit(replacement);
 
-            const removed = self.entries.fetchRemove(old.resource) orelse unreachable;
-            std.debug.assert(removed.value == old);
-            self.entries.put(self.allocator, replacement.resource, replacement) catch |err| {
-                // Restore the previous entry; the map key is still owned by it.
-                self.entries.put(self.allocator, old.resource, old) catch {};
-                return err;
-            };
+            const entry_ptr = self.entries.getEntry(old.resource) orelse unreachable;
+            std.debug.assert(entry_ptr.value_ptr.* == old);
+            entry_ptr.key_ptr.* = replacement.resource;
+            entry_ptr.value_ptr.* = replacement;
             for (self.order.items, 0..) |candidate, index| {
                 if (candidate == old) {
                     self.order.items[index] = replacement;
@@ -277,12 +274,21 @@ fn EntryStore(comptime T: type) type {
             return replacement;
         }
 
+        fn entryMatchesInfo(existing: *const EntryT, info: DocumentInfo) bool {
+            const doc = existing.document orelse return false;
+            return doc.document.version == info.version and std.mem.eql(u8, doc.text, info.text);
+        }
+
         fn entryForInfo(self: *Self, info: DocumentInfo, hydrate: bool) !*EntryT {
             const key = try self.keyForUriText(info.uri);
             defer self.allocator.free(key);
             if (self.entries.get(key)) |existing| {
-                if (hydrate) _ = try self.valueOf(existing);
-                return existing;
+                const target = if (entryMatchesInfo(existing, info))
+                    existing
+                else
+                    try self.replaceEntry(existing, info);
+                if (hydrate) _ = try self.valueOf(target);
+                return target;
             }
             const entry = try self.makeEntry(info, hydrate);
             errdefer self.entryDeinit(entry);
@@ -291,11 +297,16 @@ fn EntryStore(comptime T: type) type {
         }
 
         fn getForResource(self: *Self, resource: URI) !?*T {
+            if (self.entries.count() == 0 and self.workspace.open_markdown_document == null) return null;
             const key = try self.keyForResource(resource);
             defer self.allocator.free(key);
             if (self.entries.get(key)) |entry| return try self.valueOf(entry);
 
             const entry = (try self.makeEntryForResource(resource, true)) orelse return null;
+            if (self.entries.get(entry.resource)) |existing| {
+                self.entryDeinit(entry);
+                return try self.valueOf(existing);
+            }
             errdefer self.entryDeinit(entry);
             try self.insert(entry);
             return (try self.valueOf(entry)) orelse null;
@@ -435,7 +446,11 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
             var result: std.ArrayListUnmanaged(*T) = .empty;
             errdefer result.deinit(allocator);
             for (self.store.order.items) |entry| {
-                const value = (try self.store.valueOf(entry)) orelse continue;
+                const maybe = self.store.valueOf(entry) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => continue,
+                };
+                const value = maybe orelse continue;
                 try result.append(allocator, value);
             }
             return result.toOwnedSlice(allocator);
@@ -450,9 +465,15 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
                 result.deinit(allocator);
             }
             for (self.store.order.items) |entry| {
-                const value = (try self.store.valueOf(entry)) orelse continue;
+                const maybe = self.store.valueOf(entry) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => continue,
+                };
+                const value = maybe orelse continue;
+                const uri_copy = try allocator.dupe(u8, entry.resource);
+                errdefer allocator.free(uri_copy);
                 try result.append(allocator, .{
-                    .uri = try allocator.dupe(u8, entry.resource),
+                    .uri = uri_copy,
                     .value = value,
                 });
             }
@@ -494,12 +515,17 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
         }
 
         /// Filesystem create: keep the entry list complete without a rescan.
+        /// If a cached entry already exists before full workspace init, reset
+        /// it so it reloads on next access.
         pub fn onResourceCreated(self: *Self, resource: URI) !void {
-            if (!self.initialized) return;
             const key = try self.store.keyForResource(resource);
             if (self.store.entries.get(key)) |entry| {
                 self.store.allocator.free(key);
                 self.store.resetPending(entry);
+                return;
+            }
+            if (!self.initialized) {
+                self.store.allocator.free(key);
                 return;
             }
             const entry = self.store.allocator.create(Store.EntryT) catch |err| {
@@ -515,7 +541,6 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
 
         /// Filesystem change: drop the value and reload on next access.
         pub fn onResourceChanged(self: *Self, resource: URI) !void {
-            if (!self.initialized) return;
             const key = try self.store.keyForResource(resource);
             if (self.store.entries.get(key)) |entry| {
                 self.store.allocator.free(key);
@@ -523,6 +548,7 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
                 return;
             }
             self.store.allocator.free(key);
+            if (!self.initialized) return;
             try self.onResourceCreated(resource);
         }
 
@@ -544,14 +570,18 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
 pub const CachedDocument = struct {
     allocator: Allocator,
     document: *const TextDocument,
-    parsed: parser_adapter.Parsed,
+    parsed: parser_adapter.CompactParsed,
     links: LinksInfo,
     toc: ?TableOfContents = null,
     toc_with_html_ids: ?TableOfContents = null,
 
-    pub fn compute(allocator: Allocator, document: *const TextDocument, workspace: IWorkspace) !CachedDocument {
-        var parsed = try parser_adapter.parse(allocator, document);
-        errdefer parsed.deinit();
+    pub fn compute(
+        allocator: Allocator,
+        scratch_allocator: Allocator,
+        document: *const TextDocument,
+        workspace: IWorkspace,
+    ) !CachedDocument {
+        const parsed = try parser_adapter.parseCompact(allocator, scratch_allocator, document);
         const links = try document_links.compute(allocator, document, &parsed.no_link_ranges, workspace);
         return .{
             .allocator = allocator,
@@ -566,7 +596,6 @@ pub const CachedDocument = struct {
         if (self.toc_with_html_ids) |*toc| toc.deinit();
         if (self.toc) |*toc| toc.deinit();
         self.links.deinit();
-        self.parsed.deinit();
         self.* = undefined;
     }
 };
@@ -624,7 +653,10 @@ pub const WorkspaceLinkCache = struct {
     /// `values()`: workspace Markdown documents in cache insertion order.
     pub fn entries(self: *WorkspaceLinkCache, allocator: Allocator) ![]Entry {
         const views = try self.cache.entries(allocator);
-        defer allocator.free(views);
+        defer {
+            for (views) |view| allocator.free(view.uri);
+            allocator.free(views);
+        }
         var result = try allocator.alloc(Entry, views.len);
         var built: usize = 0;
         errdefer {
@@ -632,7 +664,6 @@ pub const WorkspaceLinkCache = struct {
             allocator.free(result);
         }
         for (views, 0..) |view, index| {
-            defer allocator.free(view.uri);
             result[index] = .{
                 .uri = try uri_mod.parse(allocator, view.uri),
                 .cached = view.value,
@@ -722,9 +753,14 @@ pub const TableOfContentsValue = struct {
     }
 };
 
-fn computeTableOfContents(allocator: Allocator, document: *const TextDocument, workspace: IWorkspace) !TableOfContentsValue {
+fn computeTableOfContents(
+    allocator: Allocator,
+    scratch_allocator: Allocator,
+    document: *const TextDocument,
+    workspace: IWorkspace,
+) !TableOfContentsValue {
     _ = workspace;
-    var parsed = try parser_adapter.parse(allocator, document);
+    var parsed = try parser_adapter.parse(scratch_allocator, document);
     defer parsed.deinit();
     const toc = try toc_mod.createWithOptions(allocator, parsed.tokens, document, .{
         .include_html_ids = true,

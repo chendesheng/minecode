@@ -21,6 +21,7 @@ const uri_mod = @import("../util/uri.zig");
 const URI = uri_mod.URI;
 const path_util = @import("../util/path.zig");
 const workspace_mod = @import("../workspace.zig");
+const slugify_mod = @import("../../../../../../../../editor/common/markdown/slugify.zig");
 
 pub const HighlightKind = enum { read, write };
 
@@ -39,18 +40,53 @@ pub fn provide(
 ) ![]Highlight {
     var result = std.array_list.Managed(Highlight).init(allocator);
     errdefer result.deinit();
+    var scratch_state = std.heap.ArenaAllocator.init(allocator);
+    defer scratch_state.deinit();
+    const scratch = scratch_state.allocator();
 
+    // Check links before headers so cursor on a link inside a heading
+    // highlights the link occurrences rather than the heading.
+    if (linkAtPosition(links, position)) |selected| {
+        switch (selected.*) {
+            .definition => |*definition| {
+                if (definition.ref_range.containsPosition(position)) {
+                    try referenceHighlights(&result, definition.ref_text, links);
+                    return result.toOwnedSlice();
+                }
+                try hrefHighlights(&result, scratch, document, toc, links, selected, position, definition.href, config);
+            },
+            .link => |*inline_link| {
+                try hrefHighlights(&result, scratch, document, toc, links, selected, position, inline_link.href, config);
+            },
+            .auto_link => |*auto| {
+                try hrefHighlights(
+                    &result,
+                    scratch,
+                    document,
+                    toc,
+                    links,
+                    selected,
+                    position,
+                    .{ .external = auto.href },
+                    config,
+                );
+            },
+        }
+        return result.toOwnedSlice();
+    }
+
+    const document_uri = try uri_mod.parse(scratch, document.uri);
+    const document_resource = document_uri.withoutFragment();
     for (toc.entries) |*entry| {
         if (!entry.declaration_range.containsPosition(position)) continue;
         try result.append(.{ .range = entry.declaration_range, .kind = .write });
-        const document_uri = try uri_mod.parse(allocator, document.uri);
-        const document_resource = document_uri.withFragment("");
         for (links) |*link| {
             switch (linkHref(link)) {
                 .internal => |href| {
-                    const target = toc.lookupByFragment(href.fragment) orelse continue;
+                    if (!path_util.looksLikePathToResource(scratch, config, href.path.withoutFragment(), document_resource)) continue;
+                    const target = toc.lookupByFragment(href.fragment) orelse
+                        (if (link.source().is_angle_bracket_link) toc.lookupByHeading(href.fragment) else null) orelse continue;
                     if (target != entry) continue;
-                    if (!URI.equals(href.path.withoutFragment(), document_resource)) continue;
                     if (link.source().href_fragment_range) |fragment_range| {
                         try result.append(.{
                             .range = modifyRange(
@@ -66,33 +102,6 @@ pub fn provide(
             }
         }
         return result.toOwnedSlice();
-    }
-
-    const selected = linkAtPosition(links, position) orelse return result.toOwnedSlice();
-    switch (selected.*) {
-        .definition => |*definition| {
-            if (definition.ref_range.containsPosition(position)) {
-                try referenceHighlights(&result, definition.ref_text, links);
-                return result.toOwnedSlice();
-            }
-            try hrefHighlights(&result, allocator, document, toc, links, selected, position, definition.href, config);
-        },
-        .link => |*inline_link| {
-            try hrefHighlights(&result, allocator, document, toc, links, selected, position, inline_link.href, config);
-        },
-        .auto_link => |*auto| {
-            try hrefHighlights(
-                &result,
-                allocator,
-                document,
-                toc,
-                links,
-                selected,
-                position,
-                .{ .external = auto.href },
-                config,
-            );
-        },
     }
     return result.toOwnedSlice();
 }
@@ -135,8 +144,16 @@ fn hrefHighlights(
         .external => |external| try externalHighlights(result, links, external),
         .internal => |internal| {
             const source = selected.source();
-            if (source.href_fragment_range != null and source.href_fragment_range.?.containsPosition(position)) {
-                try fragmentHighlights(result, allocator, document, toc, links, internal, config);
+            const in_fragment = if (source.href_fragment_range) |fragment_range|
+                modifyRange(
+                    fragment_range,
+                    Position{ .line = fragment_range.start.line, .character = fragment_range.start.character -| 1 },
+                    null,
+                ).containsPosition(position)
+            else
+                false;
+            if (in_fragment) {
+                try fragmentHighlights(result, allocator, document, toc, links, internal, source.is_angle_bracket_link, config);
             } else {
                 try pathHighlights(result, allocator, links, internal.path, config);
             }
@@ -148,7 +165,7 @@ fn externalHighlights(result: *std.array_list.Managed(Highlight), links: []const
     for (links) |*link| {
         switch (linkHref(link)) {
             .external => |candidate| if (URI.equals(candidate.uri, external.uri)) {
-                try result.append(.{ .range = filePathRange(link), .kind = .read });
+                try result.append(.{ .range = link.source().href_range, .kind = .read });
             },
             else => {},
         }
@@ -162,13 +179,22 @@ fn fragmentHighlights(
     toc: *const TableOfContents,
     links: []const MdLink,
     internal: InternalHref,
+    is_angle_bracket: bool,
     config: *const LsConfiguration,
 ) !void {
-    const target = (try workspace_mod.tryAppendMarkdownFileExtension(allocator, config, internal.path)) orelse return;
+    const target = (try workspace_mod.tryAppendMarkdownFileExtension(allocator, config, internal.path)) orelse internal.path;
     const document_uri = try uri_mod.parse(allocator, document.uri);
-    if (URI.equals(target.withoutFragment(), document_uri.withFragment(""))) {
-        if (toc.lookupByFragment(internal.fragment)) |entry| {
-            try result.append(.{ .range = entry.declaration_range, .kind = .write });
+    const normalized_fragment = if (is_angle_bracket)
+        try slugify_mod.slugify(allocator, internal.fragment)
+    else
+        internal.fragment;
+    if (URI.equals(target.withoutFragment(), document_uri.withoutFragment())) {
+        if (toc.lookupAnyByFragment(internal.fragment)) |entry| {
+            try result.append(.{ .range = entry.declarationRange(), .kind = .write });
+        } else if (is_angle_bracket) {
+            if (toc.lookupByHeading(internal.fragment)) |entry| {
+                try result.append(.{ .range = entry.declaration_range, .kind = .write });
+            }
         }
     }
     for (links) |*link| {
@@ -176,7 +202,11 @@ fn fragmentHighlights(
             .internal => |candidate| {
                 if (!path_util.looksLikePathToResource(allocator, config, candidate.path, target)) continue;
                 if (link.source().href_fragment_range) |fragment_range| {
-                    if (!std.ascii.eqlIgnoreCase(candidate.fragment, internal.fragment)) continue;
+                    const candidate_fragment = if (link.source().is_angle_bracket_link)
+                        try slugify_mod.slugify(allocator, candidate.fragment)
+                    else
+                        candidate.fragment;
+                    if (!slugify_mod.eqlIgnoreCase(candidate_fragment, normalized_fragment)) continue;
                     try result.append(.{
                         .range = modifyRange(
                             fragment_range,
@@ -203,6 +233,7 @@ fn pathHighlights(
     for (links) |*link| {
         switch (linkHref(link)) {
             .internal => |candidate| {
+                if (link.source().href_path_text.len == 0) continue;
                 if (!path_util.looksLikePathToResource(allocator, config, candidate.path, target)) continue;
                 try result.append(.{ .range = filePathRange(link), .kind = .read });
             },
@@ -212,16 +243,17 @@ fn pathHighlights(
 }
 
 fn referenceHighlights(result: *std.array_list.Managed(Highlight), ref: []const u8, links: []const MdLink) !void {
+    const trimmed_ref = std.mem.trim(u8, ref, " \t\r\n");
     for (links) |*link| {
         switch (link.*) {
             .definition => |definition| {
-                if (std.mem.eql(u8, definition.ref_text, ref)) {
+                if (slugify_mod.eqlIgnoreCase(std.mem.trim(u8, definition.ref_text, " \t\r\n"), trimmed_ref)) {
                     try result.append(.{ .range = definition.ref_range, .kind = .write });
                 }
             },
             .link => |inline_link| switch (inline_link.href) {
                 .reference => |reference| {
-                    if (std.mem.eql(u8, reference.ref, ref)) {
+                    if (slugify_mod.eqlIgnoreCase(std.mem.trim(u8, reference.ref, " \t\r\n"), trimmed_ref)) {
                         try result.append(.{ .range = inline_link.source.href_range, .kind = .read });
                     }
                 },

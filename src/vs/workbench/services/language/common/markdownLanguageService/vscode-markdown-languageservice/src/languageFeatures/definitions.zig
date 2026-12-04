@@ -38,17 +38,11 @@ pub fn provide(
 ) !?Location {
     var scratch = std.heap.ArenaAllocator.init(allocator);
     defer scratch.deinit();
-    const document_uri = try uri_mod.parse(scratch.allocator(), document.uri);
+    const scratch_alloc = scratch.allocator();
+    const document_uri = try uri_mod.parse(scratch_alloc, document.uri);
 
-    for (toc.entries) |entry| {
-        if (entry.declaration_range.containsPosition(position)) {
-            return .{
-                .uri = try document_uri.toString(allocator),
-                .range = entry.declaration_range,
-            };
-        }
-    }
-
+    // Check links before headers so Go to Definition on a link inside a
+    // heading navigates to the link's target rather than the heading itself.
     for (links) |*link| {
         switch (link.*) {
             .definition => |*definition| {
@@ -56,14 +50,23 @@ pub fn provide(
                     return definitionLocation(allocator, definition);
                 }
                 if (definition.source.href_range.containsPosition(position)) {
-                    return definitionOfHref(allocator, definition.href, links, config, workspace, toc_resolver);
+                    return definitionOfHref(allocator, scratch_alloc, definition.href, definition.source.is_angle_bracket_link, links, config, workspace, toc_resolver);
                 }
             },
             .link => |*inline_link| {
                 if (!inline_link.source.href_range.containsPosition(position)) continue;
-                return definitionOfHref(allocator, inline_link.href, links, config, workspace, toc_resolver);
+                return definitionOfHref(allocator, scratch_alloc, inline_link.href, inline_link.source.is_angle_bracket_link, links, config, workspace, toc_resolver);
             },
             .auto_link => {},
+        }
+    }
+
+    for (toc.entries) |entry| {
+        if (entry.declaration_range.containsPosition(position)) {
+            return .{
+                .uri = try document_uri.toString(allocator),
+                .range = entry.declaration_range,
+            };
         }
     }
     return null;
@@ -78,7 +81,9 @@ fn definitionLocation(allocator: Allocator, definition: *const MdLinkDefinition)
 
 fn definitionOfHref(
     allocator: Allocator,
+    scratch: Allocator,
     href: document_link.LinkHref,
+    is_angle_bracket: bool,
     links: []const MdLink,
     config: *const LsConfiguration,
     workspace: IWorkspace,
@@ -86,7 +91,7 @@ fn definitionOfHref(
 ) !?Location {
     switch (href) {
         .reference => |reference| {
-            var definitions = LinkDefinitionSet.init(allocator);
+            var definitions = LinkDefinitionSet.init(scratch);
             defer definitions.deinit();
             for (links) |*link| {
                 switch (link.*) {
@@ -103,17 +108,27 @@ fn definitionOfHref(
         .external => return null,
         .internal => |internal| {
             if (internal.fragment.len == 0) return null;
-            const resolved = (try workspace_mod.statLinkToMarkdownFile(config, workspace, allocator, internal.path)) orelse return null;
-            const resolved_toc = (try toc_resolver.resolve(allocator, resolved)) orelse return null;
+            const resolved = (try workspace_mod.statLinkToMarkdownFile(config, workspace, scratch, internal.path)) orelse return null;
+            const resolved_toc = (try toc_resolver.resolve(scratch, resolved)) orelse return null;
             defer {
                 var owned = resolved_toc;
                 owned.toc.deinit();
             }
-            const entry = resolved_toc.toc.lookupByFragment(internal.fragment) orelse return null;
-            return .{
-                .uri = try resolved.toString(allocator),
-                .range = entry.declaration_range,
-            };
+            if (resolved_toc.toc.lookupAnyByFragment(internal.fragment)) |entry| {
+                return .{
+                    .uri = try resolved.toString(allocator),
+                    .range = entry.declarationRange(),
+                };
+            }
+            if (is_angle_bracket) {
+                if (resolved_toc.toc.lookupByHeading(internal.fragment)) |entry| {
+                    return .{
+                        .uri = try resolved.toString(allocator),
+                        .range = entry.declaration_range,
+                    };
+                }
+            }
+            return null;
         },
     }
 }

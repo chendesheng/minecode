@@ -107,12 +107,11 @@ pub const CompletionItem = struct {
 };
 
 pub const CompletionList = struct {
-    allocator: Allocator,
+    arena: std.heap.ArenaAllocator,
     items: []CompletionItem,
 
     pub fn deinit(self: *CompletionList) void {
-        for (self.items) |*item| item.deinit(self.allocator);
-        self.allocator.free(self.items);
+        self.arena.deinit();
         self.* = undefined;
     }
 };
@@ -159,6 +158,8 @@ pub const MdPathCompletionProvider = struct {
     configuration: *const LsConfiguration,
     workspace: IWorkspace,
     toc_resolver: toc_mod.Resolver = .{},
+    cached_document: ?*const TextDocument = null,
+    cached_toc: ?*const TableOfContents = null,
 
     pub fn init(
         allocator: Allocator,
@@ -180,23 +181,25 @@ pub const MdPathCompletionProvider = struct {
         position: Position,
         options: PathCompletionOptions,
     ) !CompletionList {
-        var list = CompletionList{ .allocator = self.allocator, .items = &.{} };
-        if (!options.enabled) return list;
+        const backing = self.allocator;
+        var out_arena_state = std.heap.ArenaAllocator.init(backing);
+        errdefer out_arena_state.deinit();
+        if (!options.enabled) return .{ .arena = out_arena_state, .items = &.{} };
 
-        const context = self.getPathCompletionContext(document, position) orelse return list;
+        const context = self.getPathCompletionContext(document, position) orelse
+            return .{ .arena = out_arena_state, .items = &.{} };
 
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-        const arena = arena_state.allocator();
+        var scratch_state = std.heap.ArenaAllocator.init(backing);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
 
-        var items = std.array_list.Managed(CompletionItem).init(self.allocator);
-        errdefer {
-            for (items.items) |*item| item.deinit(self.allocator);
-            items.deinit();
-        }
-        try self.provideItems(arena, document, position, &context, options, &items);
-        list.items = try items.toOwnedSlice();
-        return list;
+        const out_alloc = out_arena_state.allocator();
+        self.allocator = out_alloc;
+        defer self.allocator = backing;
+
+        var items = std.array_list.Managed(CompletionItem).init(out_alloc);
+        try self.provideItems(scratch, document, position, &context, options, &items);
+        return .{ .arena = out_arena_state, .items = items.items };
     }
 
     fn provideItems(
@@ -452,24 +455,18 @@ pub const MdPathCompletionProvider = struct {
         items: *std.array_list.Managed(CompletionItem),
     ) !void {
         var tocs = std.array_list.Managed(WorkspaceToc).init(arena);
-        try self.collectWorkspaceTocs(arena, &tocs);
-
+        defer for (tocs.items) |*entry| entry.toc.deinit();
         const document_uri = try uri_mod.parse(arena, document.uri);
+        try self.collectWorkspaceTocs(arena, document, document_uri, &tocs);
+
         const replacement_range = Range.fromPositions(
             insertion_range.start,
             position.translate(0, @intCast(context.link_suffix.len)),
         );
 
-        var local_toc: ?TableOfContents = null;
         for (tocs.items) |*workspace_toc| {
             const is_header_in_current_document = path_util.isSameResource(workspace_toc.uri, document_uri);
-            var effective_toc: *const TableOfContents = &workspace_toc.toc;
-            if (is_header_in_current_document) {
-                if (local_toc == null) {
-                    local_toc = try self.computeLocalToc(arena, document, true);
-                }
-                effective_toc = &local_toc.?;
-            }
+            const effective_toc: *const TableOfContents = &workspace_toc.toc;
 
             const raw_path: []const u8 = if (is_header_in_current_document)
                 ""
@@ -494,11 +491,16 @@ pub const MdPathCompletionProvider = struct {
                 );
 
                 if (!is_header_in_current_document and path.len > 0) {
-                    const detail = try std.fmt.allocPrint(
-                        arena,
-                        "Link to '# {s}' in '{s}'",
-                        .{ entry.text(), path },
-                    );
+                    const detail = switch (entry) {
+                        .header => |header| blk: {
+                            var declaration = std.array_list.Managed(u8).init(arena);
+                            for (0..header.level) |_| try declaration.append('#');
+                            try declaration.append(' ');
+                            try declaration.appendSlice(header.text);
+                            break :blk try std.fmt.allocPrint(arena, "Link to '{s}' in '{s}'", .{ declaration.items, path });
+                        },
+                        .html_id => |html_id| try std.fmt.allocPrint(arena, "Link to HTML id '{s}' in '{s}'", .{ html_id.text, path }),
+                    };
                     try self.replaceOwned(&item.detail, detail);
                     const description = try self.allocator.dupe(u8, path);
                     if (item.label_description) |old| self.allocator.free(old);
@@ -574,7 +576,7 @@ pub const MdPathCompletionProvider = struct {
         context: *const PathCompletionContext,
         items: *std.array_list.Managed(CompletionItem),
     ) !void {
-        const last_slash = std.mem.lastIndexOfScalar(u8, context.link_prefix, '/');
+        const last_slash = std.mem.lastIndexOfAny(u8, context.link_prefix, "/\\");
         const value_before_last_slash = if (last_slash) |index| context.link_prefix[0 .. index + 1] else "";
         const parent_dir_ref = if (value_before_last_slash.len > 0)
             try tryDecodeUriComponent(arena, value_before_last_slash)
@@ -592,11 +594,12 @@ pub const MdPathCompletionProvider = struct {
         );
 
         const directory_entries = self.workspace.readDirectory(arena, parent_dir) catch return;
+        const exclude_matcher = config_mod.ExcludeMatcher.init(arena, self.configuration);
 
         for (directory_entries) |directory_entry| {
             if (directory_entry.name.len == 0) continue;
             const resource = try uri_mod.joinPath(arena, parent_dir, directory_entry.name);
-            if (config_mod.isExcludedPathIn(arena, self.configuration, resource)) continue;
+            if (exclude_matcher.isExcluded(resource)) continue;
 
             var name = directory_entry.name;
             const is_dir = directory_entry.stat.is_directory;
@@ -718,15 +721,28 @@ pub const MdPathCompletionProvider = struct {
         ref: []const u8,
     ) !?URI {
         const doc_uri = try self.getFileUriOfTextDocument(arena, document);
+        const normalized_ref = if (std.mem.indexOfScalar(u8, ref, '\\') != null) blk: {
+            const copy = try arena.dupe(u8, ref);
+            for (copy) |*byte| if (byte.* == '\\') {
+                byte.* = '/';
+            };
+            break :blk copy;
+        } else ref;
 
-        if (ref.len > 0 and ref[0] == '/') {
+        if (normalized_ref.len > 0 and normalized_ref[0] == '/') {
             if (workspace_mod.getWorkspaceFolder(arena, self.workspace, doc_uri)) |workspace_folder| {
-                return try uri_mod.joinPath(arena, workspace_folder, ref);
+                return try uri_mod.joinPath(arena, workspace_folder, normalized_ref);
             }
-            return try self.resolvePath(arena, doc_uri, ref[1..]);
+            if (uri_mod.schemesEql(doc_uri.scheme, Schemes.untitled)) return null;
+            return try self.resolvePath(arena, doc_uri, normalized_ref);
         }
 
-        return try self.resolvePath(arena, doc_uri, ref);
+        if (uri_mod.schemesEql(doc_uri.scheme, Schemes.untitled)) {
+            const workspace_folder = workspace_mod.getWorkspaceFolder(arena, self.workspace, doc_uri) orelse return null;
+            return try uri_mod.joinPath(arena, workspace_folder, normalized_ref);
+        }
+
+        return try self.resolvePath(arena, doc_uri, normalized_ref);
     }
 
     fn resolvePath(
@@ -771,7 +787,14 @@ pub const MdPathCompletionProvider = struct {
         document: *const TextDocument,
         include_html_ids: bool,
     ) !TableOfContents {
-        _ = self;
+        if (self.cached_toc) |cached| {
+            if (self.cached_document == document) {
+                var copy = cached.*;
+                copy.allocator = arena;
+                copy.arena = std.heap.ArenaAllocator.init(arena);
+                return copy;
+            }
+        }
         var parsed = try parser_adapter.parse(arena, document);
         defer parsed.deinit();
         return toc_mod.createWithOptions(arena, parsed.tokens, document, .{
@@ -798,42 +821,39 @@ pub const MdPathCompletionProvider = struct {
     fn collectWorkspaceTocs(
         self: *MdPathCompletionProvider,
         arena: Allocator,
+        current_document: *const TextDocument,
+        current_uri: URI,
         tocs: *std.array_list.Managed(WorkspaceToc),
     ) !void {
         var seen = std.StringHashMap(void).init(arena);
-        for (self.workspace.workspace_folders) |folder| {
-            try self.collectDirectoryTocs(arena, folder, 0, &seen, tocs);
-        }
-    }
+        const current_key = try current_uri.resourceKey(arena);
+        const exclude_matcher = config_mod.ExcludeMatcher.init(arena, self.configuration);
 
-    fn collectDirectoryTocs(
-        self: *MdPathCompletionProvider,
-        arena: Allocator,
-        directory: URI,
-        depth: usize,
-        seen: *std.StringHashMap(void),
-        tocs: *std.array_list.Managed(WorkspaceToc),
-    ) !void {
-        if (depth > 32) return;
-        const entries = self.workspace.readDirectory(arena, directory) catch return;
-        for (entries) |entry| {
-            if (entry.name.len == 0) continue;
-            const resource = try uri_mod.joinPath(arena, directory, entry.name);
-            if (config_mod.isExcludedPathIn(arena, self.configuration, resource)) continue;
-            if (entry.stat.is_directory) {
-                try self.collectDirectoryTocs(arena, resource, depth + 1, seen, tocs);
-                continue;
-            }
-            if (!path_util.looksLikeMarkdownFilePath(self.configuration, entry.name)) continue;
+        const all_docs = if (self.workspace.get_all_markdown_documents != null)
+            try self.workspace.getAllMarkdownDocuments(arena)
+        else
+            try workspace_mod.collectMarkdownDocuments(self.workspace, arena, self.configuration);
 
-            const key = try resource.resourceKey(arena);
+        var included_current = false;
+        for (all_docs) |doc_uri_text| {
+            const resource = uri_mod.parse(arena, doc_uri_text) catch continue;
+            const key = resource.resourceKey(arena) catch continue;
             const result = try seen.getOrPut(key);
             if (result.found_existing) continue;
 
+            if (std.mem.eql(u8, key, current_key)) {
+                included_current = true;
+                try tocs.append(.{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
+                continue;
+            }
+            if (exclude_matcher.isExcluded(resource)) continue;
             const resolved = self.toc_resolver.resolve(arena, resource) catch null;
             if (resolved) |value| {
                 try tocs.append(.{ .uri = resource, .toc = value.toc });
             }
+        }
+        if (!included_current) {
+            try tocs.append(.{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
         }
     }
 
@@ -988,7 +1008,7 @@ fn matchReferenceLinkStart(line_prefix_text: []const u8) ?[]const u8 {
         const prefix = line_prefix_text[index..];
         var valid = true;
         for (prefix) |byte| {
-            if (isJsWhitespace(byte) or byte == '(' or byte == ')') {
+            if (isJsWhitespace(byte) or byte == '(' or byte == ')' or byte == '[' or byte == ']') {
                 valid = false;
                 break;
             }
@@ -1008,7 +1028,7 @@ fn matchShorthandReference(line_prefix_text: []const u8) ?[]const u8 {
         const prefix = line_prefix_text[index + 1 ..];
         var valid = true;
         for (prefix) |byte| {
-            if (isJsWhitespace(byte) or byte == '(' or byte == ')') {
+            if (isJsWhitespace(byte) or byte == '(' or byte == ')' or byte == '[' or byte == ']') {
                 valid = false;
                 break;
             }
@@ -1048,6 +1068,10 @@ fn matchDefinition(line_prefix_text: []const u8) ?[]const u8 {
     index += 2;
     while (index < line_prefix_text.len and isJsWhitespace(line_prefix_text[index])) index += 1;
     const destination = line_prefix_text[index..];
+    if (destination.len > 0 and destination[0] == '<') {
+        if (std.mem.indexOfScalar(u8, destination[1..], '>') != null) return null;
+        return destination;
+    }
     for (destination) |byte| if (isJsWhitespace(byte)) return null;
     return destination;
 }
@@ -1333,10 +1357,12 @@ fn appendVideo(
     try out.appendSlice(try std.fmt.allocPrint(arena, "{d}", .{width}));
     try out.appendSlice("\" src=\"");
     for (path) |byte| {
-        if (byte == '"') {
-            try out.appendSlice("&quot;");
-        } else {
-            try out.append(byte);
+        switch (byte) {
+            '"' => try out.appendSlice("&quot;"),
+            '&' => try out.appendSlice("&amp;"),
+            '<' => try out.appendSlice("&lt;"),
+            '>' => try out.appendSlice("&gt;"),
+            else => try out.append(byte),
         }
     }
     try out.appendSlice("\" autoplay loop controls muted></video>");
@@ -1344,7 +1370,9 @@ fn appendVideo(
 
 fn appendBracketPath(arena: Allocator, out: *std.array_list.Managed(u8), path: []const u8) !void {
     if (md_links.needsAngleBracketLink(path)) {
+        try out.append('<');
         try out.appendSlice(try md_links.escapeForAngleBracketLink(arena, path));
+        try out.append('>');
     } else {
         try out.appendSlice(path);
     }

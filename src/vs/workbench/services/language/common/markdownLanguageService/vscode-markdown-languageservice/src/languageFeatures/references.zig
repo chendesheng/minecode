@@ -144,6 +144,9 @@ pub const MdReferencesProvider = struct {
     }
 
     /// `provideReferences`: keeps the upstream `includeDeclaration` filter.
+    /// Safe with both arena and general-purpose allocators: intermediates live
+    /// in a local scratch arena and returned `Location.uri` strings are owned
+    /// by `allocator`.
     pub fn provideReferences(
         self: *const MdReferencesProvider,
         allocator: Allocator,
@@ -151,12 +154,21 @@ pub const MdReferencesProvider = struct {
         position: Position,
         include_declaration: bool,
     ) ![]Location {
-        const references = try self.getReferencesAtPosition(allocator, document, position);
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+        const references = try self.getReferencesAtPosition(scratch, document, position);
         var result = std.array_list.Managed(Location).init(allocator);
-        errdefer result.deinit();
+        errdefer {
+            for (result.items) |loc| allocator.free(loc.uri);
+            result.deinit();
+        }
         for (references) |reference| {
             if (!include_declaration and reference.isDefinition()) continue;
-            try result.append(reference.location());
+            const loc = reference.location();
+            const uri_copy = try allocator.dupe(u8, loc.uri);
+            errdefer allocator.free(uri_copy);
+            try result.append(.{ .uri = uri_copy, .range = loc.range });
         }
         return result.toOwnedSlice();
     }
@@ -244,7 +256,7 @@ pub const MdReferencesProvider = struct {
         const base = ReferenceBase{
             .is_trigger_location = true,
             .is_definition = true,
-            .location = .{ .uri = document.uri, .range = declaration_range },
+            .location = .{ .uri = try allocator.dupe(u8, document.uri), .range = declaration_range },
         };
         try references.append(switch (definition) {
             .header => |header| .{ .header = .{ .base = base, .header = header } },
@@ -257,7 +269,7 @@ pub const MdReferencesProvider = struct {
                 else => continue,
             };
             if (!path_util.looksLikePathToResource(allocator, self.config, href.path, document_uri)) continue;
-            if (!try fragmentMatchesSlug(allocator, href.fragment, slug)) continue;
+            if (!try fragmentMatchesSlug(allocator, href.fragment, slug, link.source().is_angle_bracket_link)) continue;
             try references.append(.{ .link = .{
                 .base = .{
                     .location = .{
@@ -388,8 +400,35 @@ pub const MdReferencesProvider = struct {
         references: *std.array_list.Managed(MdReference),
     ) ![]MdReference {
         const resolved_uri = try resolved_resource.toString(allocator);
-        if (try self.toc_provider.resolve(allocator, resolved_resource)) |resolved| {
-            if (resolved.toc.lookupAnyByFragment(fragment)) |entry| {
+        var resolved_is_html_id = false;
+        var resolved_slug: ?[]const u8 = null;
+        if (try self.link_cache.getTocForResource(resolved_resource, true)) |cached_toc| {
+            const found_entry = cached_toc.lookupAnyByFragment(fragment) orelse
+                (if (source_link.source().is_angle_bracket_link)
+                    if (cached_toc.lookupByHeading(fragment)) |h| toc_mod.TocEntry{ .header = h } else null
+                else
+                    null);
+            if (found_entry) |entry| {
+                resolved_is_html_id = entry == .html_id;
+                resolved_slug = entry.slug();
+                const base = ReferenceBase{
+                    .is_definition = true,
+                    .location = .{ .uri = resolved_uri, .range = entry.declarationRange() },
+                };
+                try references.append(switch (entry) {
+                    .header => |header| .{ .header = .{ .base = base, .header = header } },
+                    .html_id => |html_id| .{ .html_id = .{ .base = base, .html_id = html_id } },
+                });
+            }
+        } else if (try self.toc_provider.resolve(allocator, resolved_resource)) |resolved| {
+            const found_entry = resolved.toc.lookupAnyByFragment(fragment) orelse
+                (if (source_link.source().is_angle_bracket_link)
+                    if (resolved.toc.lookupByHeading(fragment)) |h| toc_mod.TocEntry{ .header = h } else null
+                else
+                    null);
+            if (found_entry) |entry| {
+                resolved_is_html_id = entry == .html_id;
+                resolved_slug = entry.slug();
                 const base = ReferenceBase{
                     .is_definition = true,
                     .location = .{ .uri = resolved_uri, .range = entry.declarationRange() },
@@ -411,7 +450,13 @@ pub const MdReferencesProvider = struct {
                 else => continue,
             };
             if (!path_util.looksLikePathToResource(allocator, self.config, href.path, resolved_resource)) continue;
-            if (!try headingFragmentsMatch(allocator, href.fragment, source_fragment)) continue;
+            const matches = if (resolved_is_html_id)
+                slugify_mod.eqlIgnoreCase(href.fragment, resolved_slug orelse source_fragment)
+            else if (resolved_slug) |slug|
+                try fragmentMatchesSlug(allocator, href.fragment, slug, link.source().is_angle_bracket_link)
+            else
+                try headingFragmentsMatch(allocator, href.fragment, source_fragment, link.source().is_angle_bracket_link, source_link.source().is_angle_bracket_link);
+            if (!matches) continue;
             const is_trigger_location =
                 sameFsPath(source_link.source().resource, link.source().resource) and
                 rangesEqual(source_link.source().href_range, link.source().href_range);
@@ -492,7 +537,7 @@ pub const MdReferencesProvider = struct {
                 },
                 .auto_link => continue,
             }
-            if (!std.mem.eql(u8, ref, ref_to_find)) continue;
+            if (!slugify_mod.eqlIgnoreCase(std.mem.trim(u8, ref, " \t\r\n"), std.mem.trim(u8, ref_to_find, " \t\r\n"))) continue;
             if (!sameFsPath(link.source().resource, from_resource)) continue;
 
             const is_trigger_location = switch (link.*) {
@@ -503,13 +548,17 @@ pub const MdReferencesProvider = struct {
                 },
                 .auto_link => false,
             };
+            const ref_loc_range = switch (link.*) {
+                .definition => |definition| definition.ref_range,
+                else => getPathRange(link),
+            };
             try references.append(.{ .link = .{
                 .base = .{
                     .is_trigger_location = is_trigger_location,
                     .is_definition = link.kind() == .definition,
                     .location = .{
                         .uri = try from_resource.toString(allocator),
-                        .range = getPathRange(link),
+                        .range = ref_loc_range,
                     },
                 },
                 .link = link,
@@ -542,12 +591,7 @@ pub const MdReferencesProvider = struct {
         resolved: URI,
     ) !bool {
         if (path_util.looksLikeMarkdownUri(self.config, resolved)) return true;
-        if (try self.workspace.open(allocator, resolved)) |opened| {
-            var document = opened;
-            document.deinit();
-            return true;
-        }
-        return false;
+        return self.workspace.hasMarkdownDocument(allocator, resolved);
     }
 };
 
@@ -593,24 +637,39 @@ pub fn linkFragmentRange(link: *const MdLink) ?Range {
     };
 }
 
-/// `slugifier.fromFragment(fragment).equals(slug)`: lowercase the fragment
-/// without GitHub punctuation removal and compare case-insensitively.
-fn fragmentMatchesSlug(allocator: Allocator, fragment: []const u8, slug: []const u8) !bool {
-    const lowered = try slugify_mod.lowercase(allocator, fragment);
-    return slugify_mod.eqlIgnoreCase(lowered, slug);
+/// `slugifier.fromFragment(fragment).equals(slug)`: angle-bracket fragments
+/// slugify heading text, while ordinary fragments compare lowercased.
+fn fragmentMatchesSlug(allocator: Allocator, fragment: []const u8, slug: []const u8, is_angle_bracket: bool) !bool {
+    if (slugify_mod.eqlIgnoreCase(fragment, slug)) return true;
+    if (is_angle_bracket) {
+        const slugified = try slugify_mod.slugify(allocator, fragment);
+        defer allocator.free(slugified);
+        return slugify_mod.eqlIgnoreCase(slugified, slug);
+    }
+    return false;
 }
 
-/// `slugifier.fromHeading(left).equals(slugifier.fromHeading(right))`.
-fn headingFragmentsMatch(allocator: Allocator, left: []const u8, right: []const u8) !bool {
-    const left_slug = try slugify_mod.slugify(allocator, left);
-    const right_slug = try slugify_mod.slugify(allocator, right);
+/// Compare two link fragments when no target TOC declaration was resolved.
+fn headingFragmentsMatch(
+    allocator: Allocator,
+    left: []const u8,
+    right: []const u8,
+    left_angle: bool,
+    right_angle: bool,
+) !bool {
+    if (slugify_mod.eqlIgnoreCase(left, right)) return true;
+    if (!left_angle and !right_angle) return false;
+    const left_slug = if (left_angle) try slugify_mod.slugify(allocator, left) else left;
+    defer if (left_angle) allocator.free(left_slug);
+    const right_slug = if (right_angle) try slugify_mod.slugify(allocator, right) else right;
+    defer if (right_angle) allocator.free(right_slug);
     return slugify_mod.eqlIgnoreCase(left_slug, right_slug);
 }
 
 fn sameFsPath(left: URI, right: URI) bool {
     return std.ascii.eqlIgnoreCase(left.scheme, right.scheme) and
-        std.mem.eql(u8, left.authority, right.authority) and
-        std.mem.eql(u8, left.path, right.path);
+        uri_mod.authoritiesEql(left.authority, right.authority) and
+        uri_mod.pathsEql(left.path, right.path);
 }
 
 fn rangesEqual(left: Range, right: Range) bool {

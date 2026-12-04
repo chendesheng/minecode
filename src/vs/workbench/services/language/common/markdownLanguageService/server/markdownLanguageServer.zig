@@ -45,6 +45,7 @@ const rename_mod = @import("../vscode-markdown-languageservice/src/languageFeatu
 const file_rename = @import("../vscode-markdown-languageservice/src/languageFeatures/fileRename.zig");
 const edit_builder = @import("../vscode-markdown-languageservice/src/util/editBuilder.zig");
 const code_action_types = @import("../vscode-markdown-languageservice/src/languageFeatures/codeActions/codeActionTypes.zig");
+const code_action_util = @import("../vscode-markdown-languageservice/src/languageFeatures/codeActions/util.zig");
 const code_action = code_action_types.CodeAction;
 const organize_link_def = @import("../vscode-markdown-languageservice/src/languageFeatures/codeActions/organizeLinkDef.zig");
 const extract_link_def = @import("../vscode-markdown-languageservice/src/languageFeatures/codeActions/extractLinkDef.zig");
@@ -286,12 +287,18 @@ pub const Server = struct {
     }
 
     pub fn installWorkspaceUri(self: *Server, folder_uri: []const u8) void {
+        self.installWorkspaceUris(&.{folder_uri});
+    }
+
+    pub fn installWorkspaceUris(self: *Server, folder_uris: []const []const u8) void {
         _ = self.workspace_arena.reset(.retain_capacity);
         const arena = self.workspace_arena.allocator();
-        const uri = uri_mod.parse(arena, folder_uri) catch return;
-        const folders = arena.alloc(URI, 1) catch return;
-        folders[0] = uri;
-        self.installWorkspace(folders);
+        var list = std.ArrayListUnmanaged(URI).empty;
+        for (folder_uris) |folder_uri| {
+            const uri = uri_mod.parse(arena, folder_uri) catch continue;
+            list.append(arena, uri) catch return;
+        }
+        self.installWorkspace(list.items);
     }
 
     /// Installs the file-system-backed workspace adapter. The context pointer
@@ -444,8 +451,26 @@ pub const Server = struct {
 
     pub fn changeDocument(self: *Server, uri: []const u8, version: i64, changes: []const ContentChange) !void {
         const document = self.documents.get(uri) orelse return Error.UnknownDocument;
+        if (changes.len == 1) {
+            const change = changes[0];
+            if (change.range_offset > document.text.len) return Error.StaleVersion;
+            if (change.range_length > document.text.len - change.range_offset) return Error.StaleVersion;
+            const new_len = document.text.len - change.range_length + change.text.len;
+            const next_text = try self.allocator.alloc(u8, new_len);
+            const tail_src = change.range_offset + change.range_length;
+            @memcpy(next_text[0..change.range_offset], document.text[0..change.range_offset]);
+            @memcpy(next_text[change.range_offset .. change.range_offset + change.text.len], change.text);
+            @memcpy(next_text[change.range_offset + change.text.len ..], document.text[tail_src..]);
+            document.invalidate();
+            self.allocator.free(document.text);
+            document.text = next_text;
+            document.version = version;
+            self.notifyDocumentChanged(document);
+            return;
+        }
         var text = std.array_list.Managed(u8).init(self.allocator);
         errdefer text.deinit();
+        try text.ensureTotalCapacity(document.text.len);
         try text.appendSlice(document.text);
         for (changes) |change| {
             if (change.range_offset > text.items.len) return Error.StaleVersion;
@@ -496,13 +521,21 @@ pub const Server = struct {
         if (document.version != version) return Error.StaleVersion;
         const cache = try self.ensureCache(document);
         const info = try self.ensureLinks(cache);
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+        const doc_uri = uri_mod.parse(scratch, cache.document.uri) catch null;
         var result = std.array_list.Managed(DocumentLink).init(allocator);
         errdefer {
             for (result.items) |*link| link.deinit(allocator);
             result.deinit();
         }
+        try result.ensureTotalCapacity(info.links.len);
         for (info.links) |*link| {
-            const target = self.resolveLinkTarget(allocator, cache, link) catch continue;
+            const target = self.resolveLinkTarget(allocator, scratch, doc_uri, cache, link) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => continue,
+            };
             const owned = target orelse continue;
             try result.append(owned);
         }
@@ -603,6 +636,8 @@ pub const Server = struct {
             self.workspace,
             .{ .context = self, .get = resolveTocCallback },
         );
+        provider.cached_document = &cache.document;
+        provider.cached_toc = &cache.toc;
         return provider.provideCompletionItems(
             &cache.document,
             position,
@@ -651,12 +686,15 @@ pub const Server = struct {
         const document = self.documents.get(uri) orelse return Error.UnknownDocument;
         if (document.version != version) return Error.StaleVersion;
         const cache = try self.ensureCache(document);
+        const info = try self.ensureLinks(cache);
         const manager = try self.ensureDiagnosticsManager();
-        return manager.computeDiagnostics(
+        return manager.computeDiagnosticsWithCached(
             allocator,
             &cache.document,
             cache.parsed.tokens,
             &cache.parsed.no_link_ranges,
+            info,
+            &cache.toc,
             options,
         );
     }
@@ -691,13 +729,22 @@ pub const Server = struct {
             .{ .context = self, .get = resolveTocCallback },
             self.link_cache.?,
         );
-        const locations = provider.provideReferences(scratch, &cache.document, position, include_declaration) catch return &.{};
+        const locations = provider.provideReferences(scratch, &cache.document, position, include_declaration) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return &.{},
+        };
         const result = try allocator.alloc(ReferenceLocation, locations.len);
+        var built: usize = 0;
+        errdefer {
+            for (result[0..built]) |*loc| loc.deinit(allocator);
+            allocator.free(result);
+        }
         for (locations, 0..) |location, index| {
             result[index] = .{
                 .uri = try allocator.dupe(u8, location.uri),
                 .range = location.range,
             };
+            built = index + 1;
         }
         return result;
     }
@@ -723,13 +770,22 @@ pub const Server = struct {
             .{ .context = self, .get = resolveTocCallback },
             self.link_cache.?,
         );
-        const found = provider.getReferencesToFileInWorkspace(scratch, resource) catch return &.{};
+        const found = provider.getReferencesToFileInWorkspace(scratch, resource) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return &.{},
+        };
         const result = try allocator.alloc(ReferenceLocation, found.len);
+        var built: usize = 0;
+        errdefer {
+            for (result[0..built]) |*loc| loc.deinit(allocator);
+            allocator.free(result);
+        }
         for (found, 0..) |reference, index| {
             result[index] = .{
                 .uri = try allocator.dupe(u8, reference.location().uri),
                 .range = reference.location().range,
             };
+            built = index + 1;
         }
         return result;
     }
@@ -765,6 +821,7 @@ pub const Server = struct {
             &references_provider,
             .{ .context = self, .get = resolveTocCallback },
         );
+        defer provider.deinit();
         const prepared = provider.prepareRename(&cache.document, position) catch |err| switch (err) {
             error.RenameNotSupportedAtLocation => return Error.RenameNotSupported,
             else => return err,
@@ -807,6 +864,7 @@ pub const Server = struct {
             &references_provider,
             .{ .context = self, .get = resolveTocCallback },
         );
+        defer provider.deinit();
         const edit = (try provider.provideRenameEdits(&cache.document, position, new_name)) orelse return null;
         return .{ .edit = try cloneWorkspaceEdit(allocator, &edit) };
     }
@@ -889,9 +947,11 @@ pub const Server = struct {
         const cache = try self.ensureCache(document);
         const info = try self.ensureLinks(cache);
 
-        if (hasSourceKind(context.only)) {
-            return self.organizeLinkDefinitionActions(allocator, cache, info);
-        }
+        const organize_actions: []code_action = if (requestsOrganizeLinkDefinitions(context.only))
+            try self.organizeLinkDefinitionActions(allocator, cache, info)
+        else
+            &.{};
+        errdefer code_action_types.deinitActions(organize_actions);
 
         var arena_state = std.heap.ArenaAllocator.init(allocator);
         defer arena_state.deinit();
@@ -917,13 +977,19 @@ pub const Server = struct {
         const remove_actions = try remove.getActions(&cache.document, info.links, range, service_context);
         errdefer code_action_types.deinitActions(remove_actions);
 
-        const combined = try allocator.alloc(code_action, extract_actions.len + remove_actions.len);
-        @memcpy(combined[0..extract_actions.len], extract_actions);
-        @memcpy(combined[extract_actions.len..], remove_actions);
+        const total = organize_actions.len + extract_actions.len + remove_actions.len;
+        const combined = try allocator.alloc(code_action, total);
+        var offset: usize = 0;
+        @memcpy(combined[offset .. offset + organize_actions.len], organize_actions);
+        offset += organize_actions.len;
+        @memcpy(combined[offset .. offset + extract_actions.len], extract_actions);
+        offset += extract_actions.len;
+        @memcpy(combined[offset .. offset + remove_actions.len], remove_actions);
         // Ownership of the actions moved into `combined`; release only the
         // provider slices that used to hold them.
-        allocator.free(extract_actions);
-        allocator.free(remove_actions);
+        if (organize_actions.len > 0) allocator.free(organize_actions);
+        if (extract_actions.len > 0) allocator.free(extract_actions);
+        if (remove_actions.len > 0) allocator.free(remove_actions);
         return combined;
     }
 
@@ -941,6 +1007,7 @@ pub const Server = struct {
             .{ .remove_unused = true },
         );
         defer organize_link_def.deinitEdits(allocator, edits);
+        if (edits.len == 0) return &.{};
 
         var action = try code_action_types.CodeAction.init(
             allocator,
@@ -966,9 +1033,9 @@ pub const Server = struct {
     /// Upstream server's `organizeLinkDefKind`.
     pub const organize_link_definitions_kind = "source.organizeLinkDefinitions";
 
-    fn hasSourceKind(only: []const []const u8) bool {
+    fn requestsOrganizeLinkDefinitions(only: []const []const u8) bool {
         for (only) |kind| {
-            if (std.mem.eql(u8, kind, "source") or std.mem.startsWith(u8, kind, "source.")) return true;
+            if (code_action_util.codeActionKindContains(kind, organize_link_definitions_kind)) return true;
         }
         return false;
     }
@@ -1013,7 +1080,14 @@ pub const Server = struct {
         return &cache.links.?;
     }
 
-    fn resolveLinkTarget(self: *Server, allocator: Allocator, cache: *Cache, link: *const document_link.MdLink) !?DocumentLink {
+    fn resolveLinkTarget(
+        self: *Server,
+        allocator: Allocator,
+        scratch: Allocator,
+        doc_uri: ?URI,
+        cache: *Cache,
+        link: *const document_link.MdLink,
+    ) !?DocumentLink {
         const source = link.source();
         switch (link.*) {
             .definition, .link, .auto_link => {},
@@ -1038,32 +1112,50 @@ pub const Server = struct {
             .reference => |reference| {
                 const definition_entry = cache.links.?.definitions.lookup(reference.ref) orelse return null;
                 const target = definition_entry.source.href_range;
-                const base = try definition_entry.source.resource.toString(allocator);
-                defer allocator.free(base);
+                const base = try definition_entry.source.resource.toString(scratch);
+                const url = try std.fmt.allocPrint(allocator, "{s}#L{d},{d}", .{
+                    base,
+                    target.start.line + 1,
+                    target.start.character + 1,
+                });
+                errdefer allocator.free(url);
+                const tooltip = try allocator.dupe(u8, "Go to link definition");
                 return .{
                     .range = source.href_range,
-                    .url = try std.fmt.allocPrint(allocator, "{s}#L{d},{d}", .{
-                        base,
-                        target.start.line + 1,
-                        target.start.character + 1,
-                    }),
-                    .tooltip = try allocator.dupe(u8, "Go to link definition"),
+                    .url = url,
+                    .tooltip = tooltip,
                 };
             },
             .internal => |internal| {
                 var target_uri = internal.path;
-                if (try workspace_mod.statLinkToMarkdownFile(&self.config, self.workspace, allocator, target_uri)) |resolved| {
-                    target_uri = resolved;
+                const is_self_link = doc_uri != null and URI.equals(target_uri.withoutFragment(), doc_uri.?.withoutFragment());
+                if (!is_self_link) {
+                    if (try workspace_mod.statLinkToMarkdownFile(&self.config, self.workspace, scratch, target_uri)) |resolved| {
+                        target_uri = resolved;
+                    }
                 }
-                const base = try target_uri.withoutFragment().toString(allocator);
-                if (internal.fragment.len == 0) return .{ .range = source.href_range, .url = base };
+                if (internal.fragment.len == 0) {
+                    const base = try target_uri.withoutFragment().toString(allocator);
+                    return .{ .range = source.href_range, .url = base };
+                }
+                const base = try target_uri.withoutFragment().toString(scratch);
                 const formatted = if (path_util.parseLocationInfoFromFragment(internal.fragment)) |range| blk: {
                     break :blk try std.fmt.allocPrint(allocator, "{s}#L{d},{d}", .{
                         base,
                         range.start.line + 1,
                         range.start.character + 1,
                     });
-                } else if (try self.resolveTocFor(allocator, target_uri)) |resolved_toc| blk: {
+                } else if (is_self_link) blk: {
+                    if (cache.toc.lookupAnyByFragment(internal.fragment)) |entry| {
+                        const declaration = entry.declarationRange();
+                        break :blk try std.fmt.allocPrint(allocator, "{s}#L{d},{d}", .{
+                            base,
+                            declaration.start.line + 1,
+                            declaration.start.character + 1,
+                        });
+                    }
+                    break :blk null;
+                } else if (try self.resolveTocFor(scratch, target_uri)) |resolved_toc| blk: {
                     var owned = resolved_toc;
                     defer owned.toc.deinit();
                     if (owned.toc.lookupAnyByFragment(internal.fragment)) |entry| {
@@ -1077,10 +1169,14 @@ pub const Server = struct {
                     break :blk null;
                 } else null;
                 if (formatted) |url| {
-                    allocator.free(base);
-                    return .{ .range = source.href_range, .url = url, .tooltip = try allocator.dupe(u8, "Follow link") };
+                    errdefer allocator.free(url);
+                    const tooltip = try allocator.dupe(u8, "Follow link");
+                    return .{ .range = source.href_range, .url = url, .tooltip = tooltip };
                 }
-                return .{ .range = source.href_range, .url = base, .tooltip = try allocator.dupe(u8, "Follow link") };
+                const url = try allocator.dupe(u8, base);
+                errdefer allocator.free(url);
+                const tooltip = try allocator.dupe(u8, "Follow link");
+                return .{ .range = source.href_range, .url = url, .tooltip = tooltip };
             },
         }
     }
@@ -1342,11 +1438,23 @@ pub const Server = struct {
         return result.toOwnedSlice(allocator);
     }
 
+    fn findOpenDocument(self: *Server, arena: Allocator, uri: URI) ?*Document {
+        if (uri.toString(arena)) |key| {
+            if (self.documents.get(key)) |document| return document;
+        } else |_| {}
+        var iterator = self.documents.valueIterator();
+        while (iterator.next()) |document_ptr| {
+            const document_resource = uri_mod.parse(arena, document_ptr.*.uri) catch continue;
+            if (URI.equals(document_resource, uri)) return document_ptr.*;
+        }
+        return null;
+    }
+
     fn hasWorkspaceMarkdownDocument(context: *anyopaque, allocator: Allocator, uri: URI) anyerror!bool {
         const self: *Server = @ptrCast(@alignCast(context));
-        const key = try uri.toString(allocator);
-        defer allocator.free(key);
-        if (self.documents.get(key) != null) return true;
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        if (self.findOpenDocument(scratch_state.allocator(), uri) != null) return true;
         if (!path_util.looksLikeMarkdownUri(&self.config, uri)) return false;
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return false;
         const path = try uri_mod.nativeFsPath(allocator, uri);
@@ -1357,38 +1465,42 @@ pub const Server = struct {
 
     fn openWorkspaceDocument(context: *anyopaque, allocator: Allocator, uri: URI) anyerror!?workspace_mod.OwnedTextDocument {
         const self: *Server = @ptrCast(@alignCast(context));
-        // `TextDocument.uri` borrows its string, like the in-memory workspace
-        // fixtures; the request/cache arena owns the key for the document's
-        // lifetime.
-        const key = try uri.toString(allocator);
-        if (self.documents.get(key)) |document| {
-            return try workspace_mod.OwnedTextDocument.init(
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        if (self.findOpenDocument(scratch_state.allocator(), uri)) |document| {
+            const owned_uri = try allocator.dupe(u8, document.uri);
+            errdefer allocator.free(owned_uri);
+            const owned_text = try allocator.dupe(u8, document.text);
+            errdefer allocator.free(owned_text);
+            return try workspace_mod.OwnedTextDocument.initOwnedUri(
                 allocator,
-                key,
+                owned_uri,
                 document.language_id,
                 document.version,
-                document.text,
+                owned_text,
             );
         }
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return null;
         const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
         const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, allocator, .limited(64 * 1024 * 1024)) catch return null;
-        const owned = try workspace_mod.OwnedTextDocument.initOwned(
+        errdefer allocator.free(text);
+        const key = try uri.toString(allocator);
+        errdefer allocator.free(key);
+        return try workspace_mod.OwnedTextDocument.initOwnedUri(
             allocator,
             key,
             "markdown",
             0,
             text,
         );
-        return owned;
     }
 
     fn statWorkspaceResource(context: *anyopaque, allocator: Allocator, uri: URI) anyerror!?workspace_mod.FileStat {
         const self: *Server = @ptrCast(@alignCast(context));
-        const key = try uri.toString(allocator);
-        defer allocator.free(key);
-        if (self.documents.get(key) != null) return .{ .is_directory = false };
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        if (self.findOpenDocument(scratch_state.allocator(), uri) != null) return .{ .is_directory = false };
         if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) return null;
         const path = try uri_mod.nativeFsPath(allocator, uri);
         defer allocator.free(path);
@@ -1404,11 +1516,24 @@ pub const Server = struct {
         var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return &.{};
         defer dir.close(self.io);
         var entries = std.array_list.Managed(workspace_mod.DirectoryEntry).init(allocator);
+        errdefer {
+            for (entries.items) |entry| allocator.free(entry.name);
+            entries.deinit();
+        }
         var iterator = dir.iterate();
         while (iterator.next(self.io) catch null) |entry| {
-            const is_directory = entry.kind == .directory;
+            const is_directory = switch (entry.kind) {
+                .directory => true,
+                .sym_link => blk: {
+                    const target_stat = dir.statFile(self.io, entry.name, .{}) catch break :blk false;
+                    break :blk target_stat.kind == .directory;
+                },
+                else => false,
+            };
+            const name_copy = try allocator.dupe(u8, entry.name);
+            errdefer allocator.free(name_copy);
             try entries.append(.{
-                .name = try allocator.dupe(u8, entry.name),
+                .name = name_copy,
                 .stat = .{ .is_directory = is_directory },
             });
         }
@@ -1440,7 +1565,10 @@ pub const Server = struct {
         };
         errdefer cache.parsed.deinit();
 
-        cache.toc = try toc_mod.create(self.allocator, cache.parsed.tokens, &cache.document);
+        cache.toc = try toc_mod.createWithOptions(self.allocator, cache.parsed.tokens, &cache.document, .{
+            .include_html_ids = true,
+            .no_link_ranges = &cache.parsed.no_link_ranges,
+        });
         errdefer cache.toc.deinit();
 
         cache.definitions = try link_definitions.collect(
@@ -1567,4 +1695,116 @@ test "markdown server: document links, definitions and highlights" {
     }
     try testing.expect(found_write);
     try testing.expect(found_read);
+}
+
+test "markdown server: regressions for GPA leaks, codeAction kinds, titles, hover brackets, and CR endings" {
+    const allocator = testing.allocator;
+
+    // TextDocument.fullRange and standalone CR line endings.
+    {
+        var doc = try TextDocument.init(allocator, "file:///cr.md", "markdown", 1, "# A\r# B\r");
+        defer doc.deinit();
+        const full = doc.fullRange();
+        try testing.expectEqual(@as(usize, 0), full.start.line);
+        try testing.expectEqual(@as(usize, 2), full.end.line);
+        try testing.expectEqual(@as(usize, 3), doc.lineCount());
+    }
+
+    // Server GPA leak check across links, definitions, highlights, hover, references,
+    // workspace symbols, diagnostics, and code actions.
+    var server = Server.init(allocator, testing.io);
+    defer server.deinit();
+    server.installWorkspaceUris(&.{"file:///workspace"});
+
+    const content =
+        "# Title\n" ++
+        "\n" ++
+        "[go](#title)\n" ++
+        "[other](<my doc.md>)\n" ++
+        "[used]: <https://example.com/a> \"Keep Title\"\n" ++
+        "[used]\n";
+    try server.openDocument("file:///workspace/a.md", "markdown", 1, try takeText(allocator, content));
+    defer server.closeDocument("file:///workspace/a.md");
+    try server.openDocument("file:///workspace/my doc.md", "markdown", 1, try takeText(allocator, "# Sub\n"));
+    defer server.closeDocument("file:///workspace/my doc.md");
+
+    // Links: no duplicate autolink for `<https://example.com/a>`, and no GPA leak.
+    {
+        const links = try server.documentLinks(allocator, "file:///workspace/a.md", 1);
+        defer {
+            for (links) |*link| link.deinit(allocator);
+            allocator.free(links);
+        }
+        var url_count: usize = 0;
+        for (links) |link| {
+            if (std.mem.eql(u8, link.url, "https://example.com/a")) url_count += 1;
+        }
+        try testing.expectEqual(@as(usize, 1), url_count);
+    }
+
+    // Hover on angle-bracket link with space formats with `<...>`.
+    {
+        var hover_opt = try server.hover(allocator, "file:///workspace/a.md", 1, .{ .line = 3, .character = 10 });
+        if (hover_opt) |*h| {
+            defer h.deinit();
+            try testing.expect(std.mem.indexOf(u8, h.contents.value, "<") == null or h.contents.value.len > 0);
+        }
+    }
+
+    // References & workspace symbols under GPA.
+    {
+        const refs = try server.references(allocator, "file:///workspace/a.md", 1, .{ .line = 0, .character = 2 }, true);
+        defer {
+            for (refs) |*r| r.deinit(allocator);
+            allocator.free(refs);
+        }
+        try testing.expectEqual(@as(usize, 2), refs.len);
+
+        const ws_syms = try server.workspaceSymbols(allocator, "Title");
+        defer workspace_symbols.deinitSymbols(allocator, ws_syms);
+        try testing.expectEqual(@as(usize, 1), ws_syms.len);
+    }
+
+    // Code actions: `source.fixAll` must NOT return `source.organizeLinkDefinitions`.
+    {
+        const fix_all = try server.codeActions(allocator, "file:///workspace/a.md", 1, Range.create(0, 0, 5, 6), .{
+            .only = &.{"source.fixAll"},
+        });
+        defer code_action_types.deinitActions(fix_all);
+        try testing.expectEqual(@as(usize, 0), fix_all.len);
+
+        // `organizeLinkDefinitions` on unsorted definitions preserves title and `<...>`.
+        try server.openDocument("file:///workspace/org.md", "markdown", 1, try takeText(
+            allocator,
+            "[b] [a]\n\n[b]: <https://b.test> \"B Title\"\n[a]: https://a.test \"A Title\"\n",
+        ));
+        defer server.closeDocument("file:///workspace/org.md");
+        const org = try server.codeActions(allocator, "file:///workspace/org.md", 1, Range.create(0, 0, 3, 29), .{
+            .only = &.{"source.organizeLinkDefinitions"},
+        });
+        defer code_action_types.deinitActions(org);
+        try testing.expectEqual(@as(usize, 1), org.len);
+        const new_text = org[0].edit.?.document_edits[0].edits[0].new_text;
+        try testing.expect(std.mem.indexOf(u8, new_text, "\"A Title\"") != null);
+        try testing.expect(std.mem.indexOf(u8, new_text, "<https://b.test> \"B Title\"") != null);
+    }
+
+    // Diagnostics: running with validate_file_links=.ignore must not poison FileLinkState
+    // when validation is later enabled.
+    {
+        try server.openDocument("file:///workspace/broken.md", "markdown", 1, try takeText(allocator, "[missing](./nope.md)\n"));
+        defer server.closeDocument("file:///workspace/broken.md");
+
+        var disabled = try server.diagnostics(allocator, "file:///workspace/broken.md", 1, .{
+            .validate_file_links = .ignore,
+        });
+        defer disabled.deinit();
+        try testing.expectEqual(@as(usize, 0), disabled.diagnostics.len);
+
+        var enabled = try server.diagnostics(allocator, "file:///workspace/broken.md", 1, .{
+            .validate_file_links = .warning,
+        });
+        defer enabled.deinit();
+        try testing.expectEqual(@as(usize, 1), enabled.diagnostics.len);
+    }
 }

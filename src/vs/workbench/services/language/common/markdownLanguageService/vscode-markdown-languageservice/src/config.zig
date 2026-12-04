@@ -78,11 +78,45 @@ pub fn isImageFileExtension(config: *const LsConfiguration, extension: []const u
     return false;
 }
 
+const glob = @import("../../../../../../../base/common/glob.zig");
+
+/// Compiled exclusion matcher reusable across an entire directory walk or
+/// request so globs are compiled once instead of per entry.
+pub const ExcludeMatcher = struct {
+    expression: ?glob.Expression = null,
+
+    pub fn init(arena: std.mem.Allocator, config: *const LsConfiguration) ExcludeMatcher {
+        if (config.exclude_paths.len == 0) return .{};
+        return .{ .expression = glob.Expression.init(arena, config.exclude_paths, .{}) catch null };
+    }
+
+    pub fn isExcluded(self: *const ExcludeMatcher, uri: URI) bool {
+        const expression = self.expression orelse return false;
+        if (std.mem.indexOfScalar(u8, uri.path, '%') == null) {
+            return expression.matches(uri.path);
+        }
+        var stack_buf: [512]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
+        if (uri_mod.fsPath(fba.allocator(), uri)) |decoded| {
+            return expression.matches(decoded);
+        } else |_| {}
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const decoded = uri_mod.fsPath(arena.allocator(), uri) catch return expression.matches(uri.path);
+        return expression.matches(decoded);
+    }
+};
+
 /// Upstream `isExcludedPath`: a path is excluded when any configured glob
-/// matches it. The repository's shared matcher replaces picomatch; the
-/// expression is compiled per evaluation because this helper has no arena in
-/// its upstream signature.
+/// matches it. Uses stack-backed memory to avoid page-allocator syscalls.
 pub fn isExcludedPath(config: *const LsConfiguration, uri: URI) bool {
+    if (config.exclude_paths.len == 0) return false;
+    var stack_buf: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
+    if (glob.Expression.init(fba.allocator(), config.exclude_paths, .{})) |expression| {
+        const matcher = ExcludeMatcher{ .expression = expression };
+        return matcher.isExcluded(uri);
+    } else |_| {}
     var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena_state.deinit();
     return isExcludedPathIn(arena_state.allocator(), config, uri);
@@ -91,9 +125,8 @@ pub fn isExcludedPath(config: *const LsConfiguration, uri: URI) bool {
 /// Allocation-controlled `isExcludedPath` used inside a completion request.
 pub fn isExcludedPathIn(arena: std.mem.Allocator, config: *const LsConfiguration, uri: URI) bool {
     if (config.exclude_paths.len == 0) return false;
-    const glob = @import("../../../../../../../base/common/glob.zig");
-    const expression = glob.Expression.init(arena, config.exclude_paths, .{}) catch return false;
-    return expression.matches(uri.path);
+    const matcher = ExcludeMatcher.init(arena, config);
+    return matcher.isExcluded(uri);
 }
 
 const testing = @import("std").testing;

@@ -119,12 +119,9 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
         defer def_block.deinit();
         for (new_definitions.items, 0..) |definition, index| {
             if (index > 0) try def_block.append('\n');
-            const line = try std.fmt.allocPrint(allocator, "[{s}]: {s}", .{
-                definition.ref_text,
-                definition.source.href_text,
-            });
-            defer allocator.free(line);
-            try def_block.appendSlice(line);
+            // Preserve the original definition line verbatim (including titles
+            // and `<...>` angle brackets), matching upstream `doc.getText(def.source.range)`.
+            try def_block.appendSlice(doc.getText(definition.source.range));
         }
 
         if (existing_def_block) |block| {
@@ -140,22 +137,38 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
                 return edits.toOwnedSlice();
             }
 
-            const new_text = try buildEditText(
-                allocator,
-                if (has_leading_whitespace) "" else "\n",
-                def_block.items,
-            );
-            errdefer allocator.free(new_text);
-            try edits.append(.{
-                .new_text = new_text,
-                .range = Range.create(
-                    block.start_line,
-                    0,
-                    block.end_line,
-                    doc.getLine(block.end_line).len,
-                ),
-            });
-        } else {
+            if (new_definitions.items.len == 0) {
+                const start_line = if (block.start_line > 0 and helpers.isEmptyOrWhitespace(doc.getLine(block.start_line - 1)))
+                    block.start_line - 1
+                else
+                    block.start_line;
+                try edits.append(.{
+                    .new_text = "",
+                    .range = Range.create(
+                        start_line,
+                        0,
+                        block.end_line,
+                        doc.getLine(block.end_line).len,
+                    ),
+                });
+            } else {
+                const new_text = try buildEditText(
+                    allocator,
+                    if (has_leading_whitespace) "" else "\n",
+                    def_block.items,
+                );
+                errdefer allocator.free(new_text);
+                try edits.append(.{
+                    .new_text = new_text,
+                    .range = Range.create(
+                        block.start_line,
+                        0,
+                        block.end_line,
+                        doc.getLine(block.end_line).len,
+                    ),
+                });
+            }
+        } else if (new_definitions.items.len > 0) {
             const line = getLastNonWhitespaceLine(doc, definitions.items);
             const new_text = try buildEditText(
                 allocator,
@@ -207,7 +220,7 @@ pub fn getExistingDefinitionBlock(
     }
     return .{
         .start_line = previous_definition.source.range.start.line,
-        .end_line = last_definition.source.range.start.line,
+        .end_line = last_definition.source.range.end.line,
     };
 }
 
@@ -231,7 +244,7 @@ fn getDefinitionBlockGroups(
         }
         try groups.append(.{
             .start_line = start_definition.source.range.start.line,
-            .end_line = end_definition.source.range.start.line,
+            .end_line = end_definition.source.range.end.line,
         });
         index += 1;
     }

@@ -875,3 +875,64 @@ test "markdown features: unused link definition quick fix applies its workspace 
     defer value.deinit();
     try testing.expectEqualStrings("", value.items);
 }
+
+test "markdown features: occurrencesHighlight disabled suppresses document highlights" {
+    const allocator = testing.allocator;
+    const catalog = try @import("languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, testing.io);
+    defer catalog.deinit();
+    var features = LanguageFeaturesService.init(allocator);
+    defer features.deinit();
+    const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
+    defer markdown.deinit();
+
+    var enabled = false;
+    markdown.setOccurrencesHighlightEnabled(&enabled, struct {
+        fn get(ctx: *anyopaque, _: ?[]const u8) bool {
+            const flag: *const bool = @ptrCast(@alignCast(ctx));
+            return flag.*;
+        }
+    }.get);
+
+    const editor = try Editor.createFromTextWithLanguageCatalog(
+        allocator,
+        testing.io,
+        "# Head\n[go](#head)\n",
+        "test.md",
+        80,
+        24,
+        catalog.interface(),
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    markdown.attachDocument(editor.document);
+
+    const providers = try features.document_highlight_provider.ordered(allocator, editor.model, false);
+    defer allocator.free(providers);
+    try testing.expectEqual(@as(usize, 1), providers.len);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const Harness = struct {
+        calls: usize = 0,
+        value: anyerror!?[]const languages.DocumentHighlight = null,
+        fn ready(ctx: *anyopaque, result: anyerror!?[]const languages.DocumentHighlight) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            self.value = result;
+        }
+    };
+    var harness = Harness{};
+    const req = try providers[0].request_document_highlights.?(
+        providers[0].context,
+        arena.allocator(),
+        editor.model,
+        .{ .lineNumber = 1, .column = 3 },
+        .None,
+        .{ .context = &harness, .complete = Harness.ready },
+    );
+    try testing.expect(req == null);
+    try testing.expectEqual(@as(usize, 1), harness.calls);
+    try testing.expect((try harness.value) == null);
+}

@@ -33,18 +33,28 @@ pub const SlugBuilder = struct {
     }
 
     pub fn deinit(self: *SlugBuilder) void {
+        var keys = self.counts.keyIterator();
+        while (keys.next()) |key| self.allocator.free(key.*);
         self.counts.deinit();
     }
 
     pub fn add(self: *SlugBuilder, heading: []const u8) ![]const u8 {
         const base = try slugify(self.allocator, heading);
+        errdefer self.allocator.free(base);
         const entry = try self.counts.getOrPut(base);
         if (!entry.found_existing) {
             entry.value_ptr.* = 0;
+            const key = self.allocator.dupe(u8, base) catch |err| {
+                _ = self.counts.remove(base);
+                return err;
+            };
+            entry.key_ptr.* = key;
             return base;
         }
         entry.value_ptr.* += 1;
-        return std.fmt.allocPrint(self.allocator, "{s}-{d}", .{ base, entry.value_ptr.* });
+        const suffixed = try std.fmt.allocPrint(self.allocator, "{s}-{d}", .{ base, entry.value_ptr.* });
+        self.allocator.free(base);
+        return suffixed;
     }
 };
 
@@ -106,21 +116,39 @@ pub fn normalizeFragment(allocator: Allocator, fragment: []const u8) ![]const u8
 
 /// `GithubSlug.equals`: both values are lowercased before comparison.
 pub fn eqlIgnoreCase(a: []const u8, b: []const u8) bool {
-    var a_offset: usize = 0;
-    var b_offset: usize = 0;
-    while (a_offset < a.len and b_offset < b.len) {
-        const left = lowerAt(a, a_offset);
-        const right = lowerAt(b, b_offset);
-        if (left.len == 0 or right.len == 0) return false;
-        if (left.count != right.count) return false;
-        for (left.cps[0..left.count], right.cps[0..right.count]) |lc, rc| {
-            if (lc != rc) return false;
-        }
-        a_offset += left.len;
-        b_offset += right.len;
+    var a_iter = LoweredIter{ .text = a };
+    var b_iter = LoweredIter{ .text = b };
+    while (true) {
+        const lc = a_iter.next();
+        const rc = b_iter.next();
+        if (lc != rc) return false;
+        if (lc == null) return true;
     }
-    return a_offset == a.len and b_offset == b.len;
 }
+
+const LoweredIter = struct {
+    text: []const u8,
+    offset: usize = 0,
+    pending: [2]u21 = .{ 0, 0 },
+    pending_index: usize = 0,
+    pending_count: usize = 0,
+
+    fn next(self: *LoweredIter) ?u21 {
+        if (self.pending_index < self.pending_count) {
+            const cp = self.pending[self.pending_index];
+            self.pending_index += 1;
+            return cp;
+        }
+        if (self.offset >= self.text.len) return null;
+        const lowered = lowerAt(self.text, self.offset);
+        if (lowered.len == 0 or lowered.count == 0) return null;
+        self.offset += lowered.len;
+        self.pending = lowered.cps;
+        self.pending_count = lowered.count;
+        self.pending_index = 1;
+        return self.pending[0];
+    }
+};
 
 fn appendLowered(out: *std.array_list.Managed(u8), cp: u21) !void {
     if (cp == 0x130) {
@@ -141,9 +169,9 @@ const Decoded = struct { cp: u21, len: usize };
 
 fn decodeAt(text: []const u8, offset: usize) Decoded {
     if (offset >= text.len) return .{ .cp = 0, .len = 0 };
-    const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch return .{ .cp = text[offset], .len = 1 };
-    if (offset + len > text.len) return .{ .cp = text[offset], .len = 1 };
-    const cp = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .cp = text[offset], .len = 1 };
+    const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch return .{ .cp = 0xFFFD, .len = 1 };
+    if (offset + len > text.len) return .{ .cp = 0xFFFD, .len = 1 };
+    const cp = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .cp = 0xFFFD, .len = 1 };
     return .{ .cp = cp, .len = len };
 }
 

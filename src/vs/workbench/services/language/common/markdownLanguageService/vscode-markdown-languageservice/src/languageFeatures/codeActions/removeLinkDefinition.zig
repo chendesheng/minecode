@@ -95,7 +95,7 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
     fn isEnabled(context: CodeActionContext) bool {
         const only = context.only orelse return true;
         for (only) |kind| {
-            if (helpers.codeActionKindContains(CodeActionKind.quick_fix, kind)) return true;
+            if (helpers.codeActionKindContains(kind, CodeActionKind.quick_fix)) return true;
         }
         return false;
     }

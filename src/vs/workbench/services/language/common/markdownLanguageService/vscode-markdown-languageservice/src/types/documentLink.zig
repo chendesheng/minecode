@@ -11,6 +11,7 @@ const position_mod = @import("position.zig");
 const Position = position_mod.Position;
 const range_mod = @import("range.zig");
 const Range = range_mod.Range;
+const slugify_mod = @import("../../../../../../../../editor/common/markdown/slugify.zig");
 
 pub const HrefKind = enum { external, internal, reference };
 
@@ -49,6 +50,7 @@ pub const MdLinkSource = struct {
     /// Range of the fragment text after `#`, when present.
     href_fragment_range: ?Range = null,
     is_angle_bracket_link: bool = false,
+    is_html_link: bool = false,
     title_range: ?Range = null,
 };
 
@@ -92,11 +94,7 @@ pub const MdLink = union(MdLinkKind) {
 /// Normalize a reference label for case-insensitive lookup.
 pub fn normalizeReference(arena: Allocator, ref: []const u8) ![]const u8 {
     const trimmed = std.mem.trim(u8, ref, " \t\r\n");
-    const value = try arena.alloc(u8, trimmed.len);
-    for (trimmed, 0..) |byte, index| {
-        value[index] = std.ascii.toLower(byte);
-    }
-    return value;
+    return slugify_mod.lowercase(arena, trimmed);
 }
 
 pub const LinkDefinitionSet = struct {
@@ -115,15 +113,32 @@ pub const LinkDefinitionSet = struct {
 
     pub fn add(self: *LinkDefinitionSet, definition: *const MdLinkDefinition) !void {
         const key = try normalizeReference(self.allocator, definition.ref_text);
+        errdefer self.allocator.free(key);
         const entry = try self.map.getOrPut(self.allocator, key);
-        if (!entry.found_existing) entry.value_ptr.* = definition;
+        if (entry.found_existing) {
+            self.allocator.free(key);
+        } else {
+            entry.value_ptr.* = definition;
+        }
     }
 
     pub fn lookup(self: *const LinkDefinitionSet, ref: []const u8) ?*const MdLinkDefinition {
         const trimmed = std.mem.trim(u8, ref, " \t\r\n");
+        if (trimmed.len <= 256) {
+            var buf: [256]u8 = undefined;
+            var all_ascii = true;
+            for (trimmed, 0..) |byte, index| {
+                if (byte >= 0x80) {
+                    all_ascii = false;
+                    break;
+                }
+                buf[index] = std.ascii.toLower(byte);
+            }
+            if (all_ascii) return self.map.get(buf[0..trimmed.len]);
+        }
         var key_iterator = self.map.keyIterator();
         while (key_iterator.next()) |key| {
-            if (std.ascii.eqlIgnoreCase(key.*, trimmed)) return self.map.get(key.*);
+            if (slugify_mod.eqlIgnoreCase(key.*, trimmed)) return self.map.get(key.*);
         }
         return null;
     }

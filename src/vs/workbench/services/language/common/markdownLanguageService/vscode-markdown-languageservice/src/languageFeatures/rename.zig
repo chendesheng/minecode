@@ -106,6 +106,18 @@ pub const MdRenameProvider = struct {
         };
     }
 
+    pub fn deinit(self: *MdRenameProvider) void {
+        self.clearCachedRefs();
+    }
+
+    fn clearCachedRefs(self: *MdRenameProvider) void {
+        if (self.cached_refs) |cached| {
+            self.allocator.free(cached.resource_uri);
+            self.allocator.free(cached.response.references);
+            self.cached_refs = null;
+        }
+    }
+
     pub fn prepareRename(
         self: *MdRenameProvider,
         document: *const TextDocument,
@@ -137,6 +149,13 @@ pub const MdRenameProvider = struct {
 
                 const href = linkHref(link);
                 if (href == .external) {
+                    return .{
+                        .range = link.source().href_range,
+                        .placeholder = document.getText(link.source().href_range),
+                    };
+                }
+
+                if (href == .reference) {
                     return .{
                         .range = link.source().href_range,
                         .placeholder = document.getText(link.source().href_range),
@@ -218,18 +237,22 @@ pub const MdRenameProvider = struct {
         new_name: []const u8,
     ) !WorkspaceEdit {
         const allocator = self.allocator;
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+
         var builder = Builder.init(allocator);
         defer builder.deinit();
 
         const target_uri = (try workspace_mod.statLinkToMarkdownFile(
             self.config,
             self.workspace,
-            allocator,
+            scratch,
             trigger_href.path,
         )) orelse trigger_href.path;
 
         const raw_new_file_path = (try md_links.resolveInternalDocumentLink(
-            allocator,
+            scratch,
             trigger_document,
             new_name,
             self.workspace,
@@ -238,13 +261,14 @@ pub const MdRenameProvider = struct {
         var resolved_new_file_path = raw_new_file_path.resource;
         if (uri_mod.extname(resolved_new_file_path).len == 0) {
             // If the newly entered path doesn't have a file extension but the
-            // original link did, tack on a Markdown file extension.
-            if (uri_mod.extname(target_uri).len > 0) {
+            // original link targeted a Markdown file with an extension, tack
+            // on the Markdown file extension (never append `.md` to `.png` etc.).
+            if (path_util.looksLikeMarkdownUri(self.config, target_uri)) {
                 const extension = if (self.config.markdown_file_extensions.len > 0)
                     self.config.markdown_file_extensions[0]
                 else
                     config_mod.default_markdown_file_extension;
-                const path = try std.fmt.allocPrint(allocator, "{s}.{s}", .{
+                const path = try std.fmt.allocPrint(scratch, "{s}.{s}", .{
                     resolved_new_file_path.path,
                     extension,
                 });
@@ -253,7 +277,7 @@ pub const MdRenameProvider = struct {
         }
 
         // First rename the file.
-        if (try self.workspace.statResource(allocator, target_uri)) |_| {
+        if (try self.workspace.statResource(scratch, target_uri)) |_| {
             try builder.renameFile(target_uri, resolved_new_file_path);
         }
 
@@ -262,6 +286,7 @@ pub const MdRenameProvider = struct {
             switch (reference) {
                 .link => |link_ref| {
                     const text_edit = try self.getLinkRenameEditForReference(
+                        scratch,
                         link_ref,
                         raw_new_file_path.resource,
                         new_name,
@@ -276,6 +301,7 @@ pub const MdRenameProvider = struct {
 
     fn getLinkRenameEditForReference(
         self: *MdRenameProvider,
+        scratch: Allocator,
         reference: references.MdLinkReference,
         raw_new_file_resource: URI,
         new_name: []const u8,
@@ -284,13 +310,13 @@ pub const MdRenameProvider = struct {
         const prefer_dot_slash = std.mem.startsWith(u8, new_name, "./") or
             std.mem.startsWith(u8, new_name, ".\\");
         const new_link_text = (try getLinkRenameText(
-            self.allocator,
+            scratch,
             self.workspace,
             reference.link.source().*,
             raw_new_file_resource,
             prefer_dot_slash,
         )) orelse new_name;
-        return getLinkRenameEdit(self.allocator, reference.link, new_link_text);
+        return getLinkRenameEdit(scratch, reference.link, new_link_text);
     }
 
     fn renameFragment(
@@ -299,38 +325,49 @@ pub const MdRenameProvider = struct {
         new_header_text: []const u8,
     ) !WorkspaceEdit {
         const allocator = self.allocator;
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+
         var builder = Builder.init(allocator);
         defer builder.deinit();
-        var new_slug = try slugify_mod.slugify(allocator, new_header_text);
-
+        const existing_html_id = findHtmlIdDeclaration(all_refs_info.references);
         const existing_header = findHeaderDeclaration(all_refs_info.references);
+        var new_slug = if (existing_html_id != null and existing_header == null)
+            new_header_text
+        else
+            try slugify_mod.slugify(scratch, new_header_text);
+
         if (existing_header) |header_ref| {
             // If there's a real header we're renaming, we need to handle cases
             // where there are duplicate header ids. Renaming one header can
             // cascade to later duplicate headers and their links.
-            const header_uri = try uri_mod.parse(allocator, header_ref.base.location.uri);
+            const header_uri = try uri_mod.parse(scratch, header_ref.base.location.uri);
             if (try self.references_provider.getCachedDocumentForResource(header_uri)) |cached| {
                 const old_document = cached.document;
                 const old_range = header_ref.base.location.range;
                 const edited_text = try applySingleEdit(
-                    allocator,
+                    scratch,
                     old_document,
                     old_range,
-                    try std.fmt.allocPrint(allocator, "# {s}", .{new_header_text}),
+                    try std.fmt.allocPrint(scratch, "# {s}", .{new_header_text}),
                 );
                 const edited_document = try TextDocument.init(
-                    allocator,
+                    scratch,
                     old_document.uri,
                     old_document.language_id,
                     old_document.version,
                     edited_text,
                 );
-                const edited_parsed = try parser_adapter.parse(allocator, &edited_document);
-                const new_toc = try toc_mod.create(allocator, edited_parsed.tokens, &edited_document);
+                const edited_parsed = try parser_adapter.parse(scratch, &edited_document);
+                const new_toc = try toc_mod.create(scratch, edited_parsed.tokens, &edited_document);
                 const old_toc = try self.references_provider.getTocForCached(cached, false);
 
-                var changed_headers = std.array_list.Managed(*const TocHeaderEntry).init(allocator);
-                defer changed_headers.deinit();
+                const ChangedHeader = struct {
+                    old_pos: Position,
+                    new_slug: []const u8,
+                };
+                var changed_headers = std.array_list.Managed(ChangedHeader).init(scratch);
 
                 var index: usize = 0;
                 while (index < old_toc.entries.len) : (index += 1) {
@@ -342,23 +379,27 @@ pub const MdRenameProvider = struct {
                         continue;
                     }
                     if (!slugify_mod.eqlIgnoreCase(old_entry.slug, new_entry.slug)) {
-                        try changed_headers.append(new_entry);
+                        try changed_headers.append(.{
+                            .old_pos = old_entry.declaration_range.start,
+                            .new_slug = new_entry.slug,
+                        });
                     }
                 }
 
                 for (changed_headers.items) |changed_header| {
-                    const changed_refs = (try self.getAllReferences(
+                    const changed_refs = try self.references_provider.getReferencesAtPosition(
+                        scratch,
                         old_document,
-                        changed_header.declaration_range.start,
-                    )) orelse continue;
-                    for (changed_refs.references) |reference| {
+                        changed_header.old_pos,
+                    );
+                    for (changed_refs) |reference| {
                         switch (reference) {
                             .link => |link_ref| {
                                 const source = link_ref.link.source();
                                 try builder.replace(
                                     source.resource,
                                     references.linkFragmentRange(link_ref.link) orelse link_ref.base.location.range,
-                                    changed_header.slug,
+                                    changed_header.new_slug,
                                 );
                             },
                             else => {},
@@ -372,16 +413,16 @@ pub const MdRenameProvider = struct {
             switch (reference) {
                 .header => |header_ref| {
                     try builder.replace(
-                        try uri_mod.parse(allocator, header_ref.base.location.uri),
+                        try uri_mod.parse(scratch, header_ref.base.location.uri),
                         header_ref.header.id_declaration_range,
                         new_header_text,
                     );
                 },
                 .html_id => |html_id_ref| {
                     try builder.replace(
-                        try uri_mod.parse(allocator, html_id_ref.base.location.uri),
+                        try uri_mod.parse(scratch, html_id_ref.base.location.uri),
                         html_id_ref.html_id.declaration_range,
-                        new_slug,
+                        new_header_text,
                     );
                 },
                 .link => |link_ref| {
@@ -471,6 +512,7 @@ pub const MdRenameProvider = struct {
             document,
             position,
         );
+        errdefer self.allocator.free(refs);
 
         var trigger_ref: ?MdReference = null;
         for (refs) |reference| {
@@ -479,11 +521,16 @@ pub const MdRenameProvider = struct {
                 break;
             }
         }
-        const trigger = trigger_ref orelse return null;
+        const trigger = trigger_ref orelse {
+            self.allocator.free(refs);
+            return null;
+        };
 
         const response = MdReferencesResponse{ .references = refs, .trigger_ref = trigger };
+        const resource_uri = try self.allocator.dupe(u8, document.uri);
+        self.clearCachedRefs();
         self.cached_refs = .{
-            .resource_uri = try self.allocator.dupe(u8, document.uri),
+            .resource_uri = resource_uri,
             .version = version,
             .position = position,
             .response = response,
@@ -561,9 +608,10 @@ pub fn getLinkRenameText(
             "/",
             workspace,
         )) orelse return null;
-        const relative = try posixRelativePath(allocator, root.resource.path, new_path.path);
-        const result = try std.fmt.allocPrint(allocator, "/{s}", .{relative});
-        return result;
+        if (path_util.isParentDir(allocator, root.resource, new_path)) {
+            const relative = try posixRelativePath(allocator, root.resource.path, new_path.path);
+            return try std.fmt.allocPrint(allocator, "/{s}", .{relative});
+        }
     }
 
     const relative = try path_util.computeRelativePath(allocator, source.resource, new_path, prefer_dot_slash);
@@ -638,6 +686,12 @@ pub fn getLinkRenameEdit(
             .range = link_range,
             .new_text = try md_links.escapeForAngleBracketLink(allocator, new_path),
         };
+    }
+
+    // HTML attribute values (`<img src="...">`, `<a href="...">`) must not be
+    // wrapped in Markdown `<...>` angle brackets.
+    if (link.source().is_html_link) {
+        return .{ .range = link_range, .new_text = new_path };
     }
 
     // We might need to use angle brackets for the link.

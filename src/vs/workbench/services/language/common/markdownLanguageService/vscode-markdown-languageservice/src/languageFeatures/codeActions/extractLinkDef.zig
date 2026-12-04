@@ -87,6 +87,7 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
         defer links_in_range.deinit();
         for (links) |*link| {
             if (link.kind() == .definition) continue;
+            if (link.source().is_html_link) continue;
             if (!helpers.rangeIntersects(range, link.source().range)) continue;
             try links_in_range.append(link);
         }
@@ -129,7 +130,7 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
     fn isEnabled(context: CodeActionContext) bool {
         const only = context.only orelse return true;
         for (only) |kind| {
-            if (helpers.codeActionKindContains(CodeActionKind.refactor, kind)) return true;
+            if (helpers.codeActionKindContains(kind, action_kind)) return true;
         }
         return false;
     }
@@ -171,17 +172,36 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
         const replacement = try std.fmt.allocPrint(scratch, "[{s}]", .{placeholder});
         const target_href = linkHref(target_link);
 
-        // Rewrite all inline occurrences of the link.
+        // Rewrite all Markdown inline/autolink occurrences (never HTML tags)
+        // and track same-line column shifts before `target_link` so the
+        // follow-up rename cursor lands on the placeholder.
+        var col_delta: isize = 0;
+        const target_start = target_link.source().target_range.start;
         for (links) |*link| {
+            if (link.source().is_html_link) continue;
             const href = linkHref(link);
             switch (link.*) {
                 .link => |inline_link| {
                     if (!matchesHref(target_href, href)) continue;
-                    try builder.replace(resource, inline_link.source.target_range, replacement);
+                    const edit_range = inline_link.source.target_range;
+                    if (edit_range.start.line == target_start.line and
+                        edit_range.end.line == target_start.line and
+                        edit_range.end.character <= target_start.character)
+                    {
+                        col_delta += @as(isize, @intCast(replacement.len)) - @as(isize, @intCast(edit_range.end.character - edit_range.start.character));
+                    }
+                    try builder.replace(resource, edit_range, replacement);
                 },
                 .auto_link => |auto_link| {
                     if (!matchesHref(target_href, href)) continue;
-                    try builder.replace(resource, auto_link.source.range, replacement);
+                    const edit_range = auto_link.source.range;
+                    if (edit_range.start.line == target_start.line and
+                        edit_range.end.line == target_start.line and
+                        edit_range.end.character <= target_start.character)
+                    {
+                        col_delta += @as(isize, @intCast(replacement.len)) - @as(isize, @intCast(edit_range.end.character - edit_range.start.character));
+                    }
+                    try builder.replace(resource, edit_range, replacement);
                 },
                 .definition => {},
             }
@@ -205,7 +225,7 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
         var edit = try builder.finish();
         errdefer edit.deinit();
 
-        const rename_position = target_link.source().target_range.start.translate(0, 1);
+        const rename_position = target_start.translate(0, 1 + col_delta);
         var command = try createRenameCommand(allocator, doc.uri, rename_position);
         errdefer command.deinit(allocator);
 

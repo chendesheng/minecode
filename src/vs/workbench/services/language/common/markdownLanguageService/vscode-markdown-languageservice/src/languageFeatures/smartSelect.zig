@@ -390,19 +390,47 @@ fn createInlineRange(
         }
     }
 
+    const emphasis_selection = combo_selection orelse bold_selection orelse italic_selection;
     const link_selection = try createLinkRange(
         context,
         position,
-        combo_selection orelse bold_selection orelse italic_selection orelse table_cell_selection orelse parent,
+        emphasis_selection,
+        table_cell_selection orelse parent,
     );
+    const code_parent = if (link_selection) |link_sel|
+        link_sel
+    else if (emphasis_selection) |emph_sel|
+        emph_sel
+    else
+        table_cell_selection orelse parent;
     const code_selection = try createCodeRange(
         context,
         position,
-        link_selection orelse table_cell_selection orelse parent,
+        code_parent,
     );
 
-    return code_selection orelse link_selection orelse combo_selection orelse
-        bold_selection orelse italic_selection orelse table_cell_selection;
+    // If emphasis is strictly inside the link text (e.g. `[**bold**](url)`),
+    // return emphasis nested inside the link rather than shrinking from link
+    // to emphasis.
+    if (code_selection) |code| return code;
+    if (link_selection) |link| {
+        if (emphasis_selection) |emph| {
+            if (!rangesEqual(emph.range, link.range) and rangeContains(link.range, emph.range)) {
+                return try reparentRange(context, emph, link);
+            }
+        }
+        return link;
+    }
+    return emphasis_selection orelse table_cell_selection;
+}
+
+fn reparentRange(context: *const Context, node: *SelectionRange, new_root_parent: *SelectionRange) !*SelectionRange {
+    const parent = node.parent orelse return makeSelectionRange(context, node.range, new_root_parent);
+    if (rangeContains(new_root_parent.range, parent.range) and !rangesEqual(new_root_parent.range, parent.range)) {
+        const reparented = try reparentRange(context, parent, new_root_parent);
+        return makeSelectionRange(context, node.range, reparented);
+    }
+    return makeSelectionRange(context, node.range, new_root_parent);
 }
 
 fn createBoldRange(
@@ -450,7 +478,8 @@ fn createSingleMarkerRange(
     const content_and_type = try makeSelectionRange(context, spanRange(span), parent);
     const content = try makeSelectionRange(context, spanContentRange(span), content_and_type);
     const cursor = position.character;
-    const on_type = cursor == span.start.character or cursor == span.end.character;
+    const on_type = cursor < span.content_start.character or cursor > span.content_end.character or
+        cursor == span.start.character or cursor == span.end.character;
     return if (on_type) content_and_type else content;
 }
 
@@ -492,7 +521,7 @@ fn createTableCellRange(
         // Inner content range: everything between the pipe characters.
         const content_start = cell.start + 1;
         const content_end = cell.end - 1;
-        if (content_start < content_end) {
+        if (position.character > cell.start and content_start < content_end) {
             const content_range = Range.create(cell.line, content_start, cell.line, content_end);
             if (!rangesEqual(content_range, cell_range)) {
                 return makeSelectionRange(context, content_range, cell_selection);
@@ -516,7 +545,8 @@ fn linkHref(link: *const MdLink) LinkHref {
 fn createLinkRange(
     context: *const Context,
     cursor_position: Position,
-    parent: ?*SelectionRange,
+    emphasis_parent: ?*SelectionRange,
+    fallback_parent: ?*SelectionRange,
 ) !?*SelectionRange {
     var selected: ?*const MdLink = null;
     for (context.links.links) |*link| {
@@ -529,12 +559,22 @@ fn createLinkRange(
     const link = selected orelse return null;
     const source = link.source();
 
+    // Only use emphasis as parent when emphasis actually encloses the full link.
+    const parent = if (emphasis_parent) |emph|
+        (if (rangeContains(emph.range, source.range)) emph else fallback_parent)
+    else
+        fallback_parent;
+
     if (link.kind() == .auto_link) {
         return makeSelectionRange(
             context,
             source.href_range,
             try makeSelectionRange(context, source.range, parent),
         );
+    }
+
+    if (source.is_html_link) {
+        return makeSelectionRange(context, source.href_range, parent);
     }
 
     const href = linkHref(link);
@@ -591,23 +631,16 @@ fn createLinkRange(
     }
 
     // Inside the text.
-    if (link.kind() == .definition) {
-        return makeSelectionRange(
-            context,
-            Range.fromPositions(
-                shiftedPosition(source.range.start, 1),
-                // TODO upstream: compute the actual offset when there is extra
-                // whitespace before the destination.
-                shiftedPosition(source.target_range.start, -3),
-            ),
-            full_link_selection,
-        );
+    if (link.* == .definition) {
+        return makeSelectionRange(context, link.definition.ref_range, full_link_selection);
     }
 
+    const start_offset = context.document.offsetAt(source.range.start);
+    const text_delta: isize = if (start_offset < context.document.text.len and context.document.text[start_offset] == '!') 2 else 1;
     return makeSelectionRange(
         context,
         Range.fromPositions(
-            shiftedPosition(source.range.start, 1),
+            shiftedPosition(source.range.start, text_delta),
             shiftedPosition(source.target_range.start, -1),
         ),
         full_link_selection,

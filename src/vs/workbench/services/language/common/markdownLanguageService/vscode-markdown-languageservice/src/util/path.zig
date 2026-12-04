@@ -20,25 +20,44 @@ pub fn isParentDir(arena: Allocator, parent: URI, maybeChild: URI) bool {
 
 pub fn computeRelativePath(arena: Allocator, from_doc: URI, to_doc: URI, prefer_dot_slash: bool) !?[]const u8 {
     if (!std.ascii.eqlIgnoreCase(from_doc.scheme, to_doc.scheme) or
+        !uri_mod.authoritiesEql(from_doc.authority, to_doc.authority) or
         std.ascii.eqlIgnoreCase(from_doc.scheme, Schemes.untitled))
     {
         return null;
     }
+    if (uri_mod.hasWindowsDrive(from_doc.path)) |from_drive| {
+        if (uri_mod.hasWindowsDrive(to_doc.path)) |to_drive| {
+            if (from_drive != to_drive) return null;
+        }
+    }
     const root_dir = try uri_mod.dirname(arena, from_doc);
     var new_link = try uri_mod.posixRelative(arena, root_dir.path, to_doc.path);
-    if (prefer_dot_slash and !std.mem.startsWith(u8, new_link, "../") and !std.mem.startsWith(u8, new_link, "..\\")) {
+    if (std.mem.eql(u8, new_link, ".")) new_link = "";
+    if (prefer_dot_slash and
+        !std.mem.eql(u8, new_link, "..") and
+        !std.mem.startsWith(u8, new_link, "../") and
+        !std.mem.startsWith(u8, new_link, "..\\"))
+    {
         new_link = try std.fmt.allocPrint(arena, "./{s}", .{new_link});
     }
     return new_link;
 }
 
 /// Check if `path` looks like it points to `target`, tolerating a missing
-/// Markdown extension on `path`.
+/// Markdown extension on `path`. Zero-allocation comparison.
 pub fn looksLikePathToResource(arena: Allocator, configuration: *const LsConfiguration, path_uri: URI, target: URI) bool {
-    if (std.mem.eql(u8, path_uri.path, target.path)) return true;
+    _ = arena;
+    if (!uri_mod.schemesEql(path_uri.scheme, target.scheme)) return false;
+    if (!uri_mod.authoritiesEql(path_uri.authority, target.authority)) return false;
+    if (uri_mod.pathsEql(path_uri.path, target.path)) return true;
     for (config_mod.markdownFileExtensions(configuration)) |extension| {
-        const candidate = std.fmt.allocPrint(arena, "{s}.{s}", .{ path_uri.path, extension }) catch continue;
-        if (std.mem.eql(u8, candidate, target.path)) return true;
+        if (target.path.len == path_uri.path.len + 1 + extension.len and
+            uri_mod.pathsEql(target.path[0..path_uri.path.len], path_uri.path) and
+            target.path[path_uri.path.len] == '.' and
+            std.ascii.eqlIgnoreCase(target.path[path_uri.path.len + 1 ..], extension))
+        {
+            return true;
+        }
     }
     return false;
 }

@@ -42,11 +42,12 @@ const IWorkspace = workspace_mod.IWorkspace;
 pub const LinksInfo = struct {
     allocator: Allocator,
     links: []MdLink,
+    links_storage: std.ArrayListUnmanaged(MdLink) = .empty,
     definitions: LinkDefinitionSet,
 
     pub fn deinit(self: *LinksInfo) void {
         self.definitions.deinit();
-        self.allocator.free(self.links);
+        self.links_storage.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -59,10 +60,12 @@ const Context = struct {
     allocator: Allocator,
     document: *const TextDocument,
     document_uri: URI,
+    document_dir: URI,
     no_link: *const NoLinkRanges,
     workspace: IWorkspace,
     links: std.array_list.Managed(MdLink),
     inline_ranges: std.array_list.Managed(Range),
+    inline_ranges_sorted: bool = false,
     /// True while scanning reference links after the inline-link pass; starts
     /// inside an inline link are then suppressed, matching upstream
     /// `NoLinkRanges.concatInline`.
@@ -75,10 +78,13 @@ pub fn compute(
     no_link: *const NoLinkRanges,
     workspace: IWorkspace,
 ) !LinksInfo {
+    const doc_uri = try uri_mod.parse(allocator, document.uri);
+    const doc_dir = try uri_mod.dirname(allocator, doc_uri);
     var context = Context{
         .allocator = allocator,
         .document = document,
-        .document_uri = try uri_mod.parse(allocator, document.uri),
+        .document_uri = doc_uri,
+        .document_dir = doc_dir,
         .no_link = no_link,
         .workspace = workspace,
         .links = std.array_list.Managed(MdLink).init(allocator),
@@ -86,41 +92,106 @@ pub fn compute(
     };
     errdefer context.links.deinit();
     defer context.inline_ranges.deinit();
+    const est_links = @min(document.text.len / 64 + 8, 8192);
+    try context.links.ensureTotalCapacity(est_links);
+    try context.inline_ranges.ensureTotalCapacity(est_links / 2 + 8);
 
     try scanInlineRange(&context, 0, document.text.len);
+    sortAndCompactRanges(&context);
     context.reference_phase = true;
     try scanReferenceRange(&context, 0, document.text.len);
     try scanDefinitions(&context);
+    sortAndCompactRanges(&context);
     try scanAutoLinks(&context);
     try scanHtmlLinks(&context);
 
-    const links = try context.links.toOwnedSlice();
+    var links_storage = context.links.moveToUnmanaged();
+    errdefer links_storage.deinit(allocator);
+    const links = links_storage.items;
+    var def_count: usize = 0;
+    for (links) |*link| {
+        if (link.* == .definition) def_count += 1;
+    }
     var definitions = LinkDefinitionSet.init(allocator);
     errdefer definitions.deinit();
+    if (def_count > 0) try definitions.map.ensureTotalCapacity(allocator, @intCast(def_count));
     for (links) |*link| {
         switch (link.*) {
             .definition => |*definition| try definitions.add(definition),
             else => {},
         }
     }
-    return .{ .allocator = allocator, .links = links, .definitions = definitions };
+    return .{
+        .allocator = allocator,
+        .links = links,
+        .links_storage = links_storage,
+        .definitions = definitions,
+    };
+}
+
+fn rangeStartLessThan(_: void, a: Range, b: Range) bool {
+    if (position_mod.isBefore(a.start, b.start)) return true;
+    if (position_mod.isBefore(b.start, a.start)) return false;
+    return position_mod.isBefore(a.end, b.end);
+}
+
+fn sortAndCompactRanges(context: *Context) void {
+    const items = context.inline_ranges.items;
+    if (items.len <= 1) {
+        context.inline_ranges_sorted = true;
+        return;
+    }
+    std.mem.sort(Range, items, {}, rangeStartLessThan);
+    // Merge overlapping/nested ranges (e.g. an image inside a link) into
+    // disjoint sorted intervals so binary search is exact in O(log L).
+    var write: usize = 0;
+    for (items[1..]) |next| {
+        if (!position_mod.isBefore(items[write].end, next.start)) {
+            if (position_mod.isBefore(items[write].end, next.end)) {
+                items[write].end = next.end;
+            }
+        } else {
+            write += 1;
+            items[write] = next;
+        }
+    }
+    context.inline_ranges.items.len = write + 1;
+    context.inline_ranges_sorted = true;
 }
 
 // ─── Href creation ──────────────────────────────────────────────────────────
 
 fn createHref(context: *Context, link: []const u8) !?LinkHref {
     if (looksLikeUriScheme(link)) {
-        const decoded = try md_links.tryDecodeUri(context.allocator, link);
+        const decoded = try md_links.tryDecodeUriPreservingReserved(context.allocator, link);
         const parsed = uri_mod.parse(context.allocator, decoded) catch return null;
         return .{ .external = .{ .uri = parsed } };
     }
-    const resolved = (try md_links.resolveInternalDocumentLink(
+    const resolved = (try md_links.resolveInternalDocumentLinkWithDir(
         context.allocator,
         context.document_uri,
+        context.document_dir,
         link,
         context.workspace,
     )) orelse return null;
     return .{ .internal = .{ .path = resolved.resource, .fragment = resolved.link_fragment } };
+}
+
+fn unescapeAngleBracketHref(allocator: Allocator, text: []const u8) ![]const u8 {
+    if (std.mem.indexOfScalar(u8, text, '\\') == null) return text;
+    var out = std.array_list.Managed(u8).init(allocator);
+    errdefer out.deinit();
+    var index: usize = 0;
+    while (index < text.len) {
+        if (text[index] == '\\' and index + 1 < text.len and (text[index + 1] == '<' or text[index + 1] == '>')) {
+            try out.append(text[index + 1]);
+            index += 2;
+            continue;
+        }
+        try out.append(text[index]);
+        index += 1;
+    }
+    return out.toOwnedSlice();
 }
 
 /// Upstream `/^[a-z\-][a-z\-]+:/i`.
@@ -186,38 +257,42 @@ const InlineMatch = struct {
 
 fn scanInlineRange(context: *Context, start: usize, end: usize) !void {
     const text = context.document.text;
-    var index = start;
-    while (index < end) {
-        if (isEscaped(text, index)) {
-            index += 1;
+    const slice = text[0..end];
+    var cursor = start;
+    while (std.mem.indexOfScalarPos(u8, slice, cursor, '[')) |bracket| {
+        const is_image = bracket > start and text[bracket - 1] == '!' and !isEscaped(text, bracket - 1);
+        const index = if (is_image) bracket - 1 else bracket;
+        if (!is_image and isEscaped(text, bracket)) {
+            cursor = bracket + 1;
             continue;
         }
-        const is_image = text[index] == '!' and index + 1 < end and text[index + 1] == '[';
-        if (text[index] != '[' and !is_image) {
-            index += 1;
-            continue;
-        }
-        const bracket = if (is_image) index + 1 else index;
         const open = bracket;
         const close = parseTextBracket(text, bracket, end) orelse {
-            index += 1;
+            cursor = bracket + 1;
             continue;
         };
         const match = parseInlineDestination(text, close + 1, end) orelse {
-            index += 1;
+            cursor = bracket + 1;
             continue;
         };
-        const full_match = text[index..match.full_end];
         const raw_href = text[match.raw_start..match.raw_end];
         const is_angle = raw_href.len > 0 and raw_href[0] == '<';
         const href_text = if (is_angle and raw_href.len >= 2) raw_href[1 .. raw_href.len - 1] else raw_href;
         const href_start = match.href_start;
-        if (context.no_link.contains(context.document.positionAt(href_start))) {
-            index = match.full_end;
+        if (context.no_link.contains(context.document.positionAt(index)) or
+            context.no_link.contains(context.document.positionAt(href_start)))
+        {
+            cursor = match.full_end;
             continue;
         }
-        const href = try createHref(context, href_text) orelse {
-            index = match.full_end;
+        const resolved_href_input = if (is_angle) try unescapeAngleBracketHref(context.allocator, href_text) else href_text;
+        const inner = text[open + 1 .. close];
+        const href = try createHref(context, resolved_href_input) orelse {
+            if (is_image or std.mem.indexOf(u8, inner, "![") != null or std.mem.indexOf(u8, inner, "!(") != null) {
+                try scanInlineRange(context, open + 1, close);
+                try scanReferenceRange(context, open + 1, close);
+            }
+            cursor = match.full_end;
             continue;
         };
         const link_range = rangeAt(context.document, index, match.full_end);
@@ -240,31 +315,34 @@ fn scanInlineRange(context: *Context, start: usize, end: usize) !void {
         try context.links.append(.{ .link = .{ .source = source, .href = href } });
         try context.inline_ranges.append(link_range);
 
-        const inner = text[open + 1 .. close];
         if (is_image or std.mem.indexOf(u8, inner, "![") != null or std.mem.indexOf(u8, inner, "!(") != null) {
             try scanInlineRange(context, open + 1, close);
             try scanReferenceRange(context, open + 1, close);
         }
-        _ = full_match;
-        index = match.full_end;
+        cursor = match.full_end;
     }
 }
 
 fn parseTextBracket(text: []const u8, bracket: usize, end: usize) ?usize {
     if (bracket >= end or text[bracket] != '[') return null;
     var index = bracket + 1;
+    var depth: usize = 0;
     while (index < end) {
         if (text[index] == '\\' and index + 1 < end) {
             index += 2;
             continue;
         }
         if (text[index] == '[') {
-            const close = std.mem.indexOfScalarPos(u8, text, index + 1, ']') orelse return null;
-            if (close >= end) return null;
-            index = close + 1;
+            depth += 1;
+            index += 1;
             continue;
         }
-        if (text[index] == ']') return index;
+        if (text[index] == ']') {
+            if (depth == 0) return index;
+            depth -= 1;
+            index += 1;
+            continue;
+        }
         index += 1;
     }
     return null;
@@ -287,10 +365,14 @@ fn parseInlineDestination(text: []const u8, open: usize, end: usize) ?InlineMatc
     } else {
         if (index >= end) return null;
         const first = text[index];
-        if (isJsWhitespace(first) or first == '(' or first == ')' or first == '<') return null;
+        if (isJsWhitespace(first) or first == ')' or first == '<') return null;
         href_start = index;
         while (index < end) {
             const char = text[index];
+            if (char == '\\' and index + 1 < end and !isJsWhitespace(text[index + 1])) {
+                index += 2;
+                continue;
+            }
             if (isJsWhitespace(char) or char == ')') break;
             if (char == '(') {
                 const close = scanParenGroup(text, index, end) orelse return null;
@@ -302,15 +384,16 @@ fn parseInlineDestination(text: []const u8, open: usize, end: usize) ?InlineMatc
         href_end = index;
         if (href_end == href_start) return null;
     }
+    const ws_start = index;
     while (index < end and isJsWhitespace(text[index])) index += 1;
+    const had_whitespace = index > ws_start;
 
     var title_start: ?usize = null;
     var title_end: ?usize = null;
-    if (index < end and (text[index] == '"' or text[index] == '\'' or text[index] == '(')) {
+    if (had_whitespace and index < end and (text[index] == '"' or text[index] == '\'' or text[index] == '(')) {
         const quote = text[index];
         const close_char: u8 = if (quote == '(') ')' else quote;
-        const close = std.mem.indexOfScalarPos(u8, text, index + 1, close_char) orelse return null;
-        if (close >= end) return null;
+        const close = scanTitleClose(text, index + 1, end, close_char) orelse return null;
         title_start = index;
         title_end = close + 1;
         index = close + 1;
@@ -331,11 +414,25 @@ fn parseInlineDestination(text: []const u8, open: usize, end: usize) ?InlineMatc
     };
 }
 
+fn scanTitleClose(text: []const u8, start: usize, end: usize, close_char: u8) ?usize {
+    var index = start;
+    while (index < end) {
+        if (text[index] == '\\' and index + 1 < end) {
+            index += 2;
+            continue;
+        }
+        if (text[index] == close_char) return index;
+        index += 1;
+    }
+    return null;
+}
+
 fn scanAngleBracket(text: []const u8, open: usize, end: usize) ?usize {
     var index = open + 1;
     var has_content = false;
     while (index < end) {
-        if (text[index] == '\\' and index + 1 < end and (text[index + 1] == '<' or text[index + 1] == '>')) {
+        if (text[index] == '\n' or text[index] == '\r') return null;
+        if (text[index] == '\\' and index + 1 < end and (text[index + 1] == '\\' or text[index + 1] == '<' or text[index + 1] == '>')) {
             index += 2;
             has_content = true;
             continue;
@@ -350,9 +447,19 @@ fn scanAngleBracket(text: []const u8, open: usize, end: usize) ?usize {
 
 fn scanParenGroup(text: []const u8, open: usize, end: usize) ?usize {
     var index = open + 1;
+    var depth: usize = 1;
     while (index < end) {
-        if (text[index] == ')') return index;
-        if (text[index] == '(' or isJsWhitespace(text[index])) return null;
+        if (text[index] == '\\' and index + 1 < end and !isJsWhitespace(text[index + 1])) {
+            index += 2;
+            continue;
+        }
+        if (isJsWhitespace(text[index])) return null;
+        if (text[index] == '(') {
+            depth += 1;
+        } else if (text[index] == ')') {
+            depth -= 1;
+            if (depth == 0) return index;
+        }
         index += 1;
     }
     return null;
@@ -376,48 +483,46 @@ fn isEscaped(text: []const u8, index: usize) bool {
 
 fn scanReferenceRange(context: *Context, start: usize, end: usize) !void {
     const text = context.document.text;
-    var index = start;
-    while (index < end) {
-        if (index > 0 and (text[index - 1] == ']' or isEscaped(text, index))) {
-            index += 1;
+    const slice = text[0..end];
+    var cursor = start;
+    while (std.mem.indexOfScalarPos(u8, slice, cursor, '[')) |bracket| {
+        const is_image = bracket > start and text[bracket - 1] == '!' and
+            !(bracket - 1 > 0 and (text[bracket - 2] == ']' or isEscaped(text, bracket - 1)));
+        const link_start = if (is_image) bracket - 1 else bracket;
+        if (!is_image and link_start > 0 and (text[link_start - 1] == ']' or isEscaped(text, link_start))) {
+            cursor = bracket + 1;
             continue;
         }
-        const is_image = text[index] == '!' and index + 1 < end and text[index + 1] == '[';
-        if (text[index] != '[' and !is_image) {
-            index += 1;
-            continue;
-        }
-        const bracket = if (is_image) index + 1 else index;
         const close = parseTextBracket(text, bracket, end) orelse {
-            index += 1;
+            cursor = bracket + 1;
             continue;
         };
-        const link_start = index;
         const inner = text[bracket + 1 .. close];
 
         if (close + 1 < end and text[close + 1] == '[') {
             const ref_parse = parseReferenceLabel(text, close + 1, end) orelse {
-                index = close + 1;
+                cursor = close + 1;
                 continue;
             };
             if (text[link_start..].len > 0 and context.no_link.contains(context.document.positionAt(link_start))) {
-                index = ref_parse.close + 1;
+                cursor = ref_parse.close + 1;
                 continue;
             }
             var reference = text[ref_parse.start..ref_parse.end];
             var href_start: usize = undefined;
             var href_end: usize = undefined;
             if (ref_parse.start == ref_parse.end) {
+                const leading_ws = leadingWhitespaceLen(inner);
                 reference = std.mem.trim(u8, inner, " \t\r\n");
                 if (reference.len == 0) {
-                    index = ref_parse.close + 1;
+                    cursor = ref_parse.close + 1;
                     continue;
                 }
-                href_start = link_start + 1;
+                href_start = bracket + 1 + leading_ws;
                 href_end = href_start + reference.len;
             } else {
                 if (inner.len == 0 and !is_image) {
-                    index = ref_parse.close + 1;
+                    cursor = ref_parse.close + 1;
                     continue;
                 }
                 if (!is_image) {
@@ -427,43 +532,54 @@ fn scanReferenceRange(context: *Context, start: usize, end: usize) !void {
                 href_end = ref_parse.end;
             }
             try appendReferenceLink(context, link_start, ref_parse.close + 1, href_start, href_end, reference);
-            index = ref_parse.close + 1;
+            cursor = ref_parse.close + 1;
             continue;
         }
 
         if (close + 1 < end and text[close + 1] == '(') {
-            index = close + 1;
+            cursor = close + 1;
             continue;
         }
-        if (is_image) {
-            index = close + 1;
-            continue;
-        }
+        const leading_ws = leadingWhitespaceLen(inner);
         const reference = std.mem.trim(u8, inner, " \t\r\n");
         if (reference.len == 0) {
-            index = close + 1;
+            cursor = close + 1;
             continue;
         }
         if (!isValidReferenceShorthand(text, bracket, close)) {
-            index += 1;
+            cursor = bracket + 1;
             continue;
         }
-        const href_start = link_start + 1;
-        const line = context.document.getLine(context.document.positionAt(link_start).line);
-        const match_length = close + 1 - link_start;
-        if (context.document.positionAt(link_start).character == 0 and
-            line.len > match_length and line[match_length] == ':')
+        const href_start = bracket + 1 + leading_ws;
+        const start_pos = context.document.positionAt(link_start);
+        const line = context.document.getLine(start_pos.line);
+        const after_bracket_col = start_pos.character + (close + 1 - link_start);
+        if (!is_image and isOnlyIndent(line[0..start_pos.character]) and
+            line.len > after_bracket_col and line[after_bracket_col] == ':')
         {
-            index = close + 1;
+            cursor = close + 1;
             continue;
         }
-        if (checkboxMatch(line, context.document.positionAt(href_start).character)) {
-            index = close + 1;
+        if (!is_image and checkboxMatch(line, context.document.positionAt(href_start).character)) {
+            cursor = close + 1;
             continue;
         }
         try appendReferenceLink(context, link_start, close + 1, href_start, href_start + reference.len, reference);
-        index = close + 1;
+        cursor = close + 1;
     }
+}
+
+fn leadingWhitespaceLen(value: []const u8) usize {
+    var count: usize = 0;
+    while (count < value.len and (value[count] == ' ' or value[count] == '\t' or value[count] == '\r' or value[count] == '\n')) : (count += 1) {}
+    return count;
+}
+
+fn isOnlyIndent(prefix: []const u8) bool {
+    for (prefix) |byte| {
+        if (byte != ' ' and byte != '\t') return false;
+    }
+    return true;
 }
 
 const ReferenceLabel = struct { start: usize, end: usize, close: usize };
@@ -489,16 +605,26 @@ fn isValidReferenceShorthand(text: []const u8, bracket: usize, close: usize) boo
 
 fn parseReferenceLabel(text: []const u8, open: usize, end: usize) ?ReferenceLabel {
     if (open >= end or text[open] != '[') return null;
+    if (open + 1 < end and text[open + 1] == ']') {
+        return .{ .start = open + 1, .end = open + 1, .close = open + 1 };
+    }
     var index = open + 1;
-    while (index < end and isJsWhitespace(text[index])) index += 1;
+    while (index < end and isJsWhitespace(text[index])) {
+        if (text[index] == '\n') return null;
+        index += 1;
+    }
     const start = index;
     while (index < end) {
         if (text[index] == '\\' and index + 1 < end) {
             index += 2;
             continue;
         }
+        if (text[index] == '[' or text[index] == '\n') return null;
         if (text[index] == ']') {
-            return .{ .start = start, .end = index, .close = index };
+            var label_end = index;
+            while (label_end > start and isJsWhitespace(text[label_end - 1])) label_end -= 1;
+            if (label_end == start) return null;
+            return .{ .start = start, .end = label_end, .close = index };
         }
         index += 1;
     }
@@ -513,8 +639,9 @@ fn appendReferenceLink(
     href_end: usize,
     reference: []const u8,
 ) !void {
-    if (context.no_link.contains(context.document.positionAt(link_start))) return;
-    if (context.reference_phase and containsRange(context.inline_ranges.items, context.document.positionAt(link_start))) return;
+    const start_pos = context.document.positionAt(link_start);
+    if (context.no_link.contains(start_pos)) return;
+    if (context.reference_phase and containsRange(context, start_pos)) return;
     const link_range = rangeAt(context.document, link_start, full_end);
     const target_range = rangeAt(context.document, href_start - 1, href_end + 1);
     const href_range = rangeAt(context.document, href_start, href_end);
@@ -535,7 +662,23 @@ fn appendReferenceLink(
     } });
 }
 
-fn containsRange(ranges: []const Range, pos: Position) bool {
+fn containsRange(context: *const Context, pos: Position) bool {
+    const ranges = context.inline_ranges.items;
+    if (ranges.len == 0) return false;
+    if (context.inline_ranges_sorted) {
+        var low: usize = 0;
+        var high: usize = ranges.len;
+        while (low < high) {
+            const mid = low + (high - low) / 2;
+            if (!position_mod.isBefore(pos, ranges[mid].start)) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if (low == 0) return false;
+        return ranges[low - 1].containsPosition(pos);
+    }
     for (ranges) |range| if (range.containsPosition(pos)) return true;
     return false;
 }
@@ -563,16 +706,18 @@ fn scanDefinitions(context: *Context) !void {
             line[parsed.content_start..parsed.content_end]
         else
             line[parsed.target_start..parsed.target_end];
-        const href = try createHref(context, href_text) orelse continue;
-        const link_start_offset = context.document.lineStart(line_number);
+        const resolved_href_input = if (parsed.is_angle_bracket)
+            try unescapeAngleBracketHref(context.allocator, href_text)
+        else
+            href_text;
+        const href = try createHref(context, resolved_href_input) orelse continue;
         const link_range = Range.create(line_number, 0, line_number, line.len);
         const target_range = Range.create(
             line_number,
-            parsed.content_start,
+            parsed.target_start,
             line_number,
-            parsed.content_end,
+            parsed.target_end,
         );
-        _ = link_start_offset;
         const source = sourceAt(
             context,
             link_range,
@@ -596,6 +741,7 @@ fn scanDefinitions(context: *Context) !void {
             .href = href,
         };
         try context.links.append(.{ .definition = definition });
+        try context.inline_ranges.append(link_range);
     }
 }
 
@@ -603,19 +749,24 @@ fn scanDefinitions(context: *Context) !void {
 
 fn scanAutoLinks(context: *Context) !void {
     const text = context.document.text;
-    var index: usize = 0;
-    while (index < text.len) {
-        if (text[index] != '<' or isEscaped(text, index)) {
-            index += 1;
+    var cursor: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, text, cursor, '<')) |index| {
+        if (isEscaped(text, index)) {
+            cursor = index + 1;
             continue;
         }
         const close = std.mem.indexOfScalarPos(u8, text, index + 1, '>') orelse break;
         const content = text[index + 1 .. close];
-        if (content.len > 0 and std.mem.indexOfScalar(u8, content, ':') != null and !hasWhitespace(content)) {
+        if (content.len > 0 and
+            std.mem.indexOfScalar(u8, content, '<') == null and
+            std.mem.indexOfScalar(u8, content, ':') != null and
+            !hasWhitespace(content))
+        {
             var word_len: usize = 0;
             while (word_len < content.len and isWordChar(content[word_len])) : (word_len += 1) {}
             if (word_len > 0 and word_len < content.len and content[word_len] == ':') {
-                if (!context.no_link.contains(context.document.positionAt(index))) {
+                const start_pos = context.document.positionAt(index);
+                if (!context.no_link.contains(start_pos) and !containsRange(context, start_pos)) {
                     if (try createHref(context, content)) |href| {
                         if (href == .external) {
                             const range = rangeAt(context.document, index, close + 1);
@@ -632,12 +783,14 @@ fn scanAutoLinks(context: *Context) !void {
                                 },
                                 .href = href.external,
                             } });
+                            cursor = close + 1;
+                            continue;
                         }
                     }
                 }
             }
         }
-        index = close + 1;
+        cursor = index + 1;
     }
 }
 
@@ -656,47 +809,53 @@ const HtmlAttr = struct { tag: []const u8, attr: []const u8 };
 const html_attrs = [_]HtmlAttr{
     .{ .tag = "img", .attr = "src" },
     .{ .tag = "video", .attr = "src" },
+    .{ .tag = "video", .attr = "poster" },
     .{ .tag = "video", .attr = "placeholder" },
+    .{ .tag = "audio", .attr = "src" },
     .{ .tag = "source", .attr = "src" },
     .{ .tag = "a", .attr = "href" },
 };
 
 fn scanHtmlLinks(context: *Context) !void {
     const text = context.document.text;
-    if (std.mem.indexOf(u8, text, "<") == null) return;
-    var index: usize = 0;
-    while (index < text.len) {
-        if (text[index] != '<') {
-            index += 1;
-            continue;
-        }
+    var cursor_pos: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, text, cursor_pos, '<')) |index| {
         if (std.mem.startsWith(u8, text[index..], "<!--")) {
-            const end = std.mem.indexOf(u8, text[index + 4 ..], "-->") orelse break;
-            index += 4 + end + 3;
+            if (context.no_link.containsExcept(context.document.positionAt(index), .html_block)) {
+                cursor_pos = index + 1;
+                continue;
+            }
+            const end = std.mem.indexOfPos(u8, text, index + 4, "-->") orelse break;
+            cursor_pos = end + 3;
             continue;
         }
-        if (index + 1 < text.len and (text[index + 1] == '!' or text[index + 1] == '?')) {
-            index += 1;
+        if (index + 1 >= text.len) break;
+        const next_ch = text[index + 1];
+        if (next_ch == '!' or next_ch == '?' or next_ch == '/') {
+            cursor_pos = index + 1;
             continue;
         }
         var cursor = index + 1;
-        if (cursor < text.len and text[cursor] == '/') {
-            index += 1;
-            continue;
-        }
         const tag_start = cursor;
         while (cursor < text.len and (std.ascii.isAlphanumeric(text[cursor]) or text[cursor] == '-')) cursor += 1;
-        if (cursor == tag_start) {
-            index += 1;
+        if (cursor == tag_start or (cursor < text.len and !isJsWhitespace(text[cursor]) and text[cursor] != '/' and text[cursor] != '>')) {
+            cursor_pos = index + 1;
             continue;
         }
         const tag = text[tag_start..cursor];
         var has_attr = false;
         for (html_attrs) |entry| {
-            if (std.ascii.eqlIgnoreCase(tag, entry.tag)) has_attr = true;
+            if (std.ascii.eqlIgnoreCase(tag, entry.tag)) {
+                has_attr = true;
+                break;
+            }
         }
         if (!has_attr) {
-            index = cursor;
+            cursor_pos = cursor;
+            continue;
+        }
+        if (context.no_link.containsExcept(context.document.positionAt(index), .html_block)) {
+            cursor_pos = index + 1;
             continue;
         }
         while (cursor < text.len and text[cursor] != '>') {
@@ -731,16 +890,20 @@ fn scanHtmlLinks(context: *Context) !void {
                 if (!context.no_link.containsExcept(context.document.positionAt(value_start), .html_block)) {
                     if (try createHref(context, value)) |href| {
                         const href_range = rangeAt(context.document, value_start, value_close);
+                        var source = sourceAt(
+                            context,
+                            href_range,
+                            href_range,
+                            value_start,
+                            value_close,
+                            value,
+                            value,
+                            false,
+                            null,
+                        );
+                        source.is_html_link = true;
                         try context.links.append(.{ .link = .{
-                            .source = .{
-                                .range = href_range,
-                                .resource = context.document_uri,
-                                .target_range = href_range,
-                                .href_text = value,
-                                .href_path_text = value,
-                                .href_range = href_range,
-                                .is_angle_bracket_link = false,
-                            },
+                            .source = source,
                             .href = href,
                         } });
                     }
@@ -748,7 +911,7 @@ fn scanHtmlLinks(context: *Context) !void {
             }
             cursor = value_close + 1;
         }
-        index = if (cursor < text.len) cursor + 1 else text.len;
+        cursor_pos = if (cursor < text.len) cursor + 1 else text.len;
     }
 }
 

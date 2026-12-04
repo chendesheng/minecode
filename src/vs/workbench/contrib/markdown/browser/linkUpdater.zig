@@ -103,8 +103,8 @@ pub const UpdateLinksOnFileRenameHandler = struct {
         if (self.listener) |id| self.services.working_copy_file.on_did_run.unlisten(id);
         self.listener = null;
         if (self.prompt) |prompt| {
-            if (prompt.handle) |handle| handle.cancel();
             self.prompt = null;
+            if (prompt.handle) |handle| handle.cancel();
         }
         if (self.request) |request| {
             if (request.disposable) |disposable| disposable.dispose();
@@ -112,7 +112,11 @@ pub const UpdateLinksOnFileRenameHandler = struct {
             self.allocator.destroy(request);
             self.request = null;
         }
-        freeRenames(self.allocator, self.pending.toOwnedSlice(self.allocator) catch &.{});
+        for (self.pending.items) |rename| {
+            self.allocator.free(rename.old_uri);
+            self.allocator.free(rename.new_uri);
+        }
+        self.pending.deinit(self.allocator);
         self.pending = .empty;
         self.allocator.destroy(self);
     }
@@ -126,6 +130,7 @@ pub const UpdateLinksOnFileRenameHandler = struct {
         defer arena_state.deinit();
         const scratch = arena_state.allocator();
         const options = self.readOptions(scratch) catch return;
+        if (options.enabled == .never) return;
 
         for (event.files) |pair| {
             const source = pair.source orelse continue;
@@ -255,7 +260,7 @@ pub const UpdateLinksOnFileRenameHandler = struct {
             skipped.deinit();
             return;
         };
-        state.* = .{ .owner = self, .edits = edits };
+        state.* = .{ .allocator = self.allocator, .owner = self, .edits = edits };
 
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
@@ -270,6 +275,7 @@ pub const UpdateLinksOnFileRenameHandler = struct {
         const handle = self.services.dialogs.prompt(args, .{
             .context = state,
             .complete = PromptState.ready,
+            .dispose = PromptState.dispose,
         }) catch {
             self.allocator.destroy(state);
             var skipped = edits;
@@ -336,16 +342,23 @@ const MoveRequest = struct {
 };
 
 const PromptState = struct {
-    owner: *UpdateLinksOnFileRenameHandler,
-    edits: markdown_language.FileMoveEdits,
+    allocator: Allocator,
+    owner: ?*UpdateLinksOnFileRenameHandler,
+    edits: ?markdown_language.FileMoveEdits,
     handle: ?dialogs.IDialogHandle = null,
 
     fn ready(context: *anyopaque, selected: ?usize) void {
         const self: *PromptState = @ptrCast(@alignCast(context));
-        const owner = self.owner;
-        owner.prompt = null;
-        const edits = self.edits;
-        owner.allocator.destroy(self);
+        const owner = self.owner orelse return;
+        self.owner = null;
+        if (owner.prompt == self) owner.prompt = null;
+        const edits = self.edits orelse return;
+        self.edits = null;
+        if (owner.disposed) {
+            var skipped = edits;
+            skipped.deinit();
+            return;
+        }
 
         // Upstream order: No, Yes, Always, Never.
         switch (selected orelse 0) {
@@ -365,6 +378,19 @@ const PromptState = struct {
             },
         }
         owner.flush();
+    }
+
+    fn dispose(context: *anyopaque) void {
+        const self: *PromptState = @ptrCast(@alignCast(context));
+        if (self.owner) |owner| {
+            if (owner.prompt == self) owner.prompt = null;
+            self.owner = null;
+        }
+        if (self.edits) |*edits| {
+            edits.deinit();
+            self.edits = null;
+        }
+        self.allocator.destroy(self);
     }
 };
 
@@ -439,9 +465,8 @@ fn buildPrompt(
 
 /// Upstream `Utils.basename` over the URI path.
 fn basenameOf(arena: Allocator, resource: []const u8) ![]const u8 {
-    const uri = try std.Uri.parse(resource);
-    const path = try std_uri.path(uri, arena);
-    return service_uri.basename(path);
+    const uri = try service_uri.parse(arena, resource);
+    return service_uri.basename(uri.path);
 }
 
 fn convertWorkspaceEdit(
@@ -477,8 +502,14 @@ fn convertWorkspaceEdit(
 }
 
 fn parseEditorUri(arena: Allocator, text: []const u8) !std.Uri {
-    const copy = try arena.dupe(u8, text);
-    return std.Uri.parse(copy) catch error.InvalidUri;
+    const parsed = service_uri.parse(arena, text) catch return error.InvalidUri;
+    return .{
+        .scheme = parsed.scheme,
+        .host = if (parsed.authority.len > 0) .{ .raw = parsed.authority } else null,
+        .path = .{ .raw = parsed.path },
+        .query = if (parsed.query.len > 0) .{ .raw = parsed.query } else null,
+        .fragment = if (parsed.fragment.len > 0) .{ .raw = parsed.fragment } else null,
+    };
 }
 
 fn rangeToEditor(range: ServiceRange) Range {
@@ -700,6 +731,10 @@ const FakeDialogs = struct {
         return .{ .will_show = .init(allocator), .did_show = .init(allocator) };
     }
     fn deinit(self: *FakeDialogs) void {
+        if (self.pending) |handler| {
+            self.pending = null;
+            if (handler.dispose) |cleanup| cleanup(handler.context);
+        }
         self.will_show.deinit();
         self.did_show.deinit();
     }
@@ -716,7 +751,14 @@ const FakeDialogs = struct {
     fn hasDialog(_: *anyopaque) bool {
         return false;
     }
-    fn cancelPrompt(_: *anyopaque, _: usize) void {}
+    fn cancelPrompt(context: *anyopaque, _: usize) void {
+        const self: *FakeDialogs = @ptrCast(@alignCast(context));
+        if (self.pending) |handler| {
+            self.pending = null;
+            handler.complete(handler.context, null);
+            if (handler.dispose) |cleanup| cleanup(handler.context);
+        }
+    }
     fn prompt(context: *anyopaque, args: dialogs.DialogPrompt, handler: dialogs.PromptHandler) anyerror!dialogs.IDialogHandle {
         const self: *FakeDialogs = @ptrCast(@alignCast(context));
         self.last_message_len = @min(args.message.len, self.last_message.len);
@@ -975,7 +1017,9 @@ test "markdown link updater: prompt setting asks before applying" {
 
     // "Yes" (index 1) applies the edit.
     const prompt = dialogs_fake.pending.?;
+    dialogs_fake.pending = null;
     prompt.complete(prompt.context, 1);
+    if (prompt.dispose) |cleanup| cleanup(prompt.context);
     try testing.expectEqual(@as(usize, 1), bulk_edit.calls);
     try testing.expectEqualStrings("./renamed.md", bulk_edit.text[0..bulk_edit.text_len]);
 }

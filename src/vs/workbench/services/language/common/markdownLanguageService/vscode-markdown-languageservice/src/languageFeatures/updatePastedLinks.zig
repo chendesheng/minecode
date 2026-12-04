@@ -425,8 +425,9 @@ pub const MdUpdatePastedLinksProvider = struct {
                     try new_definitions.append(scratch, original_ref);
                 },
                 .internal => |internal| {
+                    const has_fragment = source.href_fragment_range != null or internal.fragment.len > 0;
                     var new_path_text: []const u8 = "";
-                    if (!path_util.isSameResource(target_uri, internal.path)) {
+                    if (!path_util.isSameResource(target_uri, internal.path) or !has_fragment) {
                         const new_uri = try md_links.removeNewUriExtIfNeeded(
                             scratch,
                             self.config,
@@ -441,13 +442,21 @@ pub const MdUpdatePastedLinksProvider = struct {
                         )) orelse continue;
                     }
 
-                    const new_href_text = if (source.href_fragment_range != null)
+                    const new_href_text = if (has_fragment)
                         try std.fmt.allocPrint(scratch, "{s}#{s}", .{ new_path_text, internal.fragment })
                     else
                         new_path_text;
 
                     if (!std.mem.eql(u8, source.href_text, new_href_text)) {
-                        try rewrite_edits.append(.{ .range = source.href_range, .new_text = new_href_text });
+                        if (!source.is_html_link and !source.is_angle_bracket_link and md_links.needsAngleBracketLink(new_href_text)) {
+                            const escaped = try md_links.escapeForAngleBracketLink(scratch, new_href_text);
+                            try rewrite_edits.append(.{
+                                .range = source.href_range,
+                                .new_text = try std.fmt.allocPrint(scratch, "<{s}>", .{escaped}),
+                            });
+                        } else {
+                            try rewrite_edits.append(.{ .range = source.href_range, .new_text = new_href_text });
+                        }
                     }
                 },
                 .external => {},
@@ -456,6 +465,10 @@ pub const MdUpdatePastedLinksProvider = struct {
 
         // If nothing was rewritten we can just use normal text paste.
         if (rewrite_edits.items.len == 0 and new_definitions.items.len == 0) return null;
+
+        // Sort rewrite edits by href range start so nested links (e.g.
+        // `[![alt](img)](page)`) apply in monotonically increasing offset order.
+        std.mem.sort(TextEdit, rewrite_edits.items, {}, editStartLessThan);
 
         // Generate a minimal set of edits for the pastes.
         var out_edits = std.array_list.Managed(TextEdit).init(scratch);
@@ -538,14 +551,18 @@ fn computeLinks(allocator: Allocator, document: *const TextDocument, workspace: 
     return document_links.compute(allocator, document, &parsed.no_link_ranges, workspace);
 }
 
+fn editStartLessThan(_: void, left: TextEdit, right: TextEdit) bool {
+    return isBefore(left.range.start, right.range.start);
+}
+
 fn shouldRewriteLink(link: *const MdLink, source_uri: URI) bool {
     const source = link.source();
     return switch (linkHref(link)) {
         // We only rewrite relative links and references.
         .reference => true,
         .internal => |internal| !std.mem.startsWith(u8, source.href_text, "/") and
-            std.mem.eql(u8, internal.path.scheme, source_uri.scheme) and
-            std.mem.eql(u8, internal.path.authority, source_uri.authority),
+            std.ascii.eqlIgnoreCase(internal.path.scheme, source_uri.scheme) and
+            uri_mod.authoritiesEql(internal.path.authority, source_uri.authority),
         .external => false,
     };
 }

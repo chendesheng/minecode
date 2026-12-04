@@ -46,6 +46,8 @@ pub const WorkspaceSymbol = workspace_symbols.Symbol;
 const diagnostics_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig");
 pub const DiagnosticOptions = diagnostics_mod.DiagnosticOptions;
 pub const DiagnosticsResult = diagnostics_mod.DiagnosticsResult;
+const config_mod = @import("markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
+pub const PreferredMdPathExtensionStyle = config_mod.PreferredMdPathExtensionStyle;
 pub const ReferenceLocation = server_mod.Server.ReferenceLocation;
 const server_mod = @import("markdownLanguageService/server/markdownLanguageServer.zig");
 const MarkdownServer = server_mod.Server;
@@ -306,6 +308,37 @@ const OwnedFileRename = struct {
     }
 };
 
+const OwnedDiagnosticOptions = struct {
+    options: DiagnosticOptions,
+    owned_ignore_links: [][]const u8 = &.{},
+
+    fn clone(allocator: Allocator, source: DiagnosticOptions) !OwnedDiagnosticOptions {
+        var copy = source;
+        if (source.ignore_links.len == 0) {
+            copy.ignore_links = &.{};
+            return .{ .options = copy };
+        }
+        const owned = try allocator.alloc([]const u8, source.ignore_links.len);
+        var built: usize = 0;
+        errdefer {
+            for (owned[0..built]) |item| allocator.free(item);
+            allocator.free(owned);
+        }
+        for (source.ignore_links, 0..) |pattern, index| {
+            owned[index] = try allocator.dupe(u8, pattern);
+            built = index + 1;
+        }
+        copy.ignore_links = owned;
+        return .{ .options = copy, .owned_ignore_links = owned };
+    }
+
+    fn deinit(self: *OwnedDiagnosticOptions, allocator: Allocator) void {
+        for (self.owned_ignore_links) |item| allocator.free(item);
+        if (self.owned_ignore_links.len > 0) allocator.free(self.owned_ignore_links);
+        self.* = undefined;
+    }
+};
+
 const RequestKind = union(enum) {
     document_symbols: struct {
         uri: []u8,
@@ -351,7 +384,7 @@ const RequestKind = union(enum) {
     diagnostics: struct {
         uri: []u8,
         version: i64,
-        options: DiagnosticOptions,
+        options: OwnedDiagnosticOptions,
     },
     references: struct {
         uri: []u8,
@@ -399,7 +432,10 @@ const RequestKind = union(enum) {
                 allocator.free(v.positions);
             },
             .workspace_symbols => |v| allocator.free(v.query),
-            .diagnostics => |v| allocator.free(v.uri),
+            .diagnostics => |*v| {
+                allocator.free(v.uri);
+                v.options.deinit(allocator);
+            },
             .references => |v| allocator.free(v.uri),
             .prepare_rename => |v| allocator.free(v.uri),
             .rename_edits => |v| {
@@ -438,7 +474,8 @@ const ServerCommand = union(enum) {
         buffer: ui.Transfer(OwnedTextBuffer),
     },
     close_document: []u8,
-    configure_workspace: []u8,
+    configure_workspace: [][]const u8,
+    configure_preferred_md_path_extension_style: PreferredMdPathExtensionStyle,
     /// Filesystem create/change/delete from the workbench workspace watcher.
     file_change: struct {
         uri: []u8,
@@ -468,7 +505,11 @@ const ServerCommand = union(enum) {
                 v.buffer.deinitSelf();
             },
             .close_document => |uri| allocator.free(uri),
-            .configure_workspace => |uri| allocator.free(uri),
+            .configure_workspace => |uris| {
+                for (uris) |uri| allocator.free(uri);
+                if (uris.len > 0) allocator.free(uris);
+            },
+            .configure_preferred_md_path_extension_style => {},
             .file_change => |*change| allocator.free(change.uri),
             .request => |*request| request.kind.deinit(allocator),
             .cancel, .shutdown => {},
@@ -545,6 +586,7 @@ pub const Client = struct {
         self.worker_closed = false;
         self.next_id = 1;
         self.handlers = .empty;
+        self.revalidation = null;
         self.dispatch_task = .{};
         self.worker = MarkdownWorker.start(ServerThreadHooks, allocator, worker_io, self) catch {
             return Error.ServerUnavailable;
@@ -554,7 +596,23 @@ pub const Client = struct {
 
     pub fn deinit(self: *Client) void {
         self.attachWindow(null);
-        _ = self.worker.postMessageOrDrop(self.worker_io, .shutdown);
+        var handler_it = self.handlers.valueIterator();
+        while (handler_it.next()) |handler| {
+            switch (handler.*) {
+                .awaiter => |awaiter| awaiter.deliver(null),
+                else => {},
+            }
+        }
+        while (!self.worker.postMessageOrDrop(self.worker_io, .shutdown)) {
+            const maybe_response = self.worker.tryReceive(self.worker_io) catch break;
+            if (maybe_response) |response| {
+                var owned = response;
+                owned.deinit(self.allocator);
+            } else {
+                self.worker.postMessage(self.worker_io, .shutdown) catch break;
+                break;
+            }
+        }
         // The pump handles commands FIFO and closes the worker->main channel
         // from teardown. Free every remaining response (for example a reply
         // whose handler was canceled) before joining the OS thread.
@@ -708,21 +766,35 @@ pub const Client = struct {
     /// Sends the workspace folder used by cross-file Markdown features. The
     /// server stores it as a file URI and installs the workspace adapter.
     pub fn setWorkspaceFolder(self: *Client, path: []const u8) !void {
-        if (std.mem.startsWith(u8, path, "file://")) {
-            const uri = try self.allocator.dupe(u8, path);
-            errdefer self.allocator.free(uri);
-            try self.enqueueCommand(.{ .configure_workspace = uri });
-            return;
+        try self.setWorkspaceFolders(&.{path});
+    }
+
+    pub fn setWorkspaceFolders(self: *Client, paths: []const []const u8) !void {
+        const uris = try self.allocator.alloc([]const u8, paths.len);
+        var built: usize = 0;
+        errdefer {
+            for (uris[0..built]) |uri| self.allocator.free(uri);
+            if (uris.len > 0) self.allocator.free(uris);
         }
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
-        const absolute = if (std.fs.path.isAbsolute(path))
-            path
-        else
-            std.Io.Dir.cwd().realPathFileAlloc(self.worker_io, path, arena_state.allocator()) catch path;
-        const uri = try std_uri.resourceKey(self.allocator, .{ .scheme = "file", .path = .{ .raw = absolute } });
-        errdefer self.allocator.free(uri);
-        try self.enqueueCommand(.{ .configure_workspace = uri });
+        for (paths, 0..) |path, index| {
+            if (std.mem.startsWith(u8, path, "file://")) {
+                uris[index] = try self.allocator.dupe(u8, path);
+            } else {
+                const absolute = if (std.fs.path.isAbsolute(path))
+                    path
+                else
+                    std.Io.Dir.cwd().realPathFileAlloc(self.worker_io, path, arena_state.allocator()) catch path;
+                uris[index] = try std_uri.resourceKey(self.allocator, .{ .scheme = "file", .path = .{ .raw = absolute } });
+            }
+            built = index + 1;
+        }
+        try self.enqueueCommand(.{ .configure_workspace = uris });
+    }
+
+    pub fn setPreferredMdPathExtensionStyle(self: *Client, style: PreferredMdPathExtensionStyle) !void {
+        try self.enqueueCommand(.{ .configure_preferred_md_path_extension_style = style });
     }
 
     pub fn requestDocumentSymbols(
@@ -898,10 +970,12 @@ pub const Client = struct {
         try self.handlers.ensureUnusedCapacity(self.allocator, 1);
         const uri_copy = try self.allocator.dupe(u8, uri);
         errdefer self.allocator.free(uri_copy);
+        var owned_options = try OwnedDiagnosticOptions.clone(self.allocator, options);
+        errdefer owned_options.deinit(self.allocator);
         const id = self.allocRequestId();
         try self.enqueueCommand(.{ .request = .{
             .id = id,
-            .kind = .{ .diagnostics = .{ .uri = uri_copy, .version = version, .options = options } },
+            .kind = .{ .diagnostics = .{ .uri = uri_copy, .version = version, .options = owned_options } },
         } });
         self.handlers.putAssumeCapacity(id, .{ .diagnostics = callback });
         return id;
@@ -1346,20 +1420,32 @@ pub const Client = struct {
         server: *MarkdownServer,
 
         fn postResult(self: *ServerRuntime, id: u32, payload: ResponsePayload) void {
-            _ = self.parent_port.postMessageOrDrop(Window.backingIo(self.server_io), .{
+            if (!self.parent_port.postMessageOrDrop(Window.backingIo(self.server_io), .{
                 .id = id,
                 .payload = payload,
-            });
+            })) {
+                var owned = payload;
+                owned.deinit(self.client.allocator);
+            }
+        }
+
+        fn takeBufferForServer(allocator: Allocator, buffer: OwnedTextBuffer) ![]u8 {
+            var owned = buffer;
+            if (owned.allocator.ptr == allocator.ptr and owned.allocator.vtable == allocator.vtable) {
+                return owned.list.toOwnedSlice(owned.allocator) catch |err| {
+                    owned.deinit();
+                    return err;
+                };
+            }
+            defer owned.deinit();
+            return allocator.dupe(u8, owned.list.items);
         }
 
         fn applyCommand(self: *ServerRuntime, command: *ServerCommand) bool {
             const allocator = self.client.allocator;
             switch (command.*) {
                 .open_document => |*open| {
-                    const buffer = open.buffer.take();
-                    var owned = buffer;
-                    const text = owned.list.toOwnedSlice(owned.allocator) catch {
-                        owned.deinit();
+                    const text = takeBufferForServer(allocator, open.buffer.take()) catch {
                         command.deinit(allocator);
                         return false;
                     };
@@ -1367,10 +1453,7 @@ pub const Client = struct {
                     command.deinit(allocator);
                 },
                 .replace_document => |*replace| {
-                    const buffer = replace.buffer.take();
-                    var owned = buffer;
-                    const text = owned.list.toOwnedSlice(owned.allocator) catch {
-                        owned.deinit();
+                    const text = takeBufferForServer(allocator, replace.buffer.take()) catch {
                         command.deinit(allocator);
                         return false;
                     };
@@ -1397,9 +1480,12 @@ pub const Client = struct {
                     self.server.closeDocument(uri);
                     command.deinit(allocator);
                 },
-                .configure_workspace => |uri| {
-                    self.server.installWorkspaceUri(uri);
+                .configure_workspace => |uris| {
+                    self.server.installWorkspaceUris(uris);
                     command.deinit(allocator);
+                },
+                .configure_preferred_md_path_extension_style => |style| {
+                    self.server.config.preferred_md_path_extension_style = style;
                 },
                 .file_change => |change| {
                     const affected: ?[]server_mod.RevalidatedDocument =
@@ -1475,7 +1561,7 @@ pub const Client = struct {
                     break :blk .{ .workspace_symbols = symbols };
                 },
                 .diagnostics => |value| blk: {
-                    const result = self.server.diagnostics(allocator, value.uri, value.version, value.options) catch break :blk .err;
+                    const result = self.server.diagnostics(allocator, value.uri, value.version, value.options.options) catch break :blk .err;
                     break :blk .{ .diagnostics = result };
                 },
                 .references => |value| blk: {

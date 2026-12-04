@@ -91,8 +91,8 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.fileLinks.markdownFragmentLinks",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "warning", "error" },
-        .default = .{ .string = "warning" },
+        .enum_values = &.{ "inherit", "ignore", "warning", "error" },
+        .default = .{ .string = "inherit" },
         .scope = .RESOURCE,
         .description = "Controls validation of fragment links in other Markdown files.",
     },

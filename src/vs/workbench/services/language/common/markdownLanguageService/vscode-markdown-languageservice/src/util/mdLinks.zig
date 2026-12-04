@@ -34,16 +34,23 @@ pub fn needsAngleBracketLink(link_text: []const u8) bool {
 
 pub fn hasBalancedParens(link_text: []const u8) bool {
     if (std.mem.indexOfAny(u8, link_text, "()") == null) return true;
-    var previous: u8 = 0;
+    var escaped = false;
     var nesting: isize = 0;
     for (link_text) |byte| {
-        if (byte == '(' and previous != '\\') {
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (byte == '\\') {
+            escaped = true;
+            continue;
+        }
+        if (byte == '(') {
             nesting += 1;
-        } else if (byte == ')' and previous != '\\') {
+        } else if (byte == ')') {
             nesting -= 1;
         }
         if (nesting < 0) return false;
-        previous = byte;
     }
     return nesting == 0;
 }
@@ -51,7 +58,7 @@ pub fn hasBalancedParens(link_text: []const u8) bool {
 pub fn removeNewUriExtIfNeeded(arena: Allocator, config: *const LsConfiguration, original_href: InternalHref, new_uri: URI) !URI {
     if (!shouldRemoveNewUriExt(config, original_href, new_uri)) return new_uri;
     const ext = uri_mod.extname(new_uri);
-    if (ext.len == 0) return new_uri;
+    if (ext.len == 0 or !std.mem.endsWith(u8, new_uri.path, ext)) return new_uri;
     return new_uri.withPath(try arena.dupe(u8, new_uri.path[0 .. new_uri.path.len - ext.len]));
 }
 
@@ -75,51 +82,103 @@ pub fn resolveInternalDocumentLink(
     link_text: []const u8,
     workspace: IWorkspace,
 ) !?ResolvedInternal {
-    const temp = try uri_mod.parse(arena, try std.fmt.allocPrint(arena, "{s}:{s}", .{ Schemes.vscode_resource, link_text }));
-    const doc_uri = if (workspace.containingDocument(source_doc_uri)) |context| context.uri else source_doc_uri;
+    return resolveInternalDocumentLinkWithDir(arena, source_doc_uri, null, link_text, workspace);
+}
+
+pub fn resolveInternalDocumentLinkWithDir(
+    arena: Allocator,
+    source_doc_uri: URI,
+    cached_doc_dir: ?URI,
+    link_text: []const u8,
+    workspace: IWorkspace,
+) !?ResolvedInternal {
+    // Split fragment and query directly instead of prepending `vscode-resource:`
+    // so `//foo/bar.md` is not misparsed as having authority `foo`.
+    var rest = link_text;
+    var raw_fragment: []const u8 = "";
+    if (std.mem.indexOfScalar(u8, rest, '#')) |hash| {
+        raw_fragment = rest[hash + 1 ..];
+        rest = rest[0..hash];
+    }
+    if (std.mem.indexOfScalar(u8, rest, '?')) |qmark| {
+        rest = rest[0..qmark];
+    }
+    const link_fragment = try tryDecodeUri(arena, raw_fragment);
+    const containing = workspace.containingDocument(source_doc_uri);
+    const doc_uri = if (containing) |context| context.uri else source_doc_uri;
 
     var resource: ?URI = null;
-    if (temp.path.len == 0) {
-        if (temp.fragment.len == 0) return null;
+    if (rest.len == 0) {
+        if (link_fragment.len == 0) return null;
         resource = source_doc_uri;
-    } else if (temp.path[0] == '/') {
+    } else if (rest[0] == '/') {
         if (getWorkspaceFolder(arena, workspace, doc_uri)) |root| {
-            resource = try uri_mod.joinPath(arena, root, temp.path);
+            resource = try uri_mod.joinPath(arena, root, rest);
         }
     } else {
         if (std.ascii.eqlIgnoreCase(doc_uri.scheme, Schemes.untitled)) {
             if (getWorkspaceFolder(arena, workspace, doc_uri)) |root| {
-                resource = try uri_mod.joinPath(arena, root, temp.path);
+                resource = try uri_mod.joinPath(arena, root, rest);
             }
         } else {
-            const base = try uri_mod.dirname(arena, doc_uri);
-            resource = try uri_mod.joinPath(arena, base, temp.path);
+            const base = if (containing == null and cached_doc_dir != null)
+                cached_doc_dir.?
+            else
+                try uri_mod.dirname(arena, doc_uri);
+            resource = try uri_mod.joinPath(arena, base, rest);
         }
     }
     return .{
         .resource = resource orelse return null,
-        .link_fragment = temp.fragment,
+        .link_fragment = link_fragment,
     };
 }
 
 /// Decode a URI-like string without failing on malformed escapes.
 pub fn tryDecodeUri(arena: Allocator, text: []const u8) ![]const u8 {
+    return tryDecodeUriOptions(arena, text, false);
+}
+
+/// JS `decodeURI` equivalent: decodes percent-escapes except reserved URI
+/// delimiters (`;/?:@&=+$,#`) so parsing the resulting URI does not split
+/// path/query/fragment boundaries on encoded `%23` or `%3F`.
+pub fn tryDecodeUriPreservingReserved(arena: Allocator, text: []const u8) ![]const u8 {
+    return tryDecodeUriOptions(arena, text, true);
+}
+
+fn tryDecodeUriOptions(arena: Allocator, text: []const u8, preserve_reserved: bool) ![]const u8 {
+    if (text.len == 0) return "";
+    if (std.mem.indexOfScalar(u8, text, '%') == null) {
+        return arena.dupe(u8, text);
+    }
     var out = std.array_list.Managed(u8).init(arena);
+    errdefer out.deinit();
+    try out.ensureTotalCapacity(text.len);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '%' and index + 2 < text.len) {
             const high = std.fmt.charToDigit(text[index + 1], 16) catch 255;
             const low = std.fmt.charToDigit(text[index + 2], 16) catch 255;
             if (high != 255 and low != 255) {
-                try out.append(@intCast(high * 16 + low));
-                index += 3;
-                continue;
+                const decoded: u8 = @intCast(high * 16 + low);
+                if (!preserve_reserved or !isUriReserved(decoded)) {
+                    try out.append(decoded);
+                    index += 3;
+                    continue;
+                }
             }
         }
         try out.append(text[index]);
         index += 1;
     }
     return out.toOwnedSlice();
+}
+
+fn isUriReserved(byte: u8) bool {
+    return switch (byte) {
+        ';', '/', '?', ':', '@', '&', '=', '+', '$', ',', '#', '%' => true,
+        else => false,
+    };
 }
 
 const testing = @import("std").testing;

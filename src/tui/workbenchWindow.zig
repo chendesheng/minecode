@@ -2395,8 +2395,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_link_updater_edits = null;
         if (self.markdown_file_references) |command| command.deinit();
         self.markdown_file_references = null;
-        if (self.markdown_features) |features| features.deinit();
-        self.markdown_features = null;
+        if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
         if (self.language_catalog) |catalog| catalog.deinit();
@@ -2416,8 +2415,10 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.deinit();
         self.word_highlight_session.deinit();
         self.code_editors.deinit();
-        // Disposing diff editors and their controllers can cancel pending JSON requests.
+        // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.
         if (self.json_client) |client| client.deinit();
+        if (self.markdown_features) |features| features.deinit();
+        self.markdown_features = null;
         self.working_copy_file_service.deinit();
         self.output_service.deinit();
         self.extension_logger_service.deinit();
@@ -2597,6 +2598,7 @@ pub const TerminalWorkbench = struct {
         // Keep the previous model alive in replacement until the event has
         // delivered both added and removed folder descriptors.
         self.workspace.swapWorkspace(replacement);
+        self.syncMarkdownWorkspaceFolders();
         self.editor_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
         if (self.view_state_storage != null) {
@@ -2747,8 +2749,10 @@ pub const TerminalWorkbench = struct {
         }
         if (config.affectsConfiguration(change, "markdown.validate") or
             config.affectsConfiguration(change, "markdown.occurrencesHighlight") or
-            config.affectsConfiguration(change, "markdown.suggest.paths"))
+            config.affectsConfiguration(change, "markdown.suggest.paths") or
+            config.affectsConfiguration(change, "markdown.preferredMdPathExtensionStyle"))
         {
+            self.syncMarkdownConfiguration();
             if (self.markdown_features) |features| features.refreshDiagnostics();
         }
         if (config.affectsConfiguration(change, layout_service_mod.LayoutSettings.editor_centered_layout_auto_resize) or
@@ -3570,9 +3574,15 @@ pub const TerminalWorkbench = struct {
             .now_ms = pasteDropNowMs,
         });
         markdown_features.setOccurrencesHighlightEnabled(self, struct {
-            fn enabled(context: *anyopaque) bool {
+            fn enabled(context: *anyopaque, document_uri: ?[]const u8) bool {
                 const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return host.configuration_api.getBool("markdown.occurrencesHighlight.enabled", false);
+                var arena_state = std.heap.ArenaAllocator.init(host.allocator);
+                defer arena_state.deinit();
+                const resource = host.markdownConfigResource(arena_state.allocator(), document_uri);
+                if (host.configuration_api.getValueWithOverrides("markdown.occurrencesHighlight.enabled", .{ .resource = resource })) |value| {
+                    if (value.* == .bool) return value.bool;
+                }
+                return false;
             }
         }.enabled);
         markdown_features.setPathCompletionsSettings(self, struct {
@@ -3601,6 +3611,9 @@ pub const TerminalWorkbench = struct {
             .paste_enabled = struct {
                 fn get(context: *anyopaque) markdown_smart.InsertMarkdownLink {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    if (host.configuration_api.getValue("markdown.editor.filePaste.enabled") != null) {
+                        return copyFilesInsertSetting(host.configuration_api, "markdown.editor.filePaste.enabled");
+                    }
                     return copyFilesInsertSetting(host.configuration_api, "markdown.editor.paste.enabled");
                 }
             }.get,
@@ -3642,6 +3655,8 @@ pub const TerminalWorkbench = struct {
         self.marker_decorations = marker_decorations;
         self.json_features = json_features;
         self.markdown_features = markdown_features;
+        self.syncMarkdownWorkspaceFolders();
+        self.syncMarkdownConfiguration();
         self.paste_drop = paste_drop;
         errdefer self.paste_drop = null;
         const link_edits = try self.allocator.create(@import("../vs/workbench/contrib/markdown/browser/linkUpdater.zig").FeaturesEditsProvider);
@@ -3840,16 +3855,71 @@ pub const TerminalWorkbench = struct {
         return .{ .registry = &features.rename_provider, .bulk_edit = self.bulk_edit_api, .configuration = self.textResourceConfiguration() };
     }
 
-    fn markdownDiagnosticOptions(context: *anyopaque) @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticOptions {
+    fn syncMarkdownWorkspaceFolders(self: *TerminalWorkbench) void {
+        const features = self.markdown_features orelse return;
+        const folders = self.workspace.getWorkspace().folders.items;
+        if (folders.len == 0) {
+            features.setWorkspaceFolders(&.{});
+            return;
+        }
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const paths = arena_state.allocator().alloc([]const u8, folders.len) catch return;
+        for (folders, 0..) |folder, index| {
+            paths[index] = folder.resource;
+        }
+        features.setWorkspaceFolders(paths);
+    }
+
+    fn syncMarkdownConfiguration(self: *TerminalWorkbench) void {
+        const features = self.markdown_features orelse return;
+        const style: @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").PreferredMdPathExtensionStyle = blk: {
+            const text = self.configuration_api.getString("markdown.preferredMdPathExtensionStyle") orelse break :blk .include_extension;
+            if (std.mem.eql(u8, text, "removeExtension")) break :blk .remove_extension;
+            break :blk .include_extension;
+        };
+        features.setPreferredMdPathExtensionStyle(style);
+    }
+
+    fn markdownConfigResource(self: *TerminalWorkbench, arena: std.mem.Allocator, document_uri: ?[]const u8) ?[]const u8 {
+        _ = self;
+        const text = document_uri orelse return null;
+        const parsed = markdown_uri.parse(arena, text) catch return text;
+        if (std.ascii.eqlIgnoreCase(parsed.scheme, "file")) {
+            return markdown_uri.nativeFsPath(arena, parsed) catch text;
+        }
+        return text;
+    }
+
+    fn markdownDiagnosticOptions(
+        context: *anyopaque,
+        arena: std.mem.Allocator,
+        document_uri: ?[]const u8,
+    ) @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticOptions {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (!self.configuration_api.getBool("markdown.validate.enabled", false)) return .{};
+        const resource = self.markdownConfigResource(arena, document_uri);
+        const enabled = if (self.configuration_api.getValueWithOverrides("markdown.validate.enabled", .{ .resource = resource })) |value|
+            (value.* == .bool and value.bool)
+        else
+            false;
+        if (!enabled) return .{};
+        const ignore_links: []const []const u8 = blk: {
+            const value = self.configuration_api.getValueWithOverrides("markdown.validate.ignoredLinks", .{ .resource = resource }) orelse break :blk &.{};
+            if (value.* != .array) break :blk &.{};
+            var list = std.array_list.Managed([]const u8).init(arena);
+            for (value.array.items) |item| {
+                if (item == .string) list.append(item.string) catch break :blk &.{};
+            }
+            break :blk list.toOwnedSlice() catch &.{};
+        };
         return .{
-            .validate_references = markdownDiagnosticLevel(self, "markdown.validate.referenceLinks.enabled"),
-            .validate_fragment_links = markdownDiagnosticLevel(self, "markdown.validate.fragmentLinks.enabled"),
-            .validate_file_links = markdownDiagnosticLevel(self, "markdown.validate.fileLinks.enabled"),
-            .validate_markdown_file_link_fragments = markdownDiagnosticLevel(self, "markdown.validate.fileLinks.markdownFragmentLinks"),
-            .validate_unused_link_definitions = markdownDiagnosticLevel(self, "markdown.validate.unusedLinkDefinitions.enabled"),
-            .validate_duplicate_link_definitions = markdownDiagnosticLevel(self, "markdown.validate.duplicateLinkDefinitions.enabled"),
+            .validate_references = markdownDiagnosticLevelFor(self, "markdown.validate.referenceLinks.enabled", resource),
+            .validate_fragment_links = markdownDiagnosticLevelFor(self, "markdown.validate.fragmentLinks.enabled", resource),
+            .validate_file_links = markdownDiagnosticLevelFor(self, "markdown.validate.fileLinks.enabled", resource),
+            .validate_markdown_file_link_fragments = markdownDiagnosticLevelFor(self, "markdown.validate.fileLinks.markdownFragmentLinks", resource),
+            .validate_unused_link_definitions = markdownDiagnosticLevelFor(self, "markdown.validate.unusedLinkDefinitions.enabled", resource),
+            .validate_duplicate_link_definitions = markdownDiagnosticLevelFor(self, "markdown.validate.duplicateLinkDefinitions.enabled", resource),
+            .ignore_links = ignore_links,
         };
     }
 
@@ -3860,10 +3930,7 @@ pub const TerminalWorkbench = struct {
         var settings = @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").PathCompletionSettings{};
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_state.deinit();
-        const resource: ?[]const u8 = if (document_uri) |text| blk: {
-            const parsed = std.Uri.parse(text) catch break :blk text;
-            break :blk std_uri.fsPath(parsed, arena_state.allocator()) catch text;
-        } else null;
+        const resource = self.markdownConfigResource(arena_state.allocator(), document_uri);
         if (self.configuration_api.getValueWithOverrides("markdown.suggest.paths.enabled", .{ .resource = resource })) |value| {
             if (value.* == .bool) settings.enabled = value.bool;
         }
@@ -3876,12 +3943,17 @@ pub const TerminalWorkbench = struct {
         return settings;
     }
 
-    fn markdownDiagnosticLevel(self: *TerminalWorkbench, key: []const u8) ?@import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticLevel {
-        const value = self.configuration_api.getValue(key) orelse return null;
+    fn markdownDiagnosticLevelFor(
+        self: *TerminalWorkbench,
+        key: []const u8,
+        resource: ?[]const u8,
+    ) ?@import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/diagnostics.zig").DiagnosticLevel {
+        const value = self.configuration_api.getValueWithOverrides(key, .{ .resource = resource }) orelse return null;
         const text = switch (value.*) {
             .string => |text| text,
             else => return null,
         };
+        if (std.mem.eql(u8, text, "inherit")) return null;
         if (std.mem.eql(u8, text, "ignore")) return .ignore;
         if (std.mem.eql(u8, text, "hint")) return .hint;
         if (std.mem.eql(u8, text, "warning")) return .warning;
@@ -3940,7 +4012,6 @@ pub const TerminalWorkbench = struct {
         model: *@import("../vs/editor/common/model/textModel.zig").TextModel,
         range: Range,
     ) anyerror![]const @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").CodeActionDiagnostic {
-        _ = range;
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const service = self.marker_service orelse return &.{};
         var arena_state = std.heap.ArenaAllocator.init(self.allocator);
@@ -3949,7 +4020,15 @@ pub const TerminalWorkbench = struct {
         const resource = try markers_mod.Resource.fromUri(scratch, model.uri());
         const found = try service.read(scratch, .{ .resource = resource, .owner = "markdown" });
         var result = std.array_list.Managed(@import("../vs/workbench/services/language/common/markdownLanguageClient.zig").CodeActionDiagnostic).init(allocator);
+        errdefer result.deinit();
         for (found) |marker| {
+            const marker_range = Range.init(
+                marker.start_line_number,
+                marker.start_column,
+                marker.end_line_number,
+                marker.end_column,
+            );
+            if (Range.intersectRanges(&range, &marker_range) == null) continue;
             const code_text = marker.code orelse continue;
             const code = @import("../vs/workbench/services/language/common/markdownLanguageFeatures.zig").diagnosticCodeFromString(code_text) orelse continue;
             try result.append(.{
@@ -6908,7 +6987,7 @@ fn pasteDropCopyFileConfiguration(context: *anyopaque, arena: Allocator, uri: ma
     const configuration = @import("../vs/platform/configuration/common/configuration.zig");
     // Resource-scoped lookups take the native path identity the workspace
     // context and configuration services use.
-    const resource = markdown_uri.fsPath(arena, uri) catch try uri.toString(arena);
+    const resource = markdown_uri.nativeFsPath(arena, uri) catch try uri.toString(arena);
     const overrides: configuration.Overrides = .{ .resource = resource };
 
     var destinations = std.array_list.Managed(markdown_copy_files.DestinationEntry).init(arena);
@@ -6939,7 +7018,7 @@ fn pasteDropCopyFileConfiguration(context: *anyopaque, arena: Allocator, uri: ma
 fn pasteDropConfigFor(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_service_config.LsConfiguration {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     var config = markdown_service_config.LsConfiguration{};
-    const resource = markdown_uri.fsPath(arena, uri) catch uri.toString(arena) catch return config;
+    const resource = markdown_uri.nativeFsPath(arena, uri) catch uri.toString(arena) catch return config;
     if (host.configuration_api.getValueWithOverrides("markdown.preferredMdPathExtensionStyle", .{ .resource = resource })) |value| {
         switch (value.*) {
             .string => |text| {
@@ -6958,7 +7037,7 @@ fn pasteDropConfigFor(context: *anyopaque, arena: Allocator, uri: markdown_uri.U
 fn pasteDropMediaSnippets(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_paste_drop.MediaSnippets {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     var snippets = markdown_paste_drop.MediaSnippets{};
-    const resource = markdown_uri.fsPath(arena, uri) catch uri.toString(arena) catch return snippets;
+    const resource = markdown_uri.nativeFsPath(arena, uri) catch uri.toString(arena) catch return snippets;
     const overrides: @import("../vs/platform/configuration/common/configuration.zig").Overrides = .{ .resource = resource };
     if (host.configuration_api.getValueWithOverrides("markdown.editor.filePaste.videoSnippet", overrides)) |value| {
         switch (value.*) {

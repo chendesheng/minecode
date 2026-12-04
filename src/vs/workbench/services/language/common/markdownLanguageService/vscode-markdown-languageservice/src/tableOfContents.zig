@@ -100,6 +100,8 @@ pub const TableOfContents = struct {
     arena: std.heap.ArenaAllocator,
     entries: []TocHeaderEntry,
     html_id_entries: []TocHtmlIdEntry = &.{},
+    header_index: std.StringHashMapUnmanaged(usize) = .empty,
+    html_id_index: std.StringHashMapUnmanaged(usize) = .empty,
 
     pub fn deinit(self: *TableOfContents) void {
         self.arena.deinit();
@@ -122,8 +124,15 @@ pub const TableOfContents = struct {
 
     /// Header-only lookup retained for existing callers.
     pub fn lookupByFragment(self: *const TableOfContents, fragment: []const u8) ?*const TocHeaderEntry {
-        if (fragment.len == 0) return null;
+        if (fragment.len == 0 or self.entries.len == 0) return null;
         const value = stripLeadingHash(fragment);
+        if (self.header_index.count() > 0) {
+            if (asciiLookupKey(value)) |key| {
+                const slice = key.slice();
+                if (self.header_index.get(slice)) |idx| return &self.entries[idx];
+                return null;
+            }
+        }
         for (self.entries) |*entry| {
             if (slugEquals(entry.slug, value)) return entry;
         }
@@ -135,6 +144,14 @@ pub const TableOfContents = struct {
     pub fn lookupAnyByFragment(self: *const TableOfContents, fragment: []const u8) ?TocEntry {
         if (fragment.len == 0) return null;
         const value = stripLeadingHash(fragment);
+        if (self.header_index.count() > 0 or self.html_id_index.count() > 0) {
+            if (asciiLookupKey(value)) |key| {
+                const slice = key.slice();
+                if (self.header_index.get(slice)) |idx| return .{ .header = &self.entries[idx] };
+                if (self.html_id_index.get(slice)) |idx| return .{ .html_id = &self.html_id_entries[idx] };
+                return null;
+            }
+        }
         for (self.entries) |*entry| {
             if (slugEquals(entry.slug, value)) return .{ .header = entry };
         }
@@ -148,12 +165,32 @@ pub const TableOfContents = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const slug = slugify_mod.slugify(arena.allocator(), heading) catch return null;
-        for (self.entries) |*entry| {
-            if (slugEquals(entry.slug, slug)) return entry;
-        }
-        return null;
+        return self.lookupByFragment(slug);
     }
 };
+
+const AsciiKey = struct {
+    borrowed: ?[]const u8 = null,
+    buf: [256]u8 = undefined,
+    len: usize = 0,
+
+    fn slice(self: *const AsciiKey) []const u8 {
+        return self.borrowed orelse self.buf[0..self.len];
+    }
+};
+
+fn asciiLookupKey(value: []const u8) ?AsciiKey {
+    var has_upper = false;
+    for (value) |byte| {
+        if (byte >= 0x80) return null;
+        if (byte >= 'A' and byte <= 'Z') has_upper = true;
+    }
+    if (!has_upper) return .{ .borrowed = value };
+    if (value.len > 256) return null;
+    var key = AsciiKey{ .len = value.len };
+    for (value, 0..) |byte, i| key.buf[i] = std.ascii.toLower(byte);
+    return key;
+}
 
 fn stripLeadingHash(value: []const u8) []const u8 {
     return if (value.len > 0 and value[0] == '#') value[1..] else value;
@@ -250,33 +287,48 @@ pub fn createWithOptions(
 
     // Upstream fills in each section's full range after collecting all
     // headers: the next header of the same or a higher level ends the section.
-    for (entries.items, 0..) |*entry, index| {
+    // Reverse pass maintains the earliest following heading line per level in O(H).
+    var next_line_at_or_above: [7]?usize = @splat(null);
+    const last_doc_line = if (document.lineCount() > 0) document.lineCount() - 1 else 0;
+    var rev_index = entries.items.len;
+    while (rev_index > 0) {
+        rev_index -= 1;
+        const entry = &entries.items[rev_index];
+        const clamped_level = @min(@max(entry.level, 1), 6);
         var end_line: ?usize = null;
-        var next_index = index + 1;
-        while (next_index < entries.items.len) : (next_index += 1) {
-            const next = entries.items[next_index];
-            if (next.level <= entry.level) {
-                end_line = next.declaration_range.start.line -| 1;
-                break;
+        for (1..clamped_level + 1) |lvl| {
+            if (next_line_at_or_above[lvl]) |candidate| {
+                end_line = if (end_line) |cur| @min(cur, candidate) else candidate;
             }
         }
-        const resolved_end = end_line orelse (document.lineCount() - 1);
+        const resolved_end = if (end_line) |next_start| next_start -| 1 else last_doc_line;
         entry.section_range = Range.create(
             entry.section_range.start.line,
             entry.section_range.start.character,
             resolved_end,
             document.getLine(resolved_end).len,
         );
+        next_line_at_or_above[clamped_level] = entry.declaration_range.start.line;
     }
 
     const header_entries = try entries.toOwnedSlice();
+    var header_index: std.StringHashMapUnmanaged(usize) = .empty;
+    if (header_entries.len > 0) {
+        try header_index.ensureTotalCapacity(arena, @intCast(header_entries.len));
+        for (header_entries, 0..) |entry, idx| {
+            const gop = header_index.getOrPutAssumeCapacity(entry.slug);
+            if (!gop.found_existing) gop.value_ptr.* = idx;
+        }
+    }
+
     var html_id_entries: []TocHtmlIdEntry = &.{};
+    var html_id_index: std.StringHashMapUnmanaged(usize) = .empty;
     if (options.include_html_ids) {
         if (options.no_link_ranges) |ranges| {
-            html_id_entries = try collectHtmlIdEntries(arena, document, ranges, header_entries);
+            html_id_entries = try collectHtmlIdEntries(arena, document, ranges, &header_index, &html_id_index);
         } else {
             var fallback = try no_link_mod.compute(arena, tokens, &.{});
-            html_id_entries = try collectHtmlIdEntries(arena, document, &fallback, header_entries);
+            html_id_entries = try collectHtmlIdEntries(arena, document, &fallback, &header_index, &html_id_index);
         }
     }
 
@@ -285,6 +337,8 @@ pub fn createWithOptions(
         .arena = arena_state,
         .entries = header_entries,
         .html_id_entries = html_id_entries,
+        .header_index = header_index,
+        .html_id_index = html_id_index,
     };
 }
 
@@ -312,18 +366,21 @@ fn appendTokenText(out: *std.array_list.Managed(u8), token: *const Token) !void 
     }
 }
 
-/// JS `/^#+\s*/` prefix length.
+/// JS `/^\s*#+\s*/` prefix length (allows CommonMark 0-3 leading spaces).
 fn headerTextStart(line: []const u8) usize {
     var index: usize = 0;
+    while (index < line.len and index < 3 and line[index] == ' ') index += 1;
+    const hash_start = index;
     while (index < line.len and line[index] == '#') index += 1;
-    if (index == 0) return 0;
+    if (index == hash_start) return 0;
     while (index < line.len and (line[index] == ' ' or line[index] == '\t' or line[index] == '\r')) index += 1;
     return index;
 }
 
-/// JS `/^\s*#*$/` suffix removed from the end of the heading declaration.
+/// JS `/\s*#*\s*$/` suffix removed from the end of the heading declaration.
 fn headerTextEnd(line: []const u8) usize {
     var end = line.len;
+    while (end > 0 and (line[end - 1] == ' ' or line[end - 1] == '\t' or line[end - 1] == '\r')) end -= 1;
     while (end > 0 and line[end - 1] == '#') end -= 1;
     while (end > 0 and (line[end - 1] == ' ' or line[end - 1] == '\t' or line[end - 1] == '\r')) end -= 1;
     return end;
@@ -345,21 +402,26 @@ fn collectHtmlIdEntries(
     arena: Allocator,
     document: *const TextDocument,
     no_link: *const NoLinkRanges,
-    header_entries: []const TocHeaderEntry,
+    header_index: *const std.StringHashMapUnmanaged(usize),
+    html_id_index: *std.StringHashMapUnmanaged(usize),
 ) ![]TocHtmlIdEntry {
     const text = document.text;
     if (!hasHtmlTagStart(text)) return &.{};
 
     var entries = std.array_list.Managed(TocHtmlIdEntry).init(arena);
-    var seen_slugs = std.StringHashMap(void).init(arena);
-    // Upstream filters HTML ids whose exact slug matches a header slug.
-    var header_slugs = std.StringHashMap(void).init(arena);
-    for (header_entries) |entry| try header_slugs.put(entry.slug, {});
 
     var index: usize = 0;
     while (index < text.len) {
         const tag_start = std.mem.indexOfScalarPos(u8, text, index, '<') orelse break;
         if (tag_start + 1 >= text.len) break;
+
+        // Check code-block / inline-code exclusions BEFORE skipping `<!--` or
+        // scanning quoted attributes so an unclosed comment/quote inside code
+        // cannot swallow HTML tags in the rest of the document.
+        if (no_link.containsExcept(document.positionAt(tag_start), .html_block)) {
+            index = tag_start + 1;
+            continue;
+        }
 
         if (std.mem.startsWith(u8, text[tag_start..], "<!--")) {
             const comment_end = std.mem.indexOfPos(u8, text, tag_start + 4, "-->");
@@ -371,7 +433,7 @@ fn collectHtmlIdEntries(
             index = if (tag_end) |end| end + 1 else text.len;
             continue;
         }
-        if (!isHtmlNameChar(text[tag_start + 1])) {
+        if (!std.ascii.isAlphabetic(text[tag_start + 1])) {
             index = tag_start + 1;
             continue;
         }
@@ -384,14 +446,12 @@ fn collectHtmlIdEntries(
 
         const id = parsed.id orelse continue;
         const position = document.positionAt(id.offset);
-        // Exclude code blocks and inline code, but allow ids inside HTML
-        // blocks since those are valid anchors.
         if (no_link.containsExcept(position, .html_block)) continue;
 
         const slug = try slugify_mod.lowercase(arena, id.value);
-        if (header_slugs.contains(slug)) continue;
-        if (seen_slugs.contains(slug)) continue;
-        try seen_slugs.put(slug, {});
+        if (header_index.contains(slug)) continue;
+        if (html_id_index.contains(slug)) continue;
+        try html_id_index.put(arena, slug, entries.items.len);
 
         const end_position = document.positionAt(id.offset + id.value.len);
         try entries.append(.{
@@ -407,7 +467,7 @@ fn collectHtmlIdEntries(
 fn hasHtmlTagStart(text: []const u8) bool {
     var index: usize = 0;
     while (std.mem.indexOfScalarPos(u8, text, index, '<')) |tag_start| {
-        if (tag_start + 1 < text.len and isHtmlNameChar(text[tag_start + 1])) return true;
+        if (tag_start + 1 < text.len and std.ascii.isAlphabetic(text[tag_start + 1])) return true;
         index = tag_start + 1;
     }
     return false;

@@ -336,12 +336,20 @@ test "Remove link definition code action: Should respect code action context kin
         try testing.expectEqual(@as(usize, 0), actions.len);
     }
     {
-        // A quickfix request, including child kinds, accepts it.
+        // An exact quickfix request accepts it; a narrower unrelated child kind does not.
         const actions = try fixture.getActionsWithContext(
             .{ .line = 2, .character = 3 },
-            .{ .only = &.{"quickfix.foo"} },
+            .{ .only = &.{"quickfix"} },
         );
         defer code_action.deinitActions(actions);
         try testing.expectEqual(@as(usize, 1), actions.len);
+    }
+    {
+        const actions = try fixture.getActionsWithContext(
+            .{ .line = 2, .character = 3 },
+            .{ .only = &.{"quickfix.other"} },
+        );
+        defer code_action.deinitActions(actions);
+        try testing.expectEqual(@as(usize, 0), actions.len);
     }
 }

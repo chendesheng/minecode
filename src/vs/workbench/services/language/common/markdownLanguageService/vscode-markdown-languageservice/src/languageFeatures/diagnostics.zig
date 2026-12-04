@@ -289,15 +289,30 @@ pub const DiagnosticComputer = struct {
         no_link_ranges: *const NoLinkRanges,
         options: DiagnosticOptions,
     ) !DiagnosticsResult {
+        return self.computeWithCached(allocator, document, tokens, no_link_ranges, null, null, options);
+    }
+
+    pub fn computeWithCached(
+        self: DiagnosticComputer,
+        allocator: Allocator,
+        document: *const TextDocument,
+        tokens: []const Token,
+        no_link_ranges: *const NoLinkRanges,
+        cached_links: ?*const document_links.LinksInfo,
+        cached_toc: ?*const TableOfContents,
+        options: DiagnosticOptions,
+    ) !DiagnosticsResult {
         var arena_state = std.heap.ArenaAllocator.init(allocator);
         errdefer arena_state.deinit();
         const arena = arena_state.allocator();
 
         const document_uri = try uri_mod.parse(arena, document.uri);
-        // The result arena owns the links and their definition map; the
-        // result exposes the links and frees everything through its arena.
-        const links_info = try document_links.compute(arena, document, no_link_ranges, self.workspace);
-        const links = links_info.links;
+        const computed_links = if (cached_links == null)
+            try document_links.compute(arena, document, no_link_ranges, self.workspace)
+        else
+            null;
+        const links: []const MdLink = if (cached_links) |info| info.links else computed_links.?.links;
+        const definitions: *const LinkDefinitionSet = if (cached_links) |info| &info.definitions else &computed_links.?.definitions;
 
         var diagnostics = std.array_list.Managed(Diagnostic).init(arena);
         const ignore_expression = try glob.Expression.init(arena, options.ignore_links, .{});
@@ -312,6 +327,7 @@ pub const DiagnosticComputer = struct {
             .tokens = tokens,
             .document = document,
             .no_link_ranges = no_link_ranges,
+            .precomputed = cached_toc,
         };
         defer own_toc.deinit();
 
@@ -336,7 +352,7 @@ pub const DiagnosticComputer = struct {
             ignore_expression,
             &diagnostics,
         );
-        try validateReferenceLinks(arena, links, &links_info.definitions, options, &diagnostics);
+        try validateReferenceLinks(arena, links, definitions, options, &diagnostics);
         try validateUnusedLinkDefinitions(arena, links, options, &diagnostics);
         try validateDuplicateLinkDefinitions(arena, links, options, &diagnostics);
 
@@ -386,6 +402,7 @@ pub const DiagnosticComputer = struct {
                 const message = try std.fmt.allocPrint(arena, "File does not exist at path: {s}", .{fs_path});
                 for (outgoing) |link| {
                     if (isIgnoredLink(ignore_expression, link.source.href_path_text)) continue;
+                    if (isIgnoredLink(ignore_expression, link.source.href_text)) continue;
                     try output.append(.{
                         .code = .link_no_such_file,
                         .message = message,
@@ -492,12 +509,7 @@ pub const DiagnosticComputer = struct {
     /// Port of `#isMarkdownPath`.
     fn isMarkdownPath(self: DiagnosticComputer, arena: Allocator, resolved: URI) !bool {
         if (path_util.looksLikeMarkdownUri(self.configuration, resolved)) return true;
-        // Upstream asks `workspace.hasMarkdownDocument(resolved)`. The native
-        // workspace exposes document presence through its document lookup, so
-        // probe and immediately release it.
-        var document = (try self.workspace.open(arena, resolved)) orelse return false;
-        document.deinit();
-        return true;
+        return self.workspace.hasMarkdownDocument(arena, resolved);
     }
 };
 
@@ -584,32 +596,25 @@ pub const FileLinkState = struct {
             }
         }
 
-        // Then create/update entries for the new document state.
+        // Then create/update entries for every actually-statted target in
+        // `stat_cache` (including implicit `.md` targets resolved by
+        // `statLinkToMarkdownFileWithCache`). Targets that were never statted
+        // (e.g. when `validate_file_links` is disabled) are not inserted so we
+        // never poison the cache with bogus `exists = false` entries. Include
+        // the document itself when it contains an internal/fragment link to self.
+        var has_self_link = false;
         for (links) |*link| {
-            const internal = switch (linkHref(link)) {
-                .internal => |value| value,
-                else => continue,
-            };
-            const key = try internal.path.resourceKey(self.allocator);
-            if (self.linked_to_file.get(key)) |entry| {
-                self.allocator.free(key);
-                try self.addDocument(entry, document_key);
-                continue;
+            switch (linkHref(link)) {
+                .internal => |value| if (path_util.isSameResource(value.path, document)) {
+                    has_self_link = true;
+                    break;
+                },
+                else => {},
             }
-
-            const exists = stat_cache.get(self.allocator, internal.path) catch |err| {
-                self.allocator.free(key);
-                return err;
-            } orelse false;
-            const entry = try self.allocator.create(LinkedFile);
-            errdefer self.allocator.destroy(entry);
-            entry.* = .{ .resource = key, .exists = exists };
-            errdefer {
-                self.deinitDocuments(entry);
-                self.allocator.free(key);
-            }
-            try self.addDocument(entry, document_key);
-            try self.linked_to_file.put(self.allocator, key, entry);
+        }
+        for (stat_cache.entries.keys(), stat_cache.entries.values()) |cached_key, exists| {
+            if (!has_self_link and std.mem.eql(u8, cached_key, document_key)) continue;
+            try self.trackLinkedResource(cached_key, exists, document_key);
         }
 
         // Finally clean up entries that no longer have any linking documents.
@@ -624,6 +629,22 @@ pub const FileLinkState = struct {
             }
             index += 1;
         }
+    }
+
+    fn trackLinkedResource(self: *FileLinkState, resource_key: []const u8, exists: bool, document_key: []const u8) !void {
+        if (self.linked_to_file.get(resource_key)) |entry| {
+            entry.exists = exists;
+            try self.addDocument(entry, document_key);
+            return;
+        }
+        const key = try self.allocator.dupe(u8, resource_key);
+        errdefer self.allocator.free(key);
+        const entry = try self.allocator.create(LinkedFile);
+        errdefer self.allocator.destroy(entry);
+        entry.* = .{ .resource = key, .exists = exists };
+        errdefer self.deinitDocuments(entry);
+        try self.addDocument(entry, document_key);
+        try self.linked_to_file.put(self.allocator, key, entry);
     }
 
     /// Port of `deleteDocument`.
@@ -812,11 +833,33 @@ pub const DiagnosticsManager = struct {
         no_link_ranges: *const NoLinkRanges,
         options: DiagnosticOptions,
     ) !DiagnosticsResult {
-        var result = try self.computer.compute(allocator, document, tokens, no_link_ranges, options);
+        return self.computeDiagnosticsWithCached(allocator, document, tokens, no_link_ranges, null, null, options);
+    }
+
+    pub fn computeDiagnosticsWithCached(
+        self: *DiagnosticsManager,
+        allocator: Allocator,
+        document: *const TextDocument,
+        tokens: []const Token,
+        no_link_ranges: *const NoLinkRanges,
+        cached_links: ?*const document_links.LinksInfo,
+        cached_toc: ?*const TableOfContents,
+        options: DiagnosticOptions,
+    ) !DiagnosticsResult {
+        var result = try self.computer.computeWithCached(
+            allocator,
+            document,
+            tokens,
+            no_link_ranges,
+            cached_links,
+            cached_toc,
+            options,
+        );
         errdefer result.deinit();
         const document_uri = try uri_mod.parse(allocator, document.uri);
         defer document_uri.deinit(allocator);
         try self.link_state.updateLinksForDocument(document_uri, result.links, &result.stat_cache);
+        if (cached_links != null) result.links = &.{};
         return result;
     }
 
@@ -920,7 +963,8 @@ fn validateDuplicateLinkDefinitions(
             .definition => |*value| value,
             else => continue,
         };
-        const entry = try groups.getOrPut(arena, definition.ref_text);
+        const normalized = try normalizeReference(arena, definition.ref_text);
+        const entry = try groups.getOrPut(arena, normalized);
         if (!entry.found_existing) {
             entry.value_ptr.* = .empty;
         }
@@ -929,7 +973,6 @@ fn validateDuplicateLinkDefinitions(
 
     var iterator = groups.iterator();
     while (iterator.next()) |entry| {
-        const ref = entry.key_ptr.*;
         const definitions = entry.value_ptr.items;
         if (definitions.len <= 1) continue;
 
@@ -946,7 +989,7 @@ fn validateDuplicateLinkDefinitions(
                 related_index += 1;
             }
 
-            const message = try std.fmt.allocPrint(arena, "Link definition for '{s}' already exists", .{ref});
+            const message = try std.fmt.allocPrint(arena, "Link definition for '{s}' already exists", .{definition.ref_text});
             try output.append(.{
                 .code = .link_duplicate_definition,
                 .message = message,
@@ -1017,17 +1060,11 @@ fn lookByLink(
     is_angle_bracket_link: bool,
     fragment: []const u8,
 ) !bool {
-    const slug = if (is_angle_bracket_link)
-        try slugify_mod.slugify(arena, fragment)
-    else
-        try slugify_mod.lowercase(arena, fragment);
-
-    var index: usize = 0;
-    while (index < toc.entryCount()) : (index += 1) {
-        const entry = toc.entryAt(index) orelse continue;
-        if (slugify_mod.eqlIgnoreCase(entry.slug(), slug)) return true;
+    if (!is_angle_bracket_link) {
+        return toc.lookupAnyByFragment(fragment) != null;
     }
-    return false;
+    const slug = try slugify_mod.slugify(arena, fragment);
+    return toc.lookupAnyByFragment(slug) != null;
 }
 
 /// Upstream `toSeverity`.
@@ -1120,9 +1157,11 @@ const OwnToc = struct {
     tokens: []const Token,
     document: *const TextDocument,
     no_link_ranges: *const NoLinkRanges,
+    precomputed: ?*const TableOfContents = null,
     toc: ?TableOfContents = null,
 
     fn get(self: *OwnToc) !*const TableOfContents {
+        if (self.precomputed) |cached| return cached;
         if (self.toc == null) {
             self.toc = try toc_mod.createWithOptions(self.arena, self.tokens, self.document, .{
                 .include_html_ids = true,

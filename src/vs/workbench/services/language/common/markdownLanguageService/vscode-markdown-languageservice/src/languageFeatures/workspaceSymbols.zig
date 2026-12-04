@@ -21,6 +21,7 @@ const document_symbols = @import("documentSymbols.zig");
 const document_symbol_mod = @import("../types/documentSymbol.zig");
 const DocumentSymbol = document_symbol_mod.DocumentSymbol;
 const Range = @import("../types/range.zig").Range;
+const slugify_mod = @import("../../../../../../../../editor/common/markdown/slugify.zig");
 
 pub const Symbol = struct {
     name: []u8,
@@ -54,16 +55,34 @@ pub const Symbols = struct {
 };
 
 /// Port of `MdWorkspaceSymbolProvider.provideDocumentSymbolInformation`.
+/// Uses a temporary scratch arena for the AST/TOC/DocumentSymbol intermediates
+/// so persistent caches (`WorkspaceSymbolCache`) only retain the compact
+/// `Symbol` list rather than the full AST.
 pub fn computeForDocument(allocator: Allocator, document: *const text_document.TextDocument) !Symbols {
-    var parsed = try parser_adapter.parse(allocator, document);
+    return computeForDocumentWithScratch(allocator, allocator, document);
+}
+
+pub fn computeForDocumentWithScratch(
+    allocator: Allocator,
+    scratch_allocator: Allocator,
+    document: *const text_document.TextDocument,
+) !Symbols {
+    var scratch_state = std.heap.ArenaAllocator.init(scratch_allocator);
+    defer scratch_state.deinit();
+    const scratch = scratch_state.allocator();
+
+    var parsed = try parser_adapter.parse(scratch, document);
     defer parsed.deinit();
-    var toc = try toc_mod.create(allocator, parsed.tokens, document);
+    var toc = try toc_mod.create(scratch, parsed.tokens, document);
     defer toc.deinit();
-    const document_symbol_list = try document_symbols.provide(allocator, &toc, &.{}, .{});
-    defer document_symbol_mod.deinitSymbols(allocator, document_symbol_list);
+    const document_symbol_list = try document_symbols.provide(scratch, &toc, &.{}, .{});
+    defer document_symbol_mod.deinitSymbols(scratch, document_symbol_list);
 
     var result = std.array_list.Managed(Symbol).init(allocator);
-    errdefer deinitSymbols(allocator, result.items);
+    errdefer {
+        for (result.items) |*symbol| symbol.deinit(allocator);
+        result.deinit();
+    }
     try appendDocumentSymbols(allocator, document.uri, document_symbol_list, &result);
     return .{ .allocator = allocator, .items = try result.toOwnedSlice() };
 }
@@ -96,15 +115,24 @@ pub fn collectMatching(
     query: []const u8,
 ) ![]Symbol {
     var result = std.array_list.Managed(Symbol).init(allocator);
-    errdefer deinitSymbols(allocator, result.items);
+    errdefer {
+        for (result.items) |*symbol| symbol.deinit(allocator);
+        result.deinit();
+    }
     var scratch_state = std.heap.ArenaAllocator.init(allocator);
     defer scratch_state.deinit();
     const scratch = scratch_state.allocator();
     const normalized_query = try lowerAlloc(scratch, query);
+    const query_is_ascii = isAscii(normalized_query);
     for (values) |symbols| {
         for (symbols.items) |symbol| {
-            const lower_name = try lowerAlloc(scratch, symbol.name);
-            if (!fuzzyContains(lower_name, normalized_query)) continue;
+            const matched = if (query_is_ascii and isAscii(symbol.name))
+                fuzzyContainsAsciiIgnoreCase(symbol.name, normalized_query)
+            else blk: {
+                const lower_name = try lowerAlloc(scratch, symbol.name);
+                break :blk fuzzyContains(lower_name, normalized_query);
+            };
+            if (!matched) continue;
             const name = try allocator.dupe(u8, symbol.name);
             errdefer allocator.free(name);
             const uri = try allocator.dupe(u8, symbol.uri);
@@ -115,6 +143,23 @@ pub fn collectMatching(
     return result.toOwnedSlice();
 }
 
+fn isAscii(value: []const u8) bool {
+    for (value) |b| if (b >= 0x80) return false;
+    return true;
+}
+
+fn fuzzyContainsAsciiIgnoreCase(haystack: []const u8, lower_needle: []const u8) bool {
+    if (lower_needle.len == 0) return true;
+    var n_idx: usize = 0;
+    for (haystack) |byte| {
+        if (std.ascii.toLower(byte) == lower_needle[n_idx]) {
+            n_idx += 1;
+            if (n_idx == lower_needle.len) return true;
+        }
+    }
+    return false;
+}
+
 /// Persistent workspace symbol cache owned by the language server.
 pub const WorkspaceSymbolCache = struct {
     cache: workspace_cache.WorkspaceInfoCache(Symbols),
@@ -123,8 +168,13 @@ pub const WorkspaceSymbolCache = struct {
         return .{ .cache = .init(allocator, workspace, computeValue, deinitValue) };
     }
 
-    fn computeValue(allocator: Allocator, document: *const text_document.TextDocument, _: IWorkspace) !Symbols {
-        return computeForDocument(allocator, document);
+    fn computeValue(
+        allocator: Allocator,
+        scratch_allocator: Allocator,
+        document: *const text_document.TextDocument,
+        _: IWorkspace,
+    ) !Symbols {
+        return computeForDocumentWithScratch(allocator, scratch_allocator, document);
     }
 
     fn deinitValue(allocator: Allocator, value: *Symbols) void {
@@ -168,13 +218,18 @@ pub fn compute(
     query: []const u8,
 ) ![]Symbol {
     var result = std.array_list.Managed(Symbol).init(allocator);
-    errdefer deinitSymbols(allocator, result.items);
+    errdefer {
+        for (result.items) |*symbol| symbol.deinit(allocator);
+        result.deinit();
+    }
     var scratch_state = std.heap.ArenaAllocator.init(allocator);
     defer scratch_state.deinit();
     const scratch = scratch_state.allocator();
+    const exclude_matcher = config_mod.ExcludeMatcher.init(scratch, config);
+    const normalized_query = try lowerAlloc(scratch, query);
 
     for (workspace.workspace_folders) |folder| {
-        try walk(allocator, scratch, workspace, config, query, folder, 0, &result);
+        try walk(allocator, scratch, workspace, config, &exclude_matcher, normalized_query, folder, 0, &result);
     }
     return result.toOwnedSlice();
 }
@@ -184,88 +239,135 @@ fn walk(
     scratch: Allocator,
     workspace: IWorkspace,
     config: *const LsConfiguration,
-    query: []const u8,
+    exclude_matcher: *const config_mod.ExcludeMatcher,
+    normalized_query: []const u8,
     directory: URI,
     depth: usize,
     result: *std.array_list.Managed(Symbol),
 ) !void {
     if (depth > 32) return;
     const entries = try workspace.readDirectory(scratch, directory);
+    std.mem.sort(workspace_mod.DirectoryEntry, entries, {}, directoryEntryLessThan);
     for (entries) |entry| {
-        if (entry.name.len == 0 or entry.name[0] == '.') continue;
+        if (entry.name.len == 0) continue;
         const child = try uri_mod.joinPath(scratch, directory, entry.name);
-        if (config_mod.isExcludedPathIn(scratch, config, child)) continue;
+        if (exclude_matcher.isExcluded(child)) continue;
         if (entry.stat.is_directory) {
-            try walk(allocator, scratch, workspace, config, query, child, depth + 1, result);
+            try walk(allocator, scratch, workspace, config, exclude_matcher, normalized_query, child, depth + 1, result);
             continue;
         }
         if (!path_util.looksLikeMarkdownFilePath(config, entry.name)) continue;
-        try addDocumentSymbols(allocator, scratch, workspace, query, child, result);
+        try addDocumentSymbols(allocator, workspace, normalized_query, child, result);
     }
+}
+
+fn directoryEntryLessThan(_: void, left: workspace_mod.DirectoryEntry, right: workspace_mod.DirectoryEntry) bool {
+    return std.mem.lessThan(u8, left.name, right.name);
 }
 
 fn addDocumentSymbols(
     allocator: Allocator,
-    scratch: Allocator,
     workspace: IWorkspace,
-    query: []const u8,
+    normalized_query: []const u8,
     uri: URI,
     result: *std.array_list.Managed(Symbol),
 ) !void {
-    var document = (try workspace.open(scratch, uri)) orelse return;
+    var doc_arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer doc_arena_state.deinit();
+    const doc_arena = doc_arena_state.allocator();
+    var document = (try workspace.open(doc_arena, uri)) orelse return;
     defer document.deinit();
-    var parsed = parser_adapter.parse(scratch, &document.document) catch return;
+    var parsed = parser_adapter.parse(doc_arena, &document.document) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return,
+    };
     defer parsed.deinit();
-    const toc = toc_mod.create(scratch, parsed.tokens, &document.document) catch return;
-    defer {
-        var owned = toc;
-        owned.deinit();
-    }
-    const symbols = document_symbols.provide(scratch, &toc, &.{}, .{}) catch return;
-    defer document_symbol_mod.deinitSymbols(scratch, symbols);
-    const uri_string = try uri.toString(scratch);
-    const normalized_query = try lowerAlloc(scratch, query);
-    try appendSymbols(allocator, uri_string, symbols, normalized_query, result);
+    var toc = toc_mod.create(doc_arena, parsed.tokens, &document.document) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return,
+    };
+    defer toc.deinit();
+    const symbols = try document_symbols.provide(doc_arena, &toc, &.{}, .{});
+    defer document_symbol_mod.deinitSymbols(doc_arena, symbols);
+    const uri_string = try uri.toString(doc_arena);
+    try appendSymbols(allocator, doc_arena, uri_string, symbols, normalized_query, result);
 }
 
 fn appendSymbols(
     allocator: Allocator,
+    scratch: Allocator,
     uri: []const u8,
     symbols: []const DocumentSymbol,
     query: []const u8,
     result: *std.array_list.Managed(Symbol),
 ) !void {
     for (symbols) |symbol| {
-        const lower_name = try lowerAlloc(allocator, symbol.name);
-        defer allocator.free(lower_name);
+        const lower_name = try lowerAlloc(scratch, symbol.name);
         if (fuzzyContains(lower_name, query)) {
+            const name = try allocator.dupe(u8, symbol.name);
+            errdefer allocator.free(name);
+            const uri_copy = try allocator.dupe(u8, uri);
+            errdefer allocator.free(uri_copy);
             try result.append(.{
-                .name = try allocator.dupe(u8, symbol.name),
-                .uri = try allocator.dupe(u8, uri),
+                .name = name,
+                .uri = uri_copy,
                 .range = symbol.selection_range,
             });
         }
-        try appendSymbols(allocator, uri, symbol.children, query, result);
+        try appendSymbols(allocator, scratch, uri, symbol.children, query, result);
     }
 }
 
-fn lowerAlloc(allocator: Allocator, value: []const u8) ![]u8 {
-    const out = try allocator.alloc(u8, value.len);
-    for (value, 0..) |byte, index| out[index] = std.ascii.toLower(byte);
-    return out;
+fn lowerAlloc(allocator: Allocator, value: []const u8) ![]const u8 {
+    return slugify_mod.lowercase(allocator, value);
 }
 
-/// Port of `util/string.ts` `fuzzyContains`.
+/// Port of `util/string.ts` `fuzzyContains` over Unicode scalar values so
+/// multi-byte UTF-8 lead/continuation bytes never produce false matches across
+/// unrelated characters.
 pub fn fuzzyContains(target: []const u8, query: []const u8) bool {
+    if (query.len == 0) return true;
     if (target.len < query.len) return false;
-    var last_index: ?usize = null;
-    for (query) |query_char| {
-        const start = if (last_index) |index| index + 1 else 0;
-        if (start >= target.len) return false;
-        const found = std.mem.indexOfScalarPos(u8, target, start, query_char) orelse return false;
-        last_index = found;
+    // Fast path for pure-ASCII query and target.
+    if (isAllAscii(query) and isAllAscii(target)) {
+        var last_index: ?usize = null;
+        for (query) |query_char| {
+            const start = if (last_index) |index| index + 1 else 0;
+            if (start >= target.len) return false;
+            const found = std.mem.indexOfScalarPos(u8, target, start, query_char) orelse return false;
+            last_index = found;
+        }
+        return true;
+    }
+    var target_pos: usize = 0;
+    var query_pos: usize = 0;
+    while (query_pos < query.len) {
+        const q = decodeCodepoint(query, query_pos);
+        query_pos += q.len;
+        var matched = false;
+        while (target_pos < target.len) {
+            const t = decodeCodepoint(target, target_pos);
+            target_pos += t.len;
+            if (t.cp == q.cp) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) return false;
     }
     return true;
+}
+
+fn isAllAscii(text: []const u8) bool {
+    for (text) |byte| if (byte >= 0x80) return false;
+    return true;
+}
+
+fn decodeCodepoint(text: []const u8, offset: usize) struct { cp: u21, len: usize } {
+    const len = std.unicode.utf8ByteSequenceLength(text[offset]) catch return .{ .cp = 0xFFFD, .len = 1 };
+    if (offset + len > text.len) return .{ .cp = 0xFFFD, .len = 1 };
+    const cp = std.unicode.utf8Decode(text[offset .. offset + len]) catch return .{ .cp = 0xFFFD, .len = 1 };
+    return .{ .cp = cp, .len = len };
 }
 
 const testing = @import("std").testing;

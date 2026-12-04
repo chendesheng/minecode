@@ -20,7 +20,7 @@ pub const Provider = struct {
     features: *MarkdownLanguageFeatures,
 
     const State = struct {
-        owner: *Provider,
+        client_allocator: Allocator,
         allocator: Allocator,
         callback: search.WorkspaceSymbolsCallback,
         active: bool = true,
@@ -39,11 +39,12 @@ pub const Provider = struct {
             if (!self.active) {
                 if (result) |maybe| {
                     const owned = maybe;
-                    if (owned) |symbols| workspace_symbols.deinitSymbols(self.owner.allocator, symbols);
+                    if (owned) |symbols| workspace_symbols.deinitSymbols(self.client_allocator, symbols);
                 } else |_| {}
                 return;
             }
             self.active = false;
+            self.request = null;
             const symbols_opt = result catch {
                 self.callback.complete(self.callback.context, &.{});
                 return;
@@ -52,22 +53,36 @@ pub const Provider = struct {
                 self.callback.complete(self.callback.context, &.{});
                 return;
             };
-            defer workspace_symbols.deinitSymbols(self.owner.allocator, symbols);
+            defer workspace_symbols.deinitSymbols(self.client_allocator, symbols);
             const converted = self.allocator.alloc(search.IWorkspaceSymbol, symbols.len) catch {
                 self.callback.complete(self.callback.context, error.OutOfMemory);
                 return;
             };
+            var built: usize = 0;
             for (symbols, 0..) |symbol, index| {
+                const name = self.allocator.dupe(u8, symbol.name) catch {
+                    for (converted[0..built]) |item| {
+                        self.allocator.free(item.name);
+                        self.allocator.free(item.resource);
+                    }
+                    self.allocator.free(converted);
+                    self.callback.complete(self.callback.context, error.OutOfMemory);
+                    return;
+                };
+                const resource = self.allocator.dupe(u8, symbol.uri) catch {
+                    self.allocator.free(name);
+                    for (converted[0..built]) |item| {
+                        self.allocator.free(item.name);
+                        self.allocator.free(item.resource);
+                    }
+                    self.allocator.free(converted);
+                    self.callback.complete(self.callback.context, error.OutOfMemory);
+                    return;
+                };
                 converted[index] = .{
-                    .name = self.allocator.dupe(u8, symbol.name) catch {
-                        self.callback.complete(self.callback.context, error.OutOfMemory);
-                        return;
-                    },
+                    .name = name,
                     .kind = @backingInt(document_symbol.SymbolKind.string),
-                    .resource = self.allocator.dupe(u8, symbol.uri) catch {
-                        self.callback.complete(self.callback.context, error.OutOfMemory);
-                        return;
-                    },
+                    .resource = resource,
                     .range = Range.init(
                         symbol.range.start.line + 1,
                         symbol.range.start.character + 1,
@@ -75,6 +90,7 @@ pub const Provider = struct {
                         symbol.range.end.character + 1,
                     ),
                 };
+                built = index + 1;
             }
             self.callback.complete(self.callback.context, converted);
         }
@@ -100,7 +116,7 @@ pub const Provider = struct {
     fn provide(context: *anyopaque, allocator: Allocator, query: []const u8, callback: search.WorkspaceSymbolsCallback) anyerror!IDisposable {
         const self: *Provider = @ptrCast(@alignCast(context));
         const state = try allocator.create(State);
-        state.* = .{ .owner = self, .allocator = allocator, .callback = callback };
+        state.* = .{ .client_allocator = self.features.allocator, .allocator = allocator, .callback = callback };
         const request = self.features.requestWorkspaceSymbols(
             allocator,
             query,

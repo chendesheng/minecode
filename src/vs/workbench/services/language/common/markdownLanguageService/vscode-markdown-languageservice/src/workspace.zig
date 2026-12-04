@@ -22,6 +22,7 @@ pub const OwnedTextDocument = struct {
     allocator: Allocator,
     text: []u8,
     document: TextDocument,
+    owned_uri: ?[]const u8 = null,
 
     pub fn init(allocator: Allocator, uri: []const u8, language_id: []const u8, version: i64, text: []const u8) !OwnedTextDocument {
         const owned = try allocator.dupe(u8, text);
@@ -35,8 +36,14 @@ pub const OwnedTextDocument = struct {
         return .{ .allocator = allocator, .text = text, .document = document };
     }
 
+    pub fn initOwnedUri(allocator: Allocator, uri: []const u8, language_id: []const u8, version: i64, text: []u8) !OwnedTextDocument {
+        const document = try TextDocument.init(allocator, uri, language_id, version, text);
+        return .{ .allocator = allocator, .text = text, .document = document, .owned_uri = uri };
+    }
+
     pub fn deinit(self: *OwnedTextDocument) void {
         self.document.deinit();
+        if (self.owned_uri) |uri| self.allocator.free(uri);
         self.allocator.free(self.text);
         self.* = undefined;
     }
@@ -143,9 +150,10 @@ pub fn collectMarkdownDocuments(
 
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     defer seen.deinit(scratch);
+    const exclude_matcher = config_mod.ExcludeMatcher.init(scratch, config);
 
     for (workspace.workspace_folders) |folder| {
-        try collectDirectoryMarkdownDocuments(workspace, allocator, scratch, config, folder, 0, &seen, &result);
+        try collectDirectoryMarkdownDocuments(workspace, allocator, scratch, config, &exclude_matcher, folder, 0, &seen, &result);
     }
     return result.toOwnedSlice(allocator);
 }
@@ -155,6 +163,7 @@ fn collectDirectoryMarkdownDocuments(
     allocator: Allocator,
     scratch: Allocator,
     config: *const config_mod.LsConfiguration,
+    exclude_matcher: *const config_mod.ExcludeMatcher,
     directory: URI,
     depth: usize,
     seen: *std.StringHashMapUnmanaged(void),
@@ -165,11 +174,11 @@ fn collectDirectoryMarkdownDocuments(
     const entries = workspace.readDirectory(scratch, directory) catch return;
     std.mem.sort(DirectoryEntry, entries, {}, directoryEntryLessThan);
     for (entries) |entry| {
-        if (entry.name.len == 0 or entry.name[0] == '.') continue;
+        if (entry.name.len == 0) continue;
         const child = uri_mod.joinPath(scratch, directory, entry.name) catch continue;
-        if (config_mod.isExcludedPathIn(scratch, config, child)) continue;
+        if (exclude_matcher.isExcluded(child)) continue;
         if (entry.stat.is_directory) {
-            try collectDirectoryMarkdownDocuments(workspace, allocator, scratch, config, child, depth + 1, seen, result);
+            try collectDirectoryMarkdownDocuments(workspace, allocator, scratch, config, exclude_matcher, child, depth + 1, seen, result);
             continue;
         }
         if (!path_util.looksLikeMarkdownFilePath(config, entry.name)) continue;
@@ -177,7 +186,9 @@ fn collectDirectoryMarkdownDocuments(
         const key = child.resourceKey(scratch) catch continue;
         const got = try seen.getOrPut(scratch, key);
         if (got.found_existing) continue;
-        try result.append(allocator, @constCast(try child.toString(allocator)));
+        const uri_copy: []u8 = @constCast(try child.toString(allocator));
+        errdefer allocator.free(uri_copy);
+        try result.append(allocator, uri_copy);
     }
 }
 
@@ -192,13 +203,20 @@ pub fn getWorkspaceFolder(arena: Allocator, workspace: IWorkspace, doc_uri: URI)
     var best: ?URI = null;
     for (workspace.workspace_folders) |folder| {
         if (!std.ascii.eqlIgnoreCase(folder.scheme, doc_uri.scheme)) continue;
-        if (!std.mem.eql(u8, folder.authority, doc_uri.authority)) continue;
-        const prefix = folder.path;
+        if (!uri_mod.authoritiesEql(folder.authority, doc_uri.authority)) continue;
+        var prefix = folder.path;
+        while (prefix.len > 1 and (prefix[prefix.len - 1] == '/' or prefix[prefix.len - 1] == '\\')) {
+            prefix = prefix[0 .. prefix.len - 1];
+        }
         const candidate = doc_uri.path;
-        if (candidate.len >= prefix.len and std.mem.startsWith(u8, candidate, prefix) and
-            (candidate.len == prefix.len or candidate[prefix.len] == '/' or candidate[prefix.len] == '\\'))
-        {
-            if (best == null or folder.path.len > best.?.path.len) best = folder;
+        const matches = if (std.mem.eql(u8, prefix, "/"))
+            candidate.len > 0 and candidate[0] == '/'
+        else
+            candidate.len >= prefix.len and
+                uri_mod.pathsEql(candidate[0..prefix.len], prefix) and
+                (candidate.len == prefix.len or candidate[prefix.len] == '/' or candidate[prefix.len] == '\\');
+        if (matches) {
+            if (best == null or prefix.len > best.?.path.len) best = folder;
         }
     }
     _ = arena;
@@ -212,7 +230,10 @@ pub fn openLinkToMarkdownFile(
     resource: URI,
 ) !?OwnedTextDocument {
     if (try workspace.open(allocator, resource)) |doc| return doc;
-    if (try tryAppendMarkdownFileExtension(allocator, config, resource)) |dot_md| {
+    var scratch_state = std.heap.ArenaAllocator.init(allocator);
+    defer scratch_state.deinit();
+    if (try tryAppendMarkdownFileExtension(scratch_state.allocator(), config, resource)) |dot_md| {
+        if (dot_md.path.ptr == resource.path.ptr) return null;
         return workspace.open(allocator, dot_md);
     }
     return null;
@@ -252,7 +273,9 @@ pub fn statLinkToMarkdownFileWithCache(
 ) !?URI {
     if (try statExists(workspace, allocator, link_uri, out_stat_cache)) return link_uri;
     if (try tryAppendMarkdownFileExtension(allocator, config, link_uri)) |dot_md| {
+        if (dot_md.path.ptr == link_uri.path.ptr) return null;
         if (try statExists(workspace, allocator, dot_md, out_stat_cache)) return dot_md;
+        allocator.free(dot_md.path);
     }
     return null;
 }

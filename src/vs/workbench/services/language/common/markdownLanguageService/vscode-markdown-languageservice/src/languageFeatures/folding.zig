@@ -112,10 +112,9 @@ fn collectBlockRanges(
 }
 
 fn foldingRangeKind(token: *const Token) ?FoldingRangeKind {
-    return if (token.type == .html_block and std.mem.startsWith(u8, token.content, "<!--"))
-        .comment
-    else
-        null;
+    if (token.type != .html_block) return null;
+    const trimmed = std.mem.trimStart(u8, token.content, " \t");
+    return if (std.mem.startsWith(u8, trimmed, "<!--")) .comment else null;
 }
 
 fn isFoldableToken(token: *const Token) bool {
@@ -142,7 +141,7 @@ fn isRegionMarker(text: []const u8, start: bool) bool {
     while (index < text.len and isLineWhitespace(text[index])) index += 1;
     if (!std.mem.startsWith(u8, text[index..], "<!--")) return false;
     index += 4;
-    while (index < text.len and isLineWhitespace(text[index])) index += 1;
+    while (index < text.len and (isLineWhitespace(text[index]) or text[index] == '\n')) index += 1;
     if (index < text.len and text[index] == '#') index += 1;
     const keyword = if (start) "region" else "endregion";
     if (!std.mem.startsWith(u8, text[index..], keyword)) return false;
@@ -162,7 +161,7 @@ fn isWordChar(byte: u8) bool {
 
 pub fn isEmptyOrWhitespace(value: []const u8) bool {
     for (value) |byte| {
-        if (byte != ' ' and byte != '\t' and byte != '\r') return false;
+        if (byte != ' ' and byte != '\t' and byte != '\r' and byte != '\x0b' and byte != '\x0c') return false;
     }
     return true;
 }

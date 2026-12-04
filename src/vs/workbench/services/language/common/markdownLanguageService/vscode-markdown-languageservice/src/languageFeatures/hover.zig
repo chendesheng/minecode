@@ -145,10 +145,12 @@ fn buildVideo(allocator: Allocator, uri: URI, width: usize) ![]const u8 {
     try out.appendSlice(try std.fmt.allocPrint(allocator, "{d}", .{width}));
     try out.appendSlice("\" src=\"");
     for (path) |byte| {
-        if (byte == '"') {
-            try out.appendSlice("&quot;");
-        } else {
-            try out.append(byte);
+        switch (byte) {
+            '"' => try out.appendSlice("&quot;"),
+            '&' => try out.appendSlice("&amp;"),
+            '<' => try out.appendSlice("&lt;"),
+            '>' => try out.appendSlice("&gt;"),
+            else => try out.append(byte),
         }
     }
     try out.appendSlice("\" autoplay loop controls muted></video>");
@@ -157,7 +159,9 @@ fn buildVideo(allocator: Allocator, uri: URI, width: usize) ![]const u8 {
 
 fn appendBracketPath(allocator: Allocator, out: *std.array_list.Managed(u8), path: []const u8) !void {
     if (md_links.needsAngleBracketLink(path)) {
+        try out.append('<');
         try out.appendSlice(try md_links.escapeForAngleBracketLink(allocator, path));
+        try out.append('>');
     } else {
         try out.appendSlice(path);
     }

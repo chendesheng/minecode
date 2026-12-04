@@ -161,10 +161,12 @@ pub const Command = struct {
             .{ .context = pending, .complete = Pending.ready },
         ) catch {
             pending.dispose();
+            self.notifications.err(.{ .text = failed_message });
             return;
         };
         pending.request = request orelse {
             pending.dispose();
+            self.notifications.err(.{ .text = failed_message });
             return;
         };
         self.pending = pending;

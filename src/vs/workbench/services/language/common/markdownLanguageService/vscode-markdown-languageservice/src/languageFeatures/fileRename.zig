@@ -103,7 +103,9 @@ pub fn shouldParticipateInLinkUpdate(
     if (options.enabled == .never) return false;
 
     if (options.include.len > 0) {
-        const expression = glob_mod.Expression.init(allocator, options.include, .{}) catch null;
+        var arena_state = std.heap.ArenaAllocator.init(allocator);
+        defer arena_state.deinit();
+        const expression = glob_mod.Expression.init(arena_state.allocator(), options.include, .{}) catch null;
         if (expression) |matcher| {
             if (matcher.matches(new_uri.path)) return true;
         }
@@ -151,21 +153,27 @@ pub const MdFileRenameProvider = struct {
         allocator: Allocator,
         edits: []const FileRename,
     ) !FileRenameResponse {
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+
         var builder = Builder.init(allocator);
         defer builder.deinit();
         var participating = std.array_list.Managed(FileRename).init(allocator);
         errdefer participating.deinit();
+        var emitted_ranges: std.StringHashMapUnmanaged(void) = .empty;
 
         for (edits) |edit| {
-            const stat = try self.workspace.statResource(allocator, edit.new_uri);
+            const stat = try self.workspace.statResource(scratch, edit.new_uri);
             const did_participate = if (stat != null and stat.?.is_directory)
-                try self.addDirectoryRenameEdits(allocator, edit, &builder)
+                try self.addDirectoryRenameEdits(scratch, edit, &builder, &emitted_ranges)
             else
-                try self.addSingleFileRenameEdits(allocator, edit, edits, &builder);
+                try self.addSingleFileRenameEdits(scratch, edit, edits, &builder, &emitted_ranges);
             if (did_participate) try participating.append(edit);
         }
 
-        const edit = try builder.finish();
+        var edit = try builder.finish();
+        errdefer edit.deinit();
         return .{
             .allocator = allocator,
             .participating_renames = try participating.toOwnedSlice(),
@@ -179,17 +187,18 @@ pub const MdFileRenameProvider = struct {
         edit: FileRename,
         all_edits: []const FileRename,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
         var did_participate = false;
 
         // Update all references to the file.
-        if (try self.addEditsForReferencesToFile(allocator, edit, builder)) {
+        if (try self.addEditsForReferencesToFile(allocator, edit, builder, emitted_ranges)) {
             did_participate = true;
         }
 
         // If the file moved was Markdown, we also need to update links in the
         // file itself.
-        if (try self.tryAddEditsInSelf(allocator, edit, all_edits, builder)) {
+        if (try self.tryAddEditsInSelf(allocator, edit, all_edits, builder, emitted_ranges)) {
             did_participate = true;
         }
         return did_participate;
@@ -200,7 +209,10 @@ pub const MdFileRenameProvider = struct {
         allocator: Allocator,
         edit: FileRename,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
+        if (config_mod.isExcludedPathIn(allocator, self.config, edit.new_uri)) return false;
+
         // First update every link that points to something in the moved dir.
         const all_links_in_workspace = try self.link_cache.entries(allocator);
 
@@ -214,14 +226,16 @@ pub const MdFileRenameProvider = struct {
                 if (std.mem.startsWith(u8, link.source().href_text, "#")) continue;
 
                 // Update links to the moved dir.
-                if (path_util.isParentDir(allocator, edit.old_uri, href.path)) {
+                if (path_util.isSameResource(edit.old_uri, href.path) or
+                    path_util.isParentDir(allocator, edit.old_uri, href.path))
+                {
                     const relative = try rename_mod.posixRelativePath(
                         allocator,
                         edit.old_uri.path,
                         href.path.path,
                     );
                     const new_uri = try uri_mod.joinPath(allocator, edit.new_uri, relative);
-                    if (try self.addLinkRenameEdit(allocator, entry.uri, link, new_uri, builder)) {
+                    if (try self.addLinkRenameEdit(allocator, entry.uri, link, new_uri, builder, emitted_ranges)) {
                         did_participate = true;
                         continue;
                     }
@@ -248,17 +262,22 @@ pub const MdFileRenameProvider = struct {
                     )) orelse continue;
 
                     var new_path_text: []const u8 = undefined;
-                    if (path_util.isParentDir(allocator, edit.old_uri, old_link.resource)) {
+                    if (path_util.isSameResource(edit.old_uri, old_link.resource) or
+                        path_util.isParentDir(allocator, edit.old_uri, old_link.resource))
+                    {
                         // The link still points within the directory being moved.
-                        // This means we just need to normalize the path in case
-                        // it was referencing any old names.
+                        // Normalize the path without prepending `./` to `../`
+                        // sibling paths.
                         const root_dir = try uri_mod.dirname(allocator, old_doc_uri);
                         const relative = try rename_mod.posixRelativePath(
                             allocator,
                             root_dir.path,
                             old_link.resource.path,
                         );
-                        new_path_text = try std.fmt.allocPrint(allocator, "./{s}", .{relative});
+                        new_path_text = if (std.mem.startsWith(u8, relative, "../") or std.mem.eql(u8, relative, ".."))
+                            relative
+                        else
+                            try std.fmt.allocPrint(allocator, "./{s}", .{relative});
                     } else {
                         const root_dir = try uri_mod.dirname(allocator, entry.uri);
                         new_path_text = try rename_mod.posixRelativePath(
@@ -271,8 +290,10 @@ pub const MdFileRenameProvider = struct {
                     const replacement_path = try encodeUri(allocator, new_path_text);
                     if (!std.mem.eql(u8, replacement_path, hrefPathText(link))) {
                         const text_edit = try rename_mod.getLinkRenameEdit(allocator, link, replacement_path);
-                        try builder.replace(entry.uri, text_edit.range, text_edit.new_text);
-                        did_participate = true;
+                        if (try recordEditRange(allocator, emitted_ranges, entry.uri, text_edit.range)) {
+                            try builder.replace(entry.uri, text_edit.range, text_edit.new_text);
+                            did_participate = true;
+                        }
                     }
                 }
             }
@@ -288,6 +309,7 @@ pub const MdFileRenameProvider = struct {
         edit: FileRename,
         all_edits: []const FileRename,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
         if (!path_util.looksLikeMarkdownUri(self.config, edit.new_uri)) return false;
         if (config_mod.isExcludedPathIn(allocator, self.config, edit.new_uri)) return false;
@@ -296,7 +318,7 @@ pub const MdFileRenameProvider = struct {
 
         var did_participate = false;
         for (cached.links.links) |*link| {
-            if (try self.addEditsForLinksInSelf(allocator, cached, link, edit, all_edits, builder)) {
+            if (try self.addEditsForLinksInSelf(allocator, cached, link, edit, all_edits, builder, emitted_ranges)) {
                 did_participate = true;
             }
         }
@@ -311,6 +333,7 @@ pub const MdFileRenameProvider = struct {
         edit: FileRename,
         all_edits: []const FileRename,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
         switch (linkHref(link)) {
             .internal => {},
@@ -351,7 +374,7 @@ pub const MdFileRenameProvider = struct {
         }
 
         const doc_uri = try uri_mod.parse(allocator, cached.document.uri);
-        return self.addLinkRenameEdit(allocator, doc_uri, link, resolved_resource, builder);
+        return self.addLinkRenameEdit(allocator, doc_uri, link, resolved_resource, builder, emitted_ranges);
     }
 
     /// Update links across the workspace for the new file name.
@@ -360,6 +383,7 @@ pub const MdFileRenameProvider = struct {
         allocator: Allocator,
         edit: FileRename,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
         if (config_mod.isExcludedPathIn(allocator, self.config, edit.new_uri)) return false;
 
@@ -372,7 +396,7 @@ pub const MdFileRenameProvider = struct {
             switch (reference) {
                 .link => |link_ref| {
                     const doc_uri = try uri_mod.parse(allocator, link_ref.base.location.uri);
-                    if (try self.addLinkRenameEdit(allocator, doc_uri, link_ref.link, edit.new_uri, builder)) {
+                    if (try self.addLinkRenameEdit(allocator, doc_uri, link_ref.link, edit.new_uri, builder, emitted_ranges)) {
                         did_participate = true;
                     }
                 },
@@ -389,6 +413,7 @@ pub const MdFileRenameProvider = struct {
         link: *const MdLink,
         new_uri: URI,
         builder: *Builder,
+        emitted_ranges: *std.StringHashMapUnmanaged(void),
     ) !bool {
         const href = switch (linkHref(link)) {
             .internal => |internal| internal,
@@ -406,10 +431,35 @@ pub const MdFileRenameProvider = struct {
         )) orelse return false;
 
         const text_edit = try rename_mod.getLinkRenameEdit(allocator, link, new_link_text);
+        // Skip no-op replacements (e.g. same-directory renames where relative
+        // links inside the moved file did not change).
+        if (!link.source().is_angle_bracket_link and std.mem.eql(u8, text_edit.new_text, link.source().href_text)) {
+            return false;
+        }
+        if (!try recordEditRange(allocator, emitted_ranges, doc, text_edit.range)) {
+            return false;
+        }
         try builder.replace(doc, text_edit.range, text_edit.new_text);
         return true;
     }
 };
+
+fn recordEditRange(
+    allocator: Allocator,
+    emitted: *std.StringHashMapUnmanaged(void),
+    doc: URI,
+    range: @import("../types/range.zig").Range,
+) !bool {
+    const key = try std.fmt.allocPrint(allocator, "{s}:{d}:{d}:{d}:{d}", .{
+        try doc.resourceKey(allocator),
+        range.start.line,
+        range.start.character,
+        range.end.line,
+        range.end.character,
+    });
+    const entry = try emitted.getOrPut(allocator, key);
+    return !entry.found_existing;
+}
 
 /// Upstream `MdLinkSource.hrefPathText` excludes the fragment for every link
 /// kind. The native scanner already excludes it for inline links and
@@ -442,15 +492,29 @@ fn linkHref(link: *const MdLink) document_link.LinkHref {
 /// other byte is percent-encoded.
 fn encodeUri(allocator: Allocator, text: []const u8) ![]const u8 {
     var out = std.array_list.Managed(u8).init(allocator);
-    for (text) |byte| {
+    errdefer out.deinit();
+    var index: usize = 0;
+    while (index < text.len) {
+        const byte = text[index];
+        // Preserve already-valid `%XX` percent-escape triplets so `%20` is not
+        // double-encoded into `%2520`.
+        if (byte == '%' and index + 2 < text.len and
+            std.ascii.isHex(text[index + 1]) and std.ascii.isHex(text[index + 2]))
+        {
+            try out.appendSlice(text[index .. index + 3]);
+            index += 3;
+            continue;
+        }
         if (isUriUnreserved(byte) or std.mem.indexOfScalar(u8, ";,/?:@&=+$-_.!~*'()#", byte) != null) {
             try out.append(byte);
+            index += 1;
             continue;
         }
         const hex = "0123456789ABCDEF";
         try out.append('%');
         try out.append(hex[byte >> 4]);
         try out.append(hex[byte & 0x0f]);
+        index += 1;
     }
     return out.toOwnedSlice();
 }

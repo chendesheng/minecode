@@ -636,7 +636,29 @@ const LinksRequest = struct {
             document.release();
             return;
         };
+        var built: usize = 0;
         for (input, 0..) |link, index| {
+            const url = allocator.dupe(u8, link.url) catch {
+                for (converted[0..built]) |owned| {
+                    if (owned.url) |u| allocator.free(u);
+                    if (owned.tooltip) |t| allocator.free(t);
+                }
+                allocator.free(converted);
+                callback.complete(callback.context, error.OutOfMemory);
+                document.release();
+                return;
+            };
+            const tooltip: ?[]const u8 = if (link.tooltip) |t| allocator.dupe(u8, t) catch {
+                allocator.free(url);
+                for (converted[0..built]) |owned| {
+                    if (owned.url) |u| allocator.free(u);
+                    if (owned.tooltip) |tt| allocator.free(tt);
+                }
+                allocator.free(converted);
+                callback.complete(callback.context, error.OutOfMemory);
+                document.release();
+                return;
+            } else null;
             converted[index] = .{
                 .range = Range.init(
                     link.range.start.line + 1,
@@ -644,15 +666,10 @@ const LinksRequest = struct {
                     link.range.end.line + 1,
                     link.range.end.character + 1,
                 ),
-                .url = allocator.dupe(u8, link.url) catch {
-                    for (converted[0..index]) |owned| if (owned.url) |url| allocator.free(url);
-                    allocator.free(converted);
-                    callback.complete(callback.context, error.OutOfMemory);
-                    document.release();
-                    return;
-                },
-                .tooltip = if (link.tooltip) |tooltip| allocator.dupe(u8, tooltip) catch null else null,
+                .url = url,
+                .tooltip = tooltip,
             };
+            built = index + 1;
         }
         callback.complete(callback.context, .{ .links = converted });
         document.release();
@@ -807,6 +824,13 @@ const PathCompletionRequest = struct {
         }
         var owned_list = list.?;
         defer owned_list.deinit();
+        const valid = document.model.getVersionId() == self.version and
+            isMarkdownLanguage(document.model.getLanguageId());
+        if (!valid) {
+            if (callback) |cb| if (callback_context) |ctx| cb(ctx, self, .{});
+            document.release();
+            return;
+        }
         const items = convertPathCompletionItems(allocator, owned_list.items) catch {
             if (callback) |cb| if (callback_context) |ctx| cb(ctx, self, error.OutOfMemory);
             document.release();
@@ -882,6 +906,13 @@ const SelectionRangeRequest = struct {
             if (maybe) |ranges_value| {
                 var ranges = ranges_value;
                 defer ranges.deinit();
+                const valid = document.model.getVersionId() == self.version and
+                    isMarkdownLanguage(document.model.getLanguageId());
+                if (!valid) {
+                    callback.complete(callback.context, error.ServerUnavailable);
+                    document.release();
+                    return;
+                }
                 const converted = convertSelectionRanges(allocator, ranges, self.positions.len) catch {
                     callback.complete(callback.context, error.OutOfMemory);
                     document.release();
@@ -939,6 +970,7 @@ const WorkspaceSymbolsRequest = struct {
         if (!self.active) return;
         self.active = false;
         self.client.cancel(self.id);
+        self.allocator.destroy(self);
     }
 
     fn ready(context: *anyopaque, result: anyerror!?[]markdown_language.WorkspaceSymbol) void {
@@ -946,12 +978,15 @@ const WorkspaceSymbolsRequest = struct {
         if (!self.active) {
             if (result) |maybe| {
                 const owned = maybe;
-                if (owned) |symbols| @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/workspaceSymbols.zig").deinitSymbols(self.allocator, symbols);
+                if (owned) |symbols| @import("markdownLanguageService/vscode-markdown-languageservice/src/languageFeatures/workspaceSymbols.zig").deinitSymbols(self.client.allocator, symbols);
             } else |_| {}
             return;
         }
         self.active = false;
-        self.callback.complete(self.callback.context, result);
+        const allocator = self.allocator;
+        const callback = self.callback;
+        callback.complete(callback.context, result);
+        allocator.destroy(self);
     }
 };
 
@@ -980,7 +1015,7 @@ const FileReferencesRequest = struct {
         if (!self.active) {
             if (result) |maybe| {
                 const owned = maybe;
-                if (owned) |locations| freeLocations(self.allocator, locations);
+                if (owned) |locations| freeLocations(self.client.allocator, locations);
             } else |_| {}
             return;
         }
@@ -1251,10 +1286,11 @@ pub const MarkdownLanguageFeatures = struct {
     client: ?*markdown_language.Client = null,
     path_completions_settings: ?*const fn (*anyopaque, ?[]const u8) PathCompletionSettings = null,
     path_completions_context: *anyopaque = undefined,
-    occurrences_highlight_enabled: ?*const fn (*anyopaque) bool = null,
+    occurrences_highlight_enabled: ?*const fn (*anyopaque, ?[]const u8) bool = null,
     occurrences_highlight_context: *anyopaque = undefined,
-    workspace_folder: ?[]const u8 = null,
-    diagnostics_options: ?*const fn (*anyopaque) diagnostics_mod.DiagnosticOptions = null,
+    workspace_folders: [][]u8 = &.{},
+    preferred_md_path_extension_style: markdown_language.PreferredMdPathExtensionStyle = .include_extension,
+    diagnostics_options: ?*const fn (*anyopaque, Allocator, ?[]const u8) diagnostics_mod.DiagnosticOptions = null,
     diagnostics_options_context: *anyopaque = undefined,
     diagnostics_publisher: ?*const fn (*anyopaque, []const u8, u32, []const diagnostics_mod.Diagnostic) void = null,
     diagnostics_publisher_context: *anyopaque = undefined,
@@ -1301,7 +1337,9 @@ pub const MarkdownLanguageFeatures = struct {
         return self;
     }
 
-    pub fn deinit(self: *MarkdownLanguageFeatures) void {
+    /// Detach all providers and open-document listeners while keeping the
+    /// worker client alive until editor teardown has canceled pending requests.
+    pub fn detach(self: *MarkdownLanguageFeatures) void {
         self.unregisterProviders();
         if (self.paste_drop_bundle) |bundle| {
             bundle.destroy();
@@ -1310,10 +1348,21 @@ pub const MarkdownLanguageFeatures = struct {
         while (self.documents.items.len > 0) {
             self.detachDocumentState(self.documents.items[self.documents.items.len - 1]);
         }
+    }
+
+    pub fn deinit(self: *MarkdownLanguageFeatures) void {
+        self.detach();
         self.documents.deinit();
+        self.freeWorkspaceFolders();
         if (self.client) |client| client.deinit();
         self.client = null;
         self.allocator.destroy(self);
+    }
+
+    fn freeWorkspaceFolders(self: *MarkdownLanguageFeatures) void {
+        for (self.workspace_folders) |folder| self.allocator.free(folder);
+        if (self.workspace_folders.len > 0) self.allocator.free(self.workspace_folders);
+        self.workspace_folders = &.{};
     }
 
     pub fn ensureClient(self: *MarkdownLanguageFeatures) !void {
@@ -1322,9 +1371,10 @@ pub const MarkdownLanguageFeatures = struct {
         client.attachWindow(self.window);
         client.setRevalidationCallback(.{ .context = self, .complete = onRevalidateDocuments });
         self.client = client;
-        if (self.workspace_folder) |folder| {
-            client.setWorkspaceFolder(folder) catch {};
+        if (self.workspace_folders.len > 0) {
+            client.setWorkspaceFolders(self.workspace_folders) catch {};
         }
+        client.setPreferredMdPathExtensionStyle(self.preferred_md_path_extension_style) catch {};
     }
 
     /// Worker notification: one or more open Markdown documents depend on a
@@ -1384,10 +1434,17 @@ pub const MarkdownLanguageFeatures = struct {
         allocator: Allocator,
         uri: service_uri.URI,
     ) !?service_workspace_mod.OwnedTextDocument {
-        const rendered = try uri.toString(allocator);
+        var scratch_state = std.heap.ArenaAllocator.init(allocator);
+        defer scratch_state.deinit();
+        const scratch = scratch_state.allocator();
+        const rendered = try uri.toString(scratch);
         for (self.documents.items) |document| {
             const document_uri = document.uri orelse continue;
-            if (!std.mem.eql(u8, document_uri, rendered)) continue;
+            const matched = std.mem.eql(u8, document_uri, rendered) or blk: {
+                const parsed = service_uri.parse(scratch, document_uri) catch break :blk false;
+                break :blk service_uri.URI.equals(parsed, uri);
+            };
+            if (!matched) continue;
             var text = try document.shared.model.getValue(.TextDefined, false);
             defer text.deinit();
             return try service_workspace_mod.OwnedTextDocument.init(
@@ -1402,9 +1459,38 @@ pub const MarkdownLanguageFeatures = struct {
     }
 
     pub fn setWorkspaceFolder(self: *MarkdownLanguageFeatures, folder: ?[]const u8) void {
-        self.workspace_folder = folder;
+        if (folder) |path| {
+            self.setWorkspaceFolders(&.{path});
+        } else {
+            self.setWorkspaceFolders(&.{});
+        }
+    }
+
+    pub fn setWorkspaceFolders(self: *MarkdownLanguageFeatures, folders: []const []const u8) void {
+        var owned: [][]u8 = &.{};
+        if (folders.len > 0) {
+            owned = self.allocator.alloc([]u8, folders.len) catch return;
+            var built: usize = 0;
+            for (folders, 0..) |folder, index| {
+                owned[index] = self.allocator.dupe(u8, folder) catch {
+                    for (owned[0..built]) |item| self.allocator.free(item);
+                    self.allocator.free(owned);
+                    return;
+                };
+                built = index + 1;
+            }
+        }
+        self.freeWorkspaceFolders();
+        self.workspace_folders = owned;
         if (self.client) |client| {
-            if (folder) |path| client.setWorkspaceFolder(path) catch {};
+            client.setWorkspaceFolders(self.workspace_folders) catch {};
+        }
+    }
+
+    pub fn setPreferredMdPathExtensionStyle(self: *MarkdownLanguageFeatures, style: markdown_language.PreferredMdPathExtensionStyle) void {
+        self.preferred_md_path_extension_style = style;
+        if (self.client) |client| {
+            client.setPreferredMdPathExtensionStyle(style) catch {};
         }
     }
 
@@ -1422,17 +1508,17 @@ pub const MarkdownLanguageFeatures = struct {
         return callback(self.path_completions_context, document_uri);
     }
 
-    pub fn setOccurrencesHighlightEnabled(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque) bool) void {
+    pub fn setOccurrencesHighlightEnabled(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque, ?[]const u8) bool) void {
         self.occurrences_highlight_context = context;
         self.occurrences_highlight_enabled = callback;
     }
 
-    fn occurrencesHighlightEnabled(self: *const MarkdownLanguageFeatures) bool {
+    fn occurrencesHighlightEnabled(self: *const MarkdownLanguageFeatures, document_uri: ?[]const u8) bool {
         const callback = self.occurrences_highlight_enabled orelse return true;
-        return callback(self.occurrences_highlight_context);
+        return callback(self.occurrences_highlight_context, document_uri);
     }
 
-    pub fn setDiagnosticsOptions(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque) diagnostics_mod.DiagnosticOptions) void {
+    pub fn setDiagnosticsOptions(self: *MarkdownLanguageFeatures, context: *anyopaque, callback: *const fn (*anyopaque, Allocator, ?[]const u8) diagnostics_mod.DiagnosticOptions) void {
         self.diagnostics_options_context = context;
         self.diagnostics_options = callback;
     }
@@ -1489,7 +1575,9 @@ pub const MarkdownLanguageFeatures = struct {
         const options_callback = self.diagnostics_options orelse return;
         const client = self.client orelse return;
         const uri = document.uri orelse return;
-        const options = options_callback(self.diagnostics_options_context);
+        var options_arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer options_arena.deinit();
+        const options = options_callback(self.diagnostics_options_context, options_arena.allocator(), uri);
         if (document.diagnostics_request) |request| {
             request.dispose();
             document.diagnostics_request = null;
@@ -1744,6 +1832,10 @@ pub const MarkdownLanguageFeatures = struct {
             .provide_code_actions = provideCodeActionsFallback,
             .request_code_actions = requestCodeActions,
         });
+        errdefer {
+            self.code_action_registration.?.dispose();
+            self.code_action_registration = null;
+        }
         const bundle = self.paste_drop_bundle orelse blk: {
             const created = try paste_drop_providers.Bundle.create(self.allocator, self.paste_drop_settings);
             created.workspace = self.paste_drop_workspace;
@@ -1888,6 +1980,7 @@ pub const MarkdownLanguageFeatures = struct {
         var owned = value;
         defer owned.deinit(found.client.allocator);
         const links = try allocator.alloc(languages.LocationLink, 1);
+        errdefer allocator.free(links);
         const range = Range.init(
             value.range.start.line + 1,
             value.range.start.character + 1,
@@ -1920,6 +2013,10 @@ pub const MarkdownLanguageFeatures = struct {
             callback.complete(callback.context, null);
             return null;
         };
+        if (!self.occurrencesHighlightEnabled(found.document.uri)) {
+            callback.complete(callback.context, null);
+            return null;
+        }
         if (found.document.version != @as(i64, @intCast(model.getVersionId()))) {
             found.document.syncFull();
             if (found.document.uri == null) {
@@ -2014,8 +2111,9 @@ pub const MarkdownLanguageFeatures = struct {
             found.client.allocator.free(locations);
         }
         const result = try allocator.alloc(languages.Location, locations.len);
+        var initialized: usize = 0;
         errdefer {
-            for (result) |location| allocator.free(location.uri);
+            for (result[0..initialized]) |location| allocator.free(location.uri);
             allocator.free(result);
         }
         for (locations, 0..) |location, index| {
@@ -2028,6 +2126,7 @@ pub const MarkdownLanguageFeatures = struct {
                     location.range.end.character + 1,
                 ),
             };
+            initialized = index + 1;
         }
         return result;
     }
@@ -2073,11 +2172,11 @@ pub const MarkdownLanguageFeatures = struct {
             .positions = positions_copy,
             .callback = callback,
         };
-        found.document.shared.retain();
         var service_positions = try arena.alloc(@import("markdownLanguageService/vscode-markdown-languageservice/src/types/position.zig").Position, positions.len);
         for (positions, 0..) |position, index| {
             service_positions[index] = .{ .line = position.lineNumber - 1, .character = position.column - 1 };
         }
+        found.document.shared.retain();
         request.id = found.client.requestSelectionRanges(
             found.document.uri.?,
             found.document.version,
