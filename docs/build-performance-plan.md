@@ -430,19 +430,61 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   (Zig 0.17 function values are comptime-only; the trampoline calls through a
   cast pointer without loading the function type). The base, platform,
   editor-core, editor and workbench layers pass unchanged.
+- **The diff widgets are concrete over `IEditorView`.** `DiffEditorWidget`,
+  the multi-diff widget, its item template and the workbench diff panes were
+  parameterized by `comptime View: type`, but production always passed the
+  type-erased `IEditorView`; now they are plain structs and tests recover the
+  concrete terminal view from the interface context. This removes the second
+  widget monomorphization from test binaries.
 - Pending: migrating high-fan-in `std.array_list.Managed` sites to unmanaged
-  containers, and making the diff-editor widgets concrete over `IEditorView`.
-  These change shared production types across many call sites and should land
-  as separate commits.
+  containers. The binary still contains both `array_list.Aligned` and
+  `array_list.AlignedManaged` instantiations for the same element types (for
+  example 4/4 for `[]const u8`, 3/2 for `Range`). Because a type only
+  disappears when *every* site migrates, this is a whole-type migration:
+  `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones. It
+  should land as separate, reviewable commits per element type.
 
-### Phase 4 — not implemented
+### Phase 4 — partially implemented
 
-`libghostty-vt.a` has a stable C header, but `terminalEmulator.zig` uses Zig
-APIs; the C-ABI seam needs a local shim library. `-Dmagickwand=false` was not
-added. Both are opt-in link-payload reductions, not compile-frontend wins.
+- **`zig build -Dmagickwand=false` landed.** The ImageMagick/zlib/libpng/libjpeg/
+  libtiff static archives are replaced by `ui/native/magickwand_stub.zig`. PNG
+  pass-through still works; other formats report `UnsupportedFormat`, image
+  tests skip, and `zig build -Dmagickwand=false` type-checks. The default keeps
+  the full decoder.
+- **`libghostty-vt.a` evaluated, deferred.** The pinned package does ship a
+  stable C API (`ghostty/vt.h` with terminal and render-state entry points),
+  but the terminal renderer consumes the Zig `RenderState.Row`/`Cell`/`Style`
+  values directly, including resolved foreground/background colors. Moving the
+  engine behind C ABI would need a flattened per-frame cell snapshot and a
+  renderer rewrite, not a thin shim; it is a separate project with its own
+  performance validation. The installed `ghostty-vt` module still participates
+  in the main LLVM module.
 
-### Phase 5 — partially implemented
+### Phase 5 — substantially advanced, not complete
 
-Only the `check-workbench` registration check landed. Breaking the
-`editor/browser ↔ editor/contrib` and `workbench/{browser,services} ↔
-workbench/contrib` cycles requires the multi-PR refactor described above.
+Landed:
+- moved the `viewModelImpl` tests/Fixture to
+  `editor/test/browser/viewModel/viewModelImpl.test.zig`, removing the
+  `editor/common -> editor/browser` test edges;
+- inverted `workbench/browser -> workbench.common.main`: a `register_menus`
+  host hook is called by the terminal composition root;
+- split the contribution stylesheets into
+  `editor/contrib/editorContribCss.zig` (nine `editor/browser ->
+  editor/contrib` edges removed; the folding sheet stays with the core margin
+  that paints it);
+- moved the search/SCM sheets out of the shell `workbenchCss` registry into
+  the views that register their own documents (three edges removed);
+- `check-workbench` now enforces the sub-layer rules with a shrinking
+  `scripts/workbench-sub-layer-imports.txt`; stale exception lines fail the
+  check. Test-path imports are reported separately.
+
+Remaining production edges (83 exception lines at the last measurement) are
+concentrated in a few hubs that need registries or type-erased contracts:
+`editorPane.zig` (20 workbench-contrib input/pane types),
+`codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
+`diffEditorWidget.zig` (8 contribution service bundles),
+`editorService.zig` (8 input/media/multi-diff types plus `positionConverter`),
+`codeEditorWidgetTerminalInput.zig` (6), and the folding/sticky-scroll/ghost
+text adapters. Fully breaking them is the multi-PR ownership change the plan
+anticipated; each hub needs its factories moved to the owning contribution and
+a registry seam in the browser layer.
