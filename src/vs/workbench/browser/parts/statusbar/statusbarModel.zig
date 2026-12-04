@@ -55,7 +55,7 @@ pub const VisibilityChange = struct {
 
 pub const StatusbarModel = struct {
     allocator: Allocator,
-    entries_list: std.array_list.Managed(Entry),
+    entries_list: std.ArrayList(Entry),
     hidden: std.StringHashMap(void),
     on_did_change_entry_visibility: Emitter(VisibilityChange),
     next_handle: EntryHandle = 1,
@@ -69,7 +69,7 @@ pub const StatusbarModel = struct {
     pub fn init(allocator: Allocator) StatusbarModel {
         return .{
             .allocator = allocator,
-            .entries_list = std.array_list.Managed(Entry).init(allocator),
+            .entries_list = .empty,
             .hidden = std.StringHashMap(void).init(allocator),
             .on_did_change_entry_visibility = Emitter(VisibilityChange).init(allocator),
         };
@@ -80,7 +80,7 @@ pub const StatusbarModel = struct {
         while (ids.next()) |id| self.allocator.free(id.*);
         self.hidden.deinit();
         self.on_did_change_entry_visibility.deinit();
-        self.entries_list.deinit();
+        self.entries_list.deinit(self.allocator);
     }
 
     /// Entries in display order.
@@ -109,7 +109,7 @@ pub const StatusbarModel = struct {
         self.next_handle += 1;
         var item = StatusbarItem.init(entry);
         item.setTheme(self.theme);
-        try self.entries_list.append(.{
+        try self.entries_list.append(self.allocator, .{
             .handle = handle,
             .id = id,
             .alignment = alignment,
@@ -212,12 +212,12 @@ pub const StatusbarModel = struct {
     /// Entries with the given alignment, in display order. The returned slice
     /// is allocated and owned by the caller.
     pub fn getEntries(self: *const StatusbarModel, allocator: Allocator, alignment: StatusbarAlignment) ![]Entry {
-        var result = std.array_list.Managed(Entry).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(Entry) = .empty;
+        errdefer result.deinit(allocator);
         for (self.entries_list.items) |entry| {
-            if (entry.alignment == alignment) try result.append(entry);
+            if (entry.alignment == alignment) try result.append(allocator, entry);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     //#region Focus
@@ -393,8 +393,8 @@ pub const StatusbarModel = struct {
         };
         std.mem.sort(usize, numbered.items, sort_context, numberedLessThan);
 
-        var sorted = std.array_list.Managed(Entry).init(self.allocator);
-        errdefer sorted.deinit();
+        var sorted: std.ArrayList(Entry) = .empty;
+        errdefer sorted.deinit(self.allocator);
 
         var handled = std.StringHashMap(void).init(self.allocator);
         defer handled.deinit();
@@ -403,11 +403,11 @@ pub const StatusbarModel = struct {
             const entry = self.entries_list.items[index];
             if (relative.get(entry.id)) |relative_indices| {
                 try self.appendRelative(&sorted, relative_indices.items, .left);
-                try sorted.append(entry);
+                try sorted.append(self.allocator, entry);
                 try self.appendRelative(&sorted, relative_indices.items, .right);
                 handled.put(entry.id, {}) catch {};
             } else {
-                try sorted.append(entry);
+                try sorted.append(self.allocator, entry);
             }
         }
 
@@ -424,10 +424,10 @@ pub const StatusbarModel = struct {
                 }
             }
             std.mem.sort(usize, remaining.items, self.entries_list.items, relativeLessThan);
-            for (remaining.items) |index| try sorted.append(self.entries_list.items[index]);
+            for (remaining.items) |index| try sorted.append(self.allocator, self.entries_list.items[index]);
         }
 
-        self.entries_list.deinit();
+        self.entries_list.deinit(self.allocator);
         self.entries_list = sorted;
     }
 
@@ -448,7 +448,7 @@ pub const StatusbarModel = struct {
 
     fn appendRelative(
         self: *const StatusbarModel,
-        sorted: *std.array_list.Managed(Entry),
+        sorted: *std.ArrayList(Entry),
         indices: []const usize,
         alignment: StatusbarAlignment,
     ) !void {
@@ -461,7 +461,7 @@ pub const StatusbarModel = struct {
             try selected.append(index);
         }
         std.mem.sort(usize, selected.items, self.entries_list.items, relativeLessThan);
-        for (selected.items) |index| try sorted.append(self.entries_list.items[index]);
+        for (selected.items) |index| try sorted.append(self.allocator, self.entries_list.items[index]);
     }
 
     fn relativeLessThan(all_entries: []const Entry, a: usize, b: usize) bool {
