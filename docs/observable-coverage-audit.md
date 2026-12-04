@@ -248,8 +248,8 @@ comparison at the pinned upstream commit classifies the files as follows:
      observables (landed).
   7. Testing `testServiceImpl.ts` / `mainThreadTesting.ts` (provider count
      and capability keys landed through `bindContextKey`; the controller
-     label/capability map itself is still plain), code-action light bulb, and
-     merge-editor `diffComputer.ts` (landed:
+     label/capability map itself is still plain), code-action light bulb
+     (lightbulb info landed), and merge-editor `diffComputer.ts` (landed:
      `mergeEditor.diffAlgorithm` is observed).
 - **Event-shaped contracts (22)**: the port's public/internal contract is an
   `Event` or the observable is an opt-in optimization with no terminal
