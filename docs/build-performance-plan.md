@@ -450,7 +450,9 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   lists; the few remaining `u32` symbols come from generic/test code and
   dependencies. The menu registry's `MenuEntry` and the activity service/bar
   `Activity` lists are unmanaged as well: the total `AlignedManaged` count is
-  now 5,790 (from 6,017), with eleven element types fully migrated.
+  now 5,663 (from 6,017). Thirteen element types are fully migrated; the
+  ordered/staged `CustomLine` lists and the keybinding resolver's alias,
+  map and lookup `ResolvedKeybindingItem` lists were the latest additions.
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
   `usize`/large struct lists are similar. Each type only removes the duplicate
