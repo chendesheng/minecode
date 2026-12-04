@@ -240,8 +240,8 @@ pub const UnicodeTextModelHighlighter = struct {
         var regex = try RegExp.init(pattern, .{});
         defer regex.deinit();
 
-        var ranges = ArrayList(Range).init(allocator);
-        errdefer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        errdefer ranges.deinit(allocator);
         var has_more = false;
 
         var ambiguous_character_count: usize = 0;
@@ -290,7 +290,7 @@ pub const UnicodeTextModelHighlighter = struct {
                         break :outer;
                     }
 
-                    try ranges.append(Range.init(line_number, start_index + 1, line_number, end_index + 1));
+                    try ranges.append(allocator, Range.init(line_number, start_index + 1, line_number, end_index + 1));
                 }
 
                 // Always advance by at least one byte, even for an empty match.
@@ -301,7 +301,7 @@ pub const UnicodeTextModelHighlighter = struct {
 
         return .{
             .allocator = allocator,
-            .ranges = try ranges.toOwnedSlice(),
+            .ranges = try ranges.toOwnedSlice(allocator),
             .hasMore = has_more,
             .ambiguousCharacterCount = ambiguous_character_count,
             .invisibleCharacterCount = invisible_character_count,

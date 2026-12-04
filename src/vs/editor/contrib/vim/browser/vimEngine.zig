@@ -1822,9 +1822,9 @@ pub const VimEngine = struct {
             matches.deinit();
         }
 
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
-        for (matches.items) |match| try ranges.append(match.range);
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
+        for (matches.items) |match| try ranges.append(self.allocator, match.range);
         if (current) |range| {
             var included = false;
             for (ranges.items) |match| {
@@ -1833,7 +1833,7 @@ pub const VimEngine = struct {
                     break;
                 }
             }
-            if (!included) try ranges.append(range);
+            if (!included) try ranges.append(self.allocator, range);
         }
         self.editor.setSearchHighlights(ranges.items, current);
     }

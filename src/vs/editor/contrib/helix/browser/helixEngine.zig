@@ -1968,8 +1968,8 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
         var range_selections = ArrayList(Selection).init(self.allocator);
         defer range_selections.deinit();
         var texts = ArrayList([]u8).init(self.allocator);
@@ -1981,7 +1981,7 @@ pub const HelixEngine = struct {
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
-            try ranges.append(range);
+            try ranges.append(self.allocator, range);
             try range_selections.append(selection);
             try edits.append(.{ .range = range, .text = "" });
         }
@@ -2011,8 +2011,8 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
         var range_selections = ArrayList(Selection).init(self.allocator);
         defer range_selections.deinit();
         var texts = ArrayList([]u8).init(self.allocator);
@@ -2024,7 +2024,7 @@ pub const HelixEngine = struct {
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
-            try ranges.append(range);
+            try ranges.append(self.allocator, range);
             try range_selections.append(selection);
             try edits.append(.{ .range = range, .text = "" });
         }
@@ -2083,10 +2083,10 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
 
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
         for (normalized) |selection| {
-            try ranges.append(try self.effectiveRange(selection));
+            try ranges.append(self.allocator, try self.effectiveRange(selection));
         }
         var texts = ArrayList([]u8).init(self.allocator);
         defer {
@@ -3171,9 +3171,9 @@ pub const HelixEngine = struct {
             matches.deinit();
         }
 
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
-        for (matches.items) |match| try ranges.append(match.range);
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
+        for (matches.items) |match| try ranges.append(self.allocator, match.range);
         if (current) |range| {
             var included = false;
             for (ranges.items) |match| {
@@ -3182,7 +3182,7 @@ pub const HelixEngine = struct {
                     break;
                 }
             }
-            if (!included) try ranges.append(range);
+            if (!included) try ranges.append(self.allocator, range);
         }
         self.editor.setSearchHighlights(ranges.items, current);
     }

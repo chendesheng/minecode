@@ -1116,8 +1116,8 @@ pub const TextModel = struct {
             return try TextModelSearch.findMatches(self, searchParams, full_range, captureMatches, limitResultCount);
         }
 
-        var searchRanges = try ArrayList(Range).initCapacity(allocator, rawSearchScope.?.len);
-        defer searchRanges.deinit();
+        var searchRanges = try std.ArrayList(Range).initCapacity(allocator, rawSearchScope.?.len);
+        defer searchRanges.deinit(allocator);
 
         for (rawSearchScope.?) |rawSearchRange| {
             searchRanges.appendAssumeCapacity(self.validateRange(rawSearchRange));
@@ -1131,8 +1131,8 @@ pub const TextModel = struct {
             }.lessThan);
         }
 
-        var uniqueSearchRanges = try ArrayList(Range).initCapacity(allocator, searchRanges.items.len);
-        defer uniqueSearchRanges.deinit();
+        var uniqueSearchRanges = try std.ArrayList(Range).initCapacity(allocator, searchRanges.items.len);
+        defer uniqueSearchRanges.deinit(allocator);
 
         for (searchRanges.items) |searchRange| {
             if (uniqueSearchRanges.items.len > 0) {

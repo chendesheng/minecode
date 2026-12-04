@@ -10,14 +10,14 @@ const FoldingModel = @import("./foldingModel.zig").FoldingModel;
 pub const HiddenRangeModel = struct {
     allocator: Allocator,
     folding_model: *FoldingModel,
-    hidden_ranges: ArrayList(Range),
+    hidden_ranges: std.ArrayList(Range),
     has_line_changes: bool = false,
 
     pub fn init(allocator: Allocator, folding_model: *FoldingModel) HiddenRangeModel {
         return .{
             .allocator = allocator,
             .folding_model = folding_model,
-            .hidden_ranges = ArrayList(Range).init(allocator),
+            .hidden_ranges = .empty,
         };
     }
 
@@ -28,7 +28,7 @@ pub const HiddenRangeModel = struct {
     }
 
     pub fn deinit(self: *HiddenRangeModel) void {
-        self.hidden_ranges.deinit();
+        self.hidden_ranges.deinit(self.allocator);
     }
 
     fn updateFromListener(context: *anyopaque) void {
@@ -41,8 +41,8 @@ pub const HiddenRangeModel = struct {
             self.hidden_ranges.clearRetainingCapacity();
             return;
         };
-        var new_ranges = ArrayList(Range).init(self.allocator);
-        defer new_ranges.deinit();
+        var new_ranges: std.ArrayList(Range) = .empty;
+        defer new_ranges.deinit(self.allocator);
 
         var last_collapsed_start: usize = std.math.maxInt(usize);
         var last_collapsed_end: usize = 0;
@@ -51,13 +51,13 @@ pub const HiddenRangeModel = struct {
             const start_line = regions.getStartLineNumber(i) + 1;
             const end_line = regions.getEndLineNumber(i);
             if (last_collapsed_start <= start_line and end_line <= last_collapsed_end) continue;
-            new_ranges.append(Range.init(start_line, 1, end_line, 1)) catch return;
+            new_ranges.append(self.allocator, Range.init(start_line, 1, end_line, 1)) catch return;
             last_collapsed_start = start_line;
             last_collapsed_end = end_line;
         }
 
         self.hidden_ranges.clearRetainingCapacity();
-        self.hidden_ranges.appendSlice(new_ranges.items) catch return;
+        self.hidden_ranges.appendSlice(self.allocator, new_ranges.items) catch return;
         self.has_line_changes = false;
     }
 

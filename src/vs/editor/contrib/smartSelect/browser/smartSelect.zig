@@ -223,11 +223,11 @@ pub const SmartSelectController = struct {
             const start = selection.getStartPosition();
             const end = selection.getEndPosition();
 
-            var filtered = ArrayList(Range).init(self.allocator);
-            defer filtered.deinit();
+            var filtered: std.ArrayList(Range) = .empty;
+            defer filtered.deinit(self.allocator);
             for (provided[index]) |range| {
                 if (Range.containsPosition(&range, &start) and Range.containsPosition(&range, &end)) {
-                    try filtered.append(range);
+                    try filtered.append(self.allocator, range);
                 }
             }
 
@@ -362,14 +362,14 @@ pub fn provideSelectionRanges(
         try provider_list.insert(0, bracket_interface);
     }
 
-    var raw = ArrayList(ArrayList(Range)).init(allocator);
+    var raw = ArrayList(std.ArrayList(Range)).init(allocator);
     defer {
-        for (raw.items) |*bucket| bucket.deinit();
+        for (raw.items) |*bucket| bucket.deinit(allocator);
         raw.deinit();
     }
     try raw.ensureTotalCapacity(positions.len);
     for (0..positions.len) |_| {
-        try raw.append(ArrayList(Range).init(allocator));
+        try raw.append(std.ArrayList(Range).empty);
     }
 
     for (provider_list.items) |provider| {
@@ -388,7 +388,7 @@ pub fn provideSelectionRanges(
             if (index >= raw.items.len) break;
             for (provider_ranges) |selection_range| {
                 if (Range.containsPosition(&selection_range.range, &positions[index])) {
-                    try raw.items[index].append(selection_range.range);
+                    try raw.items[index].append(allocator, selection_range.range);
                 }
             }
         }
@@ -418,29 +418,29 @@ fn finishBucket(
 
     std.sort.heap(Range, @constCast(raw_ranges), {}, rangeLessThan);
 
-    var one = ArrayList(Range).init(allocator);
-    defer one.deinit();
+    var one: std.ArrayList(Range) = .empty;
+    defer one.deinit(allocator);
     var last: ?Range = null;
     for (raw_ranges) |range| {
         if (last == null) {
-            try one.append(range);
+            try one.append(allocator, range);
             last = range;
             continue;
         }
         const previous = last.?;
         if (Range.containsRange(&range, &previous) and !Range.equalsRange(range, previous)) {
-            try one.append(range);
+            try one.append(allocator, range);
             last = range;
         }
     }
 
     if (!options.select_leading_and_trailing_whitespace or one.items.len == 0) {
-        return one.toOwnedSlice();
+        return one.toOwnedSlice(allocator);
     }
 
-    var with_trivia = ArrayList(Range).init(allocator);
-    defer with_trivia.deinit();
-    try with_trivia.append(one.items[0]);
+    var with_trivia: std.ArrayList(Range) = .empty;
+    defer with_trivia.deinit(allocator);
+    try with_trivia.append(allocator, one.items[0]);
     var index: usize = 1;
     while (index < one.items.len) : (index += 1) {
         const prev = one.items[index - 1];
@@ -457,7 +457,7 @@ fn finishBucket(
                 Range.containsRange(&cur, &range_no_whitespace) and
                 !Range.equalsRange(cur, range_no_whitespace))
             {
-                try with_trivia.append(range_no_whitespace);
+                try with_trivia.append(allocator, range_no_whitespace);
             }
 
             const range_full = Range.init(
@@ -471,12 +471,12 @@ fn finishBucket(
                 Range.containsRange(&cur, &range_full) and
                 !Range.equalsRange(cur, range_full))
             {
-                try with_trivia.append(range_full);
+                try with_trivia.append(allocator, range_full);
             }
         }
-        try with_trivia.append(cur);
+        try with_trivia.append(allocator, cur);
     }
-    return with_trivia.toOwnedSlice();
+    return with_trivia.toOwnedSlice(allocator);
 }
 
 fn rangeLessThan(_: void, a: Range, b: Range) bool {

@@ -62,10 +62,10 @@ pub const BracketSelectionRangeProvider = struct {
             var bucket = ArrayList(SelectionRange).init(allocator);
             errdefer bucket.deinit();
 
-            var ranges = std.StringHashMap(ArrayList(Range)).init(allocator);
+            var ranges = std.StringHashMap(std.ArrayList(Range)).init(allocator);
             defer {
                 var values = ranges.valueIterator();
-                while (values.next()) |list| list.deinit();
+                while (values.next()) |list| list.deinit(allocator);
                 ranges.deinit();
             }
 
@@ -94,7 +94,7 @@ fn bracketsRight(
     model: *TextModel,
     service: *LanguageConfigurationService,
     start_position: Position,
-    ranges: *std.StringHashMap(ArrayList(Range)),
+    ranges: *std.StringHashMap(std.ArrayList(Range)),
     token: CancellationToken,
 ) !void {
     var counts = std.StringHashMap(i32).init(allocator);
@@ -117,8 +117,8 @@ fn bracketsRight(
             try counts.put(key, @max(0, value));
             if (value < 0) {
                 const entry = try ranges.getOrPut(key);
-                if (!entry.found_existing) entry.value_ptr.* = ArrayList(Range).init(allocator);
-                try entry.value_ptr.append(bracket.range);
+                if (!entry.found_existing) entry.value_ptr.* = .empty;
+                try entry.value_ptr.append(allocator, bracket.range);
             }
         }
 
@@ -131,7 +131,7 @@ fn bracketsLeft(
     model: *TextModel,
     service: *LanguageConfigurationService,
     start_position: Position,
-    ranges: *std.StringHashMap(ArrayList(Range)),
+    ranges: *std.StringHashMap(std.ArrayList(Range)),
     bucket: *ArrayList(SelectionRange),
     token: CancellationToken,
 ) !void {

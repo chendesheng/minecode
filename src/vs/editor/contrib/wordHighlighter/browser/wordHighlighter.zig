@@ -475,7 +475,7 @@ pub const WordHighlighter = struct {
     settings: WordHighlighterSettings,
 
     /// Sorted occurrence ranges, for navigation.
-    ranges: ArrayList(Range),
+    ranges: std.ArrayList(Range),
     /// Decoration values handed to the view.
     decorations: ArrayList(editorBrowser.Decoration),
 
@@ -511,12 +511,12 @@ pub const WordHighlighter = struct {
             .model = editor.model,
             .host = host,
             .settings = settings,
-            .ranges = ArrayList(Range).init(allocator),
+            .ranges = .empty,
             .decorations = ArrayList(editorBrowser.Decoration).init(allocator),
             .text_focused = host.has_text_focus(host.context),
             .session = editor.word_highlight_session,
         };
-        errdefer self.ranges.deinit();
+        errdefer self.ranges.deinit(allocator);
         errdefer self.decorations.deinit();
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onModelContentChanged);
         errdefer editor.model.removeDidChangeContentListener(self.content_listener);
@@ -549,7 +549,7 @@ pub const WordHighlighter = struct {
         self.editor.on_did_change_cursor_position.unlisten(self.cursor_listener);
         if (self.session) |session| session.detach(self) else _ = self.stopAll();
         self.pending_documents.deinit(self.allocator);
-        self.ranges.deinit();
+        self.ranges.deinit(self.allocator);
         self.decorations.deinit();
         self.allocator.destroy(self);
     }
@@ -762,7 +762,7 @@ pub const WordHighlighter = struct {
         self.decorations.clearRetainingCapacity();
         var failed = false;
         for (highlights) |highlight| {
-            self.ranges.append(highlight.range) catch {
+            self.ranges.append(self.allocator, highlight.range) catch {
                 failed = true;
                 break;
             };

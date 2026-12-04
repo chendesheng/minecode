@@ -68,7 +68,7 @@ pub const ProjectedViewModelLines = struct {
     word_break: WordBreak,
     /// Model line ranges hidden by folding. The projections carry the actual
     /// visibility flag; this list is the normalized source used to rebuild it.
-    hidden_ranges: ArrayList(Range),
+    hidden_ranges: std.ArrayList(Range),
     /// Tracked decorations mirroring upstream `_hiddenAreasDecorationIds`; the
     /// model adjusts them across edits so a fold stays on its content.
     hidden_decoration_ids: []u64 = &.{},
@@ -119,7 +119,7 @@ pub const ProjectedViewModelLines = struct {
             .tab_size = @max(tab_size, 1),
             .wrapping_indent = wrapping_indent,
             .word_break = word_break,
-            .hidden_ranges = ArrayList(Range).init(allocator),
+            .hidden_ranges = .empty,
             .cursor_line_content = ArrayList(u8).init(allocator),
             .view_line_content = ArrayList(u8).init(allocator),
             .view_line_tokens = null,
@@ -137,7 +137,7 @@ pub const ProjectedViewModelLines = struct {
         for (self.projections.items) |*projection| projection.deinit();
         self.projections.deinit();
         self.prefix.deinit();
-        self.hidden_ranges.deinit();
+        self.hidden_ranges.deinit(self.allocator);
         self.model.getAllocator().free(self.hidden_decoration_ids);
         self.classifier.deinit();
         self.cursor_line_content.deinit();
@@ -198,11 +198,11 @@ pub const ProjectedViewModelLines = struct {
     /// toggled and the prefix sum updated. If every line would be hidden the
     /// ranges are dropped again, as upstream does.
     pub fn setHiddenAreas(self: *ProjectedViewModelLines, ranges: []const Range) !bool {
-        var validated = ArrayList(Range).init(self.allocator);
-        defer validated.deinit();
+        var validated: std.ArrayList(Range) = .empty;
+        defer validated.deinit(self.allocator);
         for (ranges) |range| {
             if (range.startLineNumber == 0 or range.endLineNumber == 0) continue;
-            try validated.append(self.model.validateRange(range));
+            try validated.append(self.allocator, self.model.validateRange(range));
         }
         const normalized = try normalizeLineRanges(self.allocator, validated.items);
         defer self.allocator.free(normalized);
@@ -337,17 +337,17 @@ pub const ProjectedViewModelLines = struct {
     }
 
     fn refreshHiddenRanges(self: *ProjectedViewModelLines) !void {
-        var ranges = ArrayList(Range).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        defer ranges.deinit(self.allocator);
         for (self.hidden_decoration_ids) |id| {
             const range = self.model.getDecorationRange(id) orelse continue;
-            try ranges.append(range);
+            try ranges.append(self.allocator, range);
         }
         self.hidden_ranges.clearRetainingCapacity();
         if (ranges.items.len > 0) {
             const normalized = try normalizeLineRanges(self.allocator, ranges.items);
             defer self.allocator.free(normalized);
-            try self.hidden_ranges.appendSlice(normalized);
+            try self.hidden_ranges.appendSlice(self.allocator, normalized);
         }
     }
 
@@ -1205,21 +1205,21 @@ fn normalizeLineRanges(allocator: Allocator, ranges: []const Range) ![]Range {
     defer allocator.free(sorted);
     std.mem.sort(Range, sorted, {}, rangeLess);
 
-    var result = ArrayList(Range).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Range) = .empty;
+    errdefer result.deinit(allocator);
     var current_start = sorted[0].startLineNumber;
     var current_end = sorted[0].endLineNumber;
     for (sorted[1..]) |range| {
         if (range.startLineNumber > current_end + 1) {
-            try result.append(Range.init(current_start, 1, current_end, 1));
+            try result.append(allocator, Range.init(current_start, 1, current_end, 1));
             current_start = range.startLineNumber;
             current_end = range.endLineNumber;
         } else if (range.endLineNumber > current_end) {
             current_end = range.endLineNumber;
         }
     }
-    try result.append(Range.init(current_start, 1, current_end, 1));
-    return try result.toOwnedSlice();
+    try result.append(allocator, Range.init(current_start, 1, current_end, 1));
+    return try result.toOwnedSlice(allocator);
 }
 
 fn rangesEqual(a: []const Range, b: []const Range) bool {
