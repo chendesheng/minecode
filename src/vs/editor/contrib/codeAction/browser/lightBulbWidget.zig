@@ -16,6 +16,7 @@ const editor_theme = @import("../../../common/editorTheme.zig");
 const codeAction = @import("codeAction.zig");
 const model = @import("codeActionModel.zig");
 const Anchor = @import("../../../../platform/contextview/browser/contextMenuService.zig").Anchor;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const LightBulbInfo = struct { icon: icon_presentation.Icon, auto_run: bool, preferred: bool, ai: bool, all_ai: bool };
 pub fn computeLightBulbInfo(actions: *const codeAction.ManagedCodeActionSet) ?LightBulbInfo {
@@ -40,13 +41,27 @@ pub const LightBulbWidget = struct {
     on_click: *const fn (*anyopaque, Anchor) void,
     position: ?Position = null,
     gutter_position: ?Position = null,
-    info: ?LightBulbInfo = null,
+    info_observable: *observableModule.ObservableValue(?LightBulbInfo, void),
     /// Owned accessible label/tooltip: "Run: X" for an auto-run fix, a
     /// preferred-fix hint, or "Show Code Actions" (keybinding labels are not
     /// available at this terminal layer).
     title: ?[]u8 = null,
     attached: bool = false,
     only_with_empty_selection: bool = false,
+
+    pub fn init(allocator: std.mem.Allocator, view: *View, context: *anyopaque, on_click: *const fn (*anyopaque, Anchor) void) !LightBulbWidget {
+        const info = try observableModule.observableValue(?LightBulbInfo, void, allocator, "LightBulbWidget.info", null, null);
+        errdefer info.destroy();
+        return .{ .view = view, .context = context, .on_click = on_click, .info_observable = info };
+    }
+
+    pub fn lightBulbInfo(self: *const LightBulbWidget) ?LightBulbInfo {
+        return self.info_observable.get();
+    }
+
+    pub fn lightBulbInfoObservable(self: *LightBulbWidget) @import("../../../../base/common/observableInternal/base.zig").Observable(?LightBulbInfo) {
+        return self.info_observable.observable();
+    }
 
     pub fn bind(self: *LightBulbWidget) !void {
         if (self.attached) return;
@@ -55,13 +70,13 @@ pub const LightBulbWidget = struct {
     }
     pub fn deinit(self: *LightBulbWidget) void {
         self.unbind();
-        self.hide();
     }
 
     pub fn unbind(self: *LightBulbWidget) void {
         self.hide();
         if (self.attached) self.view.removeContentWidget(ID) catch {};
         self.attached = false;
+        self.info_observable.destroy();
     }
 
     pub fn hide(self: *LightBulbWidget) void {
@@ -69,7 +84,7 @@ pub const LightBulbWidget = struct {
         const changed = self.position != null or self.gutter_position != null;
         self.position = null;
         self.gutter_position = null;
-        self.info = null;
+        self.info_observable.set(null, null, null);
         if (self.title) |title| self.view.editor.allocator.free(title);
         self.title = null;
         if (changed) self.view.invalidate();
@@ -134,7 +149,7 @@ pub const LightBulbWidget = struct {
             defer contents.deinit();
             if (contents.items.len > 0 and !std.ascii.isWhitespace(contents.items[0]) and std.mem.trim(u8, contents.items[1..], " \t\r\n").len == 0) column = 2;
         }
-        self.info = info;
+        self.info_observable.set(info, null, null);
         const next_title = if (info.auto_run and actions.valid_actions.len > 0)
             std.fmt.allocPrint(self.view.editor.allocator, "Run: {s}", .{actions.valid_actions[0].action.title}) catch null
         else if (info.preferred and quick_fix_keybinding.len > 0)
@@ -151,7 +166,7 @@ pub const LightBulbWidget = struct {
             self.gutter_position = Position.init(effective, 1);
             self.view.terminal_view_host.addGlyphMarginWidget(self.gutterWidget()) catch {
                 self.gutter_position = null;
-                self.info = null;
+                self.info_observable.set(null, null, null);
                 return;
             };
         } else self.position = Position.init(effective, column);
@@ -182,7 +197,7 @@ pub const LightBulbWidget = struct {
     }
     fn color(self: *LightBulbWidget) ui.Color {
         const theme = self.view.themeColors();
-        const info = self.info.?;
+        const info = self.lightBulbInfo().?;
         const normal = editor_theme.resolveColor(theme, "editorLightBulb.foreground", .{ 235, 200, 62 });
         if (info.all_ai) return editor_theme.resolveColorOr(theme, "editorLightBulbAi.foreground", editor_theme.resolveColorOr(theme, "icon.foreground", editor_theme.resolveForeground(theme)));
         if (info.preferred) return editor_theme.resolveColorOr(theme, "editorLightBulbAutoFix.foreground", normal);
@@ -196,10 +211,10 @@ pub const LightBulbWidget = struct {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
         const root = try doc.createElement(.div);
         try root.addClass(css.Class.light_bulb_widget);
-        try root.addClass(if (self.info.?.all_ai) css.Class.codicon_sparkle_filled else if (self.info.?.preferred) css.Class.codicon_lightbulb_autofix else css.Class.codicon_light_bulb);
+        try root.addClass(if (self.lightBulbInfo().?.all_ai) css.Class.codicon_sparkle_filled else if (self.lightBulbInfo().?.preferred) css.Class.codicon_lightbulb_autofix else css.Class.codicon_light_bulb);
         try root.setAttribute("role", "listbox");
         try root.setAttribute("aria-label", self.title orelse "Show Code Actions");
-        _ = try root.appendChild(try doc.createText(self.iconText(self.info.?.icon)));
+        _ = try root.appendChild(try doc.createText(self.iconText(self.lightBulbInfo().?.icon)));
         try root.addEventListener(.{ .context = self, .mouse_down = onDown, .click = onClick });
         return root;
     }
@@ -223,7 +238,7 @@ pub const LightBulbWidget = struct {
     }
     fn gutterPresentation(context: *anyopaque) browser.IGlyphMarginWidget.Presentation {
         const self: *LightBulbWidget = @ptrCast(@alignCast(context));
-        const text = self.iconText(self.info.?.icon);
+        const text = self.iconText(self.lightBulbInfo().?.icon);
         return .{ .codepoint = std.unicode.utf8Decode(text) catch '◉', .color = self.color(), .class_name = "codicon-gutter-lightbulb", .tooltip = self.title orelse "Show Code Actions" };
     }
     fn gutterMouse(context: *anyopaque, event: *ui.MouseEvent) !bool {

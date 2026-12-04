@@ -87,7 +87,7 @@ pub const CodeActionController = struct {
         self.services = services;
         self.bound = true;
         errdefer self.unbind();
-        self.lightbulb = .{ .view = view, .context = self, .on_click = onLightbulb };
+        self.lightbulb = try LightBulbWidget.init(self.allocator, view, self, onLightbulb);
         try self.lightbulb.?.bind();
         self.model_will_listener = try self.editor.on_will_change_model.listen(self, onWillChangeModel);
         self.model = try model_mod.CodeActionModel.create(self.allocator, self.editor, services.registry, services.markers, services.configuration, services.window, self, onState);
