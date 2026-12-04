@@ -33,30 +33,30 @@ pub fn provide(
     toc: *const TableOfContents,
     document: *const TextDocument,
 ) ![]FoldingRange {
-    var result = std.array_list.Managed(FoldingRange).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(FoldingRange) = .empty;
+    errdefer result.deinit(allocator);
 
-    try collectRegions(&result, tokens);
-    try collectHeaderRanges(&result, toc, document);
-    try collectBlockRanges(&result, tokens, document);
+    try collectRegions(allocator, &result, tokens);
+    try collectHeaderRanges(allocator, &result, toc, document);
+    try collectBlockRanges(allocator, &result, tokens, document);
 
     if (result.items.len > range_limit) result.shrinkRetainingCapacity(range_limit);
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Port of `#getRegionsFromTokens`.
-fn collectRegions(result: *std.array_list.Managed(FoldingRange), tokens: []const Token) !void {
-    var stack = std.array_list.Managed(*const Token).init(result.allocator);
-    defer stack.deinit();
+fn collectRegions(allocator: Allocator, result: *std.ArrayList(FoldingRange), tokens: []const Token) !void {
+    var stack: std.ArrayList(*const Token) = .empty;
+    defer stack.deinit(allocator);
 
     for (tokens) |*token| {
         const marker = asRegionMarker(token) orelse continue;
         if (marker.is_start) {
-            try stack.append(token);
+            try stack.append(allocator, token);
         } else if (stack.items.len > 0) {
             const start = stack.pop().?;
             const map = start.map.?;
-            try result.append(.{
+            try result.append(allocator, .{
                 .start_line = map[0],
                 .end_line = marker.token.map.?[0],
                 .kind = .region,
@@ -68,7 +68,8 @@ fn collectRegions(result: *std.array_list.Managed(FoldingRange), tokens: []const
 
 /// Port of `#getHeaderFoldingRanges`.
 fn collectHeaderRanges(
-    result: *std.array_list.Managed(FoldingRange),
+    allocator: Allocator,
+    result: *std.ArrayList(FoldingRange),
     toc: *const TableOfContents,
     document: *const TextDocument,
 ) !void {
@@ -79,7 +80,7 @@ fn collectHeaderRanges(
         {
             end_line -= 1;
         }
-        try result.append(.{
+        try result.append(allocator, .{
             .start_line = entry.declaration_range.start.line,
             .end_line = end_line,
         });
@@ -88,7 +89,8 @@ fn collectHeaderRanges(
 
 /// Port of `#getBlockFoldingRangesFromTokens`.
 fn collectBlockRanges(
-    result: *std.array_list.Managed(FoldingRange),
+    allocator: Allocator,
+    result: *std.ArrayList(FoldingRange),
     tokens: []const Token,
     document: *const TextDocument,
 ) !void {
@@ -101,7 +103,7 @@ fn collectBlockRanges(
             end_line -= 1;
         }
         if (end_line <= start_line) continue;
-        try result.append(.{
+        try result.append(allocator, .{
             .start_line = start_line,
             .end_line = end_line,
             .kind = foldingRangeKind(token),
