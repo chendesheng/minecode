@@ -23,6 +23,7 @@ const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap
 const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const observableSignalModule = @import("../../../../base/common/observableInternal/observables/observableSignal.zig");
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 /// Upstream layout debug DTO. Allocated URI labels and item arrays belong
 /// to the caller's arena; the live scroll layout is never retained by a log.
@@ -146,6 +147,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         loading_listener: ?*runOnChangeModule.RunOnChange(void, void) = null,
         context_keys_listener: ?usize = null,
         layout_listener: ?usize = null,
+        active_control_observable: *observableModule.ObservableValue(?*Widget, void),
         preserve_focus_on_load: bool = false,
         initialized_active: bool = false,
         focused: bool = false,
@@ -179,8 +181,10 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 .body_surface = dom_view_surface.BodySurface.init(allocator),
                 .on_did_change_layout = .init(allocator),
                 .on_did_change_active_control = .init(allocator),
+                .active_control_observable = try observableModule.observableValue(?*Widget, void, allocator, "MultiDiffEditorWidget.activeControl", null, null),
             };
             errdefer self.padding.change.destroy();
+            errdefer self.active_control_observable.destroy();
             errdefer self.on_did_change_layout.deinit();
             errdefer self.on_did_change_active_control.deinit();
             self.manager = try Manager.create(allocator, .{
@@ -210,6 +214,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             self.manager.destroy();
             self.scroll_view.destroy();
             self.padding.change.destroy();
+            self.active_control_observable.destroy();
             self.on_did_change_layout.deinit();
             self.on_did_change_active_control.deinit();
             self.clearPendingRestorationState();
@@ -257,10 +262,12 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 self.pending_scroll = saved.scrollState;
             }
             try self.updateItems();
+            self.refreshActiveControl();
             if (!model_changed) if (state) |saved| try self.setViewState(saved);
         }
         fn onItemsChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             try self.updateItems();
+            self.refreshActiveControl();
         }
         fn onContextKeysChanged(_: void, self: *Self) !void {
             try self.on_did_change_layout.fire({});
@@ -280,12 +287,16 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
         fn onActiveChangedSignal(self: *Self, _: void, _: void, _: []const void) !void {
             for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.template.updateHeader(binding.item);
+            self.refreshActiveControl();
             try self.on_did_change_active_control.fire({});
             try self.on_did_change_layout.fire({});
         }
         fn onBindingControlChanged(context: *anyopaque, item: *model.DocumentDiffItemViewModel) !void {
             const self: *Self = @ptrCast(@alignCast(context));
-            if (self.model) |value| if (value.activeDiffItem() == item) try self.on_did_change_active_control.fire({});
+            if (self.model) |value| if (value.activeDiffItem() == item) {
+                self.refreshActiveControl();
+                try self.on_did_change_active_control.fire({});
+            };
         }
         fn updateItems(self: *Self) !void {
             self.leaveEditorHover();
@@ -498,10 +509,27 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             return first orelse active;
         }
         pub fn activeControl(self: *Self) ?*Widget {
-            const value = self.model orelse return null;
-            const active = value.activeDiffItem() orelse return null;
-            const binding = self.bindingFor(active) orelse return null;
-            return binding.editor;
+            return self.active_control_observable.get();
+        }
+
+        pub fn activeControlObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(?*Widget) {
+            return self.active_control_observable.observable();
+        }
+
+        fn refreshActiveControl(self: *Self) void {
+            const value = self.model orelse {
+                self.active_control_observable.set(null, null, null);
+                return;
+            };
+            const active = value.activeDiffItem() orelse {
+                self.active_control_observable.set(null, null, null);
+                return;
+            };
+            const binding = self.bindingFor(active) orelse {
+                self.active_control_observable.set(null, null, null);
+                return;
+            };
+            self.active_control_observable.set(binding.editor, null, null);
         }
         pub fn getViewState(self: *Self, allocator: Allocator) !IMultiDiffEditorViewState {
             if (self.pending_state) |state| return state.clone(allocator);
