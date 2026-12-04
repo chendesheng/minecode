@@ -11,7 +11,7 @@ const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorI
 const TextResourceEditorInput = @import("../../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 const Accessor = @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const View = @import("../../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
-const Widget = @import("../../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget(View);
+const Widget = @import("../../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget;
 const queue_mod = @import("../../../../../base/common/windowDispatch.zig");
 
 fn findAction(id: []const u8) !action_registry.Action2 {

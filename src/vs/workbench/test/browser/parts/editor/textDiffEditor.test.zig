@@ -9,7 +9,7 @@ const TextResourceEditorInput = diff.TextResourceEditorInput;
 
 pub fn Tests(comptime View: type) type {
     return struct {
-        const DiffView = diff.DiffView(View);
+        const DiffView = diff.DiffView;
         test "TextResourceEditorInput: identity, read-only and no dirty state" {
             const allocator = testing.allocator;
             const original = try TextResourceEditorInput.init(allocator, testing.io, "/repo/a.zig", "HEAD", "a", .{ .scheme = "git", .path = .{ .raw = "/repo/a.zig" }, .query = .{ .raw = "HEAD" } });
@@ -33,7 +33,7 @@ pub fn Tests(comptime View: type) type {
             const source = try Editor.createFromText(allocator, testing.io, "modified\nend", "/repo/a.zig", 80, 8);
             const file = try FileInput.init(allocator, source);
             defer file.deinit();
-            const view = try DiffView.createWithSources(View.init, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);
+            const view = try DiffView.createWithSources(View.createHandle, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);
             defer view.destroy();
             try testing.expectEqual(source.model, view.widget.modifiedModel());
             try testing.expect(!view.widget.modified_editor.isReadOnly());
@@ -65,7 +65,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const view = try DiffView.create(
-                View.init,
+                View.createHandle,
                 allocator,
                 io,
                 .{

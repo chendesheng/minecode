@@ -12,8 +12,8 @@ const actions = @import("../../../../platform/actions/common/actions.zig");
 const menus = @import("../../../../platform/actions/common/menuService.zig");
 const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
 const View = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
-const DiffWidget = @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget(View);
-const MultiDiffPane = @import("../../../contrib/multiDiffEditor/browser/multiDiffEditor.zig").MultiDiffEditor(View);
+const DiffWidget = @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
+const MultiDiffPane = @import("../../../contrib/multiDiffEditor/browser/multiDiffEditor.zig").MultiDiffEditor;
 const multi_common = @import("../../../contrib/multiDiffEditor/common/multiDiffEditor.zig");
 
 pub const Host = struct {

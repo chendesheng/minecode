@@ -14,7 +14,7 @@ pub const EmbeddedDiffEditorWidget = struct {
     allocator: std.mem.Allocator,
     parent: *view_mod.IEditorView,
     widget: *Widget,
-    const Widget = diff.DiffEditorWidget(view_mod.IEditorView);
+    const Widget = diff.DiffEditorWidget;
 
     pub fn create(allocator: std.mem.Allocator, parent: *view_mod.IEditorView, factory: view_mod.EditorViewFactory, original: *EditorDocument, label: []const u8, options: diff.Options, computed: ?diff.IDocumentDiff, worker: *Worker, queue: *Queue) !*EmbeddedDiffEditorWidget {
         const self = try allocator.create(EmbeddedDiffEditorWidget);

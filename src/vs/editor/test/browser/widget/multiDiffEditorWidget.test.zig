@@ -145,7 +145,7 @@ fn textItem(path: []const u8, original_text: []const u8, modified_text: []const 
 
 pub fn Tests(comptime View: type) type {
     return struct {
-        const Widget = widget_mod.MultiDiffEditorWidget(View);
+        const Widget = widget_mod.MultiDiffEditorWidget;
 
         fn findByClass(node: *ui.Node, class_name: []const u8) ?*ui.Node {
             if (node.getAttribute("class")) |class| {
@@ -169,7 +169,7 @@ pub fn Tests(comptime View: type) type {
                 self.documents = .init(testing.allocator);
                 errdefer self.documents.deinit();
                 try self.documents.setDocuments(.{ .items = items });
-                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .view_factory = View.init, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
+                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .view_factory = View.createHandle, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
                 errdefer self.widget.destroy();
                 self.vm = try self.widget.createViewModel(self.documents.interface(), null);
                 errdefer self.vm.destroy();

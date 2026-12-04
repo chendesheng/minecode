@@ -12,7 +12,7 @@ const argument_mod = @import("../../../../platform/commands/common/commands.zig"
 const View = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const multi_common = @import("../common/multiDiffEditor.zig");
 const storage = @import("../../../../platform/storage/common/storage.zig");
-const MultiDiffWidget = @import("../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget(View);
+const MultiDiffWidget = @import("../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget;
 
 const active: Expr = .{ .Equals = .{ .key = "activeEditor", .value = .{ .string = multi_common.MULTI_DIFF_EDITOR_ID } } };
 const in_multi: Expr = .{ .Defined = "inMultiDiffEditor" };
