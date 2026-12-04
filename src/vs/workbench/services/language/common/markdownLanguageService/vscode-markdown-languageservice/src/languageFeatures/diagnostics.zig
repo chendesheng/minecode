@@ -914,7 +914,7 @@ fn validateDuplicateLinkDefinitions(
 ) !void {
     const severity = toSeverity(options.validate_duplicate_link_definitions) orelse return;
 
-    var groups: std.StringArrayHashMapUnmanaged(std.array_list.Managed(*const MdLinkDefinition)) = .empty;
+    var groups: std.StringArrayHashMapUnmanaged(std.ArrayList(*const MdLinkDefinition)) = .empty;
     for (links) |*link| {
         const definition = switch (link.*) {
             .definition => |*value| value,
@@ -922,9 +922,9 @@ fn validateDuplicateLinkDefinitions(
         };
         const entry = try groups.getOrPut(arena, definition.ref_text);
         if (!entry.found_existing) {
-            entry.value_ptr.* = std.array_list.Managed(*const MdLinkDefinition).init(arena);
+            entry.value_ptr.* = .empty;
         }
-        try entry.value_ptr.append(definition);
+        try entry.value_ptr.append(arena, definition);
     }
 
     var iterator = groups.iterator();

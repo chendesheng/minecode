@@ -149,13 +149,13 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
 
         var definitions = LinkDefinitionSet.init(scratch);
         defer definitions.deinit();
-        var definition_list = std.array_list.Managed(*const MdLinkDefinition).init(scratch);
-        defer definition_list.deinit();
+        var definition_list: std.ArrayList(*const MdLinkDefinition) = .empty;
+        defer definition_list.deinit(scratch);
         for (links) |*link| {
             switch (link.*) {
                 .definition => |*definition| {
                     try definitions.add(definition);
-                    try definition_list.append(definition);
+                    try definition_list.append(scratch, definition);
                 },
                 else => {},
             }

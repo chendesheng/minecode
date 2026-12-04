@@ -220,8 +220,8 @@ pub const PasteLinksCopyMetadata = struct {
 
         var definitions = LinkDefinitionSet.init(arena_allocator);
         errdefer definitions.deinit();
-        var ordered = std.array_list.Managed(*const MdLinkDefinition).init(arena_allocator);
-        errdefer ordered.deinit();
+        var ordered: std.ArrayList(*const MdLinkDefinition) = .empty;
+        errdefer ordered.deinit(arena_allocator);
         for (links_info.links) |*link| {
             switch (link.*) {
                 .definition => |*definition| {
@@ -229,7 +229,7 @@ pub const PasteLinksCopyMetadata = struct {
                     // normalized reference, in document order.
                     if (definitions.lookup(definition.ref_text) != null) continue;
                     try definitions.add(definition);
-                    try ordered.append(definition);
+                    try ordered.append(arena_allocator, definition);
                 },
                 else => {},
             }
@@ -239,7 +239,7 @@ pub const PasteLinksCopyMetadata = struct {
             .allocator = allocator,
             .arena = arena,
             .source = source,
-            .links = try ordered.toOwnedSlice(),
+            .links = try ordered.toOwnedSlice(arena_allocator),
             .definitions = definitions,
         };
     }
@@ -260,8 +260,8 @@ pub const PasteLinksCopyMetadata = struct {
 
         var definitions = LinkDefinitionSet.init(arena_allocator);
         errdefer definitions.deinit();
-        var ordered = std.array_list.Managed(*const MdLinkDefinition).init(arena_allocator);
-        errdefer ordered.deinit();
+        var ordered: std.ArrayList(*const MdLinkDefinition) = .empty;
+        errdefer ordered.deinit(arena_allocator);
         if (parsed.links) |json_links| {
             for (json_links) |json_definition_value| {
                 const definition = try arena_allocator.create(MdLinkDefinition);
@@ -272,7 +272,7 @@ pub const PasteLinksCopyMetadata = struct {
                     .href = try hrefFromJson(json_definition_value.href),
                 };
                 try definitions.add(definition);
-                try ordered.append(definition);
+                try ordered.append(arena_allocator, definition);
             }
         }
 
@@ -280,7 +280,7 @@ pub const PasteLinksCopyMetadata = struct {
             .allocator = allocator,
             .arena = arena,
             .source = source,
-            .links = try ordered.toOwnedSlice(),
+            .links = try ordered.toOwnedSlice(arena_allocator),
             .definitions = definitions,
         };
     }
@@ -405,7 +405,7 @@ pub const MdUpdatePastedLinksProvider = struct {
         std.mem.sort(*const MdLink, links_to_rewrite.items, {}, linkStartLessThan);
 
         // Generate edits.
-        var new_definitions = std.array_list.Managed(*const MdLinkDefinition).init(scratch);
+        var new_definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
         var rewrite_edits = std.array_list.Managed(TextEdit).init(scratch);
         for (links_to_rewrite.items) |link| {
             const href = linkHref(link);
@@ -422,7 +422,7 @@ pub const MdUpdatePastedLinksProvider = struct {
                     if (all_links.definitions.lookup(reference.ref)) |existing| {
                         if (std.mem.eql(u8, existing.source.href_text, original_ref.source.href_text)) continue;
                     }
-                    try new_definitions.append(original_ref);
+                    try new_definitions.append(scratch, original_ref);
                 },
                 .internal => |internal| {
                     var new_path_text: []const u8 = "";
@@ -581,18 +581,18 @@ fn findDefinition(
 fn collectDefinitions(allocator: Allocator, links: []const MdLink) ![]const *const MdLinkDefinition {
     var definitions = LinkDefinitionSet.init(allocator);
     defer definitions.deinit();
-    var ordered = std.array_list.Managed(*const MdLinkDefinition).init(allocator);
+    var ordered: std.ArrayList(*const MdLinkDefinition) = .empty;
     for (links) |*link| {
         switch (link.*) {
             .definition => |*definition| {
                 if (definitions.lookup(definition.ref_text) != null) continue;
                 try definitions.add(definition);
-                try ordered.append(definition);
+                try ordered.append(allocator, definition);
             },
             else => {},
         }
     }
-    return ordered.toOwnedSlice();
+    return ordered.toOwnedSlice(allocator);
 }
 
 fn isBeforeOrEqual(pos: Position, other: Position) bool {

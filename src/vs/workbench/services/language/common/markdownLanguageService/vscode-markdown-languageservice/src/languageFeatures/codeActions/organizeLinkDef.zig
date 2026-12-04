@@ -59,11 +59,11 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
     ) ![]TextEdit {
         const allocator = self.allocator;
 
-        var definitions = std.array_list.Managed(*const MdLinkDefinition).init(allocator);
-        defer definitions.deinit();
+        var definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
+        defer definitions.deinit(allocator);
         for (links) |*link| {
             switch (link.*) {
-                .definition => |*definition| try definitions.append(definition),
+                .definition => |*definition| try definitions.append(allocator, definition),
                 else => {},
             }
         }
@@ -108,11 +108,11 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
         @memcpy(sorted_definitions, definitions.items);
         std.mem.sort(*const MdLinkDefinition, sorted_definitions, {}, definitionLessThan);
 
-        var new_definitions = std.array_list.Managed(*const MdLinkDefinition).init(allocator);
-        defer new_definitions.deinit();
+        var new_definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
+        defer new_definitions.deinit(allocator);
         for (sorted_definitions) |definition| {
             if (options.remove_unused and !isDefinitionUsed(links, definition.ref_text)) continue;
-            try new_definitions.append(definition);
+            try new_definitions.append(allocator, definition);
         }
 
         var def_block = std.array_list.Managed(u8).init(allocator);
