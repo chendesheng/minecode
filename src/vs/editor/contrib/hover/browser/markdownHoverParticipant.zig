@@ -393,7 +393,8 @@ pub const MarkdownHoverParticipant = struct {
         const sorted = try allocator.dupe(IHoverPart, hover_parts);
         std.mem.sort(IHoverPart, sorted, {}, lessThanOrdinal);
 
-        var rendered = ArrayList(IRenderedHoverPart).init(allocator);
+        var rendered: std.ArrayList(IRenderedHoverPart) = .empty;
+        errdefer rendered.deinit(allocator);
         for (sorted) |part| {
             const hover: *const MarkdownHover = @ptrCast(@alignCast(part.data orelse continue));
             var contents = ArrayList(markdown.Content).init(allocator);
@@ -414,7 +415,7 @@ pub const MarkdownHoverParticipant = struct {
             };
             state.accessible = try accessibleText(allocator, state.contents);
 
-            try rendered.append(.{
+            try rendered.append(allocator, .{
                 .hover_part = part,
                 .context = state,
                 .measure = measureRenderedMarkdown,
@@ -425,7 +426,7 @@ pub const MarkdownHoverParticipant = struct {
                 .can_decrease_verbosity = supportsVerbosity(self, part, .Decrease),
             });
         }
-        self.rendered = try rendered.toOwnedSlice();
+        self.rendered = try rendered.toOwnedSlice(allocator);
         return self.rendered;
     }
 

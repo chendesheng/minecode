@@ -195,7 +195,8 @@ pub const MarkerHoverParticipant = struct {
         const sorted = try allocator.dupe(IHoverPart, hover_parts);
         sortBySeverity(sorted);
 
-        var rendered = ArrayList(IRenderedHoverPart).init(allocator);
+        var rendered: std.ArrayList(IRenderedHoverPart) = .empty;
+        errdefer rendered.deinit(allocator);
         for (sorted) |part| {
             const hover: *const MarkerHover = @ptrCast(@alignCast(part.data orelse continue));
             const state = try allocator.create(RenderedMarkerHover);
@@ -207,7 +208,7 @@ pub const MarkerHoverParticipant = struct {
                 .hover = hover,
                 .opener = self.opener,
             };
-            try rendered.append(.{
+            try rendered.append(allocator, .{
                 .hover_part = part,
                 .context = state,
                 .measure = measureRenderedMarker,
@@ -216,7 +217,7 @@ pub const MarkerHoverParticipant = struct {
                 .accessible_content = state.accessible,
             });
         }
-        self.rendered = try rendered.toOwnedSlice();
+        self.rendered = try rendered.toOwnedSlice(allocator);
         if (sorted.len > 0) {
             const hover: *const MarkerHover = @ptrCast(@alignCast(sorted[0].data orelse return self.rendered));
             if (self.code_actions) |services| try MarkerStatus.start(self, services, render_context.*, hover);

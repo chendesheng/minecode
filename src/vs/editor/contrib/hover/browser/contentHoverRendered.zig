@@ -111,8 +111,8 @@ pub const RenderedContentHover = struct {
         };
         errdefer self.deinitParts();
 
-        var rendered = ArrayList(IRenderedHoverPart).init(allocator);
-        errdefer rendered.deinit();
+        var rendered: std.ArrayList(IRenderedHoverPart) = .empty;
+        errdefer rendered.deinit(allocator);
         const render_context = IEditorHoverRenderContext{
             .context = self,
             .fragment = null,
@@ -134,9 +134,9 @@ pub const RenderedContentHover = struct {
             if (owned.items.len == 0) continue;
             const render = participant.render_hover_parts orelse continue;
             const parts = try render(participant.context, &render_context, owned.items);
-            try rendered.appendSlice(parts);
+            try rendered.appendSlice(allocator, parts);
         }
-        self.parts = try rendered.toOwnedSlice();
+        self.parts = try rendered.toOwnedSlice(allocator);
 
         const positions = computeHoverPositions(coordinates, result.options.anchor.getRange(), result.hover_parts);
         self.show_at_position = positions.show_at_position;
