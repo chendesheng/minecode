@@ -125,7 +125,7 @@ pub fn computeConfigurationForResource(configuration_service: ?configuration_mod
 }
 
 pub const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
-const FileEditorInput = @import("../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
 const EditorDocument = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
 
 pub const SideInput = union(enum) {
