@@ -157,7 +157,7 @@ pub const ViewModel = struct {
     decorations: *view_model_decorations.ViewModelDecorations,
     lines_adapter: LinesAdapter,
     event_dispatcher: ViewModelEventDispatcher,
-    selections: std.array_list.Managed(Selection),
+    selections: std.ArrayList(Selection),
     focus: bool = false,
     viewport: Viewport = Viewport.init(0, 0, 0, 0),
     viewport_start_line: usize = 1,
@@ -294,14 +294,14 @@ pub const ViewModel = struct {
             .glyph_lanes = try glyph_lanes.GlyphMarginLanesModel.init(allocator, model.getLineCount()),
             .lines_adapter = undefined,
             .event_dispatcher = ViewModelEventDispatcher.init(allocator),
-            .selections = std.array_list.Managed(Selection).init(allocator),
+            .selections = .empty,
             .layout = undefined,
         };
         errdefer {
             self.lines.deinit();
             self.glyph_lanes.deinit();
             self.event_dispatcher.deinit();
-            self.selections.deinit();
+            self.selections.deinit(self.allocator);
         }
         self.converter = CoordinatesConverter.init(&self.lines);
         self.lines_adapter = .{ .view_model = self };
@@ -335,7 +335,7 @@ pub const ViewModel = struct {
         self.lines.deinit();
         self.glyph_lanes.deinit();
         self.event_dispatcher.deinit();
-        self.selections.deinit();
+        self.selections.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -450,15 +450,15 @@ pub const ViewModel = struct {
 
     pub fn setSelections(self: *ViewModel, selections: []const Selection) !void {
         self.selections.clearRetainingCapacity();
-        try self.selections.appendSlice(selections);
+        try self.selections.appendSlice(self.allocator, selections);
 
         const converter = self.converter.interface();
-        var model_selections = std.array_list.Managed(Selection).init(self.allocator);
-        defer model_selections.deinit();
+        var model_selections: std.ArrayList(Selection) = .empty;
+        defer model_selections.deinit(self.allocator);
         for (selections) |selection| {
             const start = converter.convertViewPositionToModelPosition(converter.context, Position.init(selection.startLineNumber, selection.startColumn));
             const end = converter.convertViewPositionToModelPosition(converter.context, Position.init(selection.endLineNumber, selection.endColumn));
-            try model_selections.append(Selection.init(start.lineNumber, start.column, end.lineNumber, end.column));
+            try model_selections.append(self.allocator, Selection.init(start.lineNumber, start.column, end.lineNumber, end.column));
         }
 
         self.event_dispatcher.emitSingleViewEvent(.{ .ViewCursorStateChanged = .{

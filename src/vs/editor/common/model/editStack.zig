@@ -354,14 +354,14 @@ pub const SingleModelEditStackDataUnserialized = struct {
         }
     }
 
-    pub fn _readSelections(b: *Io.Reader, dest: *ArrayList(Selection)) !void {
+    pub fn _readSelections(allocator: Allocator, b: *Io.Reader, dest: *std.ArrayList(Selection)) !void {
         const count = try b.takeInt(u32, .big);
         for (0..count) |_| {
             const selectionStartLineNumber = try b.takeInt(u32, .big);
             const selectionStartColumn = try b.takeInt(u32, .big);
             const positionLineNumber = try b.takeInt(u32, .big);
             const positionColumn = try b.takeInt(u32, .big);
-            try dest.append(Selection.init(
+            try dest.append(allocator, Selection.init(
                 selectionStartLineNumber,
                 selectionStartColumn,
                 positionLineNumber,
@@ -408,21 +408,21 @@ pub const SingleModelEditStackDataUnserialized = struct {
         const afterVersionId = try reader.takeInt(u32, .big);
         const beforeEOL: EOL = @fromBackingInt(@intCast(try reader.takeInt(u8, .big)));
         const afterEOL: EOL = @fromBackingInt(@intCast(try reader.takeInt(u8, .big)));
-        var beforeCursorState = ArrayList(Selection).init(allocator);
-        errdefer beforeCursorState.deinit();
-        try _readSelections(&reader, &beforeCursorState);
-        var afterCursorState = ArrayList(Selection).init(allocator);
-        errdefer afterCursorState.deinit();
-        try _readSelections(&reader, &afterCursorState);
+        var beforeCursorState: std.ArrayList(Selection) = .empty;
+        errdefer beforeCursorState.deinit(allocator);
+        try _readSelections(allocator, &reader, &beforeCursorState);
+        var afterCursorState: std.ArrayList(Selection) = .empty;
+        errdefer afterCursorState.deinit(allocator);
+        try _readSelections(allocator, &reader, &afterCursorState);
         const changeCount = try reader.takeInt(u32, .big);
         var changes = ArrayList(TextChange).init(allocator);
         errdefer changes.deinit();
         for (0..changeCount) |_| {
             try TextChange.read(&reader, allocator, &changes);
         }
-        const before = try beforeCursorState.toOwnedSlice();
+        const before = try beforeCursorState.toOwnedSlice(allocator);
         errdefer allocator.free(before);
-        const after = try afterCursorState.toOwnedSlice();
+        const after = try afterCursorState.toOwnedSlice(allocator);
         errdefer allocator.free(after);
         return SingleModelEditStackDataUnserialized{
             .beforeVersionId = beforeVersionId,

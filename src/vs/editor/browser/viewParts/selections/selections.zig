@@ -71,7 +71,7 @@ pub const SelectionsOverlay = struct {
 
     rounded_selection: bool,
     typical_halfwidth_character_width: f64,
-    selections: std.array_list.Managed(Selection),
+    selections: std.ArrayList(Selection),
     render_result: ?[]LineSelectionRender,
     render_start_line_number: usize,
     previous_frame_visible_ranges_with_style: std.array_list.Managed(?[]LineVisibleRangesWithStyle),
@@ -83,7 +83,7 @@ pub const SelectionsOverlay = struct {
             .context = context,
             .rounded_selection = true,
             .typical_halfwidth_character_width = 0,
-            .selections = std.array_list.Managed(Selection).init(allocator),
+            .selections = .empty,
             .render_result = null,
             .render_start_line_number = 1,
             .previous_frame_visible_ranges_with_style = std.array_list.Managed(?[]LineVisibleRangesWithStyle).init(allocator),
@@ -96,7 +96,7 @@ pub const SelectionsOverlay = struct {
         self.base.deinit();
         self.clearRenderResult();
         self.clearPreviousFrames();
-        self.selections.deinit();
+        self.selections.deinit(self.allocator);
         self.previous_frame_visible_ranges_with_style.deinit();
     }
 
@@ -118,7 +118,7 @@ pub const SelectionsOverlay = struct {
     /// events through the view model.
     pub fn setSelections(self: *SelectionsOverlay, selections: []const Selection) void {
         self.selections.clearRetainingCapacity();
-        self.selections.appendSlice(selections) catch {};
+        self.selections.appendSlice(self.allocator, selections) catch {};
     }
 
     fn onCursorStateChanged(context: *anyopaque, event: *const view_events.ViewCursorStateChangedEvent) bool {
@@ -563,7 +563,7 @@ const Harness = struct {
         self.overlay.init(allocator, &self.context);
         errdefer self.overlay.deinit();
         self.overlay.selections.clearRetainingCapacity();
-        try self.overlay.selections.appendSlice(selections);
+        try self.overlay.selections.appendSlice(allocator, selections);
 
         const offsets = try allocator.alloc(f64, line_count);
         errdefer allocator.free(offsets);

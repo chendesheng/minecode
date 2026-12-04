@@ -131,20 +131,20 @@ pub const BracketMatchingController = struct {
         selections: []const Selection,
         select_brackets: bool,
     ) !?[]Selection {
-        var result = ArrayList(Selection).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        errdefer result.deinit(self.allocator);
 
         for (selections) |selection| {
             if (self.selectToBracketForSelection(selection, select_brackets)) |new_selection| {
-                try result.append(new_selection);
+                try result.append(self.allocator, new_selection);
             }
         }
 
         if (result.items.len == 0) {
-            result.deinit();
+            result.deinit(self.allocator);
             return null;
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.allocator);
     }
 
     /// Returns the two bracket ranges to delete for `selection`, if any.

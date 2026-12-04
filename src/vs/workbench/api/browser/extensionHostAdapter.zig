@@ -210,7 +210,7 @@ pub const Extensions = struct {
     /// `MainThreadTextEditor` keeps the same mirror and sends a properties
     /// delta only when the selection differs; here it also swallows the echo
     /// of `$trySetSelections`, which the host applied itself.
-    last_selections: std.array_list.Managed(Selection),
+    last_selections: std.ArrayList(Selection),
     /// Source reported with the next selection delta; the app sets it from the
     /// input event being dispatched.
     selection_source: SelectionSource = .keyboard,
@@ -690,7 +690,7 @@ pub const Extensions = struct {
             .product_config = product_config,
             .activation_tracker = extension_service.ActivationTracker.init(allocator),
             .on_did_change_extensions_status = StatusEmitter.init(allocator),
-            .last_selections = std.array_list.Managed(Selection).init(allocator),
+            .last_selections = .empty,
             .models = documents_and_editors.ModelCollection.init(allocator, .{ .context = self, .notify = notifyModelMirror }),
         };
 
@@ -948,7 +948,7 @@ pub const Extensions = struct {
         }
         self.activation_times.deinit(self.allocator);
         self.on_did_change_extensions_status.deinit();
-        self.last_selections.deinit();
+        self.last_selections.deinit(self.allocator);
         self.host.deinit();
         self.rpc_task.schedule(null);
         for (self.descriptions) |*description| description.deinit(self.allocator);
@@ -2778,7 +2778,7 @@ pub const Extensions = struct {
         const selections = editor.getSelections() catch return;
         defer editor.allocator.free(selections);
         self.last_selections.clearRetainingCapacity();
-        self.last_selections.appendSlice(selections) catch {};
+        self.last_selections.appendSlice(self.allocator, selections) catch {};
     }
 
     fn sameSelections(a: []const Selection, b: []const Selection) bool {

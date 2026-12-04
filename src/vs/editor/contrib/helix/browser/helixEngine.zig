@@ -186,15 +186,15 @@ pub const HelixEngine = struct {
     /// forward selection ends before that cell, as Helix paints it. Commands
     /// read and write these raw anchor/head ranges, matching
     /// `Document::selection` in Helix.
-    selections: ArrayList(Selection),
+    selections: std.ArrayList(Selection),
     /// The editor selections produced by projecting `selections`. They are
     /// compared when an external action (pointer, undo, command) changes the
     /// editor's cursor state.
-    projected: ArrayList(Selection),
+    projected: std.ArrayList(Selection),
     /// Selections when the `/` or `?` prompt opened. Incremental previews
     /// always search from this head, and Escape restores these selections.
     search_origin: ?[]Selection = null,
-    last_selections: ArrayList(Selection),
+    last_selections: std.ArrayList(Selection),
     last_insert_text: ArrayList(u8),
     insert_buffer: ArrayList(u8),
     insert_segment: ?InsertSegment = null,
@@ -242,9 +242,9 @@ pub const HelixEngine = struct {
             .search_buffer = ArrayList(u8).init(allocator),
             .regex_buffer = ArrayList(u8).init(allocator),
             .last_search = ArrayList(u8).init(allocator),
-            .last_selections = ArrayList(Selection).init(allocator),
-            .selections = ArrayList(Selection).init(allocator),
-            .projected = ArrayList(Selection).init(allocator),
+            .last_selections = .empty,
+            .selections = .empty,
+            .projected = .empty,
             .last_insert_text = ArrayList(u8).init(allocator),
             .insert_buffer = ArrayList(u8).init(allocator),
             .insert_ranges = ArrayList(helixSelection.Range).init(allocator),
@@ -264,9 +264,9 @@ pub const HelixEngine = struct {
         self.regex_buffer.deinit();
         self.last_search.deinit();
         self.freeSearchOrigin();
-        self.last_selections.deinit();
-        self.selections.deinit();
-        self.projected.deinit();
+        self.last_selections.deinit(self.allocator);
+        self.selections.deinit(self.allocator);
+        self.projected.deinit(self.allocator);
         self.last_insert_text.deinit();
         self.insert_buffer.deinit();
         self.insert_ranges.deinit();
@@ -437,7 +437,7 @@ pub const HelixEngine = struct {
             return;
         }
         self.selections.clearRetainingCapacity();
-        try self.selections.appendSlice(selections);
+        try self.selections.appendSlice(self.allocator, selections);
         try self.projectSelections();
     }
 
@@ -446,9 +446,9 @@ pub const HelixEngine = struct {
     /// editor applied itself.
     fn adoptSelections(self: *HelixEngine, selections: []const Selection) !void {
         self.selections.clearRetainingCapacity();
-        try self.selections.appendSlice(selections);
+        try self.selections.appendSlice(self.allocator, selections);
         self.projected.clearRetainingCapacity();
-        try self.projected.appendSlice(selections);
+        try self.projected.appendSlice(self.allocator, selections);
     }
 
     /// Paints Helix's selection set through the editor: the caret is the block
@@ -467,7 +467,7 @@ pub const HelixEngine = struct {
         var text = try TextReader.init(self.editor.model);
         defer text.deinit();
         self.projected.clearRetainingCapacity();
-        try self.projected.ensureTotalCapacity(self.selections.items.len);
+        try self.projected.ensureTotalCapacity(self.allocator, self.selections.items.len);
         for (self.selections.items) |selection| {
             self.projected.appendAssumeCapacity(self.displaySelection(&text, selection));
         }
@@ -477,7 +477,7 @@ pub const HelixEngine = struct {
     /// recomputes its block-cursor projection.
     fn storeSelections(self: *HelixEngine, selections: []const Selection) !void {
         self.selections.clearRetainingCapacity();
-        try self.selections.appendSlice(selections);
+        try self.selections.appendSlice(self.allocator, selections);
         try self.refreshProjectedSelections();
     }
 
@@ -550,8 +550,8 @@ pub const HelixEngine = struct {
         // External actions have already applied their display selection. Adopt
         // it without writing the selection back or revealing the old caret;
         // pointer reset runs before the editor classifies the new click.
-        try self.selections.ensureTotalCapacity(raw.len);
-        try self.projected.ensureTotalCapacity(current.len);
+        try self.selections.ensureTotalCapacity(self.allocator, raw.len);
+        try self.projected.ensureTotalCapacity(self.allocator, current.len);
         self.selections.clearRetainingCapacity();
         self.selections.appendSliceAssumeCapacity(raw);
         self.projected.clearRetainingCapacity();
@@ -564,7 +564,7 @@ pub const HelixEngine = struct {
 
     fn rememberSelections(self: *HelixEngine, selections: []const Selection) !void {
         self.last_selections.clearRetainingCapacity();
-        try self.last_selections.appendSlice(selections);
+        try self.last_selections.appendSlice(self.allocator, selections);
     }
 
     /// Byte length of the model text used by the Helix offset helpers.
@@ -1970,8 +1970,8 @@ pub const HelixEngine = struct {
         defer edits.deinit();
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
-        var range_selections = ArrayList(Selection).init(self.allocator);
-        defer range_selections.deinit();
+        var range_selections: std.ArrayList(Selection) = .empty;
+        defer range_selections.deinit(self.allocator);
         var texts = ArrayList([]u8).init(self.allocator);
         defer {
             for (texts.items) |text| self.allocator.free(text);
@@ -1982,7 +1982,7 @@ pub const HelixEngine = struct {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
             try ranges.append(self.allocator, range);
-            try range_selections.append(selection);
+            try range_selections.append(self.allocator, selection);
             try edits.append(.{ .range = range, .text = "" });
         }
         if (yank) {
@@ -2013,8 +2013,8 @@ pub const HelixEngine = struct {
         defer edits.deinit();
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
-        var range_selections = ArrayList(Selection).init(self.allocator);
-        defer range_selections.deinit();
+        var range_selections: std.ArrayList(Selection) = .empty;
+        defer range_selections.deinit(self.allocator);
         var texts = ArrayList([]u8).init(self.allocator);
         defer {
             for (texts.items) |text| self.allocator.free(text);
@@ -2025,7 +2025,7 @@ pub const HelixEngine = struct {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
             try ranges.append(self.allocator, range);
-            try range_selections.append(selection);
+            try range_selections.append(self.allocator, selection);
             try edits.append(.{ .range = range, .text = "" });
         }
         if (yank) {
@@ -2870,10 +2870,10 @@ pub const HelixEngine = struct {
         const range = found orelse return;
         self.last_search_match = range;
         if (self.extendMode()) {
-            var combined = ArrayList(Selection).init(self.allocator);
-            defer combined.deinit();
-            try combined.appendSlice(selections);
-            try combined.append(Selection.init(
+            var combined: std.ArrayList(Selection) = .empty;
+            defer combined.deinit(self.allocator);
+            try combined.appendSlice(self.allocator, selections);
+            try combined.append(self.allocator, Selection.init(
                 range.startLineNumber,
                 range.startColumn,
                 range.endLineNumber,
@@ -2897,8 +2897,8 @@ pub const HelixEngine = struct {
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
-        var result = ArrayList(Selection).init(self.allocator);
-        defer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        defer result.deinit(self.allocator);
         const match_case = self.matchCase(pattern);
         const cap: usize = 10000;
 
@@ -2924,7 +2924,7 @@ pub const HelixEngine = struct {
                 found_any = true;
                 if (split) {
                     if (match_start > piece_offset) {
-                        try result.append(Selection.init(
+                        try result.append(self.allocator, Selection.init(
                             self.editor.model.getPositionAt(piece_offset).lineNumber,
                             self.editor.model.getPositionAt(piece_offset).column,
                             self.editor.model.getPositionAt(match_start).lineNumber,
@@ -2933,7 +2933,7 @@ pub const HelixEngine = struct {
                     }
                     piece_offset = match_end;
                 } else {
-                    try result.append(Selection.init(
+                    try result.append(self.allocator, Selection.init(
                         found_match.range.startLineNumber,
                         found_match.range.startColumn,
                         found_match.range.endLineNumber,
@@ -2952,14 +2952,14 @@ pub const HelixEngine = struct {
             if (split) {
                 if (found_any and piece_offset < end_offset) {
                     const start_position = self.editor.model.getPositionAt(piece_offset);
-                    try result.append(Selection.init(
+                    try result.append(self.allocator, Selection.init(
                         start_position.lineNumber,
                         start_position.column,
                         selection_end.lineNumber,
                         selection_end.column,
                     ));
                 }
-                if (!found_any) try result.append(selection);
+                if (!found_any) try result.append(self.allocator, selection);
             }
         }
 
@@ -3132,10 +3132,10 @@ pub const HelixEngine = struct {
             found.range.endColumn,
         );
         if (self.prompt_select) {
-            var combined = ArrayList(Selection).init(self.allocator);
-            defer combined.deinit();
-            try combined.appendSlice(origin);
-            try combined.append(selection);
+            var combined: std.ArrayList(Selection) = .empty;
+            defer combined.deinit(self.allocator);
+            try combined.appendSlice(self.allocator, origin);
+            try combined.append(self.allocator, selection);
             try self.setNormalizedSelections(combined.items);
         } else {
             try self.setSelections(&[_]Selection{selection});
@@ -4129,10 +4129,10 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
 
-        var result = ArrayList(Selection).init(self.allocator);
-        defer result.deinit();
-        try result.ensureTotalCapacity(normalized.len * (count + 1));
-        try result.appendSlice(normalized);
+        var result: std.ArrayList(Selection) = .empty;
+        defer result.deinit(self.allocator);
+        try result.ensureTotalCapacity(self.allocator, normalized.len * (count + 1));
+        try result.appendSlice(self.allocator, normalized);
         var primary_index: usize = 0;
         var primary_selection: Selection = if (normalized.len > 0) normalized[0] else Selection.init(1, 1, 1, 1);
         for (normalized, 0..) |selection, selection_index| {
@@ -4151,7 +4151,7 @@ pub const HelixEngine = struct {
             const height = @max(head_position.lineNumber, anchor_position.lineNumber) -
                 @min(head_position.lineNumber, anchor_position.lineNumber) + 1;
             if (selection_index == 0) primary_index = result.items.len;
-            try result.append(selection);
+            try result.append(self.allocator, selection);
 
             var copies: usize = 0;
             var i: usize = 0;
@@ -4180,7 +4180,7 @@ pub const HelixEngine = struct {
                     primary_index = result.items.len;
                     primary_selection = self.selectionFromRange(helixSelection.ensureInvariants(text, copied));
                 }
-                try result.append(self.selectionFromRange(helixSelection.ensureInvariants(text, copied)));
+                try result.append(self.allocator, self.selectionFromRange(helixSelection.ensureInvariants(text, copied)));
                 copies += 1;
             }
         }
@@ -4216,12 +4216,12 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
 
-        var result = ArrayList(Selection).init(self.allocator);
-        defer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        defer result.deinit(self.allocator);
         for (normalized) |selection| {
             const range = self.selectionRange(selection);
             if (range.isEmpty()) {
-                try result.append(selection);
+                try result.append(self.allocator, selection);
                 continue;
             }
             const sel_start = range.from();
@@ -4230,11 +4230,11 @@ pub const HelixEngine = struct {
             while (start < sel_end) {
                 const newline = std.mem.indexOfScalarPos(u8, text, start, '\n') orelse break;
                 if (newline >= sel_end) break;
-                try result.append(self.selectionFromRange(.{ .anchor = start, .head = newline }));
+                try result.append(self.allocator, self.selectionFromRange(.{ .anchor = start, .head = newline }));
                 start = newline + 1;
             }
             if (start < sel_end) {
-                try result.append(self.selectionFromRange(.{ .anchor = start, .head = sel_end }));
+                try result.append(self.allocator, self.selectionFromRange(.{ .anchor = start, .head = sel_end }));
             }
         }
         try self.setNormalizedSelections(result.items);
@@ -4285,8 +4285,8 @@ pub const HelixEngine = struct {
             try self.setNormalizedSelections(&[_]Selection{Selection.init(start.lineNumber, start.column, end.lineNumber, end.column)});
             return;
         }
-        var result = ArrayList(Selection).init(self.allocator);
-        defer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        defer result.deinit(self.allocator);
         var current = normalized[0];
         for (normalized[1..]) |selection| {
             const current_end = self.editor.model.getOffsetAt(current.getEndPosition());
@@ -4295,11 +4295,11 @@ pub const HelixEngine = struct {
                 const end = if (current.getEndPosition().isBefore(selection.getEndPosition())) selection.getEndPosition() else current.getEndPosition();
                 current = Selection.init(current.getStartPosition().lineNumber, current.getStartPosition().column, end.lineNumber, end.column);
             } else {
-                try result.append(current);
+                try result.append(self.allocator, current);
                 current = selection;
             }
         }
-        try result.append(current);
+        try result.append(self.allocator, current);
         try self.setNormalizedSelections(result.items);
     }
 

@@ -50,18 +50,18 @@ pub fn addCursorsAtLineEnds(
     model: *TextModel,
     selections: []const Selection,
 ) !?[]Selection {
-    var result = ArrayList(Selection).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Selection) = .empty;
+    errdefer result.deinit(allocator);
 
     for (selections) |selection| {
         if (selection.isEmpty()) continue;
         var line = selection.startLineNumber;
         while (line < selection.endLineNumber) : (line += 1) {
             const column = model.getLineMaxColumn(line);
-            try result.append(Selection.init(line, column, line, column));
+            try result.append(allocator, Selection.init(line, column, line, column));
         }
         if (selection.endColumn > 1) {
-            try result.append(Selection.init(
+            try result.append(allocator, Selection.init(
                 selection.endLineNumber,
                 selection.endColumn,
                 selection.endLineNumber,
@@ -71,10 +71,10 @@ pub fn addCursorsAtLineEnds(
     }
 
     if (result.items.len == 0) {
-        result.deinit();
+        result.deinit(allocator);
         return null;
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 /// Adds cursors for the same columns on every line from the primary cursor to
@@ -86,18 +86,18 @@ pub fn addCursorsToBottom(
 ) !?[]Selection {
     if (selections.len == 0) return null;
     const primary = selections[0];
-    var result = ArrayList(Selection).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Selection) = .empty;
+    errdefer result.deinit(allocator);
 
     var line = primary.startLineNumber;
     while (line <= model.getLineCount()) : (line += 1) {
-        try result.append(Selection.init(line, primary.startColumn, line, primary.endColumn));
+        try result.append(allocator, Selection.init(line, primary.startColumn, line, primary.endColumn));
     }
     if (result.items.len == 0) {
-        result.deinit();
+        result.deinit(allocator);
         return null;
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 pub fn addCursorsToTop(
@@ -108,15 +108,15 @@ pub fn addCursorsToTop(
     _ = model;
     if (selections.len == 0) return null;
     const primary = selections[0];
-    var result = ArrayList(Selection).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Selection) = .empty;
+    errdefer result.deinit(allocator);
 
     var line = primary.startLineNumber;
     while (line >= 1) : (line -= 1) {
-        try result.append(Selection.init(line, primary.startColumn, line, primary.endColumn));
+        try result.append(allocator, Selection.init(line, primary.startColumn, line, primary.endColumn));
         if (line == 1) break;
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 pub const SearchSession = struct {
@@ -182,7 +182,7 @@ pub const SearchSession = struct {
         return current;
     }
 
-    fn collectMatches(self: *SearchSession, model: *TextModel) !ArrayList(Selection) {
+    fn collectMatches(self: *SearchSession, model: *TextModel) !std.ArrayList(Selection) {
         const matches = try model.findMatches(
             self.search_text,
             null,
@@ -197,8 +197,8 @@ pub const SearchSession = struct {
             matches.deinit();
         }
 
-        var result = ArrayList(Selection).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        errdefer result.deinit(self.allocator);
 
         for (matches.items) |match| {
             if (self.whole_word) {
@@ -211,7 +211,7 @@ pub const SearchSession = struct {
                     continue;
                 }
             }
-            try result.append(selectionFromMatch(match));
+            try result.append(self.allocator, selectionFromMatch(match));
         }
         return result;
     }
@@ -222,7 +222,7 @@ pub const SearchSession = struct {
         }
 
         var matches = try self.collectMatches(model);
-        defer matches.deinit();
+        defer matches.deinit(self.allocator);
 
         const last = selections[selections.len - 1];
         for (matches.items) |match| {
@@ -236,11 +236,11 @@ pub const SearchSession = struct {
             }
             if (already_selected) continue;
 
-            var result = ArrayList(Selection).init(self.allocator);
-            errdefer result.deinit();
-            try result.appendSlice(selections);
-            try result.append(match);
-            return try result.toOwnedSlice();
+            var result: std.ArrayList(Selection) = .empty;
+            errdefer result.deinit(self.allocator);
+            try result.appendSlice(self.allocator, selections);
+            try result.append(self.allocator, match);
+            return try result.toOwnedSlice(self.allocator);
         }
         return null;
     }
@@ -251,7 +251,7 @@ pub const SearchSession = struct {
         }
 
         var matches = try self.collectMatches(model);
-        defer matches.deinit();
+        defer matches.deinit(self.allocator);
 
         const last = selections[selections.len - 1];
         var index = matches.items.len;
@@ -268,11 +268,11 @@ pub const SearchSession = struct {
             }
             if (already_selected) continue;
 
-            var result = ArrayList(Selection).init(self.allocator);
-            errdefer result.deinit();
-            try result.appendSlice(selections);
-            try result.append(match);
-            return try result.toOwnedSlice();
+            var result: std.ArrayList(Selection) = .empty;
+            errdefer result.deinit(self.allocator);
+            try result.appendSlice(self.allocator, selections);
+            try result.append(self.allocator, match);
+            return try result.toOwnedSlice(self.allocator);
         }
         return null;
     }
@@ -283,7 +283,7 @@ pub const SearchSession = struct {
         }
 
         var matches = try self.collectMatches(model);
-        defer matches.deinit();
+        defer matches.deinit(self.allocator);
 
         const last = selections[selections.len - 1];
         for (matches.items) |match| {
@@ -301,7 +301,7 @@ pub const SearchSession = struct {
         }
 
         var matches = try self.collectMatches(model);
-        defer matches.deinit();
+        defer matches.deinit(self.allocator);
 
         const last = selections[selections.len - 1];
         var index = matches.items.len;
@@ -318,11 +318,11 @@ pub const SearchSession = struct {
 
     pub fn selectAll(self: *SearchSession, model: *TextModel) !?[]Selection {
         var matches = try self.collectMatches(model);
-        defer matches.deinit();
+        defer matches.deinit(self.allocator);
         if (matches.items.len == 0) return null;
 
-        var result = ArrayList(Selection).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(Selection) = .empty;
+        errdefer result.deinit(self.allocator);
 
         var primary_index: ?usize = null;
         const primary_range = Range.init(
@@ -343,13 +343,13 @@ pub const SearchSession = struct {
                 break;
             }
         }
-        if (primary_index) |index| try result.append(matches.items[index]);
+        if (primary_index) |index| try result.append(self.allocator, matches.items[index]);
         for (matches.items, 0..) |match, i| {
             if (primary_index != null and i == primary_index.?) continue;
-            try result.append(match);
+            try result.append(self.allocator, match);
         }
 
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.allocator);
     }
 };
 
