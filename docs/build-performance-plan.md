@@ -441,9 +441,10 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   `Range` helper were migrated at every call site, including the
   `ArrayList = std.array_list.Managed` aliases. The Debug binary's
   `array_list.AlignedManaged` symbol count dropped from 6,017 to 5,974 and
-  five of the six type families disappeared entirely; `Range` retains 58
-  symbols reached through generic helpers and ten files that alias
-  `Managed` as `ArrayList`, so it needs a follow-up aliased-site pass.
+  and a follow-up pass migrated the aliased `ArrayList(Range)` uses in the
+  vim/helix engines, smart select, folding, word highlighter, view-model lines
+  and text-model search. All six type families are gone; the total
+  `AlignedManaged` count is now 5,916 (from 6,017).
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
   `usize`/large struct lists are similar. Each type only removes the duplicate
