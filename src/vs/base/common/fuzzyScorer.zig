@@ -326,36 +326,36 @@ pub const Match = struct {
 };
 
 fn matchesFromPositions(allocator: Allocator, positions: []const usize) ![]Match {
-    var matches = std.array_list.Managed(Match).init(allocator);
-    errdefer matches.deinit();
+    var matches: std.ArrayList(Match) = .empty;
+    errdefer matches.deinit(allocator);
     var index: usize = 0;
     while (index < positions.len) : (index += 1) {
         var end = index + 1;
         while (end < positions.len and positions[end] == positions[end - 1] + 1) end += 1;
-        try matches.append(.{ .start = positions[index], .end = positions[end - 1] + 1 });
+        try matches.append(allocator, .{ .start = positions[index], .end = positions[end - 1] + 1 });
         index = end - 1;
     }
-    return matches.toOwnedSlice();
+    return matches.toOwnedSlice(allocator);
 }
 
 fn normalizeMatches(allocator: Allocator, matches: []Match) ![]Match {
-    var normalized = std.array_list.Managed(Match).init(allocator);
-    errdefer normalized.deinit();
+    var normalized: std.ArrayList(Match) = .empty;
+    errdefer normalized.deinit(allocator);
     var index: usize = 0;
     while (index < matches.len) : (index += 1) {
         const current = matches[index];
         if (normalized.items.len == 0) {
-            try normalized.append(current);
+            try normalized.append(allocator, current);
             continue;
         }
         const last = &normalized.items[normalized.items.len - 1];
         if (current.start <= last.end) {
             last.end = @max(last.end, current.end);
         } else {
-            try normalized.append(current);
+            try normalized.append(allocator, current);
         }
     }
-    return normalized.toOwnedSlice();
+    return normalized.toOwnedSlice(allocator);
 }
 
 fn doScoreFuzzy2Single(
@@ -403,8 +403,8 @@ pub fn scoreFuzzy2(
     if (query.values) |values| {
         if (values.len > 1) {
             var total_score: i64 = 0;
-            var all_matches = std.array_list.Managed(Match).init(allocator);
-            defer all_matches.deinit();
+            var all_matches: std.ArrayList(Match) = .empty;
+            defer all_matches.deinit(allocator);
             for (values) |piece| {
                 const single = try doScoreFuzzy2Single(allocator, target, piece, pattern_start, word_start);
                 defer single.deinit(allocator);
@@ -412,7 +412,7 @@ pub fn scoreFuzzy2(
                     return .{ .score = null, .matches = try allocator.alloc(Match, 0) };
                 }
                 total_score += single.score.?;
-                try all_matches.appendSlice(single.matches);
+                try all_matches.appendSlice(allocator, single.matches);
             }
             std.mem.sort(Match, all_matches.items, {}, struct {
                 fn lessThan(_: void, a: Match, b: Match) bool {
@@ -509,22 +509,22 @@ fn scoreSingleItem(
         if (combined_score.score != 0) {
             const all_matches = try createMatchesFromPositions(allocator, combined_score.positions);
             defer allocator.free(all_matches);
-            var label_matches = std.array_list.Managed(Match).init(allocator);
-            var description_matches = std.array_list.Managed(Match).init(allocator);
+            var label_matches: std.ArrayList(Match) = .empty;
+            var description_matches: std.ArrayList(Match) = .empty;
             for (all_matches) |match| {
                 if (match.start < description_prefix_length and match.end > description_prefix_length) {
-                    try label_matches.append(.{ .start = 0, .end = match.end - description_prefix_length });
-                    try description_matches.append(.{ .start = match.start, .end = description_prefix_length });
+                    try label_matches.append(allocator, .{ .start = 0, .end = match.end - description_prefix_length });
+                    try description_matches.append(allocator, .{ .start = match.start, .end = description_prefix_length });
                 } else if (match.start >= description_prefix_length) {
-                    try label_matches.append(.{ .start = match.start - description_prefix_length, .end = match.end - description_prefix_length });
+                    try label_matches.append(allocator, .{ .start = match.start - description_prefix_length, .end = match.end - description_prefix_length });
                 } else {
-                    try description_matches.append(match);
+                    try description_matches.append(allocator, match);
                 }
             }
             return .{
                 .score = combined_score.score,
-                .label_match = try label_matches.toOwnedSlice(),
-                .description_match = try description_matches.toOwnedSlice(),
+                .label_match = try label_matches.toOwnedSlice(allocator),
+                .description_match = try description_matches.toOwnedSlice(allocator),
             };
         }
     }
@@ -562,17 +562,17 @@ pub fn scoreItemFuzzy(
     if (query.values) |values| {
         if (values.len > 1) {
             var total_score: i64 = 0;
-            var label_matches = std.array_list.Managed(Match).init(allocator);
-            defer label_matches.deinit();
-            var description_matches = std.array_list.Managed(Match).init(allocator);
-            defer description_matches.deinit();
+            var label_matches: std.ArrayList(Match) = .empty;
+            defer label_matches.deinit(allocator);
+            var description_matches: std.ArrayList(Match) = .empty;
+            defer description_matches.deinit(allocator);
             for (values) |piece| {
                 const single = try scoreSingleItem(allocator, label, description, path, piece, prefer_label_matches, allow_non_contiguous_matches);
                 defer single.deinit(allocator);
                 if (single.score == 0) return .{ .score = 0, .label_match = null, .description_match = null };
                 total_score += single.score;
-                if (single.label_match) |matches| try label_matches.appendSlice(matches);
-                if (single.description_match) |matches| try description_matches.appendSlice(matches);
+                if (single.label_match) |matches| try label_matches.appendSlice(allocator, matches);
+                if (single.description_match) |matches| try description_matches.appendSlice(allocator, matches);
             }
             std.mem.sort(Match, label_matches.items, {}, struct {
                 fn lessThan(_: void, a: Match, b: Match) bool {
