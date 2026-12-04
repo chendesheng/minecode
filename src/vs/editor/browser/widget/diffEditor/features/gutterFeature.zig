@@ -124,7 +124,7 @@ pub const DiffGutterToolbar = struct {
     original_uri: []const u8 = "",
     modified_uri: []const u8 = "",
     selected_mapping: ?view_model.DetailedLineRangeMapping = null,
-    current_diff: ?usize = null,
+    current_diff_observable: ?*observableModule.ObservableValue(?usize, void) = null,
     hovered: bool = false,
     inline_mode_observable: ?*observableModule.ObservableValue(bool, void) = null,
     open: bool = false,
@@ -164,6 +164,7 @@ pub const DiffGutterToolbar = struct {
         self.selections_reaction = try runOnChangeModule.runOnChange([]Selection, void, self.allocator, self.observable_editor.?.selectionsObservable(), self, onSelectionsChanged);
         self.has_actions_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.hasActions", self.computeHasActions(), null);
         self.inline_mode_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.inlineMode", false, null);
+        self.current_diff_observable = try observableModule.observableValue(?usize, void, self.allocator, "DiffGutterToolbar.currentDiff", null, null);
         try self.updateSelection();
         host.changed(host.context, true);
     }
@@ -179,6 +180,8 @@ pub const DiffGutterToolbar = struct {
         self.has_actions_observable = null;
         if (self.inline_mode_observable) |observable| observable.destroy();
         self.inline_mode_observable = null;
+        if (self.current_diff_observable) |observable| observable.destroy();
+        self.current_diff_observable = null;
         for ([_]?*menu_api.Menu{ self.hunk_menu, self.selection_menu }) |menu| if (menu) |value| {
             value.deinit();
             self.allocator.destroy(value);
@@ -257,13 +260,21 @@ pub const DiffGutterToolbar = struct {
         if (self.selection_menu) |menu| try menu.refresh();
     }
 
+    pub fn currentDiff(self: *const DiffGutterToolbar) ?usize {
+        return if (self.current_diff_observable) |observable| observable.get() else null;
+    }
+
+    fn setCurrentDiff(self: *DiffGutterToolbar, index: ?usize) void {
+        if (self.current_diff_observable) |observable| observable.set(index, null, null);
+    }
+
     pub fn updateSelection(self: *DiffGutterToolbar) !void {
         if (self.host == null) return;
         if (self.selected_mapping) |*mapping| mapping.deinit(self.allocator);
         self.selected_mapping = null;
-        self.current_diff = null;
+        self.setCurrentDiff(null);
         const state = self.model.stateRef() orelse return;
-        self.current_diff = mappingIndexAtModelLine(state.mappings, false, self.modified.modelCursorPosition().lineNumber);
+        self.setCurrentDiff(mappingIndexAtModelLine(state.mappings, false, self.modified.modelCursorPosition().lineNumber));
         const selections = if (self.observable_editor) |observable_editor| observable_editor.selections() else try self.modified.getSelections();
         defer if (self.observable_editor == null) self.modified.allocator.free(selections);
         var selected = try selectedDiffs(self.allocator, state.mappings, selections);
@@ -365,7 +376,7 @@ pub const DiffGutterToolbar = struct {
         _ = try canvas.part("diff-gutter-toolbar", x, y, width, height);
         if (self.getSelectedItem()) |item| return self.renderItem(canvas, width, height, item, normal, active, pill);
         if (!self.hovered) {
-            if (self.current_diff) |index| if (self.getHunkItem(index)) |item| try self.renderItem(canvas, width, height, item, normal, active, pill);
+            if (self.currentDiff()) |index| if (self.getHunkItem(index)) |item| try self.renderItem(canvas, width, height, item, normal, active, pill);
             return;
         }
         const state = self.model.stateRef() orelse return;
@@ -417,7 +428,7 @@ pub const DiffGutterToolbar = struct {
 
     pub fn runCurrentHunk(self: *DiffGutterToolbar, id: []const u8) !bool {
         if (!self.model.isDiffUpToDate()) return false;
-        const index = self.current_diff orelse return false;
+        const index = self.currentDiff() orelse return false;
         const item = self.getHunkItem(index) orelse return false;
         try self.runItem(item, id);
         return true;

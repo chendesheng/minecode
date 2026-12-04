@@ -9663,7 +9663,7 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try widget.modified_editor.setCursorPosition(.{ .lineNumber = 6, .column = 1 });
     try std.testing.expect(widget.gutter_toolbar.selected_mapping == null);
     const gutter = @import("../vs/editor/browser/widget/diffEditor/features/gutterFeature.zig");
-    const hunk = widget.state().?.mappings[widget.gutter_toolbar.current_diff.?].line_range_mapping;
+    const hunk = widget.state().?.mappings[widget.gutter_toolbar.currentDiff().?].line_range_mapping;
     const bounds = gutter.hunkBounds(hunk, widget.original_editor, widget.modified_editor);
     const last_row = bounds.startLineNumber - widget.modified_editor.scrollTop();
     click = .{ .kind = .down, .button = .left, .x = widget.paneWidths().toolbarLeft(widget.sideBySide()) + 1, .y = last_row };
