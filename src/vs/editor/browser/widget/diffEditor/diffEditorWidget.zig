@@ -301,7 +301,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
         fn refreshWordWrapLayout(self: *Self) !void {
             if (!self.hasModel()) return;
-            self.layout(self.width, self.height);
+            self.layout(self.currentWidth(), self.currentHeight());
         }
         fn mapSelectionToOtherSide(context: *anyopaque) ?Range {
             const self: *Self = @ptrCast(@alignCast(context));
