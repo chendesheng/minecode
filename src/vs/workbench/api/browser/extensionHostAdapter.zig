@@ -6929,7 +6929,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             try std.testing.expect(tab.view.ghost_text.isVisible());
-            try std.testing.expectEqualStrings(" inline result", tab.view.ghost_text.text.?);
+            try std.testing.expectEqualStrings(" inline result", tab.view.ghost_text.text().?);
             var before_inline = try model.getLineContent(1);
             defer before_inline.deinit();
             try std.testing.expect(try extension_host.inline_completions.accept());

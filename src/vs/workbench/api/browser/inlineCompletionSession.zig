@@ -209,13 +209,13 @@ pub const Session = struct {
     /// Moves the cursor to a visible inline edit without accepting it.
     pub fn jump(self: *Session) !bool {
         const tab = self.tab orelse return false;
-        if (!tab.view.ghost_text.isVisible() or tab.view.ghost_text.mode != .edit) return false;
-        const range = tab.view.ghost_text.range orelse return false;
+        if (!tab.view.ghost_text.isVisible() or tab.view.ghost_text.mode() != .edit) return false;
+        const range = tab.view.ghost_text.range() orelse return false;
         if (inline_view.tabAction(range, tab.editor.modelCursorPosition()) != .jump) return false;
         self.jumping = true;
         defer self.jumping = false;
         if (!try tab.view.ghost_text.jump()) return false;
-        if (tab.view.ghost_text.jump_position) |target| self.position = target;
+        if (tab.view.ghost_text.jumpPosition()) |target| self.position = target;
         self.version = tab.editor.model.getVersionId();
         self.request_frame(self.host_context);
         return true;
@@ -229,7 +229,7 @@ pub const Session = struct {
         self.remaining = &.{};
         self.stale = true;
         if (self.tab) |tab| {
-            if (tab.view.ghost_text.text != null) {
+            if (tab.view.ghost_text.text() != null) {
                 tab.view.ghost_text.clear();
                 tab.view.invalidate();
                 self.request_frame(self.host_context);
@@ -350,7 +350,7 @@ pub const Session = struct {
             self.item_index = if (item.object.get("idx")) |index| if (index == .integer) index.integer else null else null;
             if (is_edit) {
                 self.jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
-                tab.view.ghost_text.jump_position = self.jump_position;
+                tab.view.ghost_text.setJumpPosition(self.jump_position);
                 if (self.status_hint) |hint| {
                     var buffer: [160]u8 = undefined;
                     const message = if (self.provider_name) |name|
@@ -381,14 +381,14 @@ pub const Session = struct {
     pub fn handleTab(self: *Session) !bool {
         const tab = self.tab orelse return false;
         if (!tab.view.ghost_text.isVisible()) return false;
-        if (tab.view.ghost_text.mode == .edit) {
+        if (tab.view.ghost_text.mode() == .edit) {
             const cursor = tab.editor.modelCursorPosition();
-            const range = tab.view.ghost_text.range orelse return false;
+            const range = tab.view.ghost_text.range() orelse return false;
             if (inline_view.tabAction(range, cursor) == .jump) {
                 self.jumping = true;
                 defer self.jumping = false;
                 if (!try tab.view.ghost_text.jump()) return false;
-                if (tab.view.ghost_text.jump_position) |target| self.position = target;
+                if (tab.view.ghost_text.jumpPosition()) |target| self.position = target;
                 self.version = tab.editor.model.getVersionId();
                 self.request_frame(self.host_context);
                 return true;
@@ -401,7 +401,7 @@ pub const Session = struct {
         const tab = self.tab orelse return false;
         self.accepting = true;
         defer self.accepting = false;
-        const was_edit = tab.view.ghost_text.mode == .edit;
+        const was_edit = tab.view.ghost_text.mode() == .edit;
         if (!self.eligible(tab) or !try tab.view.ghost_text.accept()) return false;
         if (self.command) |cmd| {
             if (cmd == .object) {

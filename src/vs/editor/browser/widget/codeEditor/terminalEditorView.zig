@@ -11,8 +11,8 @@ const ViewLine = @import("../../viewParts/viewLines/viewLine.zig").ViewLine;
 const editor_options = @import("../../../common/config/editorOptions.zig");
 const terminal_editor_config = @import("../../config/terminalEditorConfiguration.zig");
 const Position = @import("../../../common/core/position.zig").Position;
+const Range = @import("../../../common/core/range.zig").Range;
 const StickyScrollHost = @import("../../../contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
-const GhostText = @import("../../../contrib/inlineCompletions/browser/ghostText.zig").GhostText;
 const theme_service = @import("../../../../platform/theme/common/themeService.zig");
 
 /// Terminal contribution callback for `View.applyEditorSettings`.
@@ -38,11 +38,79 @@ pub const EditorViewFactory = *const fn (std.mem.Allocator, *Editor) anyerror!*I
 /// The mounted document and native origin used by an embedded editor.
 pub const SurfaceContext = struct { surface: *ui.Surface, x: usize, y: usize };
 
+/// The inline-completion ghost text surface used by the editor view. The
+/// browser editor exposes this narrow interface so the workbench API layer
+/// does not import the inline-completions contribution.
+pub const IGhostText = struct {
+    context: *anyopaque,
+    vtable: *const VTable,
+
+    pub const Mode = enum { completion, edit };
+
+    pub const VTable = struct {
+        is_visible: *const fn (*anyopaque) bool,
+        mode: *const fn (*anyopaque) Mode,
+        range: *const fn (*anyopaque) ?Range,
+        jump: *const fn (*anyopaque) anyerror!bool,
+        jump_position: *const fn (*anyopaque) ?Position,
+        set_jump_position: *const fn (*anyopaque, ?Position) void,
+        text: *const fn (*anyopaque) ?[]const u8,
+        clear: *const fn (*anyopaque) void,
+        show: *const fn (*anyopaque, Range, []const u8) anyerror!bool,
+        show_edit: *const fn (*anyopaque, Range, []const u8) anyerror!bool,
+        accept: *const fn (*anyopaque) anyerror!bool,
+    };
+
+    pub fn isVisible(self: IGhostText) bool {
+        return self.vtable.is_visible(self.context);
+    }
+
+    pub fn mode(self: IGhostText) Mode {
+        return self.vtable.mode(self.context);
+    }
+
+    pub fn range(self: IGhostText) ?Range {
+        return self.vtable.range(self.context);
+    }
+
+    pub fn jump(self: IGhostText) anyerror!bool {
+        return self.vtable.jump(self.context);
+    }
+
+    pub fn jumpPosition(self: IGhostText) ?Position {
+        return self.vtable.jump_position(self.context);
+    }
+
+    pub fn setJumpPosition(self: IGhostText, position: ?Position) void {
+        self.vtable.set_jump_position(self.context, position);
+    }
+
+    pub fn text(self: IGhostText) ?[]const u8 {
+        return self.vtable.text(self.context);
+    }
+
+    pub fn clear(self: IGhostText) void {
+        self.vtable.clear(self.context);
+    }
+
+    pub fn show(self: IGhostText, target: Range, proposed: []const u8) anyerror!bool {
+        return self.vtable.show(self.context, target, proposed);
+    }
+
+    pub fn showEdit(self: IGhostText, target: Range, proposed: []const u8) anyerror!bool {
+        return self.vtable.show_edit(self.context, target, proposed);
+    }
+
+    pub fn accept(self: IGhostText) anyerror!bool {
+        return self.vtable.accept(self.context);
+    }
+};
+
 pub const IEditorView = struct {
     context: *anyopaque,
     editor: *Editor,
     terminal_view_host: *TerminalViewHost,
-    ghost_text: *GhostText,
+    ghost_text: IGhostText,
     vtable: *const VTable,
 
     const VTable = struct {
@@ -561,7 +629,7 @@ pub const IEditorView = struct {
             .context = native,
             .editor = native.editor,
             .terminal_view_host = native.terminal_view_host,
-            .ghost_text = &native.ghost_text,
+            .ghost_text = native.ghost_text.interface(),
             .vtable = &Adapter.vtable,
         };
     }

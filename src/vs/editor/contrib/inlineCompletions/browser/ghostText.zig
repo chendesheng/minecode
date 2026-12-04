@@ -18,6 +18,7 @@ const view_events = @import("../../../common/viewEvents.zig");
 const model_types = @import("../../../common/model.zig");
 const ViewZones = @import("../../../browser/viewParts/viewZones/viewZones.zig").ViewZones;
 const RenderInfo = @import("../../../browser/editorBrowser.zig").IViewZone.RenderInfo;
+const editor_view = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
 
 pub const GhostText = struct {
     editor: *Editor,
@@ -397,6 +398,68 @@ pub const GhostText = struct {
     }
     pub fn widget(self: *GhostText) browser.IContentWidget {
         return .{ .context = self, .get_id = id, .get_position = position, .width = width, .height = height, .build = build, .focus_node = focus, .is_focused = isFocused };
+    }
+
+    pub fn interface(self: *GhostText) editor_view.IGhostText {
+        const Adapter = struct {
+            fn isVisible(context: *anyopaque) bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.isVisible();
+            }
+            fn mode(context: *anyopaque) editor_view.IGhostText.Mode {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return if (s.mode == .edit) .edit else .completion;
+            }
+            fn range(context: *anyopaque) ?Range {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.range;
+            }
+            fn jump(context: *anyopaque) anyerror!bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.jump();
+            }
+            fn jumpPosition(context: *anyopaque) ?Position {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.jump_position;
+            }
+            fn setJumpPosition(context: *anyopaque, value: ?Position) void {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                s.jump_position = value;
+            }
+            fn text(context: *anyopaque) ?[]const u8 {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.text;
+            }
+            fn clear(context: *anyopaque) void {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                s.clear();
+            }
+            fn show(context: *anyopaque, target: Range, proposed: []const u8) anyerror!bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.show(target, proposed);
+            }
+            fn showEdit(context: *anyopaque, target: Range, proposed: []const u8) anyerror!bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.showEdit(target, proposed);
+            }
+            fn accept(context: *anyopaque) anyerror!bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.accept();
+            }
+        };
+        return .{ .context = self, .vtable = &.{
+            .is_visible = Adapter.isVisible,
+            .mode = Adapter.mode,
+            .range = Adapter.range,
+            .jump = Adapter.jump,
+            .jump_position = Adapter.jumpPosition,
+            .set_jump_position = Adapter.setJumpPosition,
+            .text = Adapter.text,
+            .clear = Adapter.clear,
+            .show = Adapter.show,
+            .show_edit = Adapter.showEdit,
+            .accept = Adapter.accept,
+        } };
     }
 };
 
