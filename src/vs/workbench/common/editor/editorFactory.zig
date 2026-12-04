@@ -58,7 +58,7 @@ pub const SerializerFactory = struct {
 pub const EditorFactoryRegistry = struct {
     allocator: Allocator,
     serializers: std.StringHashMap(IEditorSerializer),
-    constructors: std.array_list.Managed(Pending),
+    constructors: std.ArrayList(Pending),
     instantiation_service: ?*instantiation_mod.InstantiationService = null,
 
     const Pending = struct { id: []const u8, factory: SerializerFactory };
@@ -67,12 +67,12 @@ pub const EditorFactoryRegistry = struct {
         return .{
             .allocator = allocator,
             .serializers = std.StringHashMap(IEditorSerializer).init(allocator),
-            .constructors = std.array_list.Managed(Pending).init(allocator),
+            .constructors = .empty,
         };
     }
 
     pub fn deinit(self: *EditorFactoryRegistry) void {
-        self.constructors.deinit();
+        self.constructors.deinit(self.allocator);
         self.serializers.deinit();
     }
 
@@ -112,7 +112,7 @@ pub const EditorFactoryRegistry = struct {
         if (self.hasRegistration(id)) return error.AlreadyRegistered;
         if (self.instantiation_service) |instantiation| {
             try instantiation.invokeFunction(createWithAccessor, .{ self, id, factory });
-        } else try self.constructors.append(.{ .id = id, .factory = factory });
+        } else try self.constructors.append(self.allocator, .{ .id = id, .factory = factory });
     }
 
     /// Upstream rejects duplicate type ids; the terminal registry does the
