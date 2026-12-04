@@ -444,11 +444,11 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   `TreeEntry`, `glob.ExcludeEntry`, `QuickPickItem`, `ScannedExtension`,
   `ModelLineProjection`, `EditorWhitespace`, `InlineDecoration`,
   `TerminalInstance`, `IHoverPart`, `LineDecoration`, `Span`, `Watcher`,
-  `Pane`, `TokenPacked` (including the nested optional per-line lists) and the
-  shape of the generic
+  `Pane`, `FolderMatch`, `TextEditInfo`, `TokenPacked` (including the nested
+  optional per-line lists) and the shape of the generic
   `LanguageFeatureRegistry(T)` and `BaseEdit(T)` storage. The latter two made
   the largest cuts because they removed one family per instantiation. The
-  Debug binary's `array_list.AlignedManaged` symbol count is now **4,317,
+  Debug binary's `array_list.AlignedManaged` symbol count is now **4,289,
   down from 6,017**.
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
