@@ -46,6 +46,9 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
+          # Restored Windows build-cache manifests have referenced missing
+          # maker.exe/compiler_rt.lib objects. Start Windows jobs clean.
+          use-cache: ${{ runner.os != 'Windows' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
