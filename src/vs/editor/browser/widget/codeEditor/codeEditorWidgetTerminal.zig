@@ -714,6 +714,37 @@ pub const ICodeEditorViewState = struct {
     }
 };
 
+/// Host boundary for the terminal copy/paste contribution. The workbench
+/// attaches it so bracketed paste first runs through the portable
+/// `CopyPasteController` (which may apply provider edits or delegate back to
+/// `insertPastePayload`) and so the copy/cut commands can share the controller
+/// that captured the source ranges and clipboard metadata.
+pub const PasteDropBoundary = struct {
+    context: *anyopaque,
+    /// Returns true when the host took ownership of the paste. The host is
+    /// then responsible for inserting the text, now or after asynchronous
+    /// provider work, through `Editor.insertPastePayload`.
+    paste: *const fn (context: *anyopaque, text: []const u8) anyerror!bool,
+};
+
+/// Port of the data `generateDataToCopy` in
+/// `src/vs/editor/browser/controller/editContext/clipboardUtils.ts` captures
+/// for one copy/cut. Rich text (HTML) and block selection are browser-only
+/// and are not represented.
+pub const DataToCopy = struct {
+    allocator: Allocator,
+    source_ranges: []Range,
+    text: []u8,
+    is_from_empty_selection: bool,
+    is_block: bool = false,
+
+    pub fn deinit(self: *DataToCopy) void {
+        self.allocator.free(self.source_ranges);
+        self.allocator.free(self.text);
+        self.* = undefined;
+    }
+};
+
 pub const Editor = struct {
     allocator: Allocator,
     io: Io,
@@ -721,6 +752,9 @@ pub const Editor = struct {
     /// members below are valid only while hasModel() is true, corresponding
     /// to upstream's non-null _modelData/IActiveCodeEditor contract.
     model_attached: bool = false,
+    /// Installed by the workbench copy/paste host while this view is mounted.
+    /// The context is owned by the host and must be detached before it dies.
+    paste_drop_boundary: ?PasteDropBoundary = null,
     document: *EditorDocument,
     on_will_change_model: Emitter(editor_common.IModelChangedEvent),
     on_did_change_model: Emitter(editor_common.IModelChangedEvent),
@@ -1433,15 +1467,19 @@ pub const Editor = struct {
             .enter, .tab, .backtab, .backspace, .delete, .escape => true,
             else => false,
         };
+        // Insert is the terminal-friendly copy/paste modifier key
+        // (`Ctrl+Insert`/`Shift+Insert`); it is not a character and would
+        // otherwise never reach the keybinding registry.
+        const is_insert = std.meta.activeTag(event.key) == .insert;
         const blocked = event.mods.ctrl or event.mods.alt;
-        if (!is_navigation and !is_editing) {
+        if (!is_navigation and !is_editing and !is_insert) {
             if (!is_char or !blocked) return false;
         }
         if (is_editing and blocked) return false;
 
         const dispatch = self.keybinding_dispatch orelse return false;
         const consumed = try dispatch.dispatch(dispatch.context, self, event);
-        if (is_navigation or is_editing) return consumed;
+        if (is_navigation or is_editing or is_insert) return consumed;
         return true;
     }
 
@@ -2689,6 +2727,12 @@ pub const Editor = struct {
     /// Folding rules currently applied to this editor.
     pub fn foldingRules(self: *const Editor) FoldingRules {
         return self.folding.rules;
+    }
+
+    /// Port of `RangesLimitReporter.limit`, which reads
+    /// `EditorOption.foldingMaximumRegions` for the editor.
+    pub fn maximumFoldingRegions(self: *const Editor) usize {
+        return self.folding.maximum_regions;
     }
 
     /// Port of the sticky-scroll fold-toggle path: toggle the region starting
@@ -4340,7 +4384,20 @@ pub const Editor = struct {
         try self.executeTypeResult(result);
     }
 
+    /// Entry point for bracketed paste. When a copy/paste host is attached the
+    /// portable controller sees the payload first; if no provider handles it,
+    /// the exact previous insertion path runs.
     pub fn pasteText(self: *Editor, text: []const u8) !void {
+        if (self.paste_drop_boundary) |boundary| {
+            if (try boundary.paste(boundary.context, text)) return;
+        }
+        try self.insertPastePayload(text);
+    }
+
+    /// The default paste insertion used by `pasteText` and by the controller's
+    /// `trigger_paste` host callback. Kept separate so a host-triggered default
+    /// paste cannot re-enter the controller.
+    pub fn insertPastePayload(self: *Editor, text: []const u8) !void {
         const previous_source = self.cursor_event_source;
         const previous_reason = self.cursor_event_reason;
         self.cursor_event_source = "paste";
@@ -4350,6 +4407,144 @@ pub const Editor = struct {
             self.cursor_event_reason = previous_reason;
         }
         try self.insertText(text);
+    }
+
+    pub fn attachPasteDropBoundary(self: *Editor, boundary: PasteDropBoundary) void {
+        self.paste_drop_boundary = boundary;
+    }
+
+    /// Detaches only when the same host still owns the boundary, so a stale
+    /// disposal cannot remove a newer attachment.
+    pub fn detachPasteDropBoundary(self: *Editor, context: *anyopaque) void {
+        if (self.paste_drop_boundary) |boundary| {
+            if (boundary.context == context) self.paste_drop_boundary = null;
+        }
+    }
+
+    /// Port of `ViewModel.getPlainTextToCopy` /
+    /// `generateDataToCopy` for the terminal: empty selections under
+    /// `editor.emptySelectionClipboard` copy their whole line including the
+    /// model EOL, and multiple cursors are joined with the model EOL.
+    pub fn getDataToCopy(self: *Editor, allocator: Allocator, empty_selection_clipboard: bool) !DataToCopy {
+        const selections = try self.getSelectionsWithAllocator(allocator);
+        defer allocator.free(selections);
+
+        const ordered = try allocator.alloc(Selection, selections.len);
+        defer allocator.free(ordered);
+        @memcpy(ordered, selections);
+        std.mem.sort(Selection, ordered, {}, struct {
+            fn less(_: void, left: Selection, right: Selection) bool {
+                if (left.startLineNumber != right.startLineNumber) return left.startLineNumber < right.startLineNumber;
+                if (left.startColumn != right.startColumn) return left.startColumn < right.startColumn;
+                if (left.endLineNumber != right.endLineNumber) return left.endLineNumber < right.endLineNumber;
+                return left.endColumn < right.endColumn;
+            }
+        }.less);
+
+        var has_empty = false;
+        var has_non_empty = false;
+        for (ordered) |selection| {
+            if (selection.isEmpty()) has_empty = true else has_non_empty = true;
+        }
+
+        const is_from_empty_selection = empty_selection_clipboard and ordered.len == 1 and ordered[0].isEmpty();
+        if (!has_non_empty and !empty_selection_clipboard) {
+            return .{
+                .allocator = allocator,
+                .source_ranges = try allocator.alloc(Range, 0),
+                .text = try allocator.alloc(u8, 0),
+                .is_from_empty_selection = is_from_empty_selection,
+            };
+        }
+
+        const new_line: []const u8 = if (self.model.getEOL() == .CRLF) "\r\n" else "\n";
+        var ranges = std.array_list.Managed(Range).init(allocator);
+        errdefer ranges.deinit();
+        var text = std.array_list.Managed(u8).init(allocator);
+        errdefer text.deinit();
+
+        var previous_line_number: usize = 0;
+        if (has_empty and empty_selection_clipboard) {
+            // Some (maybe all) selections are empty: copy the line and its EOL.
+            for (ordered) |selection| {
+                if (selection.isEmpty()) {
+                    if (selection.startLineNumber != previous_line_number) {
+                        const range = Range.init(
+                            selection.startLineNumber,
+                            self.model.getLineMinColumn(selection.startLineNumber),
+                            selection.startLineNumber,
+                            self.model.getLineMaxColumn(selection.startLineNumber),
+                        );
+                        try ranges.append(range);
+                        try appendRangeText(&text, self.model, range);
+                        try text.appendSlice(new_line);
+                    }
+                } else {
+                    const range = Range.init(
+                        selection.startLineNumber,
+                        selection.startColumn,
+                        selection.endLineNumber,
+                        selection.endColumn,
+                    );
+                    try ranges.append(range);
+                    try appendRangeText(&text, self.model, range);
+                }
+                previous_line_number = selection.startLineNumber;
+            }
+        } else {
+            for (ordered) |selection| {
+                if (selection.isEmpty()) continue;
+                const range = Range.init(
+                    selection.startLineNumber,
+                    selection.startColumn,
+                    selection.endLineNumber,
+                    selection.endColumn,
+                );
+                try ranges.append(range);
+                try appendRangeText(&text, self.model, range);
+            }
+        }
+
+        return .{
+            .allocator = allocator,
+            .source_ranges = try ranges.toOwnedSlice(),
+            .text = try text.toOwnedSlice(),
+            .is_from_empty_selection = is_from_empty_selection,
+        };
+    }
+
+    fn appendRangeText(text: *std.array_list.Managed(u8), model: *TextModel, range: Range) !void {
+        var value = try model.getValueInRange(range, null);
+        defer value.deinit();
+        try text.appendSlice(value.items);
+    }
+
+    /// Port of `Handler.Cut`'s model mutation. The caller has already copied
+    /// the same selections to the clipboard and controller.
+    pub fn cutSelection(self: *Editor, empty_selection_clipboard: bool) !void {
+        if (self.read_only) return error.ReadOnly;
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        // `DeleteOperations.cut` sorts the selections; the cursor-state
+        // computer needs the same order to map each command back to its
+        // originating cursor.
+        std.mem.sort(Selection, selections, {}, struct {
+            fn less(_: void, left: Selection, right: Selection) bool {
+                return Position.compare(left.getStartPosition(), right.getEndPosition()) < 0;
+            }
+        }.less);
+        var result = try DeleteOperations.cut(
+            self.allocator,
+            &self.cursor_config,
+            self.model_adapter.interface(),
+            selections,
+            empty_selection_clipboard,
+        );
+        defer result.deinit(self.allocator);
+        if (result.shouldPushStackElementBefore) self.pushUndoStop();
+        try self.executeReplaceCommandsFor(selections, result.commands);
+        if (result.shouldPushStackElementAfter) self.pushUndoStop();
+        self.prev_edit_operation_type = .Other;
     }
 
     pub fn typeCharacter(self: *Editor, text: []const u8) !void {
@@ -7052,6 +7247,13 @@ pub const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "editor.action.cancelSelection", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
     .{ .id = "actions.find", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) } },
     .{ .id = "editor.action.startFindReplaceAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR) } },
+    // Clipboard contribution: Ctrl+C stays with the terminal interrupt path.
+    // Ctrl+Insert/Shift+Insert are the classic terminal copy/paste chords and
+    // reach the editor keybinding executor; Ctrl+X and Ctrl+V stay available
+    // inside the editor. See `src/tui/pasteDropHost.zig` for the host wiring.
+    .{ .id = "editor.action.clipboardCopyAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Insert) } },
+    .{ .id = "editor.action.clipboardCutAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyX), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Delete)} } },
+    .{ .id = "editor.action.clipboardPasteAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyV), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Insert)} } },
 };
 
 test "Editor: virtual model resource owns its URI through a shared view" {

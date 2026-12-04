@@ -585,6 +585,38 @@ events. Pending diagnostic and hover requests are cancelled when the document
 closes or the client is replaced. The editor keeps only the text model and the
 edit application path.
 
+Markdown editors use a native in-process structural language service
+(`services/language/common/markdownLanguageService/`) for document symbols and
+folding. The service parses the pinned `markdown-zig` AST through a
+markdown-it-shaped token adapter, builds a header table of contents with full
+section ranges and extracts link-definition spans. A lazy
+`ui.Worker(ServerCommand, Response)` thread owns immutable document versions and
+one parse/TOC/definition cache per version; the workbench
+(`markdownLanguageFeatures.zig`) synchronizes model events using the same
+incremental-UTF-8-delta, full-resync-on-flush/EOL/version-gap and close-on-
+language-change rules as JSON, and registers async `document_symbols` and
+`folding_range_provider` entries. Outline, breadcrumbs, Go to Symbol in Editor,
+sticky section headers and heading folding therefore work without Node or the
+built-in Markdown extension's language server. Heading symbols keep upstream's
+section range/selection-range semantics, and folding covers headings, region
+markers, fenced blocks, lists, tables, block quotes, HTML blocks and comments.
+Only the five upstream Markdown language IDs are matched; the current bundled
+catalog registers `markdown`. Link extraction is currently limited to
+definitions, slugs retain the documented ASCII-oriented helper, and all
+remaining `markdown.*` settings, link navigation, workspace intelligence,
+diagnostics, rename/code actions and extension commands stay in the coverage
+ledger as Phase 2–5 work. See
+[`markdown-language-service-port.md`](markdown-language-service-port.md) and the
+service README.
+
+The generic Sticky Scroll contribution now follows upstream
+`StickyModelProvider` ordering: `outlineModel`, then the syntax folding
+provider, then indentation. Syntax ranges arrive asynchronously and a valid
+empty result stops the chain, while an absent result falls through. Provider
+registration/removal and per-provider change events schedule a debounced
+update; a monotonic update serial prevents a late reply from replacing a newer
+model.
+
 TypeScript and JavaScript editors use VS Code's real
 `typescript-language-features` extension when the runtime has been
 provisioned. The extension is activated by `onLanguage:<id>` after the document
@@ -2207,6 +2239,46 @@ test ledger and background-tokenization integration note; this document does not
 duplicate it.
 
 ## Markdown
+
+### Markdown language features
+
+- `markdown` documents get a native in-process language service for document
+  symbols, breadcrumbs, Outline, Go to Symbol, heading/link folding,
+  section-aware Sticky Scroll, document links and `editor.action.openLink`,
+  definitions, references, rename, document highlights, smart selection, path
+  completions, hover, workspace symbols, link-definition code actions and
+  Markdown validation markers. No Node runtime or language-server process is
+  needed.
+- The service runs in a lazy `ui.Worker`; the window dispatches results and
+  converts UTF-8 byte ranges to editor ranges. Document-local work uses the
+  per-version parse/TOC/link cache; cross-file definitions, link targets,
+  references, rename and validation resolve through the worker workspace
+  adapter (open documents take precedence over disk).
+- Validation is debounced, publishes through `MarkerService` under the
+  `markdown` owner, and is gated by the resource-scoped `markdown.validate.*`
+  settings (disabled by default). Workspace symbols feed the existing quick
+  access registry; file moves update links through the shared working-copy
+  file-operation and bulk-edit paths, honoring
+  `markdown.updateLinksOnFileMove.*`.
+- The GitHub slug algorithm, HTML `id` TOC entries, definition/reference link
+  identity and all pinned `vscode-markdown-languageservice` 0.5.0 tests are
+  ported. The full source map, coverage ledger and adaptations are in the
+  service README.
+- The persistent workspace cache is invalidated by the existing filesystem
+  watcher per resource; diagnostics reuse the manager stat/link state; the
+  extension host revives third-party document-link providers; copy/cut/paste
+  and synthetic drops run through the portable paste/drop controllers with
+  in-memory clipboard metadata; and `markdown.links.openLocation=beside` opens
+  a side editor group.
+- Paste/drop media and file items use the portable copyFiles path to generate
+  destinations and return `WorkspaceFileEdit` creation edits with contents;
+  the shared bulk-edit service performs the writes. The post-edit picker uses
+  the terminal quick-pick service.
+- Remaining terminal boundaries: there is no OS file-drag source, the system
+  clipboard is text-only (no HTML/rich formats), external file renames reach
+  the watcher as create/delete events rather than rename events (as in
+  upstream), and the workbench has no restricted-mode trust service so
+  `is_trusted` is true.
 
 - Hover markdown is parsed by the pinned `taggon/markdown-zig` package
   (commit `85bcc67`, MIT), a CommonMark + GFM parser that produces mdast. The

@@ -166,10 +166,12 @@ pub fn Tests(comptime ViewType: type) type {
 
         const TestSymbols = struct {
             symbols: []const languages.DocumentSymbol,
+            calls: usize = 0,
 
             fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
                 _ = allocator;
                 const self: *TestSymbols = @ptrCast(@alignCast(context));
+                self.calls += 1;
                 return @constCast(self.symbols);
             }
 
@@ -345,6 +347,261 @@ pub fn Tests(comptime ViewType: type) type {
             try testing.expectEqual(@as(usize, 2), third.len);
             try testing.expectEqual(@as(usize, 7), third[0].start_line_number);
             try testing.expectEqual(@as(usize, 9), third[1].start_line_number);
+        }
+
+        const TestFolds = struct {
+            ranges: []const languages.FoldingRange,
+            calls: usize = 0,
+
+            fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
+                _ = allocator;
+                const self: *TestFolds = @ptrCast(@alignCast(context));
+                self.calls += 1;
+                return @constCast(self.ranges);
+            }
+
+            fn interface(self: *TestFolds) languages.FoldingRangeProvider {
+                return .{
+                    .context = self,
+                    .provide_folding_ranges = provide,
+                };
+            }
+        };
+
+        const TestAsyncFolds = struct {
+            callback: ?languages.FoldingRangesCallback = null,
+
+            fn provide(_: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
+                return null;
+            }
+
+            fn request(context: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, callback: languages.FoldingRangesCallback) anyerror!@import("../../../../../base/common/lifecycle.zig").IDisposable {
+                const self: *TestAsyncFolds = @ptrCast(@alignCast(context));
+                self.callback = callback;
+                return .none;
+            }
+
+            fn interface(self: *TestAsyncFolds) languages.FoldingRangeProvider {
+                return .{
+                    .context = self,
+                    .provide_folding_ranges = provide,
+                    .request_folding_ranges = request,
+                };
+            }
+        };
+
+        const flat_text =
+            \\alpha
+            \\beta
+            \\gamma
+            \\delta
+            \\
+            \\
+            \\
+            \\
+            \\
+            \\
+            \\
+            \\
+        ;
+
+        fn switchToFoldingProvider(
+            features: *LanguageFeaturesService,
+            editor: *Editor,
+            ranges: []const languages.FoldingRange,
+            folds: *TestFolds,
+        ) !@import("../../../../../base/common/lifecycle.zig").IDisposable {
+            folds.* = .{ .ranges = ranges };
+            editor.attachLanguageServices(features, null, null);
+            return features.folding_range_provider.register(.{ .language = "*" }, folds.interface());
+        }
+
+        test "sticky scroll uses syntax folding ranges when no document symbols exist" {
+            const allocator = testing.allocator;
+            var features = LanguageFeaturesService.init(allocator);
+            defer features.deinit();
+            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var folds: TestFolds = undefined;
+            const registration = try switchToFoldingProvider(&features, editor, &.{
+                .{ .start = 1, .end = 3 },
+            }, &folds);
+            defer registration.dispose();
+
+            const provider = try allocator.create(StickyLineCandidateProvider);
+            provider.* = StickyLineCandidateProvider.init(allocator, editor);
+            defer {
+                provider.dispose();
+                allocator.destroy(provider);
+            }
+            provider.default_model = .folding_provider_model;
+            try provider.update();
+
+            try testing.expect(provider.getVersionId() != null);
+            const candidates = try provider.getCandidateStickyLinesIntersecting(allocator, StickyRange.init(2, 3));
+            defer allocator.free(candidates);
+            try testing.expectEqual(@as(usize, 1), candidates.len);
+            try testing.expectEqual(@as(usize, 1), candidates[0].start_line_number);
+            try testing.expectEqual(@as(usize, 3), candidates[0].end_line_number);
+        }
+
+        test "sticky scroll stops at an empty syntax folding result instead of indentation" {
+            const allocator = testing.allocator;
+            var features = LanguageFeaturesService.init(allocator);
+            defer features.deinit();
+            const editor = try Editor.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var folds: TestFolds = undefined;
+            const registration = try switchToFoldingProvider(&features, editor, &.{}, &folds);
+            defer registration.dispose();
+
+            const provider = try allocator.create(StickyLineCandidateProvider);
+            provider.* = StickyLineCandidateProvider.init(allocator, editor);
+            defer {
+                provider.dispose();
+                allocator.destroy(provider);
+            }
+            provider.default_model = .folding_provider_model;
+            try provider.update();
+
+            // Valid empty result: a sticky model is published and the
+            // indentation fallback is not consulted.
+            try testing.expect(provider.getVersionId() != null);
+            const candidates = try provider.getCandidateStickyLinesIntersecting(allocator, StickyRange.init(2, 4));
+            defer allocator.free(candidates);
+            try testing.expectEqual(@as(usize, 0), candidates.len);
+        }
+
+        test "sticky scroll falls back to indentation when syntax folding sends no result" {
+            const allocator = testing.allocator;
+            var features = LanguageFeaturesService.init(allocator);
+            defer features.deinit();
+            const editor = try Editor.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            editor.attachLanguageServices(&features, null, null);
+            var folds = TestAsyncFolds{};
+            const registration = try features.folding_range_provider.register(.{ .language = "*" }, folds.interface());
+            defer registration.dispose();
+
+            const provider = try allocator.create(StickyLineCandidateProvider);
+            provider.* = StickyLineCandidateProvider.init(allocator, editor);
+            defer {
+                provider.dispose();
+                allocator.destroy(provider);
+            }
+            provider.default_model = .folding_provider_model;
+            try provider.update();
+            try testing.expect(provider.getVersionId() == null);
+            try testing.expect(folds.callback != null);
+            folds.callback.?.complete(folds.callback.?.context, null);
+
+            try testing.expect(provider.getVersionId() != null);
+            const candidates = try provider.getCandidateStickyLinesIntersecting(allocator, StickyRange.init(3, 4));
+            defer allocator.free(candidates);
+            try testing.expect(candidates.len > 0);
+        }
+
+        test "sticky scroll does not query outline providers when the default model is folding" {
+            const allocator = testing.allocator;
+            var features = LanguageFeaturesService.init(allocator);
+            defer features.deinit();
+            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            editor.attachLanguageServices(&features, null, null);
+            const empty_symbols_local = [_]languages.DocumentSymbol{};
+            var symbol_set = TestSymbols{ .symbols = &empty_symbols_local };
+            const symbols_registration = try features.document_symbol_provider.register(.{ .language = "*" }, symbol_set.interface());
+            defer symbols_registration.dispose();
+            var folds: TestFolds = undefined;
+            folds = .{ .ranges = &.{.{ .start = 1, .end = 3 }} };
+            const folds_registration = try features.folding_range_provider.register(.{ .language = "*" }, folds.interface());
+            defer folds_registration.dispose();
+
+            const provider = try allocator.create(StickyLineCandidateProvider);
+            provider.* = StickyLineCandidateProvider.init(allocator, editor);
+            defer {
+                provider.dispose();
+                allocator.destroy(provider);
+            }
+            provider.default_model = .folding_provider_model;
+            try provider.update();
+
+            try testing.expectEqual(@as(usize, 0), symbol_set.calls);
+            try testing.expectEqual(@as(usize, 1), folds.calls);
+            try testing.expect(provider.getVersionId() != null);
+        }
+
+        test "sticky scroll falls from an empty outline to syntax folding" {
+            const allocator = testing.allocator;
+            var features = LanguageFeaturesService.init(allocator);
+            defer features.deinit();
+            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            editor.attachLanguageServices(&features, null, null);
+            const no_symbols = [_]languages.DocumentSymbol{};
+            var symbol_set = TestSymbols{ .symbols = &no_symbols };
+            const symbols_registration = try features.document_symbol_provider.register(.{ .language = "*" }, symbol_set.interface());
+            defer symbols_registration.dispose();
+            var folds: TestFolds = undefined;
+            folds = .{ .ranges = &.{.{ .start = 1, .end = 3 }} };
+            const folds_registration = try features.folding_range_provider.register(.{ .language = "*" }, folds.interface());
+            defer folds_registration.dispose();
+
+            const provider = try allocator.create(StickyLineCandidateProvider);
+            provider.* = StickyLineCandidateProvider.init(allocator, editor);
+            defer {
+                provider.dispose();
+                allocator.destroy(provider);
+            }
+            provider.default_model = .outline_model;
+            try provider.update();
+
+            try testing.expectEqual(@as(usize, 1), symbol_set.calls);
+            try testing.expectEqual(@as(usize, 1), folds.calls);
+            const candidates = try provider.getCandidateStickyLinesIntersecting(allocator, StickyRange.init(2, 3));
+            defer allocator.free(candidates);
+            try testing.expectEqual(@as(usize, 1), candidates.len);
+            try testing.expectEqual(@as(usize, 1), candidates[0].start_line_number);
+        }
+
+        test "sticky controller refreshes when a syntax folding provider is registered" {
+            const allocator = testing.allocator;
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, flat_text, &empty_symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+
+            _ = fixture.controller.?.onTick(std.math.maxInt(i64));
+            var empty_state = try fixture.stateForTopLine(2);
+            defer empty_state.deinit();
+            try expectLines(empty_state, &.{});
+
+            var folds = TestFolds{ .ranges = &.{.{ .start = 1, .end = 3 }} };
+            const registration = try fixture.features.folding_range_provider.register(
+                .{ .language = "*" },
+                folds.interface(),
+            );
+            defer registration.dispose();
+
+            _ = fixture.controller.?.onTick(std.math.maxInt(i64));
+            var folded_state = try fixture.stateForTopLine(2);
+            defer folded_state.deinit();
+            try expectLines(folded_state, &.{1});
         }
 
         test "issue #157180: Render the correct line corresponding to the scope definition" {

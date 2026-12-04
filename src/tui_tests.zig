@@ -21,6 +21,8 @@ comptime {
     _ = @import("./tui/benchmark.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./tui/workbench.test.zig");
+    _ = @import("./tui/pasteDropHost.test.zig");
+    _ = @import("./markdown_extension_tests.zig");
     _ = @import("./tui/clipboardService.zig");
     _ = @import("./tui/app.zig");
     _ = @import("./tui/tui.zig");

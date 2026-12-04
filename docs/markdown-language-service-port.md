@@ -1,11 +1,84 @@
 # Port Markdown language features to a native Zig service
 
-Status: **proposed plan** (not implemented). The initial deliverable is Markdown
-section-aware Sticky Scroll, Outline, breadcrumbs and folding; the longer-term
-objective is the portable language-feature parity of VS Code's Markdown
-extension, without requiring Node.js or an external language-server process.
+Status: **Phases 0–5 implemented; only terminal transfer boundaries remain documented.**
+The initial deliverable (section-aware Sticky Scroll, Outline, breadcrumbs and
+folding for Markdown) is implemented natively. The longer-term objective remains
+the portable language-feature parity of VS Code's Markdown extension, without
+requiring Node.js or an external language-server process.
 
-## 1. Motivation and current gap
+### Implementation status (2026-12-03)
+
+- [x] **Phase 0 — specification and harness.** Pinned the immutable revisions:
+  `vscode-markdown-languageservice` 0.5.0 at
+  `d9830a4e26dab1570aed9005188ff45d35845147`, `vscode-markdown-languageserver`
+  0.5.0 at `2226f581e1aefc38fada39de42abef4f597cff8d`, plus the existing
+  `markdown-zig` and VS Code pins. The source map, license notices, adaptation
+  list and coverage ledger live in
+  `src/vs/workbench/services/language/common/markdownLanguageService/README.md`.
+  Fixtures are inline Zig ports of the upstream tests; no npm or Node runtime is
+  needed for the service suite.
+- [x] **Phase 1A — generic Sticky Scroll folding fallback.** The candidate order
+  is restored to `outlineModel -> foldingProviderModel -> indentationModel`,
+  with async `SyntaxRangeProvider` results, provider/registry invalidation,
+  cancellation-by-serial, valid-empty-versus-absent semantics and tests for
+  every default model, fallback and provider-registration change.
+- [x] **Phase 1B — native Markdown structure.** Implemented the `markdown-zig`
+  parser/token adapter, native table of contents, link-definition spans,
+  document symbols, folding, a lazy typed worker client/server with per-version
+  caching, workbench provider registration/lifecycle, and Outline + Sticky
+  Scroll + folding integration tests. Inline markup, definitions and section
+  ranges match the upstream fixtures that do not depend on the deferred slug
+  parity.
+- [x] **Phase 2 — document-local editing and navigation.** Implemented native
+  document links, definitions, document highlights, smart selection ranges,
+  path completions, exact GitHub/Unicode slugs and HTML `id` TOC entries, with
+  shared provider registration and the `editor.action.openLink` terminal
+  action. Resource-scoped settings gate path completions and occurrences
+  highlighting. Two upstream workspace HTML-id link-provider cases move to
+  Phase 3 with the lazy workspace index.
+- [x] **Phase 3 — workspace intelligence and diagnostics.** Implemented the
+  worker workspace adapter, persistent per-resource workspace cache and lazy
+  Markdown enumeration, workspace symbols wired into quick access, and the
+  validation manager (stat/link state) published to `MarkerService` under the
+  `markdown` owner. The existing filesystem watcher invalidates affected cache
+  entries and revalidates dependent open documents; all upstream diagnostics
+  tests pass.
+- [x] **Phase 4 — references, rename and code actions.** Implemented and
+  wired: references and rename providers, file-move link updates through the
+  working-copy/bulk-edit lifecycle, and organize/extract/remove link-definition
+  code actions. The `vscodeMarkdownLanguageservice.rename` follow-up and
+  `markdown.links.openLocation=beside` are wired. The upstream-skipped
+  cross-file path rename case remains unported by upstream.
+- [x] **Phase 5 — remaining extension integration and release parity.**
+  Implemented: hover, link opening/fragment parsing, paste-URL/copy-file
+  utilities, extension-host document-link provider revival, copy/cut/paste and
+  synthetic drop controllers, update-pasted-links with in-memory clipboard
+  metadata, media/file paste/drop with destination generation and workspace
+  file creation through bulk edit, the quick-pick chooser, and the extension
+  test suites. Remaining boundaries are terminal capabilities: no OS file-drag
+  source, text-only system clipboard formats, no restricted-mode trust service,
+  and external renames surfacing as watcher create/delete events.
+
+Documented initial-milestone adaptations and deliberate gaps (full detail in
+the service README):
+
+- No LSP/JSON-RPC, serialized DTOs or Node runtime. The worker computes
+  requests inline because the structural milestone has no workspace I/O;
+  cancellation removes the window handler and drops the stale reply.
+- Positions are zero-based UTF-8 byte columns; the workbench adds one at the
+  editor boundary. Upstream uses UTF-16 LSP columns.
+- The token adapter reconstructs only the markdown-it token subset consumed by
+  the table of contents, document symbols and folding algorithms.
+- Table-of-contents HTML `id` entries and containing-notebook documents are
+  deferred with the workspace phase.
+- Link extraction currently covers definitions only. Definition selection
+  ranges use the actual label start rather than upstream's line-start-plus-one
+  span, which lands on indentation for indented definitions.
+- Unicode slug parity and all `markdown.*` settings remain Phase 2 work.
+- The native service registers document symbols and folding only; no link,
+  completion, hover, diagnostic, rename or code-action provider is claimed.
+
+## 1. Motivation and gap at planning time
 
 Minecode recognizes Markdown, highlights it using the upstream TextMate grammar,
 and provides a native preview. Nevertheless, ordinary `#` / `##` / `###`
@@ -19,16 +92,16 @@ starts a language server that supplies Markdown heading symbols and section
 ranges. A heading and its prose can have the same indentation, so an indentation
 model cannot substitute for that information.
 
-Verified in the current checkout:
+Recorded when the plan was written (Phase 1A/1B above supersede the sticky/root-provider rows):
 
 | Area | Present behavior / evidence |
 | --- | --- |
 | Markdown language basics | Bundled grammar, language configuration and snippets; the explicit folding markers are `<!-- #region -->` / `<!-- #endregion -->`, not heading sections. |
 | Markdown extension | `src/extensions/markdown-language-features/src/preview/previewManager.zig` implements the native preview manager. `zig-out/share/minecode/extensions/markdown-language-features/` contains the manifest and localization but no executable `out/extension.js`. |
 | JS extension bundling | `host/build-builtin-extensions.js` bundles CSS, HTML, TypeScript and other upstream extensions, but not Markdown language features. |
-| Document symbols | The shared registry and asynchronous `OutlineRequest` are implemented; there is no native Markdown symbol provider. |
-| Syntax folding | `languageFeaturesService.zig` has a folding-range registry, and `folding.zig` already uses `SyntaxRangeProvider` to request ranges. |
-| Sticky Scroll | `stickyScrollModelProvider.zig` skips the syntax folding candidate and falls directly to indentation. The async outline completion in `stickyScrollProvider.zig` does the same. The comment claiming that no folding provider registry exists is stale. |
+| Document symbols | The shared registry and asynchronous `OutlineRequest` are implemented; Phase 1B adds the native Markdown symbol provider. |
+| Syntax folding | `languageFeaturesService.zig` has a folding-range registry and `folding.zig` already uses `SyntaxRangeProvider`; Phase 1B adds the Markdown provider. |
+| Sticky Scroll | At planning time `stickyScrollModelProvider.zig` skipped the syntax folding candidate and fell directly to indentation (fixed by Phase 1A). |
 | Markdown parser | `build.zig.zon` already pins `markdown-zig`. `markdownTerminalRenderer.zig` uses its AST, heading depths and source positions and produces heading anchors. |
 | JSON precedent | `src/vs/workbench/services/language/common/jsonLanguageService/` is an in-process native port (54 Zig files, 17,036 lines including tests in this checkout; another ~2,850 lines in its client/features/request-service glue). |
 
@@ -57,9 +130,11 @@ pinned `vscode/pnpm-lock.yaml`. Before porting, resolve the corresponding
 immutable upstream source revisions from the published package/release history,
 record the exact commits and test fixture provenance in a service README, and
 verify the package versions against the lockfile. Do not use an unpinned main
-branch as the specification. The exact source commit IDs have not yet been
-verified. Preserve relevant MIT license notices in the service and
-`THIRD_PARTY_NOTICES.md` when importing source-derived tests or porting code.
+branch as the specification. The exact source commits are now recorded in the
+service README: `d9830a4e26dab1570aed9005188ff45d35845147` for the service and
+`2226f581e1aefc38fada39de42abef4f597cff8d` for the language server. Preserve
+relevant MIT license notices in the service and `THIRD_PARTY_NOTICES.md` when
+importing source-derived tests or porting code.
 
 Inventory upstream services, parser token requirements, dependencies, and tests
 before implementing them. Keep a coverage ledger mapping each upstream file/test
@@ -143,8 +218,9 @@ algorithm belongs in one file.
 
 Use the portable service APIs from the model/consumer paths; do not introduce a
 new general-purpose host API. Tests mirror upstream basenames and directories;
-register them in `src/tests.zig` and, if following the JSON split test root,
-a dedicated native Markdown test root included in the complete test suite.
+register service suites through `src/workbench_tests.zig` (`src/markdown_language_tests.zig`)
+and extension/TUI suites through `src/tui_tests.zig` (`src/markdown_extension_tests.zig`,
+`src/tui/pasteDropHost.test.zig`). The layer roots are what `zig build test` runs.
 
 ## 5. Native document, parser and workspace model
 
@@ -508,13 +584,12 @@ contribution, not just that the provider returns a nonempty array:
 | Terminal/runtime tests | Installed binary, real scrolling and header cells, Outline/breadcrumb/fold updates, link navigation, edit/undo and preview synchronization. Run without Node on PATH as well as with the optional host active. |
 | Cross-platform CI | Linux/macOS/Windows using native path/URI semantics, independent of OS line endings and incidental settings; record environment limits when a platform cannot be run. |
 
-Add a focused `zig build test-markdown-language-service` step (proposed name)
-for the native suite and include it unconditionally in `zig build test`. The
-existing `zig build test-markdown` step covers Markdown/TextMate tests and
-must continue to pass; do not confuse it with the new language service suite.
-Also run `zig build test-json` for shared runtime changes and
-`zig build check-workbench` for ownership/import boundaries. Use actual current
-build-step names and test-root registration when implementing the harness.
+The focused `zig build test-markdown-language-service` step runs
+`src/markdown_language_tests.zig`; the same suite is part of the unconditional
+`zig build test` through `src/workbench_tests.zig`. The existing `zig build test-markdown` step covers
+Markdown/TextMate tests and must continue to pass; do not confuse it with the
+language service suite. Also run `zig build test-json` for shared runtime
+changes and `zig build check-workbench` for ownership/import boundaries.
 
 Measure before/after on the same large Markdown file and multi-file documentation
 workspace: first symbol result, edit-to-sticky-refresh latency, parse reuse,

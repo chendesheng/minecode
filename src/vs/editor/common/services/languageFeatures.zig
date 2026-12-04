@@ -4,9 +4,8 @@
 // The terminal workbench has no DI container. `LanguageFeaturesService` owns
 // the registries and returns this pointer bag through `interface()`.
 //
-// Deferred registries from upstream (links, colors,
-// call/type hierarchy, paste/drop edits and the remaining language-feature
-// registries) are not present.
+// Deferred registries from upstream (colors, call/type hierarchy and the
+// remaining language-feature registries) are not present.
 
 const registry = @import("../languageFeatureRegistry.zig");
 const languages = @import("../languages.zig");
@@ -29,6 +28,9 @@ pub const ILanguageFeaturesService = struct {
     type_definition_provider: *registry.LanguageFeatureRegistry(languages.TypeDefinitionProvider),
     reference_provider: *registry.LanguageFeatureRegistry(languages.ReferenceProvider),
     document_symbol_provider: *registry.LanguageFeatureRegistry(languages.DocumentSymbolProvider),
+    document_paste_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentPasteEditProvider),
+    document_drop_edit_provider: *registry.LanguageFeatureRegistry(languages.DocumentDropEditProvider),
+    link_provider: *registry.LanguageFeatureRegistry(languages.LinkProvider),
     document_highlight_provider: *registry.LanguageFeatureRegistry(languages.DocumentHighlightProvider),
     multi_document_highlight_provider: *registry.LanguageFeatureRegistry(languages.MultiDocumentHighlightProvider),
     code_lens_provider: *registry.LanguageFeatureRegistry(languages.CodeLensProvider),

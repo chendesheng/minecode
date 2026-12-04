@@ -3,16 +3,16 @@
 //
 // Ported features: hover, completion, definition, declaration,
 // implementation, type definition, references, document/workspace symbols, single- and
-// multi-document highlights, folding/selection ranges, signature help, rename, semantic tokens, inlay hints, CodeLens, code actions
-// and document/range/on-type formatting. The actor stores providers by handle
+// multi-document highlights, folding/selection ranges, signature help, rename, semantic tokens, inlay hints, CodeLens, code actions,
+// document/range/on-type formatting and document links. The actor stores providers by handle
 // in `LanguageFeaturesService`, converts the extension-host DTOs into editor
 // types and forwards provider calls back to `ExtHostLanguageFeatures`.
 //
 // Terminal adaptation: existing synchronous providers have bounded timeouts;
-// Hover, CodeLens, document highlights and code-action providers use
-// cancellable RPC continuations. Code-action workspace edits are revived
-// into typed bulk-edit operations; their raw DTOs also preserve extension
-// command and public provider result conversion.
+// Hover, CodeLens, document highlights, document links and code-action
+// providers use cancellable RPC continuations. Code-action workspace edits are
+// revived into typed bulk-edit operations; their raw DTOs also preserve
+// extension command and public provider result conversion.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -874,6 +874,7 @@ pub const MainThreadLanguageFeatures = struct {
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerCodeActionSupport")) return self.registerCodeAction(args, arena);
+        if (std.mem.eql(u8, method, "$registerDocumentLinkProvider")) return self.registerDocumentLink(args, arena);
         if (std.mem.eql(u8, method, "$registerDocumentFormattingSupport")) return self.registerDocumentFormatting(args, arena);
         if (std.mem.eql(u8, method, "$registerRangeFormattingSupport")) return self.registerRangeFormatting(args, arena);
         if (std.mem.eql(u8, method, "$registerOnTypeFormattingSupport")) return self.registerOnTypeFormatting(args, arena);
@@ -1285,6 +1286,24 @@ pub const MainThreadLanguageFeatures = struct {
             .request_code_actions = requestCodeActions,
             .resolve_code_action = if (state.supports_resolve) resolveCodeAction else null,
             .request_resolve_code_action = if (state.supports_resolve) requestResolveCodeAction else null,
+        });
+        return .empty;
+    }
+
+    fn registerDocumentLink(self: *MainThreadLanguageFeatures, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        const handle = handleArg(args) orelse return error.InvalidArguments;
+        const selector = try parseSelector(arena, jsonArg(args, 1) orelse return error.InvalidArguments);
+        const registration = try self.createRegistration(arena, handle);
+        errdefer {
+            _ = self.registrations.remove(handle);
+            self.destroyRegistration(registration);
+        }
+        const supports_resolve = boolArg(args, 2);
+        registration.disposable = try self.features.link_provider.register(selector, .{
+            .context = registration,
+            .provide_links = provideLinks,
+            .request_links = if (self.proxy.request_async != null) requestLinks else null,
+            .resolve_link = if (supports_resolve) resolveLink else null,
         });
         return .empty;
     }
@@ -1901,6 +1920,140 @@ pub const MainThreadLanguageFeatures = struct {
         }
         callback.complete(callback.context, resolveCodeLens(context, allocator, model, symbol, CancellationToken.None) catch null);
         return null;
+    }
+
+    fn linkArgs(allocator: Allocator, handle: u32, model: *TextModel) ![2]rpc.Arg {
+        return .{
+            .{ .json = .{ .integer = handle } },
+            .{ .json = try std_uri.jsonComponents(allocator, model.uri()) },
+        };
+    }
+
+    fn parseChainedCacheId(value: std.json.Value) ?[2]u32 {
+        if (value != .array or value.array.items.len < 2) return null;
+        const list = value.array.items[0];
+        const index = value.array.items[1];
+        if (list != .integer or index != .integer) return null;
+        const list_id = std.math.cast(u32, list.integer) orelse return null;
+        const index_id = std.math.cast(u32, index.integer) orelse return null;
+        return .{ list_id, index_id };
+    }
+
+    /// Revives an `ILinkDto`. Upstream keeps the DTO unchanged because editor
+    /// ranges are UTF-16 based; the Zig editor uses byte columns, so the range
+    /// is converted with the supplied model. The model is retained on the
+    /// link (`data`) because `LinkProvider.resolve_link` has no model
+    /// parameter and its reply also carries a UTF-16 range.
+    fn parseLink(allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.ILink {
+        if (value != .object) return null;
+        const object = value.object;
+        const range = rangeFromJson(model, object.get("range") orelse return null) orelse return null;
+        var url: ?[]const u8 = null;
+        if (object.get("url")) |url_value| switch (url_value) {
+            .string => |text| url = try allocator.dupe(u8, text),
+            .object => url = try std_uri.encodedResourceFromJson(allocator, url_value),
+            else => {},
+        };
+        return .{
+            .range = range,
+            .url = url,
+            .tooltip = try optionalJsonString(allocator, object.get("tooltip")),
+            .data = model,
+            .cache_id = if (object.get("cacheId")) |cache| parseChainedCacheId(cache) else null,
+        };
+    }
+
+    const LinkRelease = struct {
+        proxy: HostProxy,
+        handle: u32,
+        cache_id: i64,
+        fn dispose(context: *anyopaque) void {
+            const self: *LinkRelease = @ptrCast(@alignCast(context));
+            self.proxy.notify(self.proxy.context, "$releaseDocumentLinks", &.{ .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = self.cache_id } } }) catch {};
+        }
+    };
+
+    fn parseLinksList(proxy: HostProxy, handle: u32, allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.LinksList {
+        if (value != .object) return null;
+        var release: ?IDisposable = null;
+        if (value.object.get("cacheId")) |cache| if (cache == .integer) {
+            const context = try allocator.create(LinkRelease);
+            context.* = .{ .proxy = proxy, .handle = handle, .cache_id = cache.integer };
+            release = .{ .context = context, .disposeFn = LinkRelease.dispose };
+        };
+        errdefer if (release) |disposable| disposable.dispose();
+        const link_values = value.object.get("links") orelse return .{ .links = &.{}, .disposable = release };
+        if (link_values != .array) return .{ .links = &.{}, .disposable = release };
+        var links = std.array_list.Managed(languages.ILink).init(allocator);
+        errdefer links.deinit();
+        for (link_values.array.items) |item| {
+            if (try parseLink(allocator, model, item)) |link| try links.append(link);
+        }
+        return .{ .links = try links.toOwnedSlice(), .disposable = release };
+    }
+
+    fn provideLinks(context: *anyopaque, allocator: Allocator, model: *TextModel, token: CancellationToken) anyerror!?languages.LinksList {
+        const registration: *Registration = @ptrCast(@alignCast(context));
+        var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
+        defer scratch.deinit();
+        const args = try linkArgs(scratch.allocator(), registration.handle, model);
+        const value = registration.owner.call(scratch.allocator(), "$provideDocumentLinks", &args, token, timeout_format_ms) catch return null;
+        return parseLinksList(registration.owner.proxy, registration.handle, allocator, model, value);
+    }
+
+    const LinksRequest = struct {
+        proxy: HostProxy,
+        handle: u32,
+        allocator: Allocator,
+        model: *TextModel,
+        callback: languages.DocumentLinksCallback,
+
+        fn ready(context: *anyopaque, reply: rpc.Reply) void {
+            const self: *LinksRequest = @ptrCast(@alignCast(context));
+            self.callback.complete(self.callback.context, switch (reply) {
+                .json => |value| parseLinksList(self.proxy, self.handle, self.allocator, self.model, value),
+                .err => error.RequestFailed,
+                else => null,
+            });
+        }
+    };
+
+    fn requestLinks(context: *anyopaque, allocator: Allocator, model: *TextModel, callback: languages.DocumentLinksCallback) anyerror!?IDisposable {
+        const registration: *Registration = @ptrCast(@alignCast(context));
+        const proxy = registration.owner.proxy;
+        if (proxy.request_async) |request| {
+            var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
+            defer scratch.deinit();
+            const pending = try allocator.create(LinksRequest);
+            pending.* = .{ .proxy = proxy, .handle = registration.handle, .allocator = allocator, .model = model, .callback = callback };
+            const args = try linkArgs(scratch.allocator(), registration.handle, model);
+            return try request(proxy.context, "$provideDocumentLinks", &args, .{ .context = pending, .callback = LinksRequest.ready });
+        }
+        callback.complete(callback.context, provideLinks(context, allocator, model, CancellationToken.None));
+        return null;
+    }
+
+    fn resolveLinksArgs(allocator: Allocator, registration: *Registration, link: languages.ILink) ![2]rpc.Arg {
+        const cache_id = link.cache_id orelse return error.InvalidDocumentLink;
+        var chained = std.json.Array.init(allocator);
+        try chained.append(.{ .integer = cache_id[0] });
+        try chained.append(.{ .integer = cache_id[1] });
+        return .{
+            .{ .json = .{ .integer = registration.handle } },
+            .{ .json = .{ .array = chained } },
+        };
+    }
+
+    fn resolveLink(context: *anyopaque, allocator: Allocator, link: languages.ILink, token: CancellationToken) anyerror!?languages.ILink {
+        // Upstream returns a link without a chained cache id unchanged.
+        if (link.cache_id == null) return link;
+        const registration: *Registration = @ptrCast(@alignCast(context));
+        const model: *TextModel = if (link.data) |data| @ptrCast(@alignCast(data)) else return null;
+        var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
+        defer scratch.deinit();
+        const args = try resolveLinksArgs(scratch.allocator(), registration, link);
+        const value = registration.owner.call(scratch.allocator(), "$resolveDocumentLink", &args, token, timeout_format_ms) catch return null;
+        return parseLink(allocator, model, value);
     }
 
     fn codeActionArgs(a: Allocator, handle: u32, model: *TextModel, range: Range, action_context: languages.CodeActionContext) ![4]rpc.Arg {

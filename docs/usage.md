@@ -26,6 +26,7 @@ Git, Emmet, tasks and Copilot need the optional Node host described below.
 - [Vim](#vim)
 - [Helix](#helix)
 - [JSON, JSONC, TypeScript, and JavaScript](#json-jsonc-typescript-and-javascript)
+- [Markdown language features](#markdown-language-features)
 - [Logs and diagnostics](#logs-and-diagnostics)
 
 ## Command line
@@ -823,6 +824,25 @@ UTF-16 code units and the editor's UTF-8 byte columns at the extension-host
 and TextMate boundaries. See
 [design.md](design.md#language-features-and-built-in-extensions) for the full
 feature and RPC status.
+
+## Markdown language features
+
+`markdown` documents use a native in-process Markdown language service with no
+Node or `lib/minecode` requirement. It supplies document symbols for headings
+and link definitions, so Outline, breadcrumbs and **Go to Symbol in Editor**
+list `#`/`##`/`###` sections, and folding ranges for heading sections,
+`<!-- #region -->` markers, fenced blocks, lists, tables, block quotes, HTML
+blocks and comments. Sticky Scroll uses the same heading sections, so the
+current nested section chain stays visible while its prose scrolls. The service
+activates lazily on the first Markdown document and keeps an immutable parse
+cache per document version; edits resynchronize incrementally.
+
+The structural milestone does not yet include link navigation/highlights,
+workspace symbols, Markdown diagnostics, rename/code actions, occurrences,
+completions or the `markdown.*` settings. Those remain future phases; preview
+rendering and scroll synchronization are unchanged. See
+[design.md](design.md#markdown-language-features) and the
+[service README](../src/vs/workbench/services/language/common/markdownLanguageService/README.md).
 
 ## Logs and diagnostics
 

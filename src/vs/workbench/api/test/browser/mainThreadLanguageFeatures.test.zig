@@ -460,3 +460,209 @@ test "mainThreadLanguageFeatures: document highlight actors preserve UTF-16 rang
     try std.testing.expect(!features.document_highlight_provider.has(primary.model));
     try std.testing.expect(!features.multi_document_highlight_provider.has(primary.model));
 }
+
+test "mainThreadLanguageFeatures: document links provide, async request, resolve and release" {
+    const a = std.testing.allocator;
+    const languages = @import("../../../../editor/common/languages.zig");
+    const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+    const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
+    const Range = @import("../../../../editor/common/core/range.zig").Range;
+    const Proxy = struct {
+        arena: std.heap.ArenaAllocator,
+        pending: ?rpc.ReplyCallback = null,
+        method: []const u8 = "",
+        provide_handle: i64 = -1,
+        resolve_handle: i64 = -1,
+        resolve_cache: [2]i64 = .{ -1, -1 },
+        release_handle: i64 = -1,
+        release_cache: i64 = -1,
+        releases: usize = 0,
+        cancels: usize = 0,
+
+        fn request(context: *anyopaque, allocator: std.mem.Allocator, method: []const u8, args: []const rpc.Arg, token: ?CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
+            _ = allocator;
+            _ = token;
+            _ = timeout_ms;
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.method = method;
+            if (std.mem.eql(u8, method, "$provideDocumentLinks")) {
+                try std.testing.expectEqual(@as(usize, 2), args.len);
+                self.provide_handle = args[0].json.integer;
+                try std.testing.expectEqualStrings("inmemory", args[1].json.object.get("scheme").?.string);
+                return self.linksJson();
+            }
+            if (std.mem.eql(u8, method, "$resolveDocumentLink")) {
+                try std.testing.expectEqual(@as(usize, 2), args.len);
+                self.resolve_handle = args[0].json.integer;
+                self.resolve_cache = .{ args[1].json.array.items[0].integer, args[1].json.array.items[1].integer };
+                return self.resolveJson();
+            }
+            return error.UnexpectedMethod;
+        }
+
+        fn asyncRequest(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !Disposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.method = method;
+            try std.testing.expectEqualStrings("$provideDocumentLinks", method);
+            try std.testing.expectEqual(@as(usize, 2), args.len);
+            self.provide_handle = args[0].json.integer;
+            self.pending = callback;
+            return .{ .context = self, .disposeFn = cancel };
+        }
+
+        fn cancel(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.pending = null;
+            self.cancels += 1;
+        }
+
+        fn notify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try std.testing.expectEqualStrings("$releaseDocumentLinks", method);
+            try std.testing.expectEqual(@as(usize, 2), args.len);
+            self.release_handle = args[0].json.integer;
+            self.release_cache = args[1].json.integer;
+            self.releases += 1;
+        }
+
+        fn rangeJson(self: *@This()) !std.json.Value {
+            const writer = self.arena.allocator();
+            var range: std.json.ObjectMap = .empty;
+            try range.put(writer, "startLineNumber", .{ .integer = 1 });
+            try range.put(writer, "startColumn", .{ .integer = 3 });
+            try range.put(writer, "endLineNumber", .{ .integer = 1 });
+            try range.put(writer, "endColumn", .{ .integer = 4 });
+            return .{ .object = range };
+        }
+
+        fn linksJson(self: *@This()) !std.json.Value {
+            const writer = self.arena.allocator();
+            var link: std.json.ObjectMap = .empty;
+            try link.put(writer, "range", try self.rangeJson());
+            try link.put(writer, "url", .{ .string = "file:///tmp/fake.md" });
+            try link.put(writer, "tooltip", .{ .string = "fake link" });
+            var chained = std.json.Array.init(writer);
+            try chained.append(.{ .integer = 50 });
+            try chained.append(.{ .integer = 0 });
+            try link.put(writer, "cacheId", .{ .array = chained });
+            var items = std.json.Array.init(writer);
+            try items.append(.{ .object = link });
+            var object: std.json.ObjectMap = .empty;
+            try object.put(writer, "links", .{ .array = items });
+            try object.put(writer, "cacheId", .{ .integer = 50 });
+            return .{ .object = object };
+        }
+
+        fn resolveJson(self: *@This()) !std.json.Value {
+            const writer = self.arena.allocator();
+            var object: std.json.ObjectMap = .empty;
+            try object.put(writer, "range", try self.rangeJson());
+            try object.put(writer, "url", try Fake.uriJson(writer, "/tmp/resolved.md"));
+            try object.put(writer, "tooltip", .{ .string = "resolved link" });
+            var chained = std.json.Array.init(writer);
+            try chained.append(.{ .integer = 50 });
+            try chained.append(.{ .integer = 0 });
+            try object.put(writer, "cacheId", .{ .array = chained });
+            return .{ .object = object };
+        }
+
+        fn complete(self: *@This(), value: std.json.Value) void {
+            const callback = self.pending.?;
+            self.pending = null;
+            callback.call(.{ .json = value });
+        }
+    };
+    const Receiver = struct {
+        calls: usize = 0,
+        list: anyerror!?languages.LinksList = null,
+        fn ready(context: *anyopaque, result: anyerror!?languages.LinksList) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.list = result;
+        }
+    };
+    var model = try TestModel.init(a, "😀hello", "typescript");
+    defer model.deinit();
+    var features = LanguageFeaturesService.init(a);
+    defer features.deinit();
+    var proxy = Proxy{ .arena = std.heap.ArenaAllocator.init(a) };
+    defer proxy.arena.deinit();
+    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify, .request_async = Proxy.asyncRequest });
+    defer actor.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const selector = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "[{\"language\":\"typescript\"}]", .{});
+
+    _ = try actor.invoke("$registerDocumentLinkProvider", &.{ .{ .json = .{ .integer = 80 } }, .{ .json = selector }, .{ .json = .{ .bool = true } } }, null, scratch);
+    const providers = try features.link_provider.ordered(scratch, model.model, false);
+    try std.testing.expectEqual(@as(usize, 1), providers.len);
+    const provider = providers[0];
+    try std.testing.expect(provider.resolve_link != null);
+
+    // Synchronous provider path: DTO ranges are UTF-16 columns, so the
+    // surrogate pair shifts the editor range by two byte columns.
+    const sync_list = (try provider.provide_links(provider.context, scratch, model.model, CancellationToken.None)).?;
+    try std.testing.expectEqualStrings("$provideDocumentLinks", proxy.method);
+    try std.testing.expectEqual(@as(i64, 80), proxy.provide_handle);
+    try std.testing.expectEqual(@as(usize, 1), sync_list.links.len);
+    try std.testing.expectEqual(Range.init(1, 5, 1, 6), sync_list.links[0].range);
+    try std.testing.expectEqualStrings("file:///tmp/fake.md", sync_list.links[0].url.?);
+    try std.testing.expectEqualStrings("fake link", sync_list.links[0].tooltip.?);
+    try std.testing.expectEqual([2]u32{ 50, 0 }, sync_list.links[0].cache_id.?);
+    sync_list.disposable.?.dispose();
+    try std.testing.expectEqual(@as(usize, 1), proxy.releases);
+    try std.testing.expectEqual(@as(i64, 80), proxy.release_handle);
+    try std.testing.expectEqual(@as(i64, 50), proxy.release_cache);
+
+    // Asynchronous request path mirrors hover's cancellable continuation.
+    var receiver = Receiver{};
+    const request_disposable = try provider.request_links.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.ready });
+    try std.testing.expect(request_disposable != null);
+    try std.testing.expectEqualStrings("$provideDocumentLinks", proxy.method);
+    try std.testing.expect(proxy.pending != null);
+    proxy.complete(try proxy.linksJson());
+    try std.testing.expectEqual(@as(usize, 1), receiver.calls);
+    const async_list = (try receiver.list).?;
+    try std.testing.expectEqual(@as(usize, 1), async_list.links.len);
+    try std.testing.expectEqual(Range.init(1, 5, 1, 6), async_list.links[0].range);
+    try std.testing.expectEqual([2]u32{ 50, 0 }, async_list.links[0].cache_id.?);
+
+    // Resolve sends the chained cache id and revives a UriComponents URL.
+    const resolved = (try provider.resolve_link.?(provider.context, scratch, async_list.links[0], CancellationToken.None)).?;
+    try std.testing.expectEqualStrings("$resolveDocumentLink", proxy.method);
+    try std.testing.expectEqual(@as(i64, 80), proxy.resolve_handle);
+    try std.testing.expectEqual([2]i64{ 50, 0 }, proxy.resolve_cache);
+    try std.testing.expectEqualStrings("file:///tmp/resolved.md", resolved.url.?);
+    try std.testing.expectEqualStrings("resolved link", resolved.tooltip.?);
+    try std.testing.expectEqual(Range.init(1, 5, 1, 6), resolved.range);
+
+    // A link without a chained cache id is already complete, as upstream.
+    var plain_link = sync_list.links[0];
+    plain_link.cache_id = null;
+    const plain = (try provider.resolve_link.?(provider.context, scratch, plain_link, CancellationToken.None));
+    try std.testing.expect(plain != null);
+    try std.testing.expectEqualStrings("file:///tmp/fake.md", plain.?.url.?);
+
+    async_list.disposable.?.dispose();
+    try std.testing.expectEqual(@as(usize, 2), proxy.releases);
+
+    // Disposing the pending request cancels it; a later reply is never
+    // delivered.
+    const canceled = (try provider.request_links.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.ready })).?;
+    canceled.dispose();
+    try std.testing.expectEqual(@as(usize, 1), proxy.cancels);
+    try std.testing.expect(proxy.pending == null);
+    try std.testing.expectEqual(@as(usize, 1), receiver.calls);
+
+    _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 80 } }}, null, scratch);
+    try std.testing.expect(!features.link_provider.has(model.model));
+
+    // `supportsResolve: false` keeps the optional resolve callback unset.
+    _ = try actor.invoke("$registerDocumentLinkProvider", &.{ .{ .json = .{ .integer = 81 } }, .{ .json = selector }, .{ .json = .{ .bool = false } } }, null, scratch);
+    const no_resolve = try features.link_provider.ordered(scratch, model.model, false);
+    try std.testing.expectEqual(@as(usize, 1), no_resolve.len);
+    try std.testing.expect(no_resolve[0].resolve_link == null);
+    _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 81 } }}, null, scratch);
+    try std.testing.expect(!features.link_provider.has(model.model));
+}

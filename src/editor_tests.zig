@@ -366,4 +366,10 @@ comptime {
 comptime {
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig");
     _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/edit.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/copyPasteController.test.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/dropIntoEditorController.test.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/editSort.test.zig");
 }

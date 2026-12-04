@@ -68,6 +68,8 @@ pub const StickyScrollController = struct {
     show_end_for_line: ?usize = null,
     symbol_features: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService = null,
     document_symbol_listener: ?usize = null,
+    folding_listener: ?usize = null,
+    content_listener: ?usize = null,
     host_bound: bool = true,
     view_handler_attached: bool = false,
     will_change_listener: usize = undefined,
@@ -99,6 +101,7 @@ pub const StickyScrollController = struct {
         errdefer provider.dispose();
 
         self.handler = ViewEventHandler.init(self, callbacks());
+        self.provider.setUpdateScheduler(.{ .context = self, .schedule = scheduleUpdateFromProvider });
         self.will_change_listener = try editor.on_will_change_model.listen(self, onWillChangeModel);
         errdefer editor.on_will_change_model.unlisten(self.will_change_listener);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onDidChangeModel);
@@ -124,9 +127,19 @@ pub const StickyScrollController = struct {
         if (self.document_symbol_listener) |id| {
             if (self.symbol_features) |features| features.document_symbol_provider.on_did_change.unlisten(id);
         }
+        if (self.folding_listener) |id| {
+            if (self.symbol_features) |features| features.folding_range_provider.on_did_change.unlisten(id);
+        }
         self.document_symbol_listener = null;
+        self.folding_listener = null;
         self.symbol_features = self.editor.language_features;
-        if (self.symbol_features) |features| self.document_symbol_listener = features.document_symbol_provider.on_did_change.listen(self, onDocumentSymbolsChanged) catch null;
+        if (self.symbol_features) |features| {
+            self.document_symbol_listener = features.document_symbol_provider.on_did_change.listen(self, onDocumentSymbolsChanged) catch null;
+            // Upstream `StickyModelFromCandidateSyntaxFoldingProvider` listens
+            // to the folding provider registry and schedules an update when
+            // providers are added, removed or changed.
+            self.folding_listener = features.folding_range_provider.on_did_change.listen(self, onFoldingProvidersChanged) catch null;
+        }
     }
 
     fn attachModel(self: *StickyScrollController) void {
@@ -136,6 +149,12 @@ pub const StickyScrollController = struct {
             self.view_handler_attached = true;
         }
         self.bindSymbolFeatures();
+        // Upstream `StickyLineCandidateProvider.readConfiguration` listens to
+        // `editor.onDidChangeModelContent` and debounces an update. View-line
+        // events alone miss edits outside the rendered window.
+        if (self.content_listener == null) {
+            self.content_listener = self.editor.model.onDidChangeContentWithContextId(self, onModelContentChanged) catch null;
+        }
         self.readConfiguration() catch {};
     }
 
@@ -148,6 +167,10 @@ pub const StickyScrollController = struct {
     fn detachModel(self: *StickyScrollController) void {
         self.removeViewHandler();
         self.scheduler.cancel();
+        if (self.content_listener) |id| {
+            if (self.editor.hasModel()) self.editor.model.removeDidChangeContentListener(id);
+            self.content_listener = null;
+        }
         self.provider.reset();
         self.clearState();
         self.folding_model = null;
@@ -189,6 +212,10 @@ pub const StickyScrollController = struct {
         if (self.document_symbol_listener) |id| {
             if (self.symbol_features) |features| features.document_symbol_provider.on_did_change.unlisten(id);
         }
+        if (self.folding_listener) |id| {
+            if (self.symbol_features) |features| features.folding_range_provider.on_did_change.unlisten(id);
+        }
+        self.provider.setUpdateScheduler(null);
         self.provider.dispose();
         self.allocator.destroy(self.provider);
         if (self.host_bound) self.host.remove_widget(self.host.context);
@@ -540,8 +567,21 @@ pub const StickyScrollController = struct {
         context.scheduleUpdate();
     }
 
+    fn onModelContentChanged(_: @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent, context: *StickyScrollController) !void {
+        context.scheduleUpdate();
+    }
+
+    fn onFoldingProvidersChanged(_: usize, context: *StickyScrollController) !void {
+        context.scheduleUpdate();
+    }
+
     fn onProviderChanged(_: void, context: *StickyScrollController) !void {
         context.refreshState();
+    }
+
+    fn scheduleUpdateFromProvider(context: *anyopaque) void {
+        const self: *StickyScrollController = @ptrCast(@alignCast(context));
+        self.scheduleUpdate();
     }
 
     fn callbacks() EventHandlerCallbacks {

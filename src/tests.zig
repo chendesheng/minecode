@@ -26,3 +26,11 @@ comptime {
     _ = @import("./workbench_tests.zig");
     _ = @import("./tui_tests.zig");
 }
+
+comptime {
+    _ = @import("./vs/base/common/dataTransfer.zig");
+    _ = @import("./vs/base/common/mime.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/editSort.test.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/copyPasteController.test.zig");
+    _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/dropIntoEditorController.test.zig");
+}

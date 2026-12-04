@@ -2,12 +2,14 @@
 // `src/vs/editor/contrib/stickyScroll/browser/stickyScrollModelProvider.ts`.
 //
 // Terminal adaptations:
-// - the candidate provider owns the pending outline request and the controller
-//   supplies the debounce timer;
-// - the syntax folding provider is absent because this port has no folding
-//   range provider registry, so `foldingProviderModel` falls through to the
-//   indentation provider;
+// - candidate providers are orchestrated asynchronously by
+//   `stickyScrollProvider.zig`, which owns the pending outline and syntax
+//   requests; this file provides the model parsers used by that chain;
 // - provider groups preserve upstream preference and total-range selection.
+//
+// The candidate order is `outlineModel -> foldingProviderModel ->
+// indentationModel`; the syntax folding candidate lives in the candidate
+// provider because `SyntaxRangeProvider` may complete asynchronously.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -27,13 +29,6 @@ const StickyRange = sticky.StickyRange;
 
 pub const ModelProvider = editor_options.StickyScrollDefaultModel;
 
-/// Port of `IStickyModelProvider`.
-pub const IStickyModelProvider = struct {
-    context: *anyopaque,
-    update: *const fn (context: *anyopaque, provider: ModelProvider) anyerror!?*StickyModel,
-    dispose: *const fn (context: *anyopaque) void,
-};
-
 /// Port of `StickyModelProvider`.
 pub const StickyModelProvider = struct {
     allocator: Allocator,
@@ -52,58 +47,6 @@ pub const StickyModelProvider = struct {
     pub fn deinit(self: *StickyModelProvider) void {
         if (self.last_provider_id) |id| self.allocator.free(id);
         self.last_provider_id = null;
-    }
-
-    pub fn interface(self: *StickyModelProvider) IStickyModelProvider {
-        return .{
-            .context = self,
-            .update = updateInterface,
-            .dispose = disposeInterface,
-        };
-    }
-
-    fn updateInterface(context: *anyopaque, provider: ModelProvider) !?*StickyModel {
-        const self: *StickyModelProvider = @ptrCast(@alignCast(context));
-        return self.update(provider);
-    }
-
-    fn disposeInterface(_: *anyopaque) void {}
-
-    /// Compute the first valid sticky model for `provider`, following the
-    /// upstream switch fallthrough order.
-    pub fn update(self: *StickyModelProvider, provider: ModelProvider) !?*StickyModel {
-        const model = self.editor.model;
-        if (model.isTooLargeForTokenization()) return null;
-
-        switch (provider) {
-            .outline_model => {
-                if (try self.modelFromOutline(model)) |outline_model| return outline_model;
-                return self.modelFromIndentation(model);
-            },
-            .folding_provider_model => {
-                // No folding range provider registry in this port: fall through
-                // to the indentation model.
-                return self.modelFromIndentation(model);
-            },
-            .indentation_model => return self.modelFromIndentation(model),
-        }
-    }
-
-    fn modelFromOutline(self: *StickyModelProvider, model: *TextModel) !?*StickyModel {
-        const features = self.editor.language_features orelse return null;
-        const providers = try features.document_symbol_provider.ordered(self.allocator, model, false);
-        defer self.allocator.free(providers);
-        if (providers.len == 0) return null;
-
-        const outline = try OutlineModel.createWithProviders(self.allocator, model, providers);
-        defer outline.deinit();
-        const sticky_model = try self.fromOutline(outline, self.last_provider_id);
-        if (sticky_model) |value| {
-            const next = if (value.outline_provider_id) |id| try self.allocator.dupe(u8, id) else null;
-            if (self.last_provider_id) |old| self.allocator.free(old);
-            self.last_provider_id = next;
-        }
-        return sticky_model;
     }
 
     pub fn fromOutline(self: *StickyModelProvider, outline: *OutlineModel, preferred: ?[]const u8) !?*StickyModel {
@@ -147,6 +90,17 @@ pub const StickyModelProvider = struct {
         );
         defer regions.deinit();
 
+        return self.modelFromFoldingRegions(&regions);
+    }
+
+    /// Sticky model for a provider-derived folding result. A non-null result
+    /// is valid even when it contains no regions; only an absent result lets
+    /// the caller fall through to the next candidate.
+    pub fn modelFromFoldingRegions(
+        self: *StickyModelProvider,
+        regions: *FoldingRegions,
+    ) !*StickyModel {
+        const model = self.editor.model;
         const sticky_model = try StickyModel.init(
             self.allocator,
             model.uri(),
@@ -156,7 +110,7 @@ pub const StickyModelProvider = struct {
         errdefer sticky_model.deinit();
         sticky_model.element = try stickyModelFromFoldingRegions(
             sticky_model.arenaAllocator(),
-            &regions,
+            regions,
         );
         return sticky_model;
     }

@@ -394,6 +394,184 @@ test "Workbench: sticky scroll paints scope headers" {
     try std.testing.expect(std.mem.indexOf(u8, text, "async function stickyScope") != null);
 }
 
+test "Workbench: native markdown outline, sticky sections and folding" {
+    const StickyWidgetState = @import("../vs/editor/contrib/stickyScroll/browser/stickyScrollWidget.zig").StickyScrollWidgetState;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var source = std.array_list.Managed(u8).init(allocator);
+    defer source.deinit();
+    try source.appendSlice("# Installation\n");
+    for (0..8) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "installation prose {d}\n", .{index}));
+    }
+    try source.appendSlice("## Requirements\n");
+    for (0..8) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "requirement prose {d}\n", .{index}));
+    }
+    try source.appendSlice("### Dependencies\n");
+    for (0..8) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "dependency prose {d}\n", .{index}));
+    }
+    try source.appendSlice("## Configuration\n");
+    for (0..8) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "configuration prose {d}\n", .{index}));
+    }
+    try source.appendSlice("# Troubleshooting\n");
+    for (0..8) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "troubleshooting prose {d}\n", .{index}));
+    }
+    for (0..25) |index| {
+        var line_buf: [64]u8 = undefined;
+        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "more troubleshooting prose {d}\n", .{index}));
+    }
+
+    const path = try seedFile(allocator, io, &tmp, "guide.md", source.items);
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.enableLanguageFeatures();
+    try std.testing.expect(workbench.markdown_features != null);
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+    try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
+
+    const pane = OutlineEditor{
+        .context = tab,
+        .control = tab.editor,
+        .resource = path,
+        .language_id = tab.editor.languageId(),
+    };
+    const outline = (try workbench.outline_service.createOutline(pane, .OutlinePane)).?;
+    defer outline.dispose();
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    var roots: []const outline_mod.TreeElement = &.{};
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (outline.config.tree_data_source) |data_source| {
+            roots = data_source.get_roots(data_source.context);
+        }
+        if (roots.len > 0 and roots[0].children.len >= 2) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 2), roots.len);
+    try std.testing.expectEqualStrings("# Installation", roots[0].label);
+    try std.testing.expectEqual(@as(usize, 2), roots[0].children.len);
+    try std.testing.expectEqualStrings("## Requirements", roots[0].children[0].label);
+    try std.testing.expectEqualStrings("### Dependencies", roots[0].children[0].children[0].label);
+    try std.testing.expectEqualStrings("## Configuration", roots[0].children[1].label);
+    try std.testing.expectEqualStrings("# Troubleshooting", roots[1].label);
+
+    // Sticky scroll consumes the same document symbols through the real
+    // editor contribution: at the Dependencies prose the open section chain is
+    // Installation / Requirements / Dependencies.
+    const sticky = tab.editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
+    _ = tab.editor.setTopViewLine(21);
+    _ = sticky.onTick(std.math.maxInt(i64));
+    const sticky_deadline = time_compat.milliTimestamp(io) + 10000;
+    var state: ?*const StickyWidgetState = null;
+    while (time_compat.milliTimestamp(io) < sticky_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        state = sticky.getStickyScrollWidgetState();
+        if (state) |value| {
+            if (value.start_line_numbers.len >= 3) break;
+        }
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(state != null);
+    try std.testing.expect(state.?.start_line_numbers.len >= 3);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 10, 19 }, state.?.start_line_numbers[0..3]);
+
+    // The rendered sticky rows, not only the widget state, contain the
+    // Markdown headings that have scrolled off the viewport.
+    var frame_out: std.Io.Writer.Allocating = .init(allocator);
+    defer frame_out.deinit();
+    try renderFrame(workbench, &frame_out.writer);
+    const painted = try frameText(allocator, &workbench.frame);
+    defer allocator.free(painted);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "# Installation") != null);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "## Requirements") != null);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "### Dependencies") != null);
+
+    // Moving into Configuration drops the finished Requirements/Dependencies
+    // sections but keeps the enclosing Installation section.
+    _ = tab.editor.setTopViewLine(31);
+    _ = sticky.onTick(std.math.maxInt(i64));
+    const configuration_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < configuration_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        state = sticky.getStickyScrollWidgetState();
+        if (state) |value| {
+            if (value.start_line_numbers.len == 2 and value.start_line_numbers[0] == 1 and value.start_line_numbers[1] == 28) break;
+        }
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(state != null);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 28 }, state.?.start_line_numbers);
+
+    // The next top-level section replaces Installation once it begins.
+    _ = tab.editor.setTopViewLine(40);
+    _ = sticky.onTick(std.math.maxInt(i64));
+    const troubleshooting_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < troubleshooting_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        state = sticky.getStickyScrollWidgetState();
+        if (state) |value| {
+            if (value.start_line_numbers.len == 1 and value.start_line_numbers[0] == 37) break;
+        }
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(state != null);
+    try std.testing.expectEqualSlices(usize, &.{37}, state.?.start_line_numbers);
+
+    // Folding ranges from the same provider become real editor folding
+    // regions (the heading line reports an expanded region).
+    _ = try tab.editor.folding.requestSyntax();
+    const fold_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < fold_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (tab.editor.foldStateAtModelLine(1) != .none) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(@import("../vs/editor/contrib/folding/browser/folding.zig").FoldState.expanded, tab.editor.foldStateAtModelLine(1));
+    try std.testing.expectEqual(@import("../vs/editor/contrib/folding/browser/folding.zig").FoldState.expanded, tab.editor.foldStateAtModelLine(10));
+
+    // Changing a heading level while scrolled inside its section recomputes
+    // the symbol hierarchy: Dependencies becomes a sibling of Requirements,
+    // so Requirements leaves the sticky chain.
+    _ = tab.editor.setTopViewLine(21);
+    try tab.editor.applyTextEdits(&.{.{ .range = Range.init(19, 1, 19, 4), .text = "##" }}, &.{});
+    _ = tab.editor.setTopViewLine(21);
+    _ = sticky.onTick(std.math.maxInt(i64));
+    const edit_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < edit_deadline) {
+        _ = sticky.onTick(std.math.maxInt(i64));
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        state = sticky.getStickyScrollWidgetState();
+        if (state) |value| {
+            if (value.start_line_numbers.len >= 2 and
+                value.start_line_numbers[0] == 1 and
+                value.start_line_numbers[1] == 19) break;
+        }
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(state != null);
+    try std.testing.expect(state.?.start_line_numbers.len >= 2);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 19 }, state.?.start_line_numbers[0..2]);
+    try std.testing.expect(std.mem.indexOfScalar(usize, state.?.start_line_numbers, 10) == null);
+}
+
 test "Workbench: declarative markdown configuration applies to open tabs" {
     const allocator = std.testing.allocator;
     var registry = extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/markdown-basics"}) catch return error.SkipZigTest;
@@ -703,7 +881,7 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
     const preview_tab = workbench.activeTab().?;
     try std.testing.expect(preview_tab.markdown_preview != null);
 
-    _ = tab.editor.setTopViewLine(30);
+    _ = tab.editor.setTopViewLine(31);
     const now = @import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io);
     while (workbench.window_events.nextTimeout(now + 60, 1) == 0) _ = workbench.window_events.dispatch(now + 60);
     try std.testing.expect(preview_tab.markdown_preview.?.scroll > 0);
@@ -17531,4 +17709,341 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     try std.testing.expect(wb.definitions_peek != null);
     try wb.commands.execute("workbench.action.closeActiveEditor");
     try std.testing.expect(wb.definitions_peek == null);
+}
+
+test "Workbench: markdown document links navigate with the open link command" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(
+        allocator,
+        io,
+        &tmp,
+        "links.md",
+        "# Guide\n\n[requirements](#requirements)\n\n## Requirements\n\nbody\n",
+    );
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.enableLanguageFeatures();
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+    try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
+
+    const pane = OutlineEditor{
+        .context = tab,
+        .control = tab.editor,
+        .resource = path,
+        .language_id = tab.editor.languageId(),
+    };
+    const outline = (try workbench.outline_service.createOutline(pane, .OutlinePane)).?;
+    defer outline.dispose();
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    var roots: []const outline_mod.TreeElement = &.{};
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (outline.config.tree_data_source) |data_source| {
+            roots = data_source.get_roots(data_source.context);
+        }
+        if (roots.len > 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(roots.len > 0);
+
+    try tab.editor.setPosition(.{ .lineNumber = 3, .column = 18 });
+    try workbench.commands.execute("editor.action.openLink");
+
+    const navigation_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < navigation_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const selection = tab.editor.getSelection();
+        if (selection.positionLineNumber == 5) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    const selection = tab.editor.getSelection();
+    try std.testing.expectEqual(@as(usize, 5), selection.positionLineNumber);
+}
+
+test "Workbench: markdown validation publishes and clears markers" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(
+        allocator,
+        io,
+        &tmp,
+        "validate.md",
+        "[bad][missing]\n\n# Head\n",
+    );
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    workbench.ensureConfigurationReady();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
+    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
+    try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
+    try workbench.enableLanguageFeatures();
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+    try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
+
+    const configuration = @import("../vs/platform/configuration/common/configuration.zig");
+    try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = true }, configuration.ConfigurationTarget.USER);
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const stats = workbench.marker_service.?.getStatistics();
+        if (stats.errors + stats.warnings > 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    const stats = workbench.marker_service.?.getStatistics();
+    try std.testing.expect(stats.errors + stats.warnings > 0);
+
+    try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = false }, configuration.ConfigurationTarget.USER);
+    const clear_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < clear_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const cleared = workbench.marker_service.?.getStatistics();
+        if (cleared.errors + cleared.warnings == 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    const cleared = workbench.marker_service.?.getStatistics();
+    try std.testing.expectEqual(@as(usize, 0), cleared.errors + cleared.warnings);
+}
+
+test "Workbench: watched markdown target change revalidates open document diagnostics" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(
+        allocator,
+        io,
+        &tmp,
+        "source.md",
+        "[link](./target.md#beta)\n",
+    );
+    defer allocator.free(path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "target.md", .data = "# Beta\n" });
+
+    var target_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const target_length = try tmp.dir.realPath(io, &target_buffer);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    workbench.ensureConfigurationReady();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
+    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
+    try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
+    try workbench.enableLanguageFeatures();
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+    try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
+
+    const configuration = @import("../vs/platform/configuration/common/configuration.zig");
+    try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = true }, configuration.ConfigurationTarget.USER);
+
+    // Wait for the initial validation to settle with no markers.
+    const initial_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < initial_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const stats = workbench.marker_service.?.getStatistics();
+        if (stats.errors + stats.warnings == 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    {
+        const stats = workbench.marker_service.?.getStatistics();
+        try std.testing.expectEqual(@as(usize, 0), stats.errors + stats.warnings);
+    }
+
+    // Rewrite the linked target's heading and deliver the exact watcher event
+    // shape the workspace watcher forwards.
+    try tmp.dir.writeFile(io, .{ .sub_path = "target.md", .data = "# Gamma\n" });
+    workbench.handleFileChanges(&.{.{
+        .type = .UPDATED,
+        .resource = target_buffer[0..target_length],
+    }});
+
+    const revalidated_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < revalidated_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const stats = workbench.marker_service.?.getStatistics();
+        if (stats.errors + stats.warnings > 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    const stats = workbench.marker_service.?.getStatistics();
+    try std.testing.expect(stats.errors + stats.warnings > 0);
+
+    // Clear the owned markers before teardown so closing the Markdown document
+    // does not publish into a partially disposed panel part.
+    try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = false }, configuration.ConfigurationTarget.USER);
+    const clear_deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < clear_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const cleared = workbench.marker_service.?.getStatistics();
+        if (cleared.errors + cleared.warnings == 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+}
+
+test "Workbench: markdown workspace symbols provider answers quick access" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(
+        allocator,
+        io,
+        &tmp,
+        "guide.md",
+        "# Guide\n\n## Needle Section\n",
+    );
+    defer allocator.free(path);
+    const root = std.fs.path.dirname(path).?;
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setWorkspaceFolders(&.{root});
+    try workbench.enableLanguageFeatures();
+
+    const providers = try workbench.quick_access.workspace_symbols.registry.all(allocator);
+    defer allocator.free(providers);
+    try std.testing.expect(providers.len >= 1);
+
+    const Harness = struct {
+        calls: usize = 0,
+        value: anyerror![]const @import("../vs/workbench/contrib/search/common/search.zig").IWorkspaceSymbol = &.{},
+        fn ready(context: *anyopaque, result: anyerror![]const @import("../vs/workbench/contrib/search/common/search.zig").IWorkspaceSymbol) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.value = result;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var harness = Harness{};
+    const disposable = try providers[0].provide(providers[0].context, arena.allocator(), "Needle", .{ .context = &harness, .complete = Harness.ready });
+    defer disposable.dispose();
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (harness.calls > 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 1), harness.calls);
+    const symbols = try harness.value;
+    try std.testing.expect(symbols.len >= 1);
+    var found = false;
+    for (symbols) |symbol| {
+        if (std.mem.indexOf(u8, symbol.name, "Needle") != null) found = true;
+    }
+    try std.testing.expect(found);
+}
+
+test "Workbench: markdown links open beside when configured" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const seeded_source = try seedFile(allocator, io, &tmp, "source.md", "# Source\n\n[target](target.md)\n");
+    defer allocator.free(seeded_source);
+    const seeded_target = try seedFile(allocator, io, &tmp, "target.md", "# Target\n\nbody\n");
+    defer allocator.free(seeded_target);
+    const source_path = try tmp.dir.realPathFileAlloc(io, "source.md", allocator);
+    defer allocator.free(source_path);
+    const target_path = try tmp.dir.realPathFileAlloc(io, "target.md", allocator);
+    defer allocator.free(target_path);
+    const root = std.fs.path.dirname(source_path).?;
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{source_path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.setWorkspaceFolders(&.{root});
+    workbench.ensureConfigurationReady();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"markdown.links.openLocation\": \"beside\"}\n" });
+    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
+    try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
+    const configuration = @import("../vs/platform/configuration/common/configuration.zig");
+    try workbench.configuration_api.updateValue("markdown.links.openLocation", .{ .string = "beside" }, configuration.ConfigurationTarget.USER);
+    try workbench.enableLanguageFeatures();
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+    try tab.editor.setPosition(.{ .lineNumber = 3, .column = 12 });
+
+    const initial_groups = workbench.groupCount();
+    try workbench.commands.execute("editor.action.openLink");
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (workbench.groupCount() > initial_groups and workbench.activeTab() != null) {
+            if (std.mem.eql(u8, workbench.activeTab().?.editor.path, target_path)) break;
+        }
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expect(workbench.groupCount() > initial_groups);
+    try std.testing.expectEqualStrings(target_path, workbench.activeTab().?.editor.path);
+}
+
+test "Workbench: markdown extract rename command opens rename at the definition" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "extract.md", "[link][ref]\n\n[ref]: https://example.com\n");
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    try workbench.enableLanguageFeatures();
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const uri = try std_uri.resourceKey(scratch, tab.editor.model.uri());
+    var arguments = std.json.Array.init(scratch);
+    try arguments.append(.{ .string = try scratch.dupe(u8, uri) });
+    var position: std.json.ObjectMap = .empty;
+    try position.put(scratch, "line", .{ .integer = 2 });
+    try position.put(scratch, "character", .{ .integer = 1 });
+    try arguments.append(.{ .object = position });
+    var value: std.json.Value = .{ .array = arguments };
+    _ = try workbench.commands.platform.executeWithArgument(
+        "vscodeMarkdownLanguageservice.rename",
+        @import("../vs/platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &value),
+    );
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (tab.editor.getSelection().positionLineNumber == 3) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 3), tab.editor.getSelection().positionLineNumber);
 }

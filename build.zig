@@ -1358,6 +1358,36 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const markdown_test_step = b.step("test-markdown", "Run markdown/TextMate syntax tests");
     addFocusedTestRuns(b, markdown_test_step, "markdown_tests", &.{"markdown"}, &.{ editor_tests_module, workbench_tests_module }, codegen);
 
+    // Native Markdown language-service suite. This is the focused runner for
+    // `src/markdown_language_tests.zig`; the same tests are part of the
+    // unconditional layer roots through `src/workbench_tests.zig`.
+    const markdown_language_tests = b.addTest(.{
+        .name = "markdown_language_service_tests",
+        .filters = if (test_filter) |f| &.{f} else &.{},
+        .root_module = createTestRootModule(
+            b,
+            target,
+            optimize,
+            codegen,
+            onig,
+            vscode_textmate,
+            ui,
+            minimist,
+            markdown,
+            vscode_syntax,
+            ghostty_vt,
+            onig_paths,
+            onig_static,
+            false,
+            false,
+            bench_file,
+            "src/markdown_language_tests.zig",
+        ),
+    });
+    const run_markdown_language_tests = b.addRunArtifact(markdown_language_tests);
+    const markdown_language_test_step = b.step("test-markdown-language-service", "Run native Markdown language service tests");
+    markdown_language_test_step.dependOn(&run_markdown_language_tests.step);
+
     const json_filter = b.option([]const u8, "json-filter", "Filter native JSON language service tests");
     const json_tests = b.addTest(.{
         .name = "json_language_service_tests",

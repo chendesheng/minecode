@@ -176,6 +176,8 @@ comptime {
     _ = @import("./vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
     _ = @import("./vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig");
     _ = @import("vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+    _ = @import("./vs/workbench/contrib/markdown/browser/linkUpdater.zig");
+    _ = @import("./vs/workbench/contrib/markdown/browser/markdownWorkspaceSymbols.zig");
     _ = @import("vs/workbench/contrib/mediaPreview/browser/terminalImage.zig");
     _ = @import("vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig");
     _ = @import("./vs/workbench/services/language/common/bundledLanguages.zig");
@@ -354,6 +356,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/tasks/test/common/problemMatcher.test.zig");
     _ = @import("./vs/workbench/contrib/tasks/test/common/problemCollectors.test.zig");
     _ = @import("./json_tests.zig");
+    _ = @import("./markdown_language_tests.zig");
 }
 comptime {
     _ = @import("./vs/workbench/services/themes/test/browser/productIconThemeData.test.zig");

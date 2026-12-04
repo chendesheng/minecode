@@ -58,6 +58,7 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("scm", &@import("contrib/scm/browser/scm.contribution.zig").properties);
     try registry.registerConfiguration("git", &@import("contrib/scm/browser/scm.contribution.zig").git_properties);
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").settings_editor_properties);
+    try registry.registerConfiguration("markdown", &@import("contrib/markdown/common/markdownConfiguration.zig").properties);
 }
 
 pub fn registerConfigurationMigrations(registry: *@import("common/configuration.zig").ConfigurationMigrationRegistry) !void {

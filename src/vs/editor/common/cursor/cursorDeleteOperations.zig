@@ -10,6 +10,7 @@ const MoveOperations = @import("./cursorMoveOperations.zig").MoveOperations;
 
 pub const DeleteResult = struct {
     shouldPushStackElementBefore: bool,
+    shouldPushStackElementAfter: bool = false,
     commands: []const ?cursorCommon.ReplaceCommand,
 
     pub fn deinit(self: *DeleteResult, allocator: std.mem.Allocator) void {
@@ -52,6 +53,79 @@ pub const DeleteOperations = struct {
         }
 
         return .{ .shouldPushStackElementBefore = should_push, .commands = commands };
+    }
+
+    /// Port of `DeleteOperations.cut`. `empty_selection_clipboard` is the
+    /// editor option the upstream cursor configuration carries; the terminal
+    /// editor configuration does not resolve it yet, so it is explicit here.
+    pub fn cut(
+        allocator: std.mem.Allocator,
+        config: *const CursorConfiguration,
+        model: ICursorSimpleModel,
+        selections: []const Selection,
+        empty_selection_clipboard: bool,
+    ) !DeleteResult {
+        _ = config;
+        const ordered = try allocator.dupe(Selection, selections);
+        defer allocator.free(ordered);
+        std.mem.sort(Selection, ordered, {}, cutSelectionLessThan);
+
+        const commands = try allocator.alloc(?cursorCommon.ReplaceCommand, ordered.len);
+        errdefer allocator.free(commands);
+        var last_cut_range: ?Range = null;
+
+        for (ordered, 0..) |selection, i| {
+            if (selection.isEmpty()) {
+                if (!empty_selection_clipboard) {
+                    // Cannot cut an empty selection.
+                    commands[i] = null;
+                    continue;
+                }
+                const position = selection.getPosition();
+                var delete_range: Range = undefined;
+                if (position.lineNumber < model.getLineCount(model.context)) {
+                    // Cutting a line in the middle of the model.
+                    delete_range = Range.init(position.lineNumber, 1, position.lineNumber + 1, 1);
+                } else if (position.lineNumber > 1 and
+                    (last_cut_range == null or last_cut_range.?.endLineNumber != position.lineNumber))
+                {
+                    // Cutting the last line when a previous cut operation does
+                    // not touch it joins the preceding line ending.
+                    const previous = position.lineNumber - 1;
+                    delete_range = Range.init(
+                        previous,
+                        model.getLineMaxColumn(model.context, previous),
+                        position.lineNumber,
+                        model.getLineMaxColumn(model.context, position.lineNumber),
+                    );
+                } else {
+                    // Cutting the single line the model contains.
+                    delete_range = Range.init(
+                        position.lineNumber,
+                        1,
+                        position.lineNumber,
+                        model.getLineMaxColumn(model.context, position.lineNumber),
+                    );
+                }
+                last_cut_range = delete_range;
+                commands[i] = if (delete_range.isEmpty()) null else cursorCommon.ReplaceCommand.init(delete_range, "");
+            } else {
+                commands[i] = cursorCommon.ReplaceCommand.init(
+                    Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn),
+                    "",
+                );
+            }
+        }
+
+        return .{
+            .shouldPushStackElementBefore = true,
+            .shouldPushStackElementAfter = true,
+            .commands = commands,
+        };
+    }
+
+    fn cutSelectionLessThan(_: void, left: Selection, right: Selection) bool {
+        return Position.compare(left.getStartPosition(), right.getEndPosition()) < 0;
     }
 
     pub fn getDeleteRightRange(selection: Selection, model: ICursorSimpleModel, config: *const CursorConfiguration) Range {

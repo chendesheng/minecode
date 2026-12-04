@@ -1,4 +1,5 @@
 const std = @import("std");
+const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const codicons = @import("../../base/common/codicons.zig");
 const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 const Io = std.Io;
@@ -12,6 +13,8 @@ const LanguageId = @import("./encodedTokenAttributes.zig").LanguageId;
 const Range = @import("./core/range.zig").Range;
 const ModelContentChangedEvent = @import("./textModelEvents.zig").ModelContentChangedEvent;
 const CancellationToken = @import("../../base/common/cancellation.zig").CancellationToken;
+const data_transfer = @import("../../base/common/dataTransfer.zig");
+const HierarchicalKind = @import("../../base/common/hierarchicalKind.zig").HierarchicalKind;
 
 pub const NULL_LANGUAGE_ID = "nullLanguage";
 
@@ -783,6 +786,54 @@ pub const SymbolKinds = struct {
     }
 };
 
+/// Port of `ILink` from `src/vs/editor/common/languages.ts`.
+pub const ILink = struct {
+    range: Range,
+    /// Canonical resource key or command URI.
+    url: ?[]const u8 = null,
+    tooltip: ?[]const u8 = null,
+    /// Opaque provider data used by a later resolve call.
+    data: ?*anyopaque = null,
+    /// Extension-host `ChainedCacheId` (`[list, index]`) for
+    /// `$resolveDocumentLink`. A link without one is already complete.
+    cache_id: ?[2]u32 = null,
+};
+
+/// Port of `ILinksList`.
+pub const LinksList = struct {
+    links: []const ILink = &.{},
+    /// Releases the provider's retained link cache, if any.
+    disposable: ?IDisposable = null,
+};
+
+pub const DocumentLinksCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?LinksList) void,
+};
+
+/// Port of `LinkProvider`.
+pub const LinkProvider = struct {
+    context: *anyopaque,
+    provide_links: *const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        model: *TextModel,
+        token: CancellationToken,
+    ) anyerror!?LinksList,
+    request_links: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        model: *TextModel,
+        callback: DocumentLinksCallback,
+    ) anyerror!?IDisposable = null,
+    resolve_link: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        link: ILink,
+        token: CancellationToken,
+    ) anyerror!?ILink = null,
+};
+
 /// Port of `DocumentSymbol` from `src/vs/editor/common/languages.ts`.
 /// Children own their fields through the allocator supplied to the provider.
 pub const DocumentSymbol = struct {
@@ -1018,6 +1069,185 @@ pub const CodeActionProvider = struct {
         action_context: CodeActionContext,
         token: CancellationToken,
     ) anyerror!CodeActionList,
+};
+
+/// Port of the `string | { readonly snippet: string }` insert-text union from
+/// `DocumentPasteEdit`/`DocumentDropEdit`. `plain` text is escaped before it is
+/// applied as a snippet; `snippet` is inserted verbatim.
+pub const DocumentInsertText = union(enum) {
+    plain: []const u8,
+    snippet: []const u8,
+};
+
+/// Port of `DropYieldTo` from `src/vs/editor/common/languages.ts`.
+pub const DropYieldTo = union(enum) {
+    kind: HierarchicalKind,
+    mime_type: []const u8,
+};
+
+/// Common projection consumed by `sortEditsByYieldTo`.
+pub const DropOrPasteEditMetadata = struct {
+    kind: ?HierarchicalKind,
+    handled_mime_type: ?[]const u8,
+    yield_to: []const DropYieldTo,
+};
+
+/// Port of `DocumentPasteEdit`.
+pub const DocumentPasteEdit = struct {
+    title: []const u8,
+    kind: HierarchicalKind = HierarchicalKind.Empty,
+    handled_mime_type: ?[]const u8 = null,
+    yield_to: ?[]const DropYieldTo = null,
+    insert_text: DocumentInsertText = .{ .plain = "" },
+    additional_edit: ?WorkspaceEdit = null,
+
+    pub fn yieldMetadata(self: DocumentPasteEdit) DropOrPasteEditMetadata {
+        return .{
+            .kind = self.kind,
+            .handled_mime_type = self.handled_mime_type,
+            .yield_to = self.yield_to orelse &.{},
+        };
+    }
+};
+
+/// Port of `DocumentPasteTriggerKind`.
+pub const DocumentPasteTriggerKind = enum(u8) {
+    Automatic = 0,
+    PasteAs = 1,
+};
+
+/// Port of `DocumentPasteContext`.
+pub const DocumentPasteContext = struct {
+    only: ?HierarchicalKind = null,
+    trigger_kind: DocumentPasteTriggerKind = .Automatic,
+};
+
+/// Port of `DocumentPasteEditsSession`. The provider keeps the edits and their
+/// backing strings alive until `disposable` is released by the consumer.
+pub const DocumentPasteEditsSession = struct {
+    edits: []const DocumentPasteEdit = &.{},
+    disposable: IDisposable = .none,
+
+    pub fn dispose(self: *DocumentPasteEditsSession) void {
+        self.disposable.dispose();
+        self.disposable = .none;
+    }
+};
+
+pub const PrepareDocumentPasteCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?data_transfer.VSDataTransfer) void,
+};
+
+pub const DocumentPasteEditsCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?DocumentPasteEditsSession) void,
+};
+
+pub const DocumentPasteEditResolveCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!DocumentPasteEdit) void,
+};
+
+/// Port of `DocumentPasteEditProvider`. The optional synchronous entry points
+/// are native conveniences; the request callbacks preserve upstream's
+/// asynchronous `Promise` ownership, including the disposable that cancels a
+/// still-pending provider request.
+pub const DocumentPasteEditProvider = struct {
+    context: *anyopaque,
+    id: ?[]const u8 = null,
+    copy_mime_types: []const []const u8 = &.{},
+    paste_mime_types: []const []const u8 = &.{},
+    provided_paste_edit_kinds: []const HierarchicalKind = &.{},
+    prepare_document_paste: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        model: *TextModel,
+        ranges: []const Range,
+        data: *const data_transfer.VSDataTransfer,
+        token: CancellationToken,
+        callback: PrepareDocumentPasteCallback,
+    ) anyerror!?IDisposable = null,
+    provide_document_paste_edits: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        model: *TextModel,
+        ranges: []const Range,
+        data: *const data_transfer.VSDataTransfer,
+        paste_context: DocumentPasteContext,
+        token: CancellationToken,
+        callback: DocumentPasteEditsCallback,
+    ) anyerror!?IDisposable = null,
+    resolve_document_paste_edit: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        edit: DocumentPasteEdit,
+        token: CancellationToken,
+        callback: DocumentPasteEditResolveCallback,
+    ) anyerror!?IDisposable = null,
+};
+
+/// Port of `DocumentDropEdit`.
+pub const DocumentDropEdit = struct {
+    title: []const u8,
+    kind: ?HierarchicalKind = null,
+    handled_mime_type: ?[]const u8 = null,
+    yield_to: ?[]const DropYieldTo = null,
+    insert_text: DocumentInsertText = .{ .plain = "" },
+    additional_edit: ?WorkspaceEdit = null,
+
+    pub fn yieldMetadata(self: DocumentDropEdit) DropOrPasteEditMetadata {
+        return .{
+            .kind = self.kind,
+            .handled_mime_type = self.handled_mime_type,
+            .yield_to = self.yield_to orelse &.{},
+        };
+    }
+};
+
+/// Port of `DocumentDropEditsSession`.
+pub const DocumentDropEditsSession = struct {
+    edits: []const DocumentDropEdit = &.{},
+    disposable: IDisposable = .none,
+
+    pub fn dispose(self: *DocumentDropEditsSession) void {
+        self.disposable.dispose();
+        self.disposable = .none;
+    }
+};
+
+pub const DocumentDropEditsCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?DocumentDropEditsSession) void,
+};
+
+pub const DocumentDropEditResolveCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!DocumentDropEdit) void,
+};
+
+/// Port of `DocumentDropEditProvider`.
+pub const DocumentDropEditProvider = struct {
+    context: *anyopaque,
+    id: ?[]const u8 = null,
+    drop_mime_types: ?[]const []const u8 = null,
+    provided_drop_edit_kinds: []const HierarchicalKind = &.{},
+    provide_document_drop_edits: *const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        model: *TextModel,
+        position: Position,
+        data: *const data_transfer.VSDataTransfer,
+        token: CancellationToken,
+        callback: DocumentDropEditsCallback,
+    ) anyerror!?IDisposable,
+    resolve_document_drop_edit: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        edit: DocumentDropEdit,
+        token: CancellationToken,
+        callback: DocumentDropEditResolveCallback,
+    ) anyerror!?IDisposable = null,
 };
 
 test "IColorInformation: holds a range and a color" {

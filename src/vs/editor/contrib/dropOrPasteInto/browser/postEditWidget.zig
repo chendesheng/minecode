@@ -1,0 +1,627 @@
+// Port of `src/vs/editor/contrib/dropOrPasteInto/browser/postEditWidget.ts`.
+//
+// Terminal adaptation: the browser content widget and action widget are
+// replaced by a narrow picker callback. The manager still owns the same edit
+// session, undo-before-reapply flow, active-edit selection and disposal on
+// cursor/model/content changes. A terminal host can render the picker as a
+// quick pick and the `Show ... options` affordance as a notification.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const cancellation = @import("../../../../base/common/cancellation.zig");
+const CancellationToken = cancellation.CancellationToken;
+const CancellationTokenSource = cancellation.CancellationTokenSource;
+const lifecycle = @import("../../../../base/common/lifecycle.zig");
+const IDisposable = lifecycle.IDisposable;
+const errors = @import("../../../../base/common/errors.zig");
+const bulk_edit = @import("../../../browser/services/bulkEditService.zig");
+const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const Range = @import("../../../common/core/range.zig").Range;
+const model_mod = @import("../../../common/model.zig");
+const languages = @import("../../../common/languages.zig");
+const compat_edit = @import("edit.zig");
+const session_mod = @import("pasteEditSession.zig");
+
+pub const PickerItem = struct {
+    id: []const u8 = "",
+    label: []const u8,
+    description: []const u8 = "",
+    edit_index: ?usize = null,
+};
+
+pub const PickCompletion = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, ?usize) void,
+};
+
+/// Terminal quick-pick boundary. `show` may complete synchronously or later.
+pub const Picker = struct {
+    context: *anyopaque,
+    show: *const fn (context: *anyopaque, items: []const PickerItem, active_index: usize, completion: PickCompletion) void,
+    hide: ?*const fn (context: *anyopaque) void = null,
+};
+
+pub const Notification = struct {
+    context: *anyopaque,
+    err: *const fn (context: *anyopaque, message: []const u8) void,
+};
+
+pub const StateListener = struct {
+    context: *anyopaque,
+    changed: *const fn (context: *anyopaque) void,
+};
+
+pub const ApplyCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (context: *anyopaque, result: anyerror!bulk_edit.IBulkEditResult) void,
+};
+
+/// Terminal adaptation of `IBulkEditService.apply(edit, { editor, token })`.
+pub const ApplyEditFn = *const fn (
+    context: *anyopaque,
+    edit: languages.WorkspaceEdit,
+    token: CancellationToken,
+    callback: ApplyCallback,
+) anyerror!?IDisposable;
+
+pub const Host = struct {
+    context: *anyopaque,
+    get_model: *const fn (context: *anyopaque) ?*TextModel,
+    focus: *const fn (context: *anyopaque) void,
+    watch_editor_state: *const fn (context: *anyopaque, listener: StateListener) anyerror!IDisposable,
+    watch_model_content: *const fn (context: *anyopaque, listener: StateListener) anyerror!IDisposable,
+    apply_workspace_edit: ApplyEditFn,
+    undo: *const fn (context: *anyopaque, model: *TextModel) anyerror!void,
+    decoration_owner_id: usize = 0,
+    notification: Notification,
+    picker: Picker,
+    show_selector: *const fn (context: *anyopaque, command_id: []const u8, label: []const u8) void,
+    hide_selector: *const fn (context: *anyopaque) void,
+};
+
+pub fn EditSet(comptime T: type) type {
+    return struct {
+        active_edit_index: usize,
+        all_edits: []const T,
+    };
+}
+
+pub fn ResolveCallback(comptime T: type) type {
+    return struct {
+        context: *anyopaque,
+        complete: *const fn (context: *anyopaque, result: anyerror!T) void,
+    };
+}
+
+pub fn ResolveFn(comptime T: type) type {
+    return struct {
+        context: *anyopaque,
+        resolve: *const fn (
+            context: *anyopaque,
+            edit: T,
+            token: CancellationToken,
+            callback: ResolveCallback(T),
+        ) anyerror!?IDisposable,
+    };
+}
+
+pub const ShowCommand = struct {
+    id: []const u8,
+    label: []const u8,
+};
+
+pub const Completion = struct {
+    context: *anyopaque,
+    complete: *const fn (context: *anyopaque, applied: bool) void,
+};
+
+/// Port of `PostEditWidgetManager<T>`. `title_of` and `edit_of` adapt the
+/// provider-specific edit wrapper stored by each controller.
+pub fn PostEditWidgetManager(
+    comptime T: type,
+    comptime title_of: fn (T) []const u8,
+    comptime edit_of: fn (T) compat_edit.DropOrPasteEdit,
+) type {
+    return struct {
+        const Self = @This();
+        pub const Session = session_mod.PasteEditSession(T);
+        pub const Set = EditSet(T);
+
+        const Widget = struct {
+            manager: *Self,
+            range: Range,
+            edits: Set,
+            ranges: []Range,
+            can_show_widget: bool,
+            resolve: ResolveFn(T),
+            token: CancellationToken,
+            session: Session,
+
+            fn deinit(self: *Widget) void {
+                self.manager.allocator.free(self.ranges);
+                self.session.deinit();
+                self.manager.allocator.destroy(self);
+            }
+
+            fn showSelector(self: *Widget) void {
+                self.manager.showPicker(self);
+            }
+        };
+
+        const Request = struct {
+            manager: *Self,
+            allocator: Allocator,
+            arena: std.heap.ArenaAllocator,
+            ranges: []Range,
+            edits: Set,
+            version_id: u32,
+            can_show_widget: bool,
+            resolve: ResolveFn(T),
+            token: CancellationToken,
+            completion: Completion,
+            session: Session,
+            cts: CancellationTokenSource,
+            token_listener: ?IDisposable = null,
+            state_watch: ?IDisposable = null,
+            resolve_handle: ?IDisposable = null,
+            apply_handle: ?IDisposable = null,
+            decoration_ids: []u64 = &.{},
+            stage: enum { resolving, applying, done } = .resolving,
+            finished: bool = false,
+            canceled: bool = false,
+
+            fn start(self: *Request) void {
+                const manager = self.manager;
+                if (self.ranges.len == 0 or manager.host.get_model(manager.host.context) == null or
+                    self.edits.active_edit_index >= self.edits.all_edits.len)
+                {
+                    self.finish(false);
+                    return;
+                }
+
+                const child_token = self.cts.token() catch {
+                    self.finish(false);
+                    return;
+                };
+                if (child_token.isCancellationRequested()) {
+                    self.finish(false);
+                    return;
+                }
+                self.token_listener = child_token.onCancellationRequested(.{
+                    .context = self,
+                    .callbackFn = Request.cancelListener,
+                }) catch null;
+                if (self.finished) return;
+
+                // EditorStateCancellationTokenSource watches value and
+                // selection while the edit is resolving, then stops watching
+                // before the edit is applied.
+                self.state_watch = manager.host.watch_editor_state(manager.host.context, .{
+                    .context = self,
+                    .changed = Request.stateChanged,
+                }) catch {
+                    self.finish(false);
+                    return;
+                };
+                if (self.finished) return;
+
+                const edit = self.edits.all_edits[self.edits.active_edit_index];
+                self.resolve_handle = self.resolve.resolve(self.resolve.context, edit, child_token, .{
+                    .context = self,
+                    .complete = Request.resolvedCallback,
+                }) catch |err| {
+                    self.handleError(err);
+                    return;
+                };
+                if (self.finished) return;
+                if (self.resolve_handle == null and self.stage == .resolving) {
+                    // A native provider must either complete synchronously or
+                    // return a request handle that reports completion.
+                    self.finish(false);
+                }
+            }
+
+            fn cancelListener(context: *anyopaque) void {
+                const self: *Request = @ptrCast(@alignCast(context));
+                self.cancel();
+            }
+
+            fn stateChanged(context: *anyopaque) void {
+                const self: *Request = @ptrCast(@alignCast(context));
+                if (self.finished or self.canceled) return;
+                self.canceled = true;
+                self.cts.cancel();
+                switch (self.stage) {
+                    .resolving => {
+                        self.disposePending();
+                        self.finish(false);
+                    },
+                    .applying => {
+                        if (self.apply_handle) |handle| handle.dispose();
+                        self.apply_handle = null;
+                        self.finish(false);
+                    },
+                    .done => {},
+                }
+            }
+
+            fn cancel(self: *Request) void {
+                Request.stateChanged(self);
+            }
+
+            fn disposePending(self: *Request) void {
+                if (self.state_watch) |watch| watch.dispose();
+                self.state_watch = null;
+                if (self.resolve_handle) |handle| handle.dispose();
+                self.resolve_handle = null;
+                if (self.apply_handle) |handle| handle.dispose();
+                self.apply_handle = null;
+            }
+
+            fn resolvedCallback(context: *anyopaque, result: anyerror!T) void {
+                const self: *Request = @ptrCast(@alignCast(context));
+                if (self.finished or self.canceled) {
+                    if (!self.finished) self.finish(false);
+                    return;
+                }
+                self.resolve_handle = null;
+                const edit = result catch |err| {
+                    self.handleError(err);
+                    return;
+                };
+                self.stage = .applying;
+                if (self.state_watch) |watch| watch.dispose();
+                self.state_watch = null;
+
+                const manager = self.manager;
+                const model = manager.host.get_model(manager.host.context) orelse {
+                    self.finish(false);
+                    return;
+                };
+                if (model.getVersionId() != self.version_id) {
+                    self.finish(false);
+                    return;
+                }
+                const combined = compat_edit.createCombinedWorkspaceEdit(
+                    self.arena.allocator(),
+                    model.uri(),
+                    self.ranges,
+                    edit_of(edit),
+                ) catch |err| {
+                    self.handleError(err);
+                    return;
+                };
+
+                // Track the trigger range across the edit; this is the
+                // portable equivalent of upstream's editTrackingDecoration.
+                self.decoration_ids = trackRange(model, manager.host.decoration_owner_id, self.ranges[0]) catch &.{};
+                const token = self.cts.token() catch {
+                    self.removeDecoration(model);
+                    self.finish(false);
+                    return;
+                };
+                manager.host.focus(manager.host.context);
+                self.apply_handle = manager.host.apply_workspace_edit(manager.host.context, combined, token, .{
+                    .context = self,
+                    .complete = Request.applyCallback,
+                }) catch |err| {
+                    self.removeDecoration(model);
+                    self.handleError(err);
+                    return;
+                };
+                if (self.finished) return;
+                // Bulk edit implementations complete synchronously or later;
+                // the callback owns the rest of the flow.
+            }
+
+            fn applyCallback(context: *anyopaque, result: anyerror!bulk_edit.IBulkEditResult) void {
+                const self: *Request = @ptrCast(@alignCast(context));
+                if (self.finished) return;
+                self.apply_handle = null;
+                const manager = self.manager;
+                const model = manager.host.get_model(manager.host.context);
+                var edit_range = self.ranges[0];
+                if (model) |value| {
+                    if (self.decoration_ids.len > 0) {
+                        if (value.getDecorationRange(self.decoration_ids[0])) |range| edit_range = range;
+                    }
+                    self.removeDecoration(value);
+                }
+
+                const applied_result = result catch |err| {
+                    self.handleError(err);
+                    return;
+                };
+                if (self.canceled) {
+                    self.finish(false);
+                    return;
+                }
+                self.stage = .done;
+                if (self.can_show_widget and applied_result.is_applied and self.edits.all_edits.len > 1) {
+                    manager.show(edit_range, self.ranges, self.edits, self.session.take(), self.can_show_widget, self.resolve, .None);
+                }
+                self.finish(applied_result.is_applied);
+            }
+
+            fn removeDecoration(self: *Request, model: *TextModel) void {
+                if (self.decoration_ids.len > 0) {
+                    const ids = self.decoration_ids;
+                    const removed = model.deltaDecorations(ids, &.{}, self.manager.host.decoration_owner_id) catch &.{};
+                    model.getAllocator().free(removed);
+                    model.getAllocator().free(ids);
+                    self.decoration_ids = &.{};
+                }
+            }
+
+            fn handleError(self: *Request, err: anyerror) void {
+                if (self.finished) return;
+                if (errors.isCancellationError(err) or self.canceled) {
+                    self.finish(false);
+                    return;
+                }
+                self.manager.host.notification.err(
+                    self.manager.host.notification.context,
+                    std.fmt.allocPrint(self.arena.allocator(), "Error applying edit: {s}", .{@errorName(err)}) catch "Error applying edit",
+                );
+                if (self.can_show_widget and self.edits.all_edits.len > 1) {
+                    self.manager.show(self.ranges[0], self.ranges, self.edits, self.session.take(), self.can_show_widget, self.resolve, .None);
+                }
+                self.finish(false);
+            }
+
+            fn finish(self: *Request, applied: bool) void {
+                if (self.finished) return;
+                self.finished = true;
+                self.stage = .done;
+                self.disposePending();
+                if (self.token_listener) |listener| listener.dispose();
+                self.token_listener = null;
+                self.cts.deinit();
+                self.session.deinit();
+                self.completion.complete(self.completion.context, applied);
+                // Requests are retired rather than freed from their own
+                // callback, so a synchronous bulk-edit completion cannot
+                // invalidate the request while its caller is still unwinding.
+                self.manager.retireRequest(self);
+            }
+        };
+
+        allocator: Allocator,
+        id: []const u8,
+        host: Host,
+        show_command: ShowCommand,
+        current: ?*Widget = null,
+        model_watch: ?IDisposable = null,
+        retired_requests: std.array_list.Managed(*Request),
+
+        pub fn init(allocator: Allocator, id: []const u8, host: Host, show_command: ShowCommand) Self {
+            return .{
+                .allocator = allocator,
+                .id = id,
+                .host = host,
+                .show_command = show_command,
+                .retired_requests = std.array_list.Managed(*Request).init(allocator),
+            };
+        }
+
+        /// Registers the upstream `onDidChangeModel`/`onDidChangeModelContent`
+        /// listener. Must be called once the manager has a stable address.
+        pub fn watchModel(self: *Self) !void {
+            self.model_watch = try self.host.watch_model_content(self.host.context, .{
+                .context = @ptrCast(self),
+                .changed = clearOnModelChange,
+            });
+        }
+
+        fn clearOnModelChange(context: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.clear();
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.clear();
+            if (self.model_watch) |watch| watch.dispose();
+            self.model_watch = null;
+            for (self.retired_requests.items) |request| {
+                self.allocator.free(request.ranges);
+                request.arena.deinit();
+                self.allocator.destroy(request);
+            }
+            self.retired_requests.deinit();
+        }
+
+        fn retireRequest(self: *Self, request: *Request) void {
+            self.retired_requests.append(request) catch {};
+        }
+
+        pub fn applyEditAndShowIfNeeded(
+            self: *Self,
+            ranges: []const Range,
+            edits: Set,
+            can_show_widget: bool,
+            resolve: ResolveFn(T),
+            token: CancellationToken,
+            session: Session,
+            completion: Completion,
+        ) void {
+            const request = self.allocator.create(Request) catch {
+                var owned = session;
+                owned.deinit();
+                completion.complete(completion.context, false);
+                return;
+            };
+            const copied_ranges = self.allocator.dupe(Range, ranges) catch {
+                self.allocator.destroy(request);
+                var owned = session;
+                owned.deinit();
+                completion.complete(completion.context, false);
+                return;
+            };
+            request.* = .{
+                .manager = self,
+                .allocator = self.allocator,
+                .arena = std.heap.ArenaAllocator.init(self.allocator),
+                .ranges = copied_ranges,
+                .edits = edits,
+                .version_id = if (self.host.get_model(self.host.context)) |model| model.getVersionId() else 0,
+                .can_show_widget = can_show_widget,
+                .resolve = resolve,
+                .token = token,
+                .completion = completion,
+                .session = session,
+                .cts = CancellationTokenSource.initChild(self.allocator, token) catch {
+                    self.allocator.free(copied_ranges);
+                    self.allocator.destroy(request);
+                    var owned = session;
+                    owned.deinit();
+                    completion.complete(completion.context, false);
+                    return;
+                },
+            };
+            request.start();
+        }
+
+        pub fn show(
+            self: *Self,
+            range: Range,
+            trigger_ranges: []const Range,
+            edits: Set,
+            session: Session,
+            can_show_widget: bool,
+            resolve: ResolveFn(T),
+            token: CancellationToken,
+        ) void {
+            self.clear();
+            if (self.host.get_model(self.host.context) == null) {
+                var owned = session;
+                owned.deinit();
+                return;
+            }
+            const widget = self.allocator.create(Widget) catch {
+                var owned = session;
+                owned.deinit();
+                return;
+            };
+            const ranges = self.allocator.dupe(Range, trigger_ranges) catch {
+                self.allocator.destroy(widget);
+                var owned = session;
+                owned.deinit();
+                return;
+            };
+            widget.* = .{
+                .manager = self,
+                .range = range,
+                .edits = edits,
+                .ranges = ranges,
+                .can_show_widget = can_show_widget,
+                .resolve = resolve,
+                .token = token,
+                .session = session,
+            };
+            self.current = widget;
+            self.host.show_selector(self.host.context, self.show_command.id, self.show_command.label);
+        }
+
+        pub fn tryShowSelector(self: *Self) void {
+            const widget = self.current orelse return;
+            self.showPicker(widget);
+        }
+
+        pub fn clear(self: *Self) void {
+            if (self.current) |widget| {
+                self.current = null;
+                widget.deinit();
+                self.host.hide_selector(self.host.context);
+            }
+        }
+
+        pub fn selectEdit(self: *Self, index: usize) void {
+            const widget = self.current orelse return;
+            if (index == widget.edits.active_edit_index or index >= widget.edits.all_edits.len) return;
+
+            const ranges = self.allocator.dupe(Range, widget.ranges) catch return;
+            const edits = widget.edits;
+            const can_show = widget.can_show_widget;
+            const resolve = widget.resolve;
+            const token = widget.token;
+            var transferred = widget.session.take();
+            self.clear();
+
+            const model = self.host.get_model(self.host.context) orelse {
+                self.allocator.free(ranges);
+                transferred.deinit();
+                return;
+            };
+            self.host.undo(self.host.context, model) catch |err| {
+                self.allocator.free(ranges);
+                transferred.deinit();
+                const message = std.fmt.allocPrint(self.allocator, "Error undoing edit: {s}", .{@errorName(err)}) catch null;
+                defer if (message) |value| self.allocator.free(value);
+                self.host.notification.err(
+                    self.host.notification.context,
+                    message orelse "Error undoing edit",
+                );
+                return;
+            };
+
+            const new_set = Set{ .active_edit_index = index, .all_edits = edits.all_edits };
+            const noop = Completion{ .context = @ptrCast(self), .complete = noopComplete };
+            self.applyEditAndShowIfNeeded(ranges, new_set, can_show, resolve, token, transferred, noop);
+            self.allocator.free(ranges);
+        }
+
+        fn noopComplete(_: *anyopaque, _: bool) void {}
+
+        const PickerRequest = struct {
+            manager: *Self,
+            widget: *Widget,
+            allocator: Allocator,
+            arena: std.heap.ArenaAllocator,
+
+            fn finish(self: *PickerRequest) void {
+                self.arena.deinit();
+                self.allocator.destroy(self);
+            }
+        };
+
+        fn showPicker(self: *Self, widget: *Widget) void {
+            const request = self.allocator.create(PickerRequest) catch return;
+            request.* = .{
+                .manager = self,
+                .widget = widget,
+                .allocator = self.allocator,
+                .arena = std.heap.ArenaAllocator.init(self.allocator),
+            };
+            const allocator = request.arena.allocator();
+            const items = allocator.alloc(PickerItem, widget.edits.all_edits.len) catch {
+                request.finish();
+                return;
+            };
+            for (widget.edits.all_edits, 0..) |edit, index| {
+                items[index] = .{ .label = title_of(edit), .edit_index = index };
+            }
+            self.host.picker.show(self.host.picker.context, items, widget.edits.active_edit_index, .{
+                .context = request,
+                .complete = pickComplete,
+            });
+        }
+
+        fn pickComplete(context: *anyopaque, index: ?usize) void {
+            const request: *PickerRequest = @ptrCast(@alignCast(context));
+            const manager = request.manager;
+            const selected = index;
+            request.finish();
+            if (selected) |value| manager.selectEdit(value);
+        }
+    };
+}
+
+/// The model keeps the options pointer for the lifetime of the decoration,
+/// so the options record must be static (as in snippetSession.zig).
+var paste_line_suffix_options: model_mod.ModelDecorationOptions =
+    model_mod.ModelDecorationOptions.init("paste-line-suffix", .AlwaysGrowsWhenTypingAtEdges);
+
+fn trackRange(model: *TextModel, owner_id: usize, range: Range) ![]u64 {
+    var decorations = [_]model_mod.ModelDeltaDecoration{.{ .range = range, .options = &paste_line_suffix_options }};
+    return model.deltaDecorations(&.{}, &decorations, owner_id);
+}

@@ -29,7 +29,7 @@ libghostty-vt. Upstream files are never modified; ported code mirrors
 | **Editor** | TextMate highlighting and VS Code themes, soft wrap, folding, sticky scroll, bracket colorization/guides, multi-cursor, find/replace, suggest/snippets, hover, comments and mouse selection. |
 | **Workbench** | Activity bar, side bar, panel, status bar, tabs, split groups with drag and drop, quick open, command palette, breadcrumbs, outline, Problems, settings, keybindings, session restore and zen mode. |
 | **CLI** | `--help`/`--version`, `--goto`, file diff, three-way merge result editing, and headless Open VSX list/install/uninstall/update with VSIX support. See [usage](docs/usage.md#command-line). |
-| **Navigation** | File explorer with sticky folders, ripgrep search and Search Editor, symbol navigation with side-by-side targets and inline peek lists, Git Source Control (Changes, commit Graph, quick diff, branch checkout and sync/publish from the status bar) and side-by-side/inline diff editor. |
+| **Navigation** | File explorer with sticky folders, ripgrep search and Search Editor, symbol navigation with side-by-side targets and inline peek lists, Git Source Control (Changes, commit Graph, quick diff, branch checkout and sync/publish from the status bar) and side-by-side/inline diff editor., and native Markdown outline/breadcrumbs/folding/sticky sections/links/definitions/rename/diagnostics. |
 | **Extensions** | Open VSX gallery search, VSIX install/update/enablement, and the pinned Node extension host (TypeScript/JS, JSON, Zig/ZLS, Go/gopls, C#/Roslyn, Git, Emmet, tasks, auth, tree views, Test Explorer, Simple Browser, Copilot inline completions and next edit suggestions). See [usage](docs/usage.md#extensions-side-panel) and [Open VSX status](docs/open-vsx-compatibility.md). |
 | **Modal editing** | Built-in Vim and Helix engines sharing editor state, plus VSCodeVim-style `h`/`j`/`k`/`l` list navigation and `/` search (no Vimscript/plugins; see [vim.md](docs/vim.md), [helix.md](docs/helix.md)). |
 | **Terminal** | POSIX PTY / Windows ConPTY + libghostty-vt in the panel or editor area: tabs, splits, profiles, shell integration (OSC 133/7), mouse and bracketed paste. |
@@ -60,9 +60,10 @@ scripts/install.sh --local                     # build ReleaseFast and install t
 scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 ```
 
-JSON/JSONC intelligence and syntax highlighting are built in with vendored
-Oniguruma; other language services install via [Open VSX](docs/extension-gallery-plan.md)
-into `~/.minecode/extensions`. Build the optional Node extension host with
+JSON/JSONC intelligence, Markdown document symbols/folding/sticky
+sections/links/definitions/rename/completions and syntax highlighting are built in with vendored Oniguruma; other language
+services install via [Open VSX](docs/extension-gallery-plan.md) into
+`~/.minecode/extensions`. Build the optional Node extension host with
 `zig build host`. See [docs/usage.md](docs/usage.md) for keybindings, CLI flags
 and extension setup, and [the command audit](docs/missing-commands.md) for
 implemented and remaining user-facing commands.

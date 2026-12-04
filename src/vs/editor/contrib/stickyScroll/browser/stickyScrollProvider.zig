@@ -2,10 +2,17 @@
 // `src/vs/editor/contrib/stickyScroll/browser/stickyScrollProvider.ts`.
 //
 // Terminal adaptations:
-// - a disposable request represents each asynchronous outline computation;
+// - a disposable request represents each asynchronous outline or syntax
+//   folding computation; the controller supplies the debounce timer through
+//   `setUpdateScheduler`;
 // - candidate slices are owned by the caller and freed with the provider's
 //   allocator;
 // - hidden ranges come from the terminal projected view model.
+//
+// Candidate order matches upstream `StickyModelProvider`: `outlineModel` ->
+// `foldingProviderModel` -> `indentationModel`. A provider that returns an
+// empty-but-valid result stops the chain; only an absent/invalid result falls
+// through. A later or canceled reply can never replace a newer model.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -20,6 +27,10 @@ const sticky_model_provider = @import("./stickyScrollModelProvider.zig");
 const StickyModelProvider = sticky_model_provider.StickyModelProvider;
 const outline_mod = @import("../../documentSymbols/browser/outlineModel.zig");
 const ModelProvider = sticky_model_provider.ModelProvider;
+const syntax_range_provider = @import("../../folding/browser/syntaxRangeProvider.zig");
+const SyntaxRangeProvider = syntax_range_provider.SyntaxRangeProvider;
+const FoldingRegions = @import("../../folding/browser/foldingRanges.zig").FoldingRegions;
+const languages = @import("../../../common/languages.zig");
 
 /// Port of `StickyLineCandidate`.
 pub const StickyLineCandidate = struct {
@@ -54,10 +65,27 @@ pub const StickyLineCandidateProvider = struct {
     editor: *Editor,
     model_provider: StickyModelProvider,
     model: ?*StickyModel = null,
-    pending: ?*outline_mod.OutlineRequest = null,
+    pending_outline: ?*outline_mod.OutlineRequest = null,
+    pending_syntax: ?*SyntaxRangeProvider = null,
     version: u32 = 0,
     default_model: ModelProvider = .outline_model,
     on_did_change: Emitter(void),
+    /// Monotonic update id. Every started update increments it; completions
+    /// compare their captured id so an old reply is discarded.
+    update_serial: u64 = 0,
+    outline_serial: u64 = 0,
+    syntax_serial: u64 = 0,
+    fold_provider_listeners: std.ArrayList(ProviderListener) = .empty,
+    update_scheduler: ?UpdateScheduler = null,
+
+    const ProviderListener = struct { event: *Emitter(void), id: usize };
+
+    /// The controller's debounced update entry point. Folding provider change
+    /// events schedule through the same path as content changes.
+    pub const UpdateScheduler = struct {
+        context: *anyopaque,
+        schedule: *const fn (*anyopaque) void,
+    };
 
     pub fn init(allocator: Allocator, editor: *Editor) StickyLineCandidateProvider {
         return .{
@@ -68,16 +96,21 @@ pub const StickyLineCandidateProvider = struct {
         };
     }
 
+    pub fn setUpdateScheduler(self: *StickyLineCandidateProvider, scheduler: ?UpdateScheduler) void {
+        self.update_scheduler = scheduler;
+    }
+
     pub fn reset(self: *StickyLineCandidateProvider) void {
-        if (self.pending) |request| request.cancel();
-        self.pending = null;
+        self.cancelPending();
         self.clearModel();
         self.version = 0;
+        self.update_serial +%= 1;
     }
 
     pub fn dispose(self: *StickyLineCandidateProvider) void {
         self.reset();
         self.model_provider.deinit();
+        self.fold_provider_listeners.deinit(self.allocator);
         self.on_did_change.deinit();
     }
 
@@ -120,42 +153,176 @@ pub const StickyLineCandidateProvider = struct {
         return if (self.model) |model| model.version else null;
     }
 
-    /// Cancel the previous update and publish the completed sticky model.
+    /// Cancel the previous update and start the candidate chain for the
+    /// configured default model.
     pub fn update(self: *StickyLineCandidateProvider) !void {
-        if (self.pending) |request| request.cancel();
-        self.pending = null;
+        self.cancelPending();
+        self.update_serial +%= 1;
         if (!self.editor.hasModel() or self.editor.model.isTooLargeForTokenization()) {
             self.clearModel();
             try self.on_did_change.fire({});
             return;
         }
 
-        if (self.default_model == .outline_model) {
-            if (self.editor.language_features) |features| {
-                const providers = try features.document_symbol_provider.ordered(self.allocator, self.editor.model, false);
-                defer self.allocator.free(providers);
+        switch (self.default_model) {
+            .outline_model => try self.startOutline(),
+            .folding_provider_model => try self.startFoldingProvider(),
+            .indentation_model => try self.publishIndentation(),
+        }
+    }
+
+    fn startOutline(self: *StickyLineCandidateProvider) !void {
+        if (self.editor.language_features) |features| {
+            const providers = try features.document_symbol_provider.ordered(
+                self.allocator,
+                self.editor.model,
+                false,
+            );
+            defer self.allocator.free(providers);
+            if (providers.len > 0) {
                 self.version = self.editor.model.getVersionId();
-                self.pending = try outline_mod.OutlineRequest.start(self.allocator, self.editor.model, providers, self, outlineReady);
+                self.outline_serial = self.update_serial;
+                self.pending_outline = try outline_mod.OutlineRequest.start(
+                    self.allocator,
+                    self.editor.model,
+                    providers,
+                    self,
+                    outlineReady,
+                );
                 return;
             }
         }
-        const next = try self.model_provider.update(self.default_model);
-        self.clearModel();
-        self.model = next;
-        try self.on_did_change.fire({});
+
+        // An absent document symbol provider is an invalid outline candidate.
+        try self.startFoldingProvider();
     }
 
     fn outlineReady(context: *anyopaque, outline: *outline_mod.OutlineModel) void {
         const self: *StickyLineCandidateProvider = @ptrCast(@alignCast(context));
-        self.pending = null;
+        self.pending_outline = null;
         defer outline.deinit();
+        if (self.outline_serial != self.update_serial) return;
         if (!self.editor.hasModel() or self.version != self.editor.model.getVersionId()) return;
+        if (outline.roots.len == 0) {
+            self.startFoldingProvider() catch self.publishModel(null);
+            return;
+        }
         const preferred = if (self.model) |previous| previous.outline_provider_id else null;
-        const next = (self.model_provider.fromOutline(outline, preferred) catch null) orelse
-            (self.model_provider.modelFromIndentation(self.editor.model) catch null);
+        const next = self.model_provider.fromOutline(outline, preferred) catch {
+            self.publishModel(null);
+            return;
+        };
+        if (next == null) {
+            self.startFoldingProvider() catch self.publishModel(null);
+            return;
+        }
+        self.publishModel(next.?);
+    }
+
+    fn startFoldingProvider(self: *StickyLineCandidateProvider) !void {
+        if (self.editor.language_features) |features| {
+            const providers = try features.folding_range_provider.ordered(
+                self.allocator,
+                self.editor.model,
+                false,
+            );
+            defer self.allocator.free(providers);
+            if (providers.len > 0) {
+                try self.listenFoldProviders(providers);
+                const request = try SyntaxRangeProvider.init(
+                    self.allocator,
+                    self.editor.model,
+                    self.editor.maximumFoldingRegions(),
+                    .{ .context = self, .complete = syntaxReady },
+                );
+                self.pending_syntax = request;
+                self.syntax_serial = self.update_serial;
+                request.compute(providers) catch |err| {
+                    if (self.pending_syntax == request) {
+                        self.pending_syntax = null;
+                        request.deinit();
+                    }
+                    self.unlistenFoldProviders();
+                    return err;
+                };
+                return;
+            }
+        }
+
+        // No folding provider registered: the syntax candidate is invalid.
+        try self.publishIndentation();
+    }
+
+    fn syntaxReady(context: *anyopaque, result: anyerror!?FoldingRegions) void {
+        const self: *StickyLineCandidateProvider = @ptrCast(@alignCast(context));
+        const request = self.pending_syntax orelse return;
+        self.pending_syntax = null;
+        defer request.deinit();
+        if (self.syntax_serial != self.update_serial) return;
+        if (!self.editor.hasModel()) return;
+
+        const regions_opt = result catch {
+            // Upstream marks a candidate error as canceled: publish no sticky
+            // model instead of falling through to a lower-priority provider.
+            self.publishModel(null);
+            return;
+        };
+        if (regions_opt == null) {
+            // No provider answered: the candidate is invalid.
+            self.publishIndentation() catch self.publishModel(null);
+            return;
+        }
+        var regions = regions_opt.?;
+        defer regions.deinit();
+        const next = self.model_provider.modelFromFoldingRegions(&regions) catch {
+            self.publishModel(null);
+            return;
+        };
+        self.publishModel(next);
+    }
+
+    fn publishIndentation(self: *StickyLineCandidateProvider) !void {
+        const next = try self.model_provider.modelFromIndentation(self.editor.model);
+        self.publishModel(next);
+    }
+
+    fn publishModel(self: *StickyLineCandidateProvider, next: ?*StickyModel) void {
         self.clearModel();
         self.model = next;
         self.on_did_change.fire({}) catch {};
+    }
+
+    fn listenFoldProviders(self: *StickyLineCandidateProvider, providers: []const languages.FoldingRangeProvider) !void {
+        self.unlistenFoldProviders();
+        for (providers) |provider| {
+            const event = provider.on_did_change orelse continue;
+            const id = try event.listen(self, onFoldProviderChanged);
+            errdefer event.unlisten(id);
+            try self.fold_provider_listeners.append(self.allocator, .{ .event = event, .id = id });
+        }
+    }
+
+    fn unlistenFoldProviders(self: *StickyLineCandidateProvider) void {
+        for (self.fold_provider_listeners.items) |listener| listener.event.unlisten(listener.id);
+        self.fold_provider_listeners.clearRetainingCapacity();
+    }
+
+    fn onFoldProviderChanged(_: void, self: *StickyLineCandidateProvider) !void {
+        if (self.update_scheduler) |scheduler| {
+            scheduler.schedule(scheduler.context);
+        } else {
+            try self.update();
+        }
+    }
+
+    fn cancelPending(self: *StickyLineCandidateProvider) void {
+        if (self.pending_outline) |request| request.cancel();
+        self.pending_outline = null;
+        if (self.pending_syntax) |request| request.deinit();
+        self.pending_syntax = null;
+        self.unlistenFoldProviders();
+        self.syntax_serial = self.update_serial;
+        self.outline_serial = self.update_serial;
     }
 
     fn clearModel(self: *StickyLineCandidateProvider) void {
