@@ -13,6 +13,59 @@ const InlineModelDecorationsComputer = @import("../../../common/viewModel/inline
 const InjectedTextInlineDecorationsComputer = @import("../../../common/viewModel/inlineDecorations.zig").InjectedTextInlineDecorationsComputer;
 const InlineDecorationType = @import("../../../common/viewModel/inlineDecorations.zig").InlineDecorationType;
 const isModelDecorationVisible = @import("../../../common/viewModel/viewModelDecoration.zig").isModelDecorationVisible;
+const TokenizationRegistry = @import("../../../common/tokenizationRegistry.zig").TokenizationRegistry;
+const languages = @import("../../../common/languages.zig");
+const null_tokenize = @import("../../../common/languages/nullTokenize.zig");
+const line_tokens = @import("../../../common/tokens/lineTokens.zig");
+const encoded = @import("../../../common/encodedTokenAttributes.zig");
+
+/// Marks `// ...` as a comment token and quoted runs as string tokens.
+///
+/// The decoration-visibility case is about the token *types* a decoration
+/// hides in, so it registers this deterministic support instead of depending
+/// on a language grammar or on another test having registered a tokenizer
+/// process-wide. Real Zig tokenization is covered by the textMate feature
+/// tests.
+const CommentAndStringSupport = struct {
+    fn getInitialState(_: *anyopaque, _: std.mem.Allocator) anyerror!languages.IState {
+        return null_tokenize.NullState;
+    }
+
+    fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: std.mem.Allocator, line: []const u8, _: bool, state: languages.IState) anyerror!languages.EncodedTokenizationResult {
+        var tokens = std.array_list.Managed(line_tokens.TokenPacked).init(allocator);
+        errdefer tokens.deinit();
+        if (std.mem.indexOf(u8, line, "//")) |comment_start| {
+            if (comment_start > 0) try append(&tokens, 0, .Other);
+            try append(&tokens, comment_start, .Comment);
+        } else if (std.mem.indexOfScalar(u8, line, '"')) |quote_start| {
+            const close = std.mem.indexOfScalarPos(u8, line, quote_start + 1, '"') orelse line.len - 1;
+            if (quote_start > 0) try append(&tokens, 0, .Other);
+            try append(&tokens, quote_start, .String);
+            if (close + 1 < line.len) try append(&tokens, close + 1, .Other);
+        } else {
+            try append(&tokens, 0, .Other);
+        }
+        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+    }
+
+    fn append(tokens: *std.array_list.Managed(line_tokens.TokenPacked), start_offset: usize, token_type: encoded.StandardTokenType) !void {
+        var metadata = encoded.TokenMetadata.default;
+        metadata.tokenType = token_type;
+        metadata.balancedBrackets = true;
+        // `EncodedTokenizationResult` stores the start offset of each token.
+        try tokens.append(.{ .endOffset = @intCast(start_offset), .metadata = metadata });
+    }
+
+    fn interface(self: *CommentAndStringSupport) languages.ITokenizationSupport {
+        return .{
+            .context = self,
+            .vtable = &.{
+                .getInitialState = getInitialState,
+                .tokenizeEncoded = tokenizeEncoded,
+            },
+        };
+    }
+};
 
 const DecorationContext = struct {
     decorations: []const ModelDecoration,
@@ -52,7 +105,10 @@ test "view model: identity coordinates converter" {
 
 test "view model: decoration visibility hides comment and string tokens" {
     const allocator = std.testing.allocator;
-    var ctx = try TestModel.init(allocator, "// comment\n\"string\"", "zig");
+    var support = CommentAndStringSupport{};
+    try TokenizationRegistry.instance.register("vmTokens", support.interface());
+    defer TokenizationRegistry.instance.unregister("vmTokens");
+    var ctx = try TestModel.init(allocator, "// comment\n\"string\"", "vmTokens");
     defer ctx.deinit();
     ctx.model.tokenization().forceTokenization(1);
     ctx.model.tokenization().forceTokenization(2);

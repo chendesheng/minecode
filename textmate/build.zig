@@ -1,8 +1,21 @@
 const std = @import("std");
 
+/// Per-module codegen flags forwarded by the embedder. Each imported Zig
+/// module is its own compilation unit, so the package module needs the same
+/// strip/DWARF settings as the root executable.
+fn applyCodegen(module: *std.Build.Module, strip: bool, fast_dev: bool) void {
+    if (strip) module.strip = true;
+    if (fast_dev) {
+        module.error_tracing = false;
+        module.unwind_tables = .none;
+    }
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const strip = b.option(bool, "strip", "Strip debug info from the vscode_textmate modules") orelse false;
+    const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds") orelse false;
 
     const onig_paths = OnigPaths{
         .include_dir = b.option([]const u8, "onig-include", "Directory containing oniguruma.h") orelse "",
@@ -17,6 +30,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     module.addImport("c_onig", onig);
+    applyCodegen(module, strip, fast_dev);
 
     const test_module = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
@@ -24,6 +38,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     test_module.addImport("c_onig", onig);
+    applyCodegen(test_module, strip, fast_dev);
 
     const tests = b.addTest(.{ .root_module = test_module });
     const run_tests = b.addRunArtifact(tests);

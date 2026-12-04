@@ -11,6 +11,9 @@
 //  * `platform/opener` and `platform/undoRedo` must not import `editor`.
 //  * the portable Workbench shell must not import features or contain inline
 //    tests, and `src/vs` must not import `src/tui`.
+//  * every `*.test.zig` under `src/vs` is registered in the layer test root
+//    that owns its upstream path, so splitting test binaries cannot silently
+//    drop a suite.
 //
 // Named module imports cannot expose Workbench code: no build module maps to
 // `src/vs/workbench`, and the matrix is computed only from resolved paths.
@@ -21,6 +24,28 @@ const std = @import("std");
 const shell = "src/vs/workbench/browser/workbench.zig";
 const native_window = "src/tui/workbenchWindow.zig";
 const exceptions = @embedFile("workbench-imports.txt");
+
+/// Roots that register test files: the six layer roots that `zig build test`
+/// runs, plus the specialized opt-in suites (cassettes, gallery qualification,
+/// benchmarks, watcher, terminal and JSON). Every `*.test.zig` under `src` must
+/// be reachable from one of them so a new suite cannot silently stop running.
+const test_registration_roots = [_][]const u8{
+    "src/base_tests.zig",
+    "src/platform_tests.zig",
+    "src/editor_core_tests.zig",
+    "src/editor_tests.zig",
+    "src/workbench_tests.zig",
+    "src/tui_tests.zig",
+    "src/oracle_tests.zig",
+    "src/gallery_qualification_tests.zig",
+    "src/json_bench_tests.zig",
+    "src/json_tests.zig",
+    "src/watcher_tests.zig",
+    "src/terminal_tests.zig",
+    "src/model_bench_tests.zig",
+    "src/diff_bench_tests.zig",
+    "src/tree_bench_tests.zig",
+};
 
 const Folder = enum {
     base,
@@ -88,6 +113,11 @@ pub fn main(init: std.process.Init) !void {
     var ok = true;
     var saw_shell = false;
     var saw_native = false;
+    var test_files: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (test_files.items) |path| allocator.free(path);
+        test_files.deinit(allocator);
+    }
     var root = try std.Io.Dir.cwd().openDir(init.io, "src", .{ .iterate = true });
     defer root.close(init.io);
     var walker = try root.walkSelectively(allocator);
@@ -99,6 +129,7 @@ pub fn main(init: std.process.Init) !void {
             continue;
         }
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".zig")) continue;
+        const is_test_file = std.mem.endsWith(u8, entry.basename, ".test.zig");
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const temp = arena.allocator();
@@ -106,6 +137,11 @@ pub fn main(init: std.process.Init) !void {
         const relative_path = try std.fmt.allocPrint(temp, "src/{s}", .{entry.path});
         const path = try temp.dupe(u8, relative_path);
         std.mem.replaceScalar(u8, path, std.fs.path.sep, '/');
+        if (is_test_file) {
+            const registered_path = try allocator.dupe(u8, path["src/".len..]);
+            errdefer allocator.free(registered_path);
+            try test_files.append(allocator, registered_path);
+        }
         const is_shell = std.mem.eql(u8, path, shell);
         const is_native = std.mem.eql(u8, path, native_window);
         const from = folderOf(path);
@@ -180,6 +216,26 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
+    // Every test file under `src` must be reachable from one of the test
+    // roots. `zig build test` runs the layer roots instead of the monolithic
+    // `src/tests.zig`; an unregistered suite would silently stop running.
+    {
+        var reachable: std.StringHashMapUnmanaged(void) = .empty;
+        defer {
+            var keys = reachable.keyIterator();
+            while (keys.next()) |key| allocator.free(key.*);
+            reachable.deinit(allocator);
+        }
+        try collectReachableFiles(allocator, init.io, &test_registration_roots, &reachable);
+        for (test_files.items) |path| {
+            const source_path = try std.fmt.allocPrint(allocator, "src/{s}", .{path});
+            defer allocator.free(source_path);
+            if (reachable.contains(source_path)) continue;
+            std.log.err("test file is not registered in any test root: {s}", .{path});
+            ok = false;
+        }
+    }
+
     var it = allowed.iterator();
     while (it.next()) |entry| {
         if (entry.value_ptr.*) continue;
@@ -203,4 +259,48 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (!ok or !saw_shell or !saw_native) return error.WorkbenchBoundary;
+}
+
+/// Walks literal `@import("...zig")` edges from `roots` and records every
+/// reachable `src/...` path.
+fn collectReachableFiles(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    roots: []const []const u8,
+    reachable: *std.StringHashMapUnmanaged(void),
+) !void {
+    // Queue entries alias the map keys, which the caller frees.
+    var queue: std.ArrayList([]const u8) = .empty;
+    defer queue.deinit(allocator);
+    for (roots) |root| {
+        const copy = try allocator.dupe(u8, root);
+        try reachable.put(allocator, copy, {});
+        try queue.append(allocator, copy);
+    }
+    var index: usize = 0;
+    while (index < queue.items.len) : (index += 1) {
+        const source_path = queue.items[index];
+        const source = std.Io.Dir.cwd().readFileAllocOptions(io, source_path, allocator, .unlimited, .of(u8), 0) catch continue;
+        defer allocator.free(source);
+        var tokens = std.zig.Tokenizer.init(source);
+        while (true) {
+            const token = tokens.next();
+            if (token.tag == .eof) break;
+            if (token.tag != .builtin or !std.mem.eql(u8, source[token.loc.start..token.loc.end], "@import")) continue;
+            if (tokens.next().tag != .l_paren) continue;
+            const name = tokens.next();
+            if (name.tag != .string_literal) continue;
+            const imported = std.zig.string_literal.parseAlloc(allocator, source[name.loc.start..name.loc.end]) catch continue;
+            defer allocator.free(imported);
+            if (!std.mem.endsWith(u8, imported, ".zig")) continue;
+            std.mem.replaceScalar(u8, imported, '\\', '/');
+            const target = try std.fs.path.resolveAllocPosix(allocator, &.{ std.fs.path.dirnamePosix(source_path) orelse ".", imported });
+            defer allocator.free(target);
+            if (!std.mem.startsWith(u8, target, "src/")) continue;
+            if (reachable.contains(target)) continue;
+            const copy = try allocator.dupe(u8, target);
+            try reachable.put(allocator, copy, {});
+            try queue.append(allocator, copy);
+        }
+    }
 }

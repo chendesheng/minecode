@@ -20,9 +20,22 @@ pub fn windowTarget(b: *std.Build) std.Build.ResolvedTarget {
     return b.resolveTargetQuery(query);
 }
 
+/// Per-module codegen flags forwarded by the root build. Zig compiles every
+/// imported module as its own compilation unit, so stripping only the root
+/// module still emits DWARF for this package.
+fn applyCodegen(module: *std.Build.Module, strip: bool, fast_dev: bool) void {
+    if (strip) module.strip = true;
+    if (fast_dev) {
+        module.error_tracing = false;
+        module.unwind_tables = .none;
+    }
+}
+
 pub fn build(b: *std.Build) void {
     const target = windowTarget(b);
     const optimize = b.standardOptimizeOption(.{});
+    const strip = b.option(bool, "strip", "Strip debug info from the ui library modules") orelse false;
+    const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds") orelse false;
 
     const ui = b.addModule("ui", .{
         .root_source_file = b.path("src/ui.zig"),
@@ -36,6 +49,7 @@ pub fn build(b: *std.Build) void {
     const libwcwidth = wcwidthLibrary(b, target, optimize);
     const libwcwidth_c = wcwidthModule(b, target, optimize, libwcwidth);
     ui.addImport("libwcwidth", libwcwidth_c);
+    applyCodegen(ui, strip, fast_dev);
 
     const test_module = b.addModule("ui_tests", .{
         .root_source_file = b.path("tests/tests.zig"),
@@ -47,6 +61,7 @@ pub fn build(b: *std.Build) void {
     test_module.addImport("magickwand", magickwand_binding);
     test_module.addAnonymousImport("bench_harness", .{ .root_source_file = b.path("bench/harness.zig") });
     test_module.addAnonymousImport("bench_baseline", .{ .root_source_file = b.path("bench/baseline.zig") });
+    applyCodegen(test_module, strip, fast_dev);
     const tests = b.addTest(.{ .root_module = test_module });
     const run_tests = b.addRunArtifact(tests);
 

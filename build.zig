@@ -1,5 +1,61 @@
 const std = @import("std");
 
+/// Per-module codegen settings shared by every Zig module in the build.
+///
+/// Zig emits one LLVM compilation unit per `-M` module, so `-fstrip`,
+/// `-fno-error-tracing` and `-fno-unwind-tables` must be set on the root
+/// module *and* every imported Zig module; otherwise DWARF is still generated
+/// for the imported packages and the fast-development build loses most of its
+/// speedup.
+const CodegenOptions = struct {
+    strip: ?bool = null,
+    error_tracing: ?bool = null,
+    unwind_tables: ?std.builtin.UnwindTables = null,
+    use_llvm: ?bool = null,
+};
+
+fn applyCodegen(module: *std.Build.Module, options: CodegenOptions) void {
+    if (options.strip) |value| module.strip = value;
+    if (options.error_tracing) |value| module.error_tracing = value;
+    if (options.unwind_tables) |value| module.unwind_tables = value;
+}
+
+/// Apply codegen options to a module and every module reachable from it.
+/// Imported modules each become their own `-M` compilation unit, so the
+/// optimization only materializes when none of them keeps its default DWARF
+/// settings. Module import cycles are permitted in Zig, so track visited
+/// modules instead of assuming a tree.
+fn applyCodegenDeep(b: *std.Build, module: *std.Build.Module, options: CodegenOptions) void {
+    applyCodegen(module, options);
+    var visited: std.ArrayList(*std.Build.Module) = .empty;
+    defer visited.deinit(b.allocator);
+    visited.append(b.allocator, module) catch @panic("OOM");
+    var index: usize = 0;
+    while (index < visited.items.len) : (index += 1) {
+        for (visited.items[index].import_table.values()) |import| {
+            if (std.mem.indexOfScalar(*std.Build.Module, visited.items, import) != null) continue;
+            visited.append(b.allocator, import) catch @panic("OOM");
+            applyCodegen(import, options);
+        }
+    }
+}
+
+fn applyCompileOptions(compile: *std.Build.Step.Compile, options: CodegenOptions) void {
+    if (options.use_llvm) |value| compile.use_llvm = value;
+}
+
+/// Dependency build options shared by local path packages (`ui`, `vscode_textmate`
+/// and `minimist`) so per-module codegen flags apply to their exported modules.
+fn codegenDependencyArgs(options: CodegenOptions) struct {
+    strip: bool,
+    @"fast-dev": bool,
+} {
+    return .{
+        .strip = options.strip orelse false,
+        .@"fast-dev" = options.error_tracing == false,
+    };
+}
+
 // Although this function looks imperative, note that its job is to
 // declaratively construct a build graph that will be executed by an external
 // runner.
@@ -21,6 +77,19 @@ pub fn build(b: *std.Build) void {
     // between Debug, ReleaseSafe, ReleaseFast, and ReleaseSmall. Here we do not
     // set a preferred release mode, allowing the user to decide how to optimize.
     const optimize = b.standardOptimizeOption(.{});
+
+    // Fast local iteration: skipping DWARF, unwind tables and error tracing
+    // halves LLVM codegen time and peak RAM in Debug builds. Keep the default
+    // `zig build` fully debuggable; this is opt-in.
+    const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds (~2x faster LLVM)") orelse false;
+    const strip = b.option(bool, "strip", "Strip debug info from compiled Zig modules (defaults to -Dfast-dev)") orelse fast_dev;
+    const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
+    const codegen = CodegenOptions{
+        .strip = if (strip) true else null,
+        .error_tracing = if (fast_dev) false else null,
+        .unwind_tables = if (fast_dev) .none else null,
+        .use_llvm = use_llvm,
+    };
 
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
     // The release distribution gets these optional language features from
@@ -47,21 +116,37 @@ pub fn build(b: *std.Build) void {
             vendoredOnigInclude(b)
         else
             onig_paths.include_dir orelse "";
+        const dependency_codegen = codegenDependencyArgs(codegen);
         const vscode_textmate_dep = b.dependency("vscode_textmate", .{
             .target = target,
             .optimize = optimize,
             .@"onig-include" = textmate_onig_include,
             .@"onig-lib" = onig_paths.lib_dir orelse "",
             .@"onig-link" = !onig_static,
+            .strip = dependency_codegen.strip,
+            .@"fast-dev" = dependency_codegen.@"fast-dev",
         });
         const vscode_textmate = vscode_textmate_dep.module("vscode_textmate");
-        const ui_dep = b.dependency("ui", .{ .target = target, .optimize = optimize });
+        const ui_dep = b.dependency("ui", .{
+            .target = target,
+            .optimize = optimize,
+            .strip = dependency_codegen.strip,
+            .@"fast-dev" = dependency_codegen.@"fast-dev",
+        });
         const ui = ui_dep.module("ui");
-        const minimist_dep = b.dependency("minimist", .{ .target = target, .optimize = optimize });
+        const minimist_dep = b.dependency("minimist", .{
+            .target = target,
+            .optimize = optimize,
+            .strip = dependency_codegen.strip,
+            .@"fast-dev" = dependency_codegen.@"fast-dev",
+        });
         const minimist = minimist_dep.module("minimist");
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const ghostty_vt = ghosttyVtModule(b, target);
+        applyCodegenDeep(b, ghostty_vt, codegen);
+        applyCodegenDeep(b, markdown, codegen);
+        applyCodegenDeep(b, vscode_syntax, codegen);
 
         // We will also create a module for our other entry point, 'main.zig'.
         const exe = b.addExecutable(.{
@@ -72,6 +157,7 @@ pub fn build(b: *std.Build) void {
                 .optimize = optimize,
             }),
         });
+        applyCompileOptions(exe, codegen);
 
         const app_build_options = b.addOptions();
         app_build_options.addOption(bool, "e2e", false);
@@ -87,18 +173,36 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("ghostty-vt", ghostty_vt);
-        exe.root_module.addImport("sqlite", sqliteModule(b, target, optimize));
+        exe.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
         if (!onig_static) {
             addOnigLibraryPath(b, exe.root_module, onig_paths);
             exe.root_module.linkSystemLibrary("onig", .{});
         }
         linkPtyLibraries(b, exe.root_module, target);
         linkMacFrameworks(exe.root_module, target, enable_fsevents);
+        applyCodegenDeep(b, exe.root_module, codegen);
 
         // This declares intent for the executable to be installed into the
         // standard location when the user invokes the "install" step (the default
         // step when running `zig build`).
         b.installArtifact(exe);
+
+        // Install only the binary, skipping the ~390 built-in extension asset
+        // steps that a full `zig build` stages for the workbench.
+        const exe_install = b.addInstallArtifact(exe, .{});
+        const exe_step = b.step("exe", "Install only the minecode binary (skips built-in extension assets)");
+        exe_step.dependOn(&exe_install.step);
+
+        // Compile minecode without LLVM codegen or linking. Zig passes
+        // `-fno-emit-bin` automatically when no step consumes the emitted
+        // binary, so this is a parse + AstGen + Sema + AIR check (~7s).
+        const check_exe = b.addExecutable(.{
+            .name = "minecode-check",
+            .root_module = exe.root_module,
+        });
+        applyCompileOptions(check_exe, codegen);
+        const check_step = b.step("check", "Type-check minecode without LLVM codegen or linking (~7s)");
+        check_step.dependOn(&check_exe.step);
 
         // This *creates* a Run step in the build graph, to be executed when another
         // step is evaluated that depends on it. The next line below will establish
@@ -117,10 +221,10 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, onig, vscode_textmate, ui, minimist, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
+        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
     }
 
-    setupWatcherTests(b, target, optimize);
+    setupWatcherTests(b, target, optimize, codegen);
     setupExtensionHost(b, gallery_extensions);
 }
 
@@ -775,7 +879,7 @@ const onig_sources = [_][]const u8{
     "src/onig_init.c",
 };
 
-fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) void {
+fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) void {
     // Watcher-only tests: compile and run without the POSIX TUI. This root is
     // also used to cross-check the Linux/macOS/Windows backends on a host that
     // cannot run the other targets' tests.
@@ -784,15 +888,28 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
         .target = target,
         .optimize = optimize,
     });
+    // `vs/base/common/windowDispatch.zig` schedules timers through the UI
+    // library's WorkerIo, so the watcher root needs the same module import as
+    // the full test roots.
+    const dependency_codegen = codegenDependencyArgs(codegen);
+    const watcher_ui = b.dependency("ui", .{
+        .target = target,
+        .optimize = optimize,
+        .strip = dependency_codegen.strip,
+        .@"fast-dev" = dependency_codegen.@"fast-dev",
+    }).module("ui");
+    watcher_module.addImport("ui", watcher_ui);
     const enable_fsevents = fseventsEnabled(b, target);
     const watcher_options = b.addOptions();
     watcher_options.addOption(bool, "fsevents", enable_fsevents);
     watcher_module.addOptions("build_options", watcher_options);
     linkMacFrameworks(watcher_module, target, enable_fsevents);
+    applyCodegenDeep(b, watcher_module, codegen);
     const watcher_tests = b.addTest(.{
         .name = "watcher_tests",
         .root_module = watcher_module,
     });
+    applyCompileOptions(watcher_tests, codegen);
     const run_watcher_tests = b.addRunArtifact(watcher_tests);
     const watcher_test_step = b.step("test-watcher", "Run file-watcher tests");
     watcher_test_step.dependOn(&run_watcher_tests.step);
@@ -803,14 +920,17 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 
 /// SQLite is consumed through the `zig-sqlite` package: the amalgamation and
 /// its Zig bindings are fetched into the Zig cache, never committed here.
-fn sqliteModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
-    return b.dependency("sqlite", .{ .target = target, .optimize = optimize }).module("sqlite");
+fn sqliteModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Module {
+    const module = b.dependency("sqlite", .{ .target = target, .optimize = optimize }).module("sqlite");
+    applyCodegenDeep(b, module, codegen);
+    return module;
 }
 
 fn createTestRootModule(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
+    codegen: CodegenOptions,
     onig: *std.Build.Module,
     vscode_textmate: *std.Build.Module,
     ui: *std.Build.Module,
@@ -837,7 +957,8 @@ fn createTestRootModule(
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("ghostty-vt", ghostty_vt);
-    module.addImport("sqlite", sqliteModule(b, target, optimize));
+    module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
+    applyCodegenDeep(b, module, codegen);
     if (!onig_static) {
         addOnigLibraryPath(b, module, onig_paths);
         module.linkSystemLibrary("onig", .{});
@@ -855,7 +976,47 @@ fn createTestRootModule(
     return module;
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
+/// A separately compiled and cached test executable, owned by one architectural
+/// layer. Adding a root here is the only registration needed for `zig build
+/// test`, `zig build check-tests` and the `test-<layer>` step.
+const TestLayer = struct {
+    artifact_name: []const u8,
+    step_name: []const u8,
+    root_source_file: []const u8,
+};
+
+const test_layers = [_]TestLayer{
+    .{ .artifact_name = "base_tests", .step_name = "base", .root_source_file = "src/base_tests.zig" },
+    .{ .artifact_name = "platform_tests", .step_name = "platform", .root_source_file = "src/platform_tests.zig" },
+    .{ .artifact_name = "editor_core_tests", .step_name = "editor-core", .root_source_file = "src/editor_core_tests.zig" },
+    .{ .artifact_name = "editor_tests", .step_name = "editor", .root_source_file = "src/editor_tests.zig" },
+    .{ .artifact_name = "workbench_tests", .step_name = "workbench", .root_source_file = "src/workbench_tests.zig" },
+    .{ .artifact_name = "tui_tests", .step_name = "tui", .root_source_file = "src/tui_tests.zig" },
+};
+
+/// Add one filtered test binary per given layer module to `step`. Focused
+/// steps select only the layers that own matching test code so they do not
+/// rebuild the rest of the tree.
+fn addFocusedTestRuns(
+    b: *std.Build,
+    step: *std.Build.Step,
+    name: []const u8,
+    filters: []const []const u8,
+    modules: []const *std.Build.Module,
+    codegen: CodegenOptions,
+) void {
+    for (modules, 0..) |module, index| {
+        const artifact = b.addTest(.{
+            .name = b.fmt("{s}_{d}", .{ name, index }),
+            .root_module = module,
+            .filters = filters,
+        });
+        applyCompileOptions(artifact, codegen);
+        step.dependOn(&b.addRunArtifact(artifact).step);
+    }
+}
+
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -868,13 +1029,16 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         "Only build and run tests whose name contains this string",
     );
 
-    const tests = b.addTest(.{
-        .name = "tests",
-        .filters = if (test_filter) |f| &.{f} else &.{},
-        .root_module = createTestRootModule(
+    // One test binary per architectural layer. They compile independently and
+    // in parallel, so editing vs/workbench or src/tui leaves the other roots
+    // cached. `src/tests.zig` re-exports every root for E2E and benchmarks.
+    var layer_modules: [test_layers.len]*std.Build.Module = undefined;
+    for (test_layers, 0..) |layer, index| {
+        const module = createTestRootModule(
             b,
             target,
             optimize,
+            codegen,
             onig,
             vscode_textmate,
             ui,
@@ -887,23 +1051,52 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             false,
             false,
             bench_file,
-            "src/tests.zig",
-        ),
-    });
+            layer.root_source_file,
+        );
+        layer_modules[index] = module;
+        const artifact = b.addTest(.{
+            .name = layer.artifact_name,
+            .filters = if (test_filter) |f| &.{f} else &.{},
+            .root_module = module,
+        });
+        applyCompileOptions(artifact, codegen);
+        test_step.dependOn(&b.addRunArtifact(artifact).step);
+    }
+    const base_tests_module = layer_modules[0];
+    const platform_tests_module = layer_modules[1];
+    const editor_core_tests_module = layer_modules[2];
+    const editor_tests_module = layer_modules[3];
+    const workbench_tests_module = layer_modules[4];
+    const tui_tests_module = layer_modules[5];
 
-    const run_tests = b.addRunArtifact(tests);
-    test_step.dependOn(&run_tests.step);
+    // Type-check every layer test binary without LLVM codegen or linking.
+    const check_tests_step = b.step("check-tests", "Type-check every test layer without LLVM codegen or linking");
+    for (test_layers, 0..) |layer, index| {
+        const artifact = b.addTest(.{
+            .name = b.fmt("{s}_check", .{layer.artifact_name}),
+            .filters = if (test_filter) |f| &.{f} else &.{},
+            .root_module = layer_modules[index],
+        });
+        applyCompileOptions(artifact, codegen);
+        check_tests_step.dependOn(&artifact.step);
+    }
+
+    // Ergonomic per-layer runners.
+    inline for (test_layers, 0..) |layer, index| {
+        const step = b.step(b.fmt("test-{s}", .{layer.step_name}), b.fmt("Run the {s} tests", .{layer.step_name}));
+        const artifact = b.addTest(.{
+            .name = b.fmt("{s}_focused", .{layer.artifact_name}),
+            .filters = if (test_filter) |f| &.{f} else &.{},
+            .root_module = layer_modules[index],
+        });
+        applyCompileOptions(artifact, codegen);
+        step.dependOn(&b.addRunArtifact(artifact).step);
+    }
 
     // Focused parity runner for the terminal image decoder and its MagickWand
     // fixtures. It avoids the unrelated long-running search suites.
-    const media_image_tests = b.addTest(.{
-        .name = "media_image_tests",
-        .root_module = tests.root_module,
-        .filters = &.{"mediaImage"},
-    });
-    const run_media_image_tests = b.addRunArtifact(media_image_tests);
     const media_image_step = b.step("test-media-image", "Run terminal image decoder parity tests");
-    media_image_step.dependOn(&run_media_image_tests.step);
+    addFocusedTestRuns(b, media_image_step, "media_image_tests", &.{"mediaImage"}, &.{workbench_tests_module}, codegen);
     // Standalone minimist package tests run with the normal test target.
     const minimist_test_module = b.createModule(.{
         .root_source_file = b.path("minimist/test/tests.zig"),
@@ -911,74 +1104,68 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .optimize = optimize,
     });
     minimist_test_module.addImport("minimist", minimist);
+    applyCodegenDeep(b, minimist_test_module, codegen);
     const minimist_tests = b.addTest(.{
         .name = "minimist_tests",
         .root_module = minimist_test_module,
     });
+    applyCompileOptions(minimist_tests, codegen);
     test_step.dependOn(&b.addRunArtifact(minimist_tests).step);
 
     // Focused runner for the VS Code CLI parser and extension-management
     // command suites.
-    const cli_tests = b.addTest(.{
-        .name = "cli_tests",
-        .root_module = tests.root_module,
-        .filters = &.{ "formatOptions", "parseArgs", "argvHelper", "ExtensionManagementCLI", "merge editor model", "mapping:", "mergeEditorSession", "app:" },
-    });
-    const run_cli_tests = b.addRunArtifact(cli_tests);
     const cli_test_step = b.step("test-cli", "Run CLI argument and extension-management tests");
-    cli_test_step.dependOn(&run_cli_tests.step);
+    addFocusedTestRuns(
+        b,
+        cli_test_step,
+        "cli_tests",
+        &.{ "formatOptions", "parseArgs", "argvHelper", "ExtensionManagementCLI", "merge editor model", "mapping:", "mergeEditorSession", "app:" },
+        &.{ platform_tests_module, workbench_tests_module, tui_tests_module },
+        codegen,
+    );
 
     // Focused runner for the editor core (`src/vs/editor/common/core`).
-    const core_tests = b.addTest(.{
-        .name = "core_tests",
-        .root_module = tests.root_module,
-        .filters = &.{"common.core."},
-    });
-    const run_core_tests = b.addRunArtifact(core_tests);
     const core_test_step = b.step("test-core", "Run editor core tests");
-    core_test_step.dependOn(&run_core_tests.step);
+    addFocusedTestRuns(b, core_test_step, "core_tests", &.{"common.core."}, &.{editor_core_tests_module}, codegen);
 
     // Focused runner for the editor view-part suites. The full suite can block
     // in unrelated long-running search tests on some hosts.
-    const view_tests = b.addTest(.{
-        .name = "view_tests",
-        .root_module = tests.root_module,
-        .filters = &.{ "block decorations", "View:", "TerminalViewHost", "terminal view host", "view zones keep insertion order", "view exposes line widths", "view layout:", "renderLine:", "terminalEditorConfiguration:", "find widget:", "SearchWidget:", "FindController:", "FindModel:", "SuggestController:", "completionModel:", "suggestMemory:", "anchorSelect:", "parameterHints:", "codeLens:", "codeActionMenu:", "contentHoverStatusBar:", "margin:", "Editor:", "EditorGroupView:", "EditorPart:", "stickyScroll", "Statusbar", "activityBar", "tabBar", "Workbench: right click", "breadcrumbs", "breadcrumb", "Workbench: inactive breadcrumbs", "status bar context menu", "status bar escape", "tab context menu", "content widgets", "overlay widgets", "overlay surface paints", "golden frame", "tab overflow", "tab close button", "view pane header", "hiding the tab row", "snippet placeholder navigation", "top inset reserves", "find bar reserves", "addExtraSpaceOnTop", "input history", "replace input history", "findOnType and closeOnResult", "seedSearchStringFromSelection", "autoFindInSelection", "find history can be disabled", "dragging the sash", "diffEditorWidget:", "diffProviderFactory:", "gutterFeature:", "Workbench: git scm integration", "Diff editor commands", "command palette preserves registration order", "editorWorkerService:", "moved blocks create", "hide unchanged regions", "inline mode", "inline mode hides unchanged", "inline mode surfaces moved", "inline mode adds character", "closes to the right", "splits the captured tab", "closes saved tabs", "keeps dirty tabs", "duplicate tab", "split duplicates", "split copy shares", "editor group focus", "new group below", "move and duplicate editor group", "move editor into group", "splitEditorToRightGroup creates", "Workbench: clicking a pane body", "directional split commands", "splitEditor follows openSideBySideDirection", "directional group navigation", "closing the last tab", "dragging a tab", "dragging over a tab strip", "dropping a tab", "editor drag", "editorDropTarget:", "double click still pins", "openPath reveals", "serialize and restore multiple", "cell borders", "workbench.editor.navigationScope" },
-    });
-    const run_view_tests = b.addRunArtifact(view_tests);
     const view_test_step = b.step("test-view", "Run editor view-part tests");
-    view_test_step.dependOn(&run_view_tests.step);
+    addFocusedTestRuns(
+        b,
+        view_test_step,
+        "view_tests",
+        &.{ "block decorations", "View:", "TerminalViewHost", "terminal view host", "view zones keep insertion order", "view exposes line widths", "view layout:", "renderLine:", "terminalEditorConfiguration:", "find widget:", "SearchWidget:", "FindController:", "FindModel:", "SuggestController:", "completionModel:", "suggestMemory:", "anchorSelect:", "parameterHints:", "codeLens:", "codeActionMenu:", "contentHoverStatusBar:", "margin:", "Editor:", "EditorGroupView:", "EditorPart:", "stickyScroll", "Statusbar", "activityBar", "tabBar", "Workbench: right click", "breadcrumbs", "breadcrumb", "Workbench: inactive breadcrumbs", "status bar context menu", "status bar escape", "tab context menu", "content widgets", "overlay widgets", "overlay surface paints", "golden frame", "tab overflow", "tab close button", "view pane header", "hiding the tab row", "snippet placeholder navigation", "top inset reserves", "find bar reserves", "addExtraSpaceOnTop", "input history", "replace input history", "findOnType and closeOnResult", "seedSearchStringFromSelection", "autoFindInSelection", "find history can be disabled", "dragging the sash", "diffEditorWidget:", "diffProviderFactory:", "gutterFeature:", "Workbench: git scm integration", "Diff editor commands", "command palette preserves registration order", "editorWorkerService:", "moved blocks create", "hide unchanged regions", "inline mode", "inline mode hides unchanged", "inline mode surfaces moved", "inline mode adds character", "closes to the right", "splits the captured tab", "closes saved tabs", "keeps dirty tabs", "duplicate tab", "split duplicates", "split copy shares", "editor group focus", "new group below", "move and duplicate editor group", "move editor into group", "splitEditorToRightGroup creates", "Workbench: clicking a pane body", "directional split commands", "splitEditor follows openSideBySideDirection", "directional group navigation", "closing the last tab", "dragging a tab", "dragging over a tab strip", "dropping a tab", "editor drag", "editorDropTarget:", "double click still pins", "openPath reveals", "serialize and restore multiple", "cell borders", "workbench.editor.navigationScope" },
+        &.{ editor_tests_module, workbench_tests_module, tui_tests_module },
+        codegen,
+    );
 
     // Focused runner for the native Vim and editor-history suites. The full
     // suite occasionally blocks in unrelated long-running search tests.
-    const vim_tests = b.addTest(.{
-        .name = "vim_tests",
-        .root_module = tests.root_module,
-        .filters = &.{ "Vim:", "Vim runtime", "historyService:", "TextEditorPaneSelection", "TokenizationUndo" },
-    });
-    const run_vim_tests = b.addRunArtifact(vim_tests);
     const vim_test_step = b.step("test-vim", "Run Vim and editor-history tests");
-    vim_test_step.dependOn(&run_vim_tests.step);
+    addFocusedTestRuns(
+        b,
+        vim_test_step,
+        "vim_tests",
+        &.{ "Vim:", "Vim runtime", "historyService:", "TextEditorPaneSelection", "TokenizationUndo" },
+        &.{ editor_tests_module, workbench_tests_module, tui_tests_module },
+        codegen,
+    );
 
     // Focused runner for the ported base storage library (Storage + SQLite).
-    const storage_tests = b.addTest(.{
-        .name = "storage_tests",
-        .root_module = tests.root_module,
-        .filters = &.{ "Storage Library:", "storage get/store", "storage emits", "storage keys", "application storage is independent", "Get Data", "Keys (", "Remove Data", "Exceptions (", "Persistence (", "imports legacy" },
-    });
-    const run_storage_tests = b.addRunArtifact(storage_tests);
     const storage_test_step = b.step("test-storage", "Run the base storage library tests");
-    storage_test_step.dependOn(&run_storage_tests.step);
+    addFocusedTestRuns(
+        b,
+        storage_test_step,
+        "storage_tests",
+        &.{ "Storage Library:", "storage get/store", "storage emits", "storage keys", "application storage is independent", "Get Data", "Keys (", "Remove Data", "Exceptions (", "Persistence (", "imports legacy" },
+        &.{ base_tests_module, platform_tests_module },
+        codegen,
+    );
 
     // Focused runner for the native Helix editing suite.
-    const helix_tests = b.addTest(.{
-        .name = "helix_tests",
-        .root_module = tests.root_module,
-        .filters = &.{"Helix"},
-    });
-    const run_helix_tests = b.addRunArtifact(helix_tests);
     const helix_test_step = b.step("test-helix", "Run Helix editing tests");
-    helix_test_step.dependOn(&run_helix_tests.step);
+    addFocusedTestRuns(b, helix_test_step, "helix_tests", &.{"Helix"}, &.{ editor_tests_module, tui_tests_module }, codegen);
 
     // Strict reference cassette suite. This is a separate root and binary:
     // failures are engine-conformance work and do not block normal tests.
@@ -986,6 +1173,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         b,
         target,
         optimize,
+        codegen,
         onig,
         vscode_textmate,
         ui,
@@ -1005,6 +1193,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = oracle_module,
         .filters = &.{ "Vim cassette:", "Helix cassette:", "oracle cassette" },
     });
+    applyCompileOptions(oracle_tests, codegen);
     const run_oracle_tests = b.addRunArtifact(oracle_tests);
     const oracle_test_step = b.step("test-oracle", "Run reference cassette tests");
     oracle_test_step.dependOn(&run_oracle_tests.step);
@@ -1016,6 +1205,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = oracle_module,
         .filters = &.{"Helix cassette:"},
     });
+    applyCompileOptions(helix_oracle_tests, codegen);
     const run_helix_oracle_tests = b.addRunArtifact(helix_oracle_tests);
     const helix_oracle_test_step = b.step("test-oracle-helix", "Run Helix reference cassette tests");
     helix_oracle_test_step.dependOn(&run_helix_oracle_tests.step);
@@ -1025,20 +1215,15 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = oracle_module,
         .filters = &.{"Vim cassette:"},
     });
+    applyCompileOptions(vim_oracle_tests, codegen);
     const run_vim_oracle_tests = b.addRunArtifact(vim_oracle_tests);
     const vim_oracle_test_step = b.step("test-oracle-vim", "Run Vim reference cassette tests");
     vim_oracle_test_step.dependOn(&run_vim_oracle_tests.step);
 
     // Multi-buffer/split window cassettes replay through the terminal
     // workbench, outside the editor-level oracle modules.
-    const window_tests = b.addTest(.{
-        .name = "window_cassette_tests",
-        .root_module = tests.root_module,
-        .filters = &.{"window cassettes:"},
-    });
-    const run_window_tests = b.addRunArtifact(window_tests);
     const window_test_step = b.step("test-window-cassettes", "Run Vim and Helix split/buffer window cassettes");
-    window_test_step.dependOn(&run_window_tests.step);
+    addFocusedTestRuns(b, window_test_step, "window_cassette_tests", &.{"window cassettes:"}, &.{tui_tests_module}, codegen);
 
     // Terminal-only test root: keeps the integrated-terminal tests runnable
     // without compiling the whole editor. `zig build test` covers them too.
@@ -1050,6 +1235,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .optimize = optimize,
         }),
     });
+    applyCompileOptions(terminal_tests, codegen);
     terminal_tests.root_module.addImport("ui", ui);
     terminal_tests.root_module.addImport("oniguruma", onig);
     if (!onig_static) {
@@ -1057,12 +1243,14 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         terminal_tests.root_module.linkSystemLibrary("onig", .{});
     }
     terminal_tests.root_module.addImport("ghostty-vt", ghostty_vt);
+    terminal_tests.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
     const terminal_options = b.addOptions();
     const enable_fsevents = fseventsEnabled(b, target);
     terminal_options.addOption(bool, "fsevents", enable_fsevents);
     terminal_tests.root_module.addOptions("build_options", terminal_options);
     linkPtyLibraries(b, terminal_tests.root_module, target);
     linkMacFrameworks(terminal_tests.root_module, target, enable_fsevents);
+    applyCodegenDeep(b, terminal_tests.root_module, codegen);
     const run_terminal_tests = b.addRunArtifact(terminal_tests);
     const terminal_test_step = b.step("test-terminal", "Run integrated-terminal tests");
     terminal_test_step.dependOn(&run_terminal_tests.step);
@@ -1077,6 +1265,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             b,
             target,
             optimize,
+            codegen,
             onig,
             vscode_textmate,
             ui,
@@ -1093,6 +1282,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         ),
         .filters = &.{b.option([]const u8, "e2e-filter", "Filter extension-host integration tests") orelse "Extensions:"},
     });
+    applyCompileOptions(e2e_tests, codegen);
     // The server-mode test runner reports after each test returns. In CI a
     // stuck interoperability test must also identify itself before it runs.
     const e2e_progress = b.option(bool, "e2e-progress", "Stream E2E test names and results directly") orelse false;
@@ -1112,6 +1302,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = e2e_tests.root_module,
         .filters = &.{b.option([]const u8, "gallery-workflow-filter", "Filter downloaded gallery workflow tests") orelse "Gallery workflow:"},
     });
+    applyCompileOptions(gallery_workflows, codegen);
     const run_gallery_workflows = std.Build.Step.Run.create(b, "run gallery workflow tests");
     run_gallery_workflows.addArtifactArg(gallery_workflows);
     run_gallery_workflows.stdio = .inherit;
@@ -1122,14 +1313,8 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     run_gallery_workflows.step.dependOn(b.getInstallStep());
     gallery_test_step.dependOn(&run_gallery_workflows.step);
 
-    const markdown_tests = b.addTest(.{
-        .name = "markdown_tests",
-        .root_module = tests.root_module,
-        .filters = &.{"markdown"},
-    });
-    const run_markdown_tests = b.addRunArtifact(markdown_tests);
     const markdown_test_step = b.step("test-markdown", "Run markdown/TextMate syntax tests");
-    markdown_test_step.dependOn(&run_markdown_tests.step);
+    addFocusedTestRuns(b, markdown_test_step, "markdown_tests", &.{"markdown"}, &.{ editor_tests_module, workbench_tests_module }, codegen);
 
     const json_filter = b.option([]const u8, "json-filter", "Filter native JSON language service tests");
     const json_tests = b.addTest(.{
@@ -1142,8 +1327,10 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         }),
         .filters = if (json_filter) |f| &.{f} else &.{},
     });
+    applyCompileOptions(json_tests, codegen);
     json_tests.root_module.addImport("oniguruma", onig);
     json_tests.root_module.addImport("ui", ui);
+    applyCodegenDeep(b, json_tests.root_module, codegen);
     if (!onig_static) {
         addOnigLibraryPath(b, json_tests.root_module, onig_paths);
         json_tests.root_module.linkSystemLibrary("onig", .{});
@@ -1167,11 +1354,13 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const json_bench_options = b.addOptions();
     json_bench_options.addOption(bool, "bench", true);
     json_bench_module.addOptions("build_options", json_bench_options);
+    applyCodegenDeep(b, json_bench_module, codegen);
     const json_bench_tests = b.addTest(.{
         .name = "json_bench",
         .root_module = json_bench_module,
         .filters = &.{b.option([]const u8, "json-bench-filter", "Filter native JSON language service benchmarks") orelse "benchmark: JSON"},
     });
+    applyCompileOptions(json_bench_tests, codegen);
     const run_json_bench = std.Build.Step.Run.create(b, "run JSON language service benchmarks");
     run_json_bench.addArtifactArg(json_bench_tests);
     run_json_bench.stdio = .inherit;
@@ -1187,6 +1376,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             b,
             target,
             optimize,
+            codegen,
             onig,
             vscode_textmate,
             ui,
@@ -1203,6 +1393,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         ),
         .filters = &.{b.option([]const u8, "bench-filter", "Filter file-open performance benchmarks") orelse "benchmark:"},
     });
+    applyCompileOptions(bench_tests, codegen);
     const run_bench_tests = b.addRunArtifact(bench_tests);
     const bench_test_step = b.step("bench-open", "Run the Debug open/edit benchmarks");
     bench_test_step.dependOn(&run_bench_tests.step);
@@ -1213,6 +1404,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             b,
             target,
             optimize,
+            codegen,
             onig,
             vscode_textmate,
             ui,
@@ -1229,6 +1421,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         ),
         .filters = &.{b.option([]const u8, "model-bench-filter", "Filter TextModel interface benchmarks") orelse "benchmark: TextModel"},
     });
+    applyCompileOptions(model_bench_tests, codegen);
     const run_model_bench = std.Build.Step.Run.create(b, "run TextModel benchmarks");
     run_model_bench.addArtifactArg(model_bench_tests);
     run_model_bench.stdio = .inherit;
@@ -1251,11 +1444,13 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const diff_bench_options = b.addOptions();
     diff_bench_options.addOption(bool, "bench", true);
     diff_bench_module.addOptions("build_options", diff_bench_options);
+    applyCodegenDeep(b, diff_bench_module, codegen);
     const diff_bench_tests = b.addTest(.{
         .name = "diff_bench",
         .root_module = diff_bench_module,
         .filters = &.{b.option([]const u8, "diff-bench-filter", "Filter editor/common/diff benchmarks") orelse "benchmark: Diff"},
     });
+    applyCompileOptions(diff_bench_tests, codegen);
     const run_diff_bench = std.Build.Step.Run.create(b, "run diff benchmarks");
     run_diff_bench.addArtifactArg(diff_bench_tests);
     run_diff_bench.stdio = .inherit;
@@ -1264,7 +1459,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
     const diff_tests = b.addTest(.{
         .name = "diff_tests",
-        .root_module = tests.root_module,
+        .root_module = editor_core_tests_module,
         .filters = &.{
             "SequenceDiff:",
             "DynamicProgrammingDiffing:",
@@ -1306,41 +1501,53 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const tree_bench_options = b.addOptions();
     tree_bench_options.addOption(bool, "bench", true);
     tree_bench_module.addOptions("build_options", tree_bench_options);
+    applyCodegenDeep(b, tree_bench_module, codegen);
     const tree_bench_tests = b.addTest(.{
         .name = "tree_bench",
         .root_module = tree_bench_module,
         .filters = &.{b.option([]const u8, "tree-bench-filter", "Filter base/ui/tree benchmarks") orelse "benchmark: Tree"},
     });
+    applyCompileOptions(tree_bench_tests, codegen);
     const run_tree_bench = std.Build.Step.Run.create(b, "run tree benchmarks");
     run_tree_bench.addArtifactArg(tree_bench_tests);
     run_tree_bench.stdio = .inherit;
     const tree_bench_step = b.step("bench-tree", "Run the base/ui/tree allocation and performance benchmarks");
     tree_bench_step.dependOn(&run_tree_bench.step);
 
+    // The base tree implementations and their workbench consumers live in
+    // different layers, so the focused step runs one filtered binary per layer.
+    const tree_filters = &.{
+        "IndexTreeModel:",
+        "IndexTree:",
+        "ObjectTreeModel:",
+        "ObjectTree:",
+        "CompressedObjectTreeModel:",
+        "CompressibleObjectTree:",
+        "AbstractTree:",
+        "DataTree:",
+        "AsyncDataTree:",
+        "Explorer",
+        "TreeView",
+        "Outline",
+        "BulkEdit",
+        "MultiDiffEditor",
+        "Breadcrumbs",
+    };
     const tree_tests = b.addTest(.{
         .name = "tree_tests",
-        .root_module = tests.root_module,
-        .filters = &.{
-            "IndexTreeModel:",
-            "IndexTree:",
-            "ObjectTreeModel:",
-            "ObjectTree:",
-            "CompressedObjectTreeModel:",
-            "CompressibleObjectTree:",
-            "AbstractTree:",
-            "DataTree:",
-            "AsyncDataTree:",
-            "Explorer",
-            "TreeView",
-            "Outline",
-            "BulkEdit",
-            "MultiDiffEditor",
-            "Breadcrumbs",
-        },
+        .root_module = base_tests_module,
+        .filters = tree_filters,
     });
-    const run_tree_tests = b.addRunArtifact(tree_tests);
+    applyCompileOptions(tree_tests, codegen);
+    const tree_workbench_tests = b.addTest(.{
+        .name = "tree_workbench_tests",
+        .root_module = workbench_tests_module,
+        .filters = tree_filters,
+    });
+    applyCompileOptions(tree_workbench_tests, codegen);
     const tree_test_step = b.step("test-tree", "Run base/ui/tree and tree-consumer tests");
-    tree_test_step.dependOn(&run_tree_tests.step);
+    tree_test_step.dependOn(&b.addRunArtifact(tree_tests).step);
+    tree_test_step.dependOn(&b.addRunArtifact(tree_workbench_tests).step);
 
     const ui_bench_exe = b.addExecutable(.{
         .name = "ui_bench",
@@ -1351,6 +1558,8 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         }),
     });
     ui_bench_exe.root_module.addImport("ui", ui);
+    applyCodegenDeep(b, ui_bench_exe.root_module, codegen);
+    applyCompileOptions(ui_bench_exe, codegen);
     const run_ui_bench = b.addRunArtifact(ui_bench_exe);
     const ui_bench_args = b.option(
         []const u8,
@@ -1366,26 +1575,19 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 
     const ui_tests = b.addTest(.{
         .name = "ui_tests",
-        .root_module = b.dependency("ui", .{ .target = target, .optimize = optimize }).module("ui_tests"),
+        .root_module = ui_tests_module,
     });
+    applyCompileOptions(ui_tests, codegen);
     const run_ui_tests = b.addRunArtifact(ui_tests);
     test_step.dependOn(&run_ui_tests.step);
 
-    const textmate_tests_onig_include = if (onig_static)
-        vendoredOnigInclude(b)
-    else
-        onig_paths.include_dir orelse "";
-    const vscode_textmate_dep = b.dependency("vscode_textmate", .{
-        .target = target,
-        .optimize = optimize,
-        .@"onig-include" = textmate_tests_onig_include,
-        .@"onig-lib" = onig_paths.lib_dir orelse "",
-        .@"onig-link" = !onig_static,
-    });
+    // The textmate test binary is the exported package module itself; no
+    // second dependency evaluation is needed.
     const vscode_textmate_tests = b.addTest(.{
         .name = "vscode_textmate_tests",
-        .root_module = vscode_textmate_dep.module("vscode_textmate"),
+        .root_module = vscode_textmate,
     });
+    applyCompileOptions(vscode_textmate_tests, codegen);
     // The textmate package no longer links Oniguruma itself when the embedder
     // asks it not to; importing the shared module carries the static archive.
     if (onig_static) vscode_textmate_tests.root_module.addImport("oniguruma", onig);
@@ -1400,7 +1602,9 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .optimize = optimize,
         }),
     });
-    textmate_bench_exe.root_module.addImport("vscode_textmate", vscode_textmate_dep.module("vscode_textmate"));
+    textmate_bench_exe.root_module.addImport("vscode_textmate", vscode_textmate);
+    applyCodegenDeep(b, textmate_bench_exe.root_module, codegen);
+    applyCompileOptions(textmate_bench_exe, codegen);
     if (onig_static) textmate_bench_exe.root_module.addImport("oniguruma", onig);
     const run_textmate_bench = b.addRunArtifact(textmate_bench_exe);
     run_textmate_bench.addPassthruArgs();
