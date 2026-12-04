@@ -25,13 +25,13 @@ fn compareSortedCursors(_: void, a: SortedCursor, b: SortedCursor) bool {
 pub const CursorCollection = struct {
     allocator: Allocator,
     context: *CursorContext,
-    cursors: ArrayList(Cursor),
+    cursors: std.ArrayList(Cursor),
     lastAddedCursorIndex: usize,
 
     pub fn init(allocator: Allocator, context: *CursorContext) !CursorCollection {
-        var cursors = ArrayList(Cursor).init(allocator);
-        errdefer cursors.deinit();
-        try cursors.append(try Cursor.init(context));
+        var cursors: std.ArrayList(Cursor) = .empty;
+        errdefer cursors.deinit(allocator);
+        try cursors.append(allocator, try Cursor.init(context));
         return .{
             .allocator = allocator,
             .context = context,
@@ -42,7 +42,7 @@ pub const CursorCollection = struct {
 
     pub fn deinit(self: *CursorCollection) void {
         for (self.cursors.items) |*cursor| cursor.dispose(self.context);
-        self.cursors.deinit();
+        self.cursors.deinit(self.allocator);
     }
 
     pub fn updateContext(self: *CursorCollection, context: *CursorContext) void {
@@ -113,7 +113,7 @@ pub const CursorCollection = struct {
     }
 
     fn addSecondaryCursor(self: *CursorCollection) !void {
-        try self.cursors.append(try Cursor.init(self.context));
+        try self.cursors.append(self.allocator, try Cursor.init(self.context));
         self.lastAddedCursorIndex = self.cursors.items.len - 1;
     }
 
