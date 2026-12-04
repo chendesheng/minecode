@@ -880,3 +880,22 @@ pub const BreadcrumbsControlFactory = struct {
         self.owner.host.focus_editor(self.owner.host.context);
     }
 };
+
+const breadcrumb_enabled = @import("../../../../platform/contextkey/common/contextkey.zig").Expr{ .Equals = .{ .key = "config.breadcrumbs.enabled", .value = .{ .boolean = true } } };
+pub const toggle_action: @import("../../../../platform/actions/common/actions.zig").Action2 = .{
+    .command = .{ .id = "breadcrumbs.toggle", .title = "Toggle Breadcrumbs", .category = "View", .toggled = &breadcrumb_enabled },
+    .f1 = true,
+    .menus = &.{
+        .{ .id = @import("../../../../platform/actions/common/actions.zig").menu_ids.MenubarAppearanceMenu, .group = "4_editor", .order = 2 },
+        .{ .id = @import("../../../../platform/actions/common/actions.zig").menu_ids.StickyScrollContext },
+    },
+    .context = @constCast(&{}),
+    .run_fn = toggleBreadcrumbs,
+};
+
+fn toggleBreadcrumbs(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+    const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+    const config = try accessor.get(configuration.configuration_service_id);
+    const key = "breadcrumbs.enabled";
+    try config.requestUpdateValue(key, .{ .bool = !config.getBool(key, true) }, .USER);
+}

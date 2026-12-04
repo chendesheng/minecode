@@ -74,6 +74,13 @@ pub const editor_actions = [_]actions.Action2{
     lineAction("editor.action.insertLineBefore", "Insert Line Above", Editor.insertLineBefore, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.Enter) }),
     lineAction("editor.action.insertLineAfter", "Insert Line Below", Editor.insertLineAfter, null, .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Enter) }),
     lineAction("editor.action.deleteLines", "Delete Line", deleteLines, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.KeyK) }),
+    trimAction(),
+    lineAction("editor.action.removeDuplicateLines", "Delete Duplicate Lines", directional(reorderLines, false), null, null),
+    lineAction("editor.action.reverseLines", "Reverse lines", directional(reorderLines, true), null, null),
+    lineAction("deleteAllLeft", "Delete All Left", directional(deleteToBoundary, false), null, .{ .mac = .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Backspace) } }),
+    lineAction("deleteAllRight", "Delete All Right", directional(deleteToBoundary, true), null, .{ .mac = .{ .primary = codes.KeyMod.WinCtrl | @backingInt(codes.KeyCode.KeyK), .secondary = &.{codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Delete)} } }),
+    lineAction("editor.action.transpose", "Transpose Characters around the Cursor", transpose, null, null),
+    lineAction("editor.action.joinLines", "Join Lines", joinLines, null, .{ .mac = .{ .primary = codes.KeyMod.WinCtrl | @backingInt(codes.KeyCode.KeyJ) } }),
 };
 
 fn runConcrete(
@@ -347,4 +354,276 @@ fn deleteLines(editor: *Editor) !void {
     editor.pushUndoStop();
     try editor.applyTextEdits(edits, cursors);
     editor.pushUndoStop();
+}
+
+const TextEdit = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const CommandArgument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
+
+fn trimAction() actions.Action2 {
+    return .{
+        .command = .{ .id = "editor.action.trimTrailingWhitespace", .title = "Trim Trailing Whitespace", .category = "Editor", .precondition = &writable },
+        .f1 = true,
+        .keybindings = &.{.{ .id = "editor.action.trimTrailingWhitespace", .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyX)) } }},
+        .context = @constCast(&{}),
+        .run_fn = trimManual,
+        .run_with_argument_fn = trimWithArgument,
+    };
+}
+
+fn trimManual(_: *anyopaque, accessor: Accessor) !void {
+    try trim(accessor, false);
+}
+
+fn trimWithArgument(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
+    const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+    var auto_save = false;
+    if (args.len > 0 and args.*[0] == .object) {
+        if (args.*[0].object.get("reason")) |reason| {
+            auto_save = reason == .string and std.mem.eql(u8, reason.string, "auto-save");
+        }
+    }
+    try trim(accessor, auto_save);
+}
+
+fn trim(accessor: Accessor, auto_save: bool) !void {
+    const service = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+    const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
+    const model = editor.getModel() orelse return;
+    const cfg = try accessor.get(configuration.configuration_service_id);
+    const value = cfg.getValueWithOverrides("files.trimTrailingWhitespaceInRegexAndStrings", .{ .resource = editor.path, .override_identifier = model.getLanguageId() });
+    const trim_strings = if (value) |v| v.* != .bool or v.bool else true;
+    const selections = try editor.getSelections();
+    defer editor.allocator.free(selections);
+    if (selections.len == 0) return;
+    const cursors = try editor.allocator.alloc(Position, if (auto_save) selections.len else 0);
+    defer editor.allocator.free(cursors);
+    for (cursors, selections[0..cursors.len]) |*cursor, selection| cursor.* = selection.getPosition();
+    var command = TrimTrailingWhitespaceCommand.init(editor.allocator, selections[0], cursors, trim_strings);
+    editor.pushUndoStop();
+    try editor.executeCommand(command.interface());
+    editor.pushUndoStop();
+}
+
+fn selectionRange(selection: Selection) Range {
+    return Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
+}
+
+fn selectionLessThan(_: void, a: Selection, b: Selection) bool {
+    return range_mod.compareRangesUsingStarts(&selectionRange(a), &selectionRange(b)) < 0;
+}
+
+fn rangeLessThan(_: void, a: Range, b: Range) bool {
+    return range_mod.compareRangesUsingStarts(&a, &b) < 0;
+}
+
+fn applySelections(editor: *Editor, edits: []const TextEdit, selections: []const Selection) !void {
+    editor.pushUndoStop();
+    const applied = try editor.applyTextEditsWithPositions(edits);
+    defer editor.allocator.free(applied);
+    if (selections.len != 0) try editor.setSelections(selections);
+    editor.pushUndoStop();
+}
+
+/// Reverse and duplicate removal operate on whole selected lines. With one
+/// single-line selection the entire document is the input, as upstream.
+fn reorderLines(editor: *Editor, reverse: bool) !void {
+    const model = editor.getModel() orelse return;
+    const allocator = editor.allocator;
+    const original = try editor.getSelections();
+    defer allocator.free(original);
+    if (original.len == 0 or (model.getLineCount() == 1 and model.getLineMaxColumn(1) == 1)) return;
+    const whole = original.len == 1 and original[0].startLineNumber == original[0].endLineNumber;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var edits: std.ArrayList(TextEdit) = .empty;
+    var result: std.ArrayList(Selection) = .empty;
+    var deleted: usize = 0;
+    const eol = @import("../../../common/core/misc/eolCounter.zig").eolToString(model.getEOL());
+    for (original) |selection| {
+        const sel = if (whole) Selection.init(1, 1, model.getLineCount(), model.getLineMaxColumn(model.getLineCount())) else selection;
+        const start = sel.startLineNumber;
+        var end = sel.endLineNumber;
+        if (reverse and end > start and sel.endColumn == 1) end -= 1;
+        if (reverse and end > start and end == model.getLineCount() and model.getLineMaxColumn(end) == 1) end -= 1;
+        var lines: std.ArrayList([]const u8) = .empty;
+        var unique: std.StringHashMapUnmanaged(void) = .empty;
+        for (start..end + 1) |ln| {
+            const line = try model.getLineContent(ln);
+            defer line.deinit();
+            const text = try a.dupe(u8, line.items);
+            if (!reverse) {
+                const entry = try unique.getOrPut(a, text);
+                if (entry.found_existing) continue;
+            }
+            try lines.append(a, text);
+        }
+        if (reverse) std.mem.reverse([]const u8, lines.items);
+        try edits.append(a, .{ .range = Range.init(start, 1, end, model.getLineMaxColumn(end)), .text = try std.mem.join(a, eol, lines.items) });
+        if (reverse) {
+            const anchor = selection.selectionStartLineNumber;
+            const cursor = selection.positionLineNumber;
+            try result.append(a, Selection.init(if (anchor <= end) end - anchor + start else anchor, selection.selectionStartColumn, if (cursor <= end) end - cursor + start else cursor, selection.positionColumn));
+        } else if (!whole) {
+            const adjusted = start -| deleted;
+            try result.append(a, Selection.init(adjusted, 1, adjusted + lines.items.len - 1, lines.items[lines.items.len - 1].len + 1));
+        }
+        deleted += end - start + 1 - lines.items.len;
+    }
+    try applySelections(editor, edits.items, result.items);
+}
+
+fn deleteToBoundary(editor: *Editor, right: bool) !void {
+    const model = editor.getModel() orelse return;
+    const allocator = editor.allocator;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    if (selections.len == 0) return;
+    const primary = selectionRange(selections[0]);
+    const ranges = try allocator.alloc(Range, selections.len);
+    defer allocator.free(ranges);
+    for (selections, ranges) |s, *r| {
+        if (right) {
+            r.* = selectionRange(s);
+            if (s.isEmpty()) {
+                const max = model.getLineMaxColumn(s.startLineNumber);
+                r.* = if (s.startColumn == max and s.startLineNumber < model.getLineCount())
+                    Range.init(s.startLineNumber, max, s.startLineNumber + 1, 1)
+                else
+                    Range.init(s.startLineNumber, s.startColumn, s.startLineNumber, max);
+            }
+        } else if (s.isEmpty() and s.startColumn == 1 and s.startLineNumber > 1) {
+            r.* = Range.init(s.startLineNumber - 1, model.getLineMaxColumn(s.startLineNumber - 1), s.startLineNumber, 1);
+        } else {
+            r.* = Range.init(s.startLineNumber, 1, s.endLineNumber, s.endColumn);
+        }
+    }
+    std.mem.sort(Range, ranges, {}, rangeLessThan);
+    var count: usize = 1;
+    for (ranges[1..]) |r| {
+        if (Range.intersectRanges(&ranges[count - 1], &r) != null) {
+            ranges[count - 1] = Range.plusRange(&ranges[count - 1], &r);
+        } else {
+            ranges[count] = r;
+            count += 1;
+        }
+    }
+    const edits = try allocator.alloc(TextEdit, count);
+    defer allocator.free(edits);
+    const result = try allocator.alloc(Selection, count);
+    defer allocator.free(result);
+    var deleted: usize = 0;
+    var primary_index: usize = 0;
+    for (ranges[0..count], edits, result, 0..) |r, *edit, *sel, i| {
+        const line = if (!right and r.endColumn == 1) @max(1, r.startLineNumber -| deleted) else r.startLineNumber;
+        sel.* = Selection.init(line, r.startColumn, line, r.startColumn);
+        edit.* = .{ .range = r, .text = "" };
+        deleted += r.endLineNumber - r.startLineNumber;
+        if (Range.intersectRanges(&r, &primary) != null) primary_index = i;
+    }
+    const first = result[primary_index];
+    std.mem.copyBackwards(Selection, result[1 .. primary_index + 1], result[0..primary_index]);
+    result[0] = first;
+    try applySelections(editor, edits, result);
+}
+
+/// Join selections and adjacent empty cursors before producing the line edits.
+fn joinLines(editor: *Editor) !void {
+    const model = editor.getModel() orelse return;
+    const allocator = editor.allocator;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    if (selections.len == 0) return;
+    var primary = selections[0];
+    std.mem.sort(Selection, selections, {}, selectionLessThan);
+    var count: usize = 1;
+    for (selections[1..]) |s| {
+        const previous = &selections[count - 1];
+        if (previous.isEmpty() and previous.endLineNumber == s.startLineNumber) {
+            if (primary.equalsSelection(previous)) primary = s;
+            previous.* = s;
+        } else if (s.startLineNumber <= previous.endLineNumber + @intFromBool(previous.isEmpty())) {
+            previous.* = Selection.init(previous.startLineNumber, previous.startColumn, s.endLineNumber, s.endColumn);
+        } else {
+            selections[count] = s;
+            count += 1;
+        }
+    }
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var edits: std.ArrayList(TextEdit) = .empty;
+    var result: std.ArrayList(Selection) = .empty;
+    var offset: usize = 0;
+    var end_primary = primary;
+    for (selections[0..count]) |sel| {
+        const start = sel.startLineNumber;
+        const end = if (sel.startLineNumber == sel.endLineNumber) @min(start + 1, model.getLineCount()) else sel.endLineNumber;
+        const first = try model.getLineContent(start);
+        defer first.deinit();
+        var joined: std.ArrayList(u8) = .empty;
+        try joined.appendSlice(a, first.items);
+        var last_delta: usize = 0;
+        for (start + 1..end + 1) |ln| {
+            const line = try model.getLineContent(ln);
+            defer line.deinit();
+            const column = try model.getLineFirstNonWhitespaceColumn(ln);
+            last_delta = 0;
+            if (column == 0) continue;
+            var space = joined.items.len > 0;
+            if (space and (joined.items[joined.items.len - 1] == ' ' or joined.items[joined.items.len - 1] == '\t')) {
+                space = false;
+                const trimmed = std.mem.trimEnd(u8, joined.items, " \t\r\n");
+                joined.shrinkRetainingCapacity(trimmed.len);
+                try joined.append(a, ' ');
+            }
+            if (space) try joined.append(a, ' ');
+            try joined.appendSlice(a, line.items[column - 1 ..]);
+            last_delta = line.items.len - (column - 1) + @intFromBool(space);
+        }
+        const range = Range.init(start, 1, end, model.getLineMaxColumn(end));
+        if (!range.isEmpty()) {
+            try edits.append(a, .{ .range = range, .text = joined.items });
+            const ln = start - offset;
+            const selection = if (sel.isEmpty()) Selection.init(ln, joined.items.len - last_delta + 1, ln, joined.items.len - last_delta + 1) else if (sel.startLineNumber == sel.endLineNumber) Selection.init(ln, sel.startColumn, ln, sel.endColumn) else Selection.init(ln, sel.startColumn, ln, @max(1, joined.items.len + sel.endColumn -| model.getLineLength(sel.endLineNumber)));
+            if (Range.intersectRanges(&range, &selectionRange(primary)) != null) end_primary = selection else try result.append(a, selection);
+        }
+        offset += end - start;
+    }
+    try result.insert(a, 0, end_primary);
+    try applySelections(editor, edits.items, result.items);
+}
+
+/// Unlike Transpose Letters, this command swaps across the following EOL at
+/// the end of a line. MoveOperations adapts the character boundaries to UTF-8.
+fn transpose(editor: *Editor) !void {
+    const model = editor.getModel() orelse return;
+    const allocator = editor.allocator;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    const ReplaceCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
+    const MoveOperations = @import("../../../common/cursor/cursorMoveOperations.zig").MoveOperations;
+    const commands = try allocator.alloc(ReplaceCommand, selections.len);
+    defer allocator.free(commands);
+    const interfaces = try allocator.alloc(?ICommand, selections.len);
+    defer allocator.free(interfaces);
+    @memset(interfaces, null);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const cursor_model = editor.model_adapter.interface();
+    for (selections, commands, interfaces) |sel, *command, *iface| {
+        if (!sel.isEmpty()) continue;
+        const middle = sel.getPosition();
+        if (middle.lineNumber == model.getLineCount() and middle.column == model.getLineMaxColumn(middle.lineNumber)) continue;
+        const begin = if (middle.column == 1) middle else MoveOperations.leftPosition(cursor_model, middle);
+        const end = MoveOperations.rightPosition(cursor_model, middle.lineNumber, middle.column);
+        const left = try model.getValueInRange(Range.fromPositions(begin, middle), null);
+        defer left.deinit();
+        const right = try model.getValueInRange(Range.fromPositions(middle, end), null);
+        defer right.deinit();
+        command.* = ReplaceCommand.init(Range.fromPositions(begin, end), try std.mem.concat(arena.allocator(), u8, &.{ right.items, left.items }), false);
+        iface.* = command.interface();
+    }
+    try editor.executeEditorCommands(interfaces);
 }

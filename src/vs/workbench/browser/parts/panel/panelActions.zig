@@ -82,12 +82,7 @@ fn toggleMaximizedPanel(_: *anyopaque, accessor: ServicesAccessor) !void {
         (try accessor.get(notifications.notification_service_id)).warn(.{ .text = "Maximizing the panel is only supported when it is center aligned." });
         return;
     }
-    if (!service.isVisible(.panel)) {
-        try service.setPartHidden(false, .panel);
-        if (!service.isPanelMaximized()) try service.toggleMaximizedPanel();
-    } else {
-        try service.toggleMaximizedPanel();
-    }
+    try service.toggleMaximizedPanel();
 }
 
 fn positionAction(comptime id: []const u8, title: []const u8, comptime position: layout.Position) actions.Action2 {

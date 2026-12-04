@@ -5440,7 +5440,9 @@ pub const TerminalWorkbench = struct {
                     self.setFocus(.output);
                 } else if (std.mem.eql(u8, self.geometry().activePanelId(), BulkEditPane.ID) and self.geometry().panelShown()) {
                     self.setFocus(.bulk_edit);
-                } else if (self.terminalVisible()) {
+                } else if (self.terminalPanelActive()) {
+                    // An empty terminal panel is still a valid focus target;
+                    // falling back to the editor would undo maximization.
                     self.setFocus(.terminal);
                 } else if (self.panel_part.activeViewPaneContainer() != null and self.geometry().panelShown()) {
                     self.setFocus(.panel);

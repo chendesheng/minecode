@@ -139,6 +139,10 @@ closing, maximization and locking. Column selection supports rectangular
 selections with Shift and the configured cursor-navigation keys. Clipboard
 commands remember linewise and multicursor copy metadata within the window;
 external clipboard contents can be pasted using the terminal's paste action.
+The line-operation commands also include Trim Trailing Whitespace, Delete
+Duplicate Lines, Reverse Lines, Join Lines, Delete All Left/Right and
+Transpose Characters around the Cursor. View commands include Toggle
+Breadcrumbs, Toggle Tree Sticky Scroll and Toggle Editor Area Visibility.
 
 ## Editor mouse navigation
 

@@ -612,7 +612,14 @@ pub const Layout = struct {
     }
 
     pub fn toggleMaximizedPanel(self: *Layout) !void {
-        try self.setEditorHidden(!self.isPanelMaximized());
+        // Mount the panel composite before hiding the editor. Native panel
+        // mounting can restore its remembered maximized state synchronously.
+        if (!self.isVisible(.panel)) {
+            try self.setPartHidden(false, .panel);
+            if (!self.isPanelMaximized()) try self.setEditorHidden(true);
+        } else {
+            try self.setEditorHidden(!self.isPanelMaximized());
+        }
         if (self.isPanelMaximized()) focusPartContext(self, .panel);
     }
 

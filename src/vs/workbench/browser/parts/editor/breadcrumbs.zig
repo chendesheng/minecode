@@ -7,15 +7,20 @@
 // pointer; the control registers/unregisters itself as the active group
 // changes.
 //
-// Terminal adaptation: the configuration service has no registered defaults
-// for the editor part options, so `Settings.load` applies upstream's defaults
-// when a key is absent.
+// Settings.load also supplies upstream defaults for standalone controls.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+
+pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{ .key = "breadcrumbs.enabled", .value_type = "boolean", .description = "Enable/disable navigation breadcrumbs.", .default = .{ .bool = true } },
+    .{ .key = "breadcrumbs.filePath", .value_type = "string", .description = "Controls whether and how file paths are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
+    .{ .key = "breadcrumbs.symbolPath", .value_type = "string", .description = "Controls whether and how symbols are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
+    .{ .key = "breadcrumbs.icons", .value_type = "boolean", .description = "Render breadcrumb items with icons.", .default = .{ .bool = true } },
+};
 
 pub const height: usize = 1;
 

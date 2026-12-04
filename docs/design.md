@@ -21,6 +21,10 @@ stores the local copy metadata and writes OSC 52. External clipboard input
 remains a terminal paste event. Find and suggest commands target their mounted
 controllers; suggestion details focus belongs to the suggestion widget.
 Editor-tab palette and context-menu operations share editor group actions.
+Line-operation actions produce atomic model edit batches, retaining upstream
+selection mapping and translating character and EOL boundaries to native
+UTF-8. The breadcrumb and tree toggles update configuration; the editor
+area toggle uses the same maximization service as the panel title action.
 
 ## Contents
 

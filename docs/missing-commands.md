@@ -30,6 +30,11 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
 - Pin, unpin, keep, close tabs by direction/group/saved state, close the same editor
   across groups, move tabs, toggle group maximization, and group locking.
 
+- Trim trailing whitespace, join/reverse/deduplicate lines, delete to line
+  boundaries, and transpose characters around the cursor.
+- Toggle breadcrumbs, tree sticky scroll, editor-area visibility, and focus
+  the Files Explorer.
+
 Clipboard commands use the window clipboard service, including local linewise
 and multi-cursor metadata. Native clipboard reads from other applications
 still arrive via terminal paste input; OSC 52 writes do not imply an external
@@ -85,12 +90,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 ### B. Missing Actions Inside Partially Ported `editor/contrib/` Modules
 
 - **Lines Operations (`linesOperations/browser/linesOperations.ts`)**:
-  - `editor.action.trimTrailingWhitespace` (*Trim Trailing Whitespace* — logic exists in `linesOperations.zig`, unregistered)
-  - `editor.action.joinLines` (*Join Lines*)
-  - `editor.action.removeDuplicateLines` (*Delete Duplicate Lines*)
-  - `editor.action.reverseLines` (*Reverse Lines*)
-  - `editor.action.transpose` (*Transpose Characters around the Cursor*)
-  - `deleteAllLeft` / `deleteAllRight` (*Delete All Left / Right*)
   - Case transforms: `editor.action.transformToUppercase`, `transformToLowercase`, `transformToTitlecase`, `transformToSnakecase`, `transformToCamelcase`, `transformToPascalcase`, `transformToKebabcase`
 - **Find (`find/browser/findController.ts` & `findModel.ts`)**:
   - `editor.action.goToMatchFindAction`, `editor.actions.findWithArgs`.
@@ -126,7 +125,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - `workbench.action.toggleAutoSave` — **File: Toggle Auto Save**
 - `copyFilePath` / `copyRelativeFilePath` — **File: Copy Path / Relative Path of Active File**
 - `workbench.files.action.compareWithSaved`, `compareFileWith`, `compareWithClipboard`, `compareNewUntitledTextFiles`
-- `workbench.files.action.focusFilesExplorer`, `showActiveFileInExplorer` / `revealInExplorer`
+- `showActiveFileInExplorer` / `revealInExplorer`
 - `explorer.newFile`, `explorer.newFolder`, `renameFile`, `deleteFile`
 - `workbench.action.files.setActiveEditorReadonlyInSession`, `setActiveEditorWriteableInSession`, `toggleActiveEditorReadonlyInSession`, `resetActiveEditorReadonlyInSession`
 - `workbench.action.quickOpenRecent` — **File: Open Recent...**
@@ -136,10 +135,9 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 - **Appearance & Bars**:
   - `workbench.action.toggleActivityBarVisibility`
-  - `breadcrumbs.toggle` & `breadcrumbs.copyPath`
-  - `tree.toggleStickyScroll` (`listCommands.ts`)
+  - `breadcrumbs.copyPath`
   - `workbench.action.toggleAuxiliaryBar` / `closeAuxiliaryBar` *(if secondary sidebar is added)*
-  - `workbench.action.toggleEditorVisibility`, `workbench.action.customizeLayout`
+  - `workbench.action.customizeLayout`
 - **Editor Tab & Group Management**:
   - `workbench.action.closeAllGroups`
   - `workbench.action.minimizeOtherEditors`, `toggleEditorWidths`

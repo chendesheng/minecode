@@ -50,6 +50,7 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("problems", &@import("contrib/markers/browser/markers.contribution.zig").properties);
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").layout_properties);
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").editor_layout_properties);
+    try registry.registerConfiguration("breadcrumbs", &@import("browser/parts/editor/breadcrumbs.zig").properties);
     try registry.registerConfiguration("terminal", &@import("contrib/terminal/common/terminalConfiguration.zig").properties);
     try registry.registerConfiguration("files", &@import("contrib/files/browser/files.contribution.zig").properties);
     try registry.registerConfiguration("explorer", &@import("contrib/files/browser/files.contribution.zig").explorer_properties);
@@ -155,6 +156,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("contrib/quickaccess/browser/commandsQuickAccess.zig").ShowAllCommandsAction.descriptor);
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/files/browser/fileCommands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").focus_files_explorer);
     for (@import("browser/actions/listCommands.zig").list_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.github_publish);
     for (contributions.simple_browser) |action| try commands.registerAction(instantiation, action);
@@ -163,6 +165,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try @import("contrib/terminal/browser/terminalActions.zig").registerEditorTitleContext(&commands.menus);
     for (contributions.groups.closeAndReopenActions()) |action| try commands.registerAction(instantiation, action);
     for (contributions.breadcrumbs.focusActions()) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, @import("browser/parts/editor/breadcrumbsControl.zig").toggle_action);
     const outline_actions = @import("contrib/outline/browser/outlineActions.zig");
     try commands.registerAction(instantiation, outline_actions.focus_action);
     try commands.registerAction(instantiation, outline_actions.more_actions);

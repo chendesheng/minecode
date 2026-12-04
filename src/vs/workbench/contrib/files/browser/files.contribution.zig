@@ -13,6 +13,7 @@ pub const properties = [_]registry.PropertySchema{
         .default = .{ .string = "auto" },
         .scope = .LANGUAGE_OVERRIDABLE,
     },
+    .{ .key = "files.trimTrailingWhitespaceInRegexAndStrings", .value_type = "boolean", .description = "When enabled, trailing whitespace will be removed from multiline strings and regexes on save or when executing 'editor.action.trimTrailingWhitespace'.", .default = .{ .bool = true }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "files.insertFinalNewline", .value_type = "boolean", .description = "When enabled, insert a final new line at the end of the file when saving it.", .default = .{ .bool = false }, .scope = .LANGUAGE_OVERRIDABLE },
     .{
         .key = "files.exclude",

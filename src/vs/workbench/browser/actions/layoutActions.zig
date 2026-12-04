@@ -123,7 +123,22 @@ fn toggleStatusbar(_: *anyopaque, accessor: ServicesAccessor) !void {
     try config.requestUpdateValue(layout.LayoutSettings.status_bar_visible, .{ .bool = !service.isVisible(.statusbar) }, .USER);
 }
 
+const centered_panel = Expr{ .Equals = .{ .key = "panelAlignment", .value = .{ .string = "center" } } };
+const non_bottom_panel = Expr{ .NotEquals = .{ .key = "panelPosition", .value = .{ .string = "bottom" } } };
+const editor_visibility_supported = Expr{ .Or = @constCast(&[_]*const Expr{ &centered_panel, &non_bottom_panel }) };
+const editor_visible = Expr{ .Defined = "mainEditorAreaVisible" };
+
+fn toggleEditorVisibility(_: *anyopaque, accessor: ServicesAccessor) !void {
+    try (try accessor.get(layout.layout_service_id)).toggleMaximizedPanel();
+}
+
 pub const appearance_actions = [_]actions.Action2{
+    .{
+        .command = .{ .id = "workbench.action.toggleEditorVisibility", .title = "Toggle Editor Area Visibility", .category = "View", .precondition = &editor_visibility_supported, .toggled = &editor_visible },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = toggleEditorVisibility,
+    },
     .{
         .command = .{ .id = "workbench.action.toggleStatusbarVisibility", .title = "Toggle Status Bar Visibility", .category = "View" },
         .f1 = true,

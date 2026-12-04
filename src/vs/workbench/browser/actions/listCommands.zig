@@ -48,4 +48,17 @@ pub const list_actions = [_]actions.Action2{
     listAction("list.expand", "Expand", .expand),
     listAction("list.toggleExpand", "Toggle Expand", .toggle_expand),
     listAction("list.select", "Select", .select),
+    .{
+        .command = .{ .id = "tree.toggleStickyScroll", .title = "Toggle Tree Sticky Scroll", .category = "View" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = toggleStickyScroll,
+    },
 };
+
+fn toggleStickyScroll(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const configuration = @import("../../../platform/configuration/common/configuration.zig");
+    const config = try accessor.get(configuration.configuration_service_id);
+    const key = "workbench.tree.enableStickyScroll";
+    try config.requestUpdateValue(key, .{ .bool = !config.getBool(key, true) }, .USER);
+}

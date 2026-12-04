@@ -17158,3 +17158,84 @@ test "Remaining commands: tab pin, move, close and group lock" {
     try wb.commands.execute("workbench.action.closeEditorsToTheRight");
     try std.testing.expectEqual(@as(usize, 1), pane.group.model.count());
 }
+
+test "Remaining commands: whole-line edits preserve selections and undo" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "lines.txt", "alpha  \nbeta\nbeta\nalpha  \nomicron\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
+    try wb.commands.execute("editor.action.trimTrailingWhitespace");
+    const trimmed = try editor.model.getValue(.LF, false);
+    defer trimmed.deinit();
+    try std.testing.expectEqualStrings("alpha\nbeta\nbeta\nalpha\nomicron\n", trimmed.items);
+    try editor.setSelections(&.{Selection.init(1, 3, 5, 4)});
+    try wb.commands.execute("editor.action.removeDuplicateLines");
+    const unique = try editor.model.getValue(.LF, false);
+    defer unique.deinit();
+    try std.testing.expectEqualStrings("alpha\nbeta\nomicron\n", unique.items);
+    try std.testing.expect(editor.getSelection().equalsSelection(&Selection.init(1, 1, 3, 8)));
+    try editor.setCursorPosition(.{ .lineNumber = 3, .column = 3 });
+    try wb.commands.execute("editor.action.reverseLines");
+    const reversed = try editor.model.getValue(.LF, false);
+    defer reversed.deinit();
+    try std.testing.expectEqualStrings("omicron\nbeta\nalpha\n", reversed.items);
+    try std.testing.expect(editor.getSelection().equalsSelection(&Selection.init(1, 3, 1, 3)));
+    try wb.commands.execute("editor.action.joinLines");
+    const joined = try editor.model.getLineContent(1);
+    defer joined.deinit();
+    try std.testing.expectEqualStrings("omicron beta", joined.items);
+    try std.testing.expect(editor.getSelection().equalsSelection(&Selection.init(1, 8, 1, 8)));
+    try wb.commands.execute("deleteAllLeft");
+    const left = try editor.model.getLineContent(1);
+    defer left.deinit();
+    try std.testing.expectEqualStrings(" beta", left.items);
+    try wb.commands.execute("deleteAllRight");
+    try std.testing.expectEqual(@as(usize, 1), editor.model.getLineMaxColumn(1));
+    try wb.commands.execute("undo");
+    const undone = try editor.model.getLineContent(1);
+    defer undone.deinit();
+    try std.testing.expectEqualStrings(" beta", undone.items);
+    try editor.setSelections(&.{Selection.init(2, 3, 2, 3)});
+    try wb.commands.execute("editor.action.transpose");
+    const transposed = try editor.model.getLineContent(2);
+    defer transposed.deinit();
+    try std.testing.expectEqualStrings("aplha", transposed.items);
+}
+
+test "Remaining commands: view toggles use configuration and layout services" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "view.txt", "alpha");
+    defer allocator.free(path);
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const keys = try wb.ensureContextKeys();
+    try wb.commands.execute("breadcrumbs.toggle");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(!keys.getValue("config.breadcrumbs.enabled").boolean);
+    try wb.commands.execute("breadcrumbs.toggle");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(keys.getValue("config.breadcrumbs.enabled").boolean);
+    try wb.commands.execute("tree.toggleStickyScroll");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(!keys.getValue("config.workbench.tree.enableStickyScroll").boolean);
+    try wb.commands.execute("workbench.files.action.focusFilesExplorer");
+    try std.testing.expectEqualStrings("explorer", wb.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
+    try wb.commands.execute("workbench.action.toggleEditorVisibility");
+    try std.testing.expect(wb.layout_api.isPanelMaximized());
+    try wb.commands.execute("workbench.action.toggleEditorVisibility");
+    try std.testing.expect(wb.layout_api.isVisible(.editor));
+}
