@@ -5589,6 +5589,7 @@ pub const TerminalWorkbench = struct {
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,
+            .active_pane_id = if (multi_diff != null) @import("../vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else "",
             .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
             .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,
             .multi_diff_file_list_available = if (multi_diff) |multi| multi.fileListAvailable() else false,

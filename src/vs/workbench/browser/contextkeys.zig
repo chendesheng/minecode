@@ -15,6 +15,8 @@ pub const WindowContextState = struct {
     active_editor: ?*Editor,
     active_diff: bool = false,
     active_multi_diff: bool = false,
+    /// Upstream `activeEditorPane` context key; empty when no pane is active.
+    active_pane_id: []const u8 = "",
     multi_diff_all_collapsed: bool = false,
     multi_diff_render_side_by_side: bool = true,
     multi_diff_file_list_available: bool = false,
@@ -309,7 +311,7 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.text_compare_editor_active.set(.{ .boolean = state.active_diff });
         keys.active_compare_editor_can_swap.set(.{ .boolean = state.active_diff });
         keys.text_compare_editor_visible.set(.{ .boolean = state.visible_diff });
-        keys.active_editor_pane.set(.{ .string = if (state.active_multi_diff) @import("../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else "" });
+        keys.active_editor_pane.set(.{ .string = state.active_pane_id });
         keys.in_multi_diff_editor.set(.{ .boolean = state.active_multi_diff });
         keys.multi_diff_editor_all_collapsed.set(.{ .boolean = state.multi_diff_all_collapsed });
         keys.multi_diff_editor_render_side_by_side.set(.{ .boolean = state.multi_diff_render_side_by_side });
