@@ -131,7 +131,7 @@ const Capabilities = @import("../../../common/editor.zig").EditorInputCapabiliti
 /// dispose mounted panes and restore focus. Autosave-on-focus and custom
 /// async-confirm buckets are not yet ported.
 pub const AbstractCloseAllAction = struct {
-    const Mode = enum { all, others, other_groups, same_editor };
+    const Mode = enum { all, all_groups, others, other_groups, same_editor };
     const Target = struct { pane: *GroupView, tab: *Tab, confirm: bool };
 
     allocator: std.mem.Allocator,
@@ -139,14 +139,14 @@ pub const AbstractCloseAllAction = struct {
     host: GroupView.CloseHost,
     targets: []Target,
     history: ?*HistoryService = null,
-    on_exit: ?*const fn (*anyopaque) void = null,
+    collapse_host: ?EditorPart.TransferHost = null,
     refs: usize = 1,
     next_save: usize = 0,
     waiting_save: bool = false,
     advancing_save: bool = false,
     save_failed: bool = false,
 
-    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseHost, mode: Mode, history: ?*HistoryService, on_exit: ?*const fn (*anyopaque) void) !void {
+    fn run(part: *EditorPart, dialog_service: dialogs.IDialogService, host: GroupView.CloseHost, mode: Mode, history: ?*HistoryService, collapse_host: ?EditorPart.TransferHost) !void {
         if (dialog_service.hasDialog()) return;
         const active = part.activeView();
         const active_tab = if (active) |pane| pane.activeTab() else null;
@@ -166,7 +166,7 @@ pub const AbstractCloseAllAction = struct {
             const pane = ordered[index];
             if (mode == .others and pane != active) continue;
             if (mode == .other_groups and pane == active) continue;
-            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, mode != .same_editor);
+            const editors = try pane.group.model.getEditors(part.allocator, .SEQUENTIAL, mode != .same_editor and mode != .all_groups);
             defer part.allocator.free(editors);
             for (editors) |input| {
                 if (input.hasCapability(Capabilities.CannotClose)) continue;
@@ -181,7 +181,7 @@ pub const AbstractCloseAllAction = struct {
                 if (confirm) try names.append(part.allocator, input.getName());
             }
         }
-        if (targets.items.len == 0) return;
+        if (targets.items.len == 0 and mode != .all_groups) return;
 
         var state = AbstractCloseAllAction{
             .allocator = part.allocator,
@@ -189,7 +189,7 @@ pub const AbstractCloseAllAction = struct {
             .host = host,
             .targets = targets.items,
             .history = history,
-            .on_exit = on_exit,
+            .collapse_host = collapse_host,
         };
         if (names.items.len == 0) {
             try state.doCloseAll();
@@ -307,8 +307,28 @@ pub const AbstractCloseAllAction = struct {
             if (!self.host.is_alive(self.host.context, target.pane, target.tab)) continue;
             try self.host.close_tab(self.host.context, target.pane, target.tab);
         }
+        if (self.collapse_host) |host| {
+            const ordered = try self.part.orderedViews(self.allocator);
+            defer self.allocator.free(ordered);
+            var index = ordered.len;
+            while (index > 0) {
+                index -= 1;
+                const pane = ordered[index];
+                if (pane.group.model.count() != 0 or self.part.count() <= 1) continue;
+                // As in mergeGroup, transfer active-group ownership before
+                // firing removal events and releasing the pane.
+                if (self.part.activeView() == pane) {
+                    for (self.part.group_views.items) |candidate| {
+                        if (candidate == pane) continue;
+                        self.part.service.activateGroup(candidate.group);
+                        break;
+                    }
+                }
+                self.part.collapseGroup(pane, host);
+            }
+            host.layout(host.copy.context);
+        }
         self.host.focus_editor(self.host.context, null);
-        if (self.on_exit) |on_exit| on_exit(self.host.context);
     }
 };
 
@@ -626,6 +646,10 @@ pub const GroupActions = struct {
         try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .all, self.history, null);
     }
 
+    pub fn closeAllGroups(self: *GroupActions) !void {
+        try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .all_groups, self.history, self.transfer);
+    }
+
     pub fn closeOtherEditors(self: *GroupActions) !void {
         try AbstractCloseAllAction.run(self.part, self.dialog_service.*, self.close_host, .others, self.history, null);
     }
@@ -739,9 +763,18 @@ pub const GroupActions = struct {
         return self.action("workbench.action.unlockEditorGroup", "Unlock Editor Group", lockGroup, .{@as(?bool, false)});
     }
 
-    pub fn closeEditorsActions(self: *GroupActions) [2]actions.Action2 {
+    const close_all_groups_keybindings = [_]bindings.IKeybindingRule{.{
+        .id = "workbench.action.closeAllGroups",
+        .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+        .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyW)) },
+    }};
+
+    pub fn closeEditorsActions(self: *GroupActions) [3]actions.Action2 {
+        var close_all_groups = self.action("workbench.action.closeAllGroups", "Close All Editor Groups", closeAllGroups, .{});
+        close_all_groups.keybindings = &close_all_groups_keybindings;
         return .{
             self.action("workbench.action.closeAllEditors", "Close All Editors", closeAllEditors, .{}),
+            close_all_groups,
             self.action("workbench.action.closeOtherEditors", "Close Other Editors", closeOtherEditors, .{}),
         };
     }

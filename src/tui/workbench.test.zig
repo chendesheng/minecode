@@ -17239,3 +17239,25 @@ test "Remaining commands: view toggles use configuration and layout services" {
     try wb.commands.execute("workbench.action.toggleEditorVisibility");
     try std.testing.expect(wb.layout_api.isVisible(.editor));
 }
+
+test "Remaining commands: close all groups includes sticky tabs and empty groups" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "sticky.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("workbench.action.pinEditor");
+    try wb.commands.execute("workbench.action.newGroupRight");
+    try wb.commands.execute("workbench.action.newGroupBelow");
+    try std.testing.expectEqual(@as(usize, 3), wb.groupCount());
+    try wb.commands.execute("workbench.action.closeAllGroups");
+    try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+    try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
+    try wb.commands.execute("workbench.action.newGroupRight");
+    try wb.commands.execute("workbench.action.closeAllGroups");
+    try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
+}

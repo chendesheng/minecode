@@ -28,7 +28,8 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
   replace one/all, close and find-option toggles.
 - Suggest trigger, accept, hide, previous/next/page navigation, details and focus.
 - Pin, unpin, keep, close tabs by direction/group/saved state, close the same editor
-  across groups, move tabs, toggle group maximization, and group locking.
+  across groups, close all editor groups (including sticky tabs), move tabs,
+  toggle group maximization, and group locking.
 
 - Trim trailing whitespace, join/reverse/deduplicate lines, delete to line
   boundaries, and transpose characters around the cursor.
@@ -139,7 +140,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
   - `workbench.action.toggleAuxiliaryBar` / `closeAuxiliaryBar` *(if secondary sidebar is added)*
   - `workbench.action.customizeLayout`
 - **Editor Tab & Group Management**:
-  - `workbench.action.closeAllGroups`
   - `workbench.action.minimizeOtherEditors`, `toggleEditorWidths`
   - `workbench.action.reopenWithEditor`, `workbench.action.toggleEditorType`
   - `workbench.action.editorLayoutSingle`, `TwoColumns`, `ThreeColumns`, `TwoRows`, `ThreeRows`, `TwoByTwoGrid`, `TwoColumnsBottom`, `TwoRowsRight`

@@ -125,6 +125,7 @@
 ["workbench.action.alignPanelCenter","Set Panel Alignment to Center","View","",true,false,false,true,true]
 ["workbench.action.alignPanelJustify","Set Panel Alignment to Justify","View","",true,false,false,true,true]
 ["workbench.action.closeAllEditors","Close All Editors","View","",true,false,false,true,true]
+["workbench.action.closeAllGroups","Close All Editor Groups","View","",true,false,false,true,true]
 ["workbench.action.closeOtherEditors","Close Other Editors","View","",true,false,false,true,true]
 ["workbench.action.pinEditor","Pin Editor","View","",true,false,false,true,true]
 ["workbench.action.unpinEditor","Unpin Editor","View","",true,false,false,true,true]
