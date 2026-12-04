@@ -315,6 +315,24 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(binding.editor.?.focusedView().isFocused());
         }
 
+        test "View: MultiDiffEditorWidget renders the empty state on the DOM chrome surface" {
+            var f: Fixture = .{};
+            try f.init(&.{}, .noCardsNonCompact, 60, 8);
+            defer f.deinit();
+            var frame = try ui.Frame.init(testing.allocator, 60, 8);
+            defer frame.deinit();
+            frame.begin();
+            try f.widget.paint(&frame, 0, 0, 60, 8);
+            var found = false;
+            for (0..8) |row| {
+                const text = try frame.next.rowText(testing.allocator, row);
+                defer testing.allocator.free(text);
+                found = found or std.mem.indexOf(u8, text, "No Changed Files") != null;
+            }
+            try testing.expect(found);
+            try testing.expect(f.widget.impl.body_surface.document().?.root != null);
+        }
+
         test "View: MultiDiffEditorWidget renders binary files as a placeholder" {
             const binary = try model.IDocumentDiffItem.create(testing.allocator, .{ .uri = .{ .scheme = "git", .path = .{ .raw = "/image.png" } } }, .{ .uri = .{ .scheme = "file", .path = .{ .raw = "/image.png" } } }, .{});
             defer binary.release();

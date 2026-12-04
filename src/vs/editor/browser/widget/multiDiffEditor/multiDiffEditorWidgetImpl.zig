@@ -20,6 +20,7 @@ const std_uri = @import("../../../../base/common/stdUri.zig");
 const theme_service = @import("../../../../platform/theme/common/themeService.zig");
 const editor_theme = @import("../../../common/editorTheme.zig");
 const DiffWordWrap = @import("../diffEditor/diffEditorOptions.zig").DiffWordWrap;
+const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 
 /// Upstream layout debug DTO. Allocated URI labels and item arrays belong
 /// to the caller's arena; the live scroll layout is never retained by a log.
@@ -154,6 +155,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         pending_scroll: ?scroll_mod.ScrollPosition = null,
         pending_dimensions: ?scroll_mod.ScrollDimensions = null,
         last_error: ?anyerror = null,
+        body_surface: dom_view_surface.BodySurface = undefined,
         on_did_change_layout: Emitter(void),
         on_did_change_active_control: Emitter(void),
 
@@ -172,6 +174,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
                 .scroll_view = scroll_view,
                 .manager = undefined,
                 .padding = .{ .change = .init(allocator) },
+                .body_surface = dom_view_surface.BodySurface.init(allocator),
                 .on_did_change_layout = .init(allocator),
                 .on_did_change_active_control = .init(allocator),
             };
@@ -198,6 +201,7 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
         }
 
         pub fn destroy(self: *Self) void {
+            self.body_surface.deinit();
             self.setFocused(false) catch {};
             self.detachModel();
             if (self.layout_listener) |id| self.scroll_view.on_did_change_layout.unlisten(id);
@@ -925,20 +929,31 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             if (self.scroll_view.width != width or self.scroll_view.height != height) try self.layout(width, height);
             const bg = if (self.config.theme) |theme| editor_theme.resolveColor(theme, "multiDiffEditor.background", .{ 30, 30, 30 }) else ui.Color{ .r = 30, .g = 30, .b = 30 };
             const fg = if (self.config.theme) |theme| editor_theme.resolveForeground(theme) else ui.Color{ .r = 204, .g = 204, .b = 204 };
-            const style: ui.cell.PaintStyle = .{ .bg = ui.cell.packColor(bg), .fg = ui.cell.packColor(fg) };
-            frame.next.fillRect(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height), style);
-            if (self.manager.items.len == 0) {
-                const message = if (self.model == null or self.model.?.isLoading) "Loading..." else "No Changed Files";
-                const col = x + (width -| message.len) / 2;
-                const row = y + height / 2;
-                if (col < frame.next.cols and row < frame.next.rows) frame.next.putAsciiSpan(frame.next.index(col, row), message[0..@min(message.len, @min(width, frame.next.cols - col))], style, false);
-                return;
+            if (try self.body_surface.begin(width, height, bg)) |doc| {
+                if (self.manager.items.len == 0) {
+                    const message = if (self.model == null or self.model.?.isLoading) "Loading..." else "No Changed Files";
+                    const node = try doc.createElement(.div);
+                    node.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = @floatFromInt((width -| message.len) / 2) },
+                        .top = .{ .cells = @floatFromInt(height / 2) },
+                        .width = .{ .cells = @floatFromInt(message.len) },
+                        .height = .{ .cells = 1 },
+                        .white_space = .pre,
+                        .color = fg,
+                    });
+                    _ = try node.appendChild(try doc.createText(message));
+                    _ = try doc.root.?.appendChild(node);
+                } else {
+                    try self.paintScrollbarDom(doc, self.scroll_view.width, height);
+                }
+                try self.body_surface.finish(&frame.next, x, y, width, height);
             }
+            if (self.manager.items.len == 0) return;
             for (self.manager.items) |managed| if (managed.binding()) |binding| try binding.paint(frame, x, y);
-            self.paintScrollbar(frame, x + self.scroll_view.width, y, height);
         }
 
-        fn paintScrollbar(self: *Self, frame: *ui.Frame, x: usize, y: usize, height: usize) void {
+        fn paintScrollbarDom(self: *Self, doc: *ui.Document, x: usize, height: usize) !void {
             if (self.scroll_view.width + 1 > self.config.width or height == 0) return;
             const content_height = self.scroll_view.layout.scrollHeight;
             const view_height = self.scroll_view.height;
@@ -947,13 +962,16 @@ pub fn MultiDiffEditorWidgetImpl(comptime View: type) type {
             const max_top = content_height - view_height;
             const thumb_top = @min(view_height -| thumb_height, self.scroll_view.layout.scrollTop * (view_height -| thumb_height) / @max(max_top, 1));
             const theme_color = editor_theme.resolveColor(self.config.theme, "scrollbarSlider.background", .{ 108, 108, 108 });
-            const style = ui.cell.PaintStyle{ .bg = ui.cell.packColor(theme_color) };
-            var row: usize = 0;
-            while (row < thumb_height) : (row += 1) {
-                const target = y + thumb_top + row;
-                if (target >= frame.next.rows or x >= frame.next.cols) continue;
-                frame.next.putAsciiSpan(frame.next.index(x, target), " ", style, false);
-            }
+            const node = try doc.createElement(.div);
+            node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(x) },
+                .top = .{ .cells = @floatFromInt(thumb_top) },
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = @floatFromInt(thumb_height) },
+                .background = theme_color,
+            });
+            _ = try doc.root.?.appendChild(node);
         }
     };
 }
