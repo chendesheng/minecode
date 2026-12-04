@@ -2,7 +2,7 @@
 // Terminal adaptation: header, action bar, navbar, feature column and the
 // visible Markdown rows are DOM nodes on a retained `ui.Surface`; the shared
 // Markdown document layout replaces the README/changelog webviews. Local
-// manifest/README/changelog data is displayed without executing HTML.
+// or gallery manifest/README/changelog data is displayed without executing HTML.
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -40,35 +40,25 @@ pub const Tab = enum {
 
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
-const RemoteAssets = struct {
-    allocator: std.mem.Allocator,
-    manifest: ?[]u8 = null,
-    readme: ?[]u8 = null,
-    changelog: ?[]u8 = null,
-
-    fn deinit(self: *RemoteAssets) void {
-        if (self.manifest) |value| self.allocator.free(value);
-        if (self.readme) |value| self.allocator.free(value);
-        if (self.changelog) |value| self.allocator.free(value);
-    }
-};
+const RemoteAssets = gallery.ExtensionGalleryService.DetailAssets;
 const AssetJob = struct {
     pane: *ExtensionEditor,
     completion: dispatch.Task,
     future: std.Io.Future(RemoteAssets),
 };
-fn loadRemote(allocator: std.mem.Allocator, io: std.Io, extension: model.IExtension) RemoteAssets {
-    var result: RemoteAssets = .{ .allocator = allocator };
-    if (extension.manifest_url) |url| result.manifest = gallery.getAsset(allocator, io, url) catch null;
-    if (extension.readme_url) |url| result.readme = gallery.getAsset(allocator, io, url) catch null;
-    if (extension.changelog_url) |url| result.changelog = gallery.getAsset(allocator, io, url) catch null;
-    return result;
+fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8, extension: model.IExtension) RemoteAssets {
+    const service: gallery.ExtensionGalleryService = .{ .allocator = allocator, .io = io, .service_url = gallery_url };
+    return service.getDetails(extension.identifier, extension.version, extension.target_platform, .{
+        .manifest = extension.manifest_url,
+        .readme = extension.readme_url,
+        .changelog = extension.changelog_url,
+    });
 }
 fn runAssets(job: *AssetJob) RemoteAssets {
     defer job.completion.post();
     const pane = job.pane;
     const io = pane.window.?.io;
-    return dispatch.workerCall(io, loadRemote, .{ pane.allocator, dispatch.backingIo(io), pane.input.snapshot });
+    return dispatch.workerCall(io, loadRemote, .{ pane.allocator, dispatch.backingIo(io), pane.service.gallery_url orelse "", pane.input.snapshot });
 }
 
 pub const ExtensionEditor = struct {

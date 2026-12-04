@@ -427,6 +427,58 @@ pub const ExtensionGalleryService = struct {
     allocator: Allocator,
     io: std.Io,
     service_url: []const u8,
+    request_service: ?*request_mod.RequestService = null,
+
+    pub const DetailAssetUrls = struct {
+        manifest: ?[]const u8 = null,
+        readme: ?[]const u8 = null,
+        changelog: ?[]const u8 = null,
+    };
+
+    pub const DetailAssets = struct {
+        allocator: Allocator,
+        manifest: ?[]u8 = null,
+        readme: ?[]u8 = null,
+        changelog: ?[]u8 = null,
+
+        pub fn deinit(self: *DetailAssets) void {
+            if (self.manifest) |value| self.allocator.free(value);
+            if (self.readme) |value| self.allocator.free(value);
+            if (self.changelog) |value| self.allocator.free(value);
+        }
+    };
+
+    /// Resolve compact Open VSX search metadata before fetching the same
+    /// version's gallery assets (not the VSIX). Other galleries already
+    /// expose the asset URLs in their query results.
+    pub fn getDetails(self: ExtensionGalleryService, identifier: []const u8, version: []const u8, target: ?[]const u8, urls: DetailAssetUrls) DetailAssets {
+        var resolved = urls;
+        var page: ?Page = null;
+        defer if (page) |*value| value.deinit();
+        if (openVsxBase(self.service_url) != null and (urls.manifest == null or urls.readme == null or urls.changelog == null)) {
+            page = self.getExtension(identifier) catch null;
+            if (page) |value| for (value.extensions) |entry| {
+                for (entry.versions) |candidate| {
+                    if (!std.mem.eql(u8, version, candidate.version)) continue;
+                    if (!std.mem.eql(u8, target orelse "universal", candidate.targetPlatform orelse "universal")) continue;
+                    resolved.manifest = candidate.asset("Microsoft.VisualStudio.Code.Manifest") orelse resolved.manifest;
+                    resolved.readme = candidate.asset("Microsoft.VisualStudio.Services.Content.Details") orelse resolved.readme;
+                    resolved.changelog = candidate.asset("Microsoft.VisualStudio.Services.Content.Changelog") orelse resolved.changelog;
+                    break;
+                }
+            };
+        }
+        var result: DetailAssets = .{ .allocator = self.allocator };
+        if (resolved.manifest) |url| result.manifest = self.fetchAsset(url) catch null;
+        if (resolved.readme) |url| result.readme = self.fetchAsset(url) catch null;
+        if (resolved.changelog) |url| result.changelog = self.fetchAsset(url) catch null;
+        return result;
+    }
+
+    fn fetchAsset(self: ExtensionGalleryService, url: []const u8) ![]u8 {
+        if (self.request_service) |request| return requestAsset(request, url, null);
+        return getAsset(self.allocator, self.io, url);
+    }
 
     pub fn getExtension(self: ExtensionGalleryService, identifier: []const u8) !Page {
         return self.query(.{ .criteria = &.{.{ .filterType = @backingInt(FilterType.extension_name), .value = identifier }}, .page_size = 1, .all_versions = true });
@@ -469,7 +521,7 @@ pub const ExtensionGalleryService = struct {
         const category = if (search.category.len > 0) try std.fmt.allocPrint(a, "&category={s}", .{try escapedQuery(a, search.category)}) else "";
         const order = if (options.sort_order == 1) "asc" else "desc";
         const url = try std.fmt.allocPrint(a, "{s}/api/-/search?query={s}{s}&size={d}&offset={d}&sortBy={s}&sortOrder={s}&includeAllVersions=true", .{ base, text, category, options.page_size, (options.page -| 1) *| options.page_size, search.sort, order });
-        const bytes = try getAsset(self.allocator, self.io, url);
+        const bytes = try self.fetchAsset(url);
         defer self.allocator.free(bytes);
         return parseOpenVsxSearchPage(self.allocator, bytes);
     }
@@ -499,7 +551,7 @@ pub const ExtensionGalleryService = struct {
         while (true) {
             const url = try std.fmt.allocPrint(self.allocator, "{s}/api/v2/-/query?extensionId={s}&includeAllVersions={s}&size=1000&offset={d}", .{ base, identifier, if (all_versions) "true" else "false", offset });
             defer self.allocator.free(url);
-            const bytes = try getAsset(self.allocator, self.io, url);
+            const bytes = try self.fetchAsset(url);
             defer self.allocator.free(bytes);
             const page = try exact.append(allocator, identifier, bytes);
             if (page.extensions.len == 0) break;
@@ -528,6 +580,10 @@ pub fn downloadPackage(allocator: Allocator, io: std.Io, url: []const u8) ![]u8 
 fn getAssetWithLimit(allocator: Allocator, io: std.Io, url: []const u8, limit: ?usize) ![]u8 {
     var request = request_mod.RequestService.init(allocator, io);
     defer request.deinit();
+    return requestAsset(&request, url, limit);
+}
+
+fn requestAsset(request: *request_mod.RequestService, url: []const u8, limit: ?usize) ![]u8 {
     var response = try request.request(.{ .url = url, .call_site = "extensionGalleryService.getAsset", .response_body_limit = limit });
     errdefer response.deinit();
     if (response.status_code != 200) return error.GalleryRequestFailed;

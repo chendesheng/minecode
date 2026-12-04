@@ -111,3 +111,50 @@ test "ExtensionGalleryService: prefers platform-specific assets at the same vers
     try std.testing.expectEqualStrings(local, extension.selectReleaseChannel(false).?.targetPlatform.?);
     try std.testing.expectEqualStrings("universal", extension.selectVersionForTarget(null, false, "other-platform").?.targetPlatform.?);
 }
+
+test "ExtensionGalleryService: fetches README before installation from compact Open VSX search results" {
+    const allocator = std.testing.allocator;
+    const RequestService = @import("../../../request/node/requestService.zig").RequestService;
+    const IRequestOptions = @import("../../../../base/parts/request/common/request.zig").IRequestOptions;
+    const ui = @import("ui");
+    const FakeRegistry = struct {
+        calls: usize = 0,
+        fn perform(context: *anyopaque, a: std.mem.Allocator, options: IRequestOptions, _: ui.HttpRequest) anyerror!ui.HttpResponse {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            const body = if (std.mem.startsWith(u8, options.url, "https://open-vsx.org/api/-/search?"))
+                \\{"totalSize":1,"extensions":[{"namespace":"pub","name":"example","allVersions":[{"version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/old.vsix"}}]}]}
+            else if (std.mem.startsWith(u8, options.url, "https://open-vsx.org/api/v2/-/query?extensionId=pub.example&"))
+                \\{"totalSize":3,"extensions":[
+                \\{"namespace":"pub","name":"example","version":"2.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/new.vsix","readme":"https://open-vsx.org/new-readme"}},
+                \\{"namespace":"pub","name":"example","version":"1.0.0","targetPlatform":"linux-x64","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/linux.vsix","readme":"https://open-vsx.org/linux-readme"}},
+                \\{"namespace":"pub","name":"example","version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/old.vsix","manifest":"https://open-vsx.org/manifest","readme":"https://open-vsx.org/readme","changelog":"https://open-vsx.org/changelog"}}]}
+            else if (std.mem.eql(u8, options.url, "https://open-vsx.org/manifest"))
+                "{\"name\":\"example\"}"
+            else if (std.mem.eql(u8, options.url, "https://open-vsx.org/readme"))
+                "# README for example 1.0.0"
+            else if (std.mem.eql(u8, options.url, "https://open-vsx.org/changelog"))
+                "# Changelog"
+            else
+                return error.UnexpectedGalleryRequest;
+            return .{ .status = 200, .headers = ui.http_cache.HeaderList.init(a), .body = try a.dupe(u8, body) };
+        }
+    };
+    var fake: FakeRegistry = .{};
+    var request = RequestService.init(allocator, std.testing.io);
+    defer request.deinit();
+    request.transport = FakeRegistry.perform;
+    request.transport_context = &fake;
+    const service: gallery.ExtensionGalleryService = .{ .allocator = allocator, .io = std.testing.io, .service_url = "https://open-vsx.org/vscode/gallery", .request_service = &request };
+    var search = try service.query(.{ .criteria = &.{.{ .filterType = @backingInt(gallery.FilterType.search_text), .value = "example" }} });
+    defer search.deinit();
+    const version = search.extensions[0].selectVersion(null, false).?;
+    try std.testing.expect(version.asset("Microsoft.VisualStudio.Services.Content.Details") == null);
+    var details = service.getDetails("pub.example", version.version, version.targetPlatform, .{});
+    defer details.deinit();
+    try std.testing.expectEqualStrings("# README for example 1.0.0", details.readme orelse return error.ReadmeMissing);
+    try std.testing.expectEqualStrings("{\"name\":\"example\"}", details.manifest.?);
+    try std.testing.expectEqualStrings("# Changelog", details.changelog.?);
+    // Search, version metadata and three text assets; no VSIX download.
+    try std.testing.expectEqual(@as(usize, 5), fake.calls);
+}

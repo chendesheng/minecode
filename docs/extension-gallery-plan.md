@@ -24,6 +24,9 @@ uses native `/api/-/search` for ordinary searches and `/api/v2/-/query` for
 exact identifiers and version metadata. Native responses are normalized to
 the same gallery models, version selection, asset and installer contracts.
 Search summaries are resolved to full version metadata before installation.
+Opening an uninstalled search result also resolves the displayed version and
+target's missing manifest, README and changelog URLs in the gallery service.
+The detail editor fetches those assets as text, without downloading a VSIX.
 The compatible query transport is retained for custom compatible galleries
 and criteria not provided by native search (exact tags, multiple categories,
 and sorting by name, publisher or publication date).

@@ -754,7 +754,10 @@ Global and workspace enablement and application-scope update preferences are
 persisted through their respective services.
 
 The editor uses the registered extension input and the shared terminal
-Markdown renderer. Manifest feature renderers are registered by their upstream
+Markdown renderer. For uninstalled Open VSX search results, the gallery service
+resolves missing detail asset URLs against the displayed version and target,
+then fetches the manifest, README and changelog without installing the package.
+Manifest feature renderers are registered by their upstream
 contribution owners and are shared with feature-filter search. List rows and the
 detail header measure and clip text through `ui.text`, which uses the pinned
 `libwcwidth` terminal-cell policy (fullwidth and emoji clusters occupy two
