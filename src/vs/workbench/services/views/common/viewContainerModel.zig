@@ -69,7 +69,7 @@ pub const ViewContainer = struct {
 pub const ViewContainerModel = struct {
     allocator: Allocator,
     container: ViewContainer,
-    views: std.array_list.Managed(ViewDescriptor),
+    views: std.ArrayList(ViewDescriptor),
     active_view: ?[]const u8 = null,
     // The terminal model owns the collapsed flag that upstream ViewPane
     // otherwise keeps in its DOM-backed Pane. Notify the mounted container
@@ -84,7 +84,7 @@ pub const ViewContainerModel = struct {
         return .{
             .allocator = allocator,
             .container = container,
-            .views = std.array_list.Managed(ViewDescriptor).init(allocator),
+            .views = .empty,
             .on_did_add_visible_view_descriptors = .init(allocator),
             .on_did_remove_visible_view_descriptors = .init(allocator),
             .on_did_move_visible_view_descriptors = .init(allocator),
@@ -99,7 +99,7 @@ pub const ViewContainerModel = struct {
         self.on_did_move_visible_view_descriptors.deinit();
         self.on_did_change_collapsed.deinit();
         self.on_did_restore_state.deinit();
-        self.views.deinit();
+        self.views.deinit(self.allocator);
     }
 
     fn descriptorVisible(view: ViewDescriptor) bool {
@@ -122,7 +122,7 @@ pub const ViewContainerModel = struct {
                 return;
             }
         }
-        try self.views.append(view);
+        try self.views.append(self.allocator, view);
         if (self.active_view == null and descriptorVisible(view)) self.active_view = view.id;
         self.fireVisibilityChange(false, descriptorVisible(view));
     }
@@ -320,13 +320,13 @@ pub const ViewContainerModel = struct {
     /// Visible views in `order` order. The returned slice is allocated; the
     /// caller owns it.
     pub fn visibleViews(self: *const ViewContainerModel, allocator: Allocator) ![]ViewDescriptor {
-        var result = std.array_list.Managed(ViewDescriptor).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(ViewDescriptor) = .empty;
+        errdefer result.deinit(allocator);
         for (self.views.items) |view| {
-            if (view.in_container and view.available and view.visible) try result.append(view);
+            if (view.in_container and view.available and view.visible) try result.append(allocator, view);
         }
         std.sort.insertion(ViewDescriptor, result.items, {}, lessThan);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 };
 

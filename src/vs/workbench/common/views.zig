@@ -132,9 +132,9 @@ pub const ViewsRegistry = struct {
     }
 
     pub fn deregisterViews(self: *ViewsRegistry, ids: []const []const u8, container_id: []const u8) !void {
-        var removed = std.array_list.Managed(ViewDescriptor).init(self.allocator);
-        defer removed.deinit();
-        try removed.ensureUnusedCapacity(ids.len);
+        var removed: std.ArrayList(ViewDescriptor) = .empty;
+        defer removed.deinit(self.allocator);
+        try removed.ensureUnusedCapacity(self.allocator, ids.len);
         for (ids) |id| {
             for (self.entries.items, 0..) |entry, index| {
                 if (!std.mem.eql(u8, entry.container_id, container_id) or !std.mem.eql(u8, entry.descriptor.id, id)) continue;
@@ -157,10 +157,10 @@ pub const ViewsRegistry = struct {
     }
 
     pub fn getViews(self: *const ViewsRegistry, container_id: []const u8, allocator: Allocator) ![]ViewDescriptor {
-        var result = std.array_list.Managed(ViewDescriptor).init(allocator);
-        errdefer result.deinit();
-        for (self.entries.items) |entry| if (std.mem.eql(u8, entry.container_id, container_id)) try result.append(entry.descriptor);
-        return result.toOwnedSlice();
+        var result: std.ArrayList(ViewDescriptor) = .empty;
+        errdefer result.deinit(allocator);
+        for (self.entries.items) |entry| if (std.mem.eql(u8, entry.container_id, container_id)) try result.append(allocator, entry.descriptor);
+        return result.toOwnedSlice(allocator);
     }
 };
 
