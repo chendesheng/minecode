@@ -355,20 +355,22 @@ const WorkspaceStackElement = struct {
 
 var missingEditStack = ResourceEditStack.init("", String.Empty, std.heap.page_allocator);
 const ResourceEditStack = struct {
+    allocator: Allocator,
     resourceLabel: []const u8,
     owned_resource_label: ?[]u8 = null,
     strResource: String,
-    _past: ArrayList(StackElement),
-    _future: ArrayList(StackElement),
+    _past: std.ArrayList(StackElement),
+    _future: std.ArrayList(StackElement),
     locked: bool,
     versionId: u64,
 
     pub fn init(resourceLabel: []const u8, strResource: String, allocator: Allocator) ResourceEditStack {
         return ResourceEditStack{
+            .allocator = allocator,
             .resourceLabel = resourceLabel,
             .strResource = strResource,
-            ._past = ArrayList(StackElement).init(allocator),
-            ._future = ArrayList(StackElement).init(allocator),
+            ._past = .empty,
+            ._future = .empty,
             .locked = false,
             .versionId = 1,
         };
@@ -378,11 +380,11 @@ const ResourceEditStack = struct {
         for (self._past.items) |*element| {
             element.deinit();
         }
-        self._past.deinit();
+        self._past.deinit(self.allocator);
         for (self._future.items) |*element| {
             element.deinit();
         }
-        self._future.deinit();
+        self._future.deinit(self.allocator);
         // The map key points at this owned copy; the value owns it until the
         // stack is removed from the map.
         self.strResource.deinit();
@@ -390,7 +392,7 @@ const ResourceEditStack = struct {
     }
 
     fn getAllocator(self: *const ResourceEditStack) Allocator {
-        return self._past.allocator;
+        return self.allocator;
     }
 
     pub fn dispose(self: *ResourceEditStack) !void {
@@ -440,11 +442,11 @@ const ResourceEditStack = struct {
         for (self._past.items) |*element| {
             element.deinit();
         }
-        self._past.clearAndFree();
+        self._past.clearAndFree(self.allocator);
         for (self._future.items) |*element| {
             element.deinit();
         }
-        self._future.clearAndFree();
+        self._future.clearAndFree(self.allocator);
         self.versionId += 1;
     }
 
@@ -478,7 +480,7 @@ const ResourceEditStack = struct {
     }
 
     fn preparePush(self: *ResourceEditStack) !void {
-        try self._past.ensureUnusedCapacity(1);
+        try self._past.ensureUnusedCapacity(self.allocator, 1);
         for (self._future.items) |*futureElement| {
             switch (futureElement.*) {
                 .workspaceStackElement => try futureElement.workspaceStackElement.removeResource(self.resourceLabel, self.strResource.items, RemovedResourceReason.NoParallelUniverses),
@@ -489,7 +491,7 @@ const ResourceEditStack = struct {
 
     fn pushPrepared(self: *ResourceEditStack, element: StackElement) void {
         for (self._future.items) |*futureElement| futureElement.deinit();
-        self._future.clearAndFree();
+        self._future.clearAndFree(self.allocator);
         self._past.appendAssumeCapacity(element);
         self.versionId += 1;
     }
@@ -662,13 +664,13 @@ const ResourceEditStack = struct {
 
     pub fn moveBackward(self: *ResourceEditStack, element: StackElement) !void {
         _ = self._past.pop();
-        try self._future.append(element);
+        try self._future.append(self.allocator, element);
         self.versionId += 1;
     }
 
     pub fn moveForward(self: *ResourceEditStack, element: StackElement) !void {
         _ = self._future.pop();
-        try self._past.append(element);
+        try self._past.append(self.allocator, element);
         self.versionId += 1;
     }
 };
