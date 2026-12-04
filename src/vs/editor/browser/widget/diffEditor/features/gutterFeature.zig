@@ -126,7 +126,7 @@ pub const DiffGutterToolbar = struct {
     selected_mapping: ?view_model.DetailedLineRangeMapping = null,
     current_diff: ?usize = null,
     hovered: bool = false,
-    inline_mode: bool = false,
+    inline_mode_observable: ?*observableModule.ObservableValue(bool, void) = null,
     open: bool = false,
     pressed: ?Press = null,
 
@@ -163,6 +163,7 @@ pub const DiffGutterToolbar = struct {
         self.observable_editor = try ObservableCodeEditor.init(self.allocator, self.modified);
         self.selections_reaction = try runOnChangeModule.runOnChange([]Selection, void, self.allocator, self.observable_editor.?.selectionsObservable(), self, onSelectionsChanged);
         self.has_actions_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.hasActions", self.computeHasActions(), null);
+        self.inline_mode_observable = try observableModule.observableValue(bool, void, self.allocator, "DiffGutterToolbar.inlineMode", false, null);
         try self.updateSelection();
         host.changed(host.context, true);
     }
@@ -176,6 +177,8 @@ pub const DiffGutterToolbar = struct {
         self.observable_editor = null;
         if (self.has_actions_observable) |observable| observable.destroy();
         self.has_actions_observable = null;
+        if (self.inline_mode_observable) |observable| observable.destroy();
+        self.inline_mode_observable = null;
         for ([_]?*menu_api.Menu{ self.hunk_menu, self.selection_menu }) |menu| if (menu) |value| {
             value.deinit();
             self.allocator.destroy(value);
@@ -223,7 +226,7 @@ pub const DiffGutterToolbar = struct {
         const self: *DiffGutterToolbar = @ptrCast(@alignCast(ptr));
         if (std.mem.eql(u8, key, "diffEditorOriginalUri")) return .{ .string = self.original_uri };
         if (std.mem.eql(u8, key, "diffEditorModifiedUri")) return .{ .string = self.modified_uri };
-        if (std.mem.eql(u8, key, "diffEditorInlineMode")) return .{ .boolean = self.inline_mode };
+        if (std.mem.eql(u8, key, "diffEditorInlineMode")) return .{ .boolean = self.inlineMode() };
         if (std.mem.eql(u8, key, "diffEditorModifiedWritable")) return .{ .boolean = !self.modified.isReadOnly() };
         if (std.mem.eql(u8, key, "isInDiffEditor")) return .{ .boolean = true };
         return if (self.host) |host| host.parent_context.getValue(key) else .undefined_value;
@@ -239,9 +242,13 @@ pub const DiffGutterToolbar = struct {
         if (self.host) |host| host.changed(host.context, false);
     }
 
+    pub fn inlineMode(self: *const DiffGutterToolbar) bool {
+        return if (self.inline_mode_observable) |observable| observable.get() else false;
+    }
+
     pub fn setInlineMode(self: *DiffGutterToolbar, inline_mode: bool) !void {
-        if (self.inline_mode == inline_mode) return;
-        self.inline_mode = inline_mode;
+        if (self.inlineMode() == inline_mode) return;
+        if (self.inline_mode_observable) |observable| observable.set(inline_mode, null, null);
         try self.refreshMenus();
     }
 
