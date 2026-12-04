@@ -456,7 +456,7 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   `TreeEntry` lists and the `glob.ExcludeEntry` lists were the latest
   additions. Migrating the generic `LanguageFeatureRegistry(T)` storage made
   the largest single cut, and the context-key expression lists followed: the
-  total is now 4,669 (from 6,017). The abstract tree's sticky-scroll node
+  total is now 4,654 (from 6,017). The abstract tree's sticky-scroll node
   lists removed the largest per-tree-type family (−117 symbols), and the
   composite bar's item list followed.
 - Pending: the remaining high-fan-in types are much larger migrations:
