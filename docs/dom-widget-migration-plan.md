@@ -1,6 +1,7 @@
 # DOM widget migration plan
 
-**Status:** implemented through phase 5; phase 6 cleanup is tracked below.
+**Status:** implemented through phase 6 cleanup of widget text painting;
+remaining cell-native exceptions are listed below.
 The conversion notes and deviations are recorded in the implementation status
 at the end of this document.
 
@@ -385,14 +386,22 @@ Remaining phase 6 cleanup and documented exceptions:
 - The integrated terminal emulator/PTY grids, kitty images and the cell-border
   frame protocol remain cell content. The accessible view's embedded editor
   grid and editor line grids are blitted as cell content.
-- `src/tui/workbench.zig` still paints the `/` list-search input and the
-  empty-view placeholder text as cells; these are TUI-specific host overlays.
+- The TUI host `/` list-search input and empty-view placeholder are DOM
+  overlays on retained `ui.Surface`s; only the compositor's base frame fill
+  remains a cell operation.
+- The multi-diff scrollbar thumb and empty/loading message now paint on the
+  retained DOM chrome surface instead of `frame.next.putAsciiSpan`.
 - Sashes and the panel/title frames keep their cell geometry. Scrolling and hit testing for all converted views remain in their
   ported owners; the DOM is the surface only.
 - The quick pick was listed as "already DOM" in section 2; the audit found its
   list still cell-painted, so it was converted in phase 4 and now keeps a
   retained widget surface. Only its progress-underline fallback and native
   cell-border pen remain cell attributes.
+- The SCM history graph clears graph-center cells with `putCellAt` while the
+  graph strokes use the cell-border pen; that pair is part of the documented
+  cell-border protocol exception.
+- Host-compositor and DOM-body backdrop `fillRect`s remain cell fills under
+  the DOM blit; they do not paint widget text or hit boxes.
 - DOM focus-driven context keys (`editorFocus`, `listFocus`, `inputFocus`,
   viewlet keys) were not moved off the workbench focus model in this pass.
   Converted widgets declare focus/hover/pointer state, but the VSCodeVim list
