@@ -12,16 +12,9 @@
 #
 # Test-path files are checked separately: integration tests may import the
 # view host they exercise.
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/codeAction/browser/lightBulbWidget_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/codelens/browser/codelensWidget_css.zig
+# Core margin view parts paint folding decorations, so this sheet stays in the
+# core editor registry.
 src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/folding/browser/folding_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/gotoError/browser/media/gotoErrorWidget_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/hover/browser/hover_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/message/browser/messageController_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/parameterHints/browser/parameterHints_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/peekView/browser/media/peekViewWidget_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/rename/browser/renameWidget_css.zig
-src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/zoneWidget/browser/zoneWidget_css.zig
 src/vs/editor/browser/view.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
 src/vs/editor/browser/viewParts/margin/margin.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
 src/vs/editor/browser/viewParts/margin/margin.zig -> src/vs/editor/contrib/folding/browser/folding_css.zig

@@ -12,19 +12,13 @@ const block_decorations_css = @import("viewParts/blockDecorations/blockDecoratio
 const view_lines_css = @import("viewParts/viewLines/viewLines_css.zig");
 const overlay_widgets_css = @import("viewParts/overlayWidgets/overlayWidgets_css.zig");
 const sash_css = @import("../../base/browser/ui/sash/sash_css.zig");
+// Core view parts (the margin) paint folding decorations, so this sheet stays
+// with the core registry; the other contribution sheets live in
+// `editor/contrib/editorContribCss.zig`.
 const folding_css = @import("../contrib/folding/browser/folding_css.zig");
-pub const codelens = @import("../contrib/codelens/browser/codelensWidget_css.zig");
-pub const zone_widget = @import("../contrib/zoneWidget/browser/zoneWidget_css.zig");
-pub const peek_view = @import("../contrib/peekView/browser/media/peekViewWidget_css.zig");
 pub const diff_editor = @import("widget/diffEditor/style_css.zig");
 pub const multi_diff_editor = @import("widget/multiDiffEditor/style_css.zig");
-pub const rename = @import("../contrib/rename/browser/renameWidget_css.zig");
-pub const parameter_hints = @import("../contrib/parameterHints/browser/parameterHints_css.zig");
-pub const hover = @import("../contrib/hover/browser/hover_css.zig");
 pub const hover_widget = @import("../../base/browser/ui/hover/hoverWidget_css.zig");
-pub const light_bulb = @import("../contrib/codeAction/browser/lightBulbWidget_css.zig");
-pub const message = @import("../contrib/message/browser/messageController_css.zig");
-pub const goto_error = @import("../contrib/gotoError/browser/media/gotoErrorWidget_css.zig");
 pub const code_editor = @import("widget/codeEditor/editor_css.zig");
 
 pub const block_decorations = block_decorations_css;
@@ -39,21 +33,12 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(block_decorations_css.sheet);
     _ = try doc.registerSheet(view_lines_css.sheet);
     _ = try doc.registerSheet(overlay_widgets_css.sheet);
-    _ = try doc.registerSheet(sash_css.sheet);
     _ = try doc.registerSheet(folding_css.sheet);
+    _ = try doc.registerSheet(sash_css.sheet);
     _ = try doc.registerSheet(code_editor.sheet);
     _ = try doc.registerSheet(diff_editor.sheet);
     _ = try doc.registerSheet(multi_diff_editor.sheet);
-    _ = try doc.registerSheet(codelens.sheet);
-    _ = try doc.registerSheet(zone_widget.sheet);
-    _ = try doc.registerSheet(peek_view.sheet);
     _ = try doc.registerSheet(hover_widget.sheet);
-    _ = try doc.registerSheet(hover.sheet);
-    _ = try doc.registerSheet(parameter_hints.sheet);
-    _ = try doc.registerSheet(rename.sheet);
-    _ = try doc.registerSheet(light_bulb.sheet);
-    _ = try doc.registerSheet(message.sheet);
-    _ = try doc.registerSheet(goto_error.sheet);
 }
 
 test "editor css: sheets register into disjoint class ranges" {
@@ -90,26 +75,7 @@ test "editor css: sheets register into disjoint class ranges" {
     try std.testing.expectEqual(ui.Display.flex, disclosure.display.?);
     try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(diff_editor.Class.bottom)).?.pointer.?);
 
-    try std.testing.expectEqual(ui.Position.absolute, doc.classStyle(@backingInt(zone_widget.Class.zone_widget)).?.position.?);
-    try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(peek_view.Class.head)).?.display.?);
-    try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(goto_error.Class.filename)).?.pointer.?);
-    try std.testing.expect(codelens.base < zone_widget.base and zone_widget.base < peek_view.base);
-
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(multi_diff_editor.Class.header_content)).?.display.?);
-    try std.testing.expect(peek_view.base < multi_diff_editor.base);
-
-    try std.testing.expectEqual(ui.Overflow.hidden, doc.classStyle(@backingInt(hover_widget.Class.monaco_hover)).?.overflow.?);
-    try std.testing.expectEqual(ui.Position.absolute, doc.classStyle(@backingInt(hover_widget.Class.monaco_hover_content)).?.position.?);
-    try std.testing.expect(multi_diff_editor.base < hover_widget.base and hover_widget.base < hover.base);
-    try std.testing.expect(hover.base < light_bulb.base and light_bulb.base < message.base);
-    try std.testing.expectEqual(ui.WhiteSpace.pre_wrap, doc.classStyle(@backingInt(message.Class.message)).?.white_space.?);
-    try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(light_bulb.Class.light_bulb_widget)).?.pointer.?);
-    const color = ui.Color{ .r = 5, .g = 6, .b = 7 };
-    try hover.registerTheme(&doc, .{ .background = color });
-    try std.testing.expectEqual(color, doc.classStyle(@backingInt(hover.Class.monaco_hover)).?.background.?);
-
-    try light_bulb.registerTheme(&doc, .{ .ai = color });
-    try std.testing.expectEqual(color, doc.classStyle(@backingInt(light_bulb.Class.codicon_sparkle_filled)).?.color.?);
 
     // Ranges are disjoint.
     try std.testing.expect(block_decorations_css.base < view_lines_css.base);

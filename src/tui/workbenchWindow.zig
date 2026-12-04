@@ -5760,11 +5760,11 @@ pub const TerminalWorkbench = struct {
     }
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
-        editor_css.hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-        editor_css.parameter_hints.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
-        editor_css.rename.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
-        editor_css.light_bulb.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
-        editor_css.message.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
+        @import("../vs/editor/contrib/editorContribCss.zig").hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
+        @import("../vs/editor/contrib/editorContribCss.zig").parameter_hints.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
+        @import("../vs/editor/contrib/editorContribCss.zig").rename.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
+        @import("../vs/editor/contrib/editorContribCss.zig").light_bulb.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
+        @import("../vs/editor/contrib/editorContribCss.zig").message.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
         self.applyContextMenuTheme(palette);
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);

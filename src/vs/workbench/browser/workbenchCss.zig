@@ -59,6 +59,7 @@ test "workbench css: editor and split layout rules register together" {
     var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 8 });
     defer doc.deinit();
     try editor_css.register(&doc);
+    try @import("../../editor/contrib/editorContribCss.zig").register(&doc);
     try register(&doc);
 
     const root = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;

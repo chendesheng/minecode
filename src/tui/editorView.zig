@@ -80,6 +80,7 @@ const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
 const line_renderer = @import("../vs/editor/common/viewLayout/viewLineRenderer.zig");
 const editorBrowser = @import("../vs/editor/browser/editorBrowser.zig");
 const editor_css = @import("../vs/editor/browser/editorCss.zig");
+const editor_contrib_css = @import("../vs/editor/contrib/editorContribCss.zig");
 const decorationsOverviewRuler = @import("../vs/editor/browser/viewParts/overviewRuler/decorationsOverviewRuler.zig");
 const model_module = @import("../vs/editor/common/model.zig");
 const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
@@ -577,11 +578,12 @@ pub const View = struct {
         });
         errdefer self.surface.deinit();
         try editor_css.register(self.surface.document());
-        try editor_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(self.theme_colors));
-        try editor_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(self.theme_colors));
-        try editor_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(self.theme_colors));
-        try editor_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(self.theme_colors));
-        try editor_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(self.theme_colors));
+        try editor_contrib_css.register(self.surface.document());
+        try editor_contrib_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(self.theme_colors));
+        try editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(self.theme_colors));
+        try editor_contrib_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(self.theme_colors));
+        try editor_contrib_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(self.theme_colors));
+        try editor_contrib_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(self.theme_colors));
         self.owns_surface = true;
     }
 
@@ -1419,11 +1421,11 @@ pub const View = struct {
         // so ViewLines and every registered part refresh their theme snapshot.
         _ = self.terminal_view_host.setColorTheme(if (palette) |colors| colors.theme.theme_type else .DARK);
         if (self.owns_surface) {
-            editor_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-            editor_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
-            editor_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
-            editor_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
-            editor_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
+            editor_contrib_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
+            editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
+            editor_contrib_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
+            editor_contrib_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
+            editor_contrib_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
         }
         self.ghost_text.editor_foreground = if (palette) |colors| colors.color("editor.foreground", .{ 212, 212, 212 }) else color(.{ 212, 212, 212 });
         self.ghost_text.foreground = if (palette) |colors| colors.color("editorGhostText.foreground", .{ 128, 128, 128 }) else color(.{ 128, 128, 128 });

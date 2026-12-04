@@ -377,3 +377,7 @@ comptime {
 comptime {
     _ = @import("./vs/editor/test/browser/viewModel/viewModelImpl.test.zig");
 }
+
+comptime {
+    _ = @import("./vs/editor/contrib/editorContribCss.zig");
+}
