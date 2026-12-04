@@ -26,6 +26,20 @@ pub fn configKey(target: std.Build.ResolvedTarget) []const u8 {
     };
 }
 
+/// Binding used by `-Dmagickwand=false`: the same decoder API, no native
+/// ImageMagick, zlib, PNG, JPEG or TIFF sources.
+pub fn addStubBinding(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.Optimize,
+) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("native/magickwand_stub.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 /// Adds a translated MagickWand binding and all static dependencies to `ui`.
 pub fn addBinding(
     b: *std.Build,

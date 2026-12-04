@@ -11,6 +11,11 @@ const unsupportedFormat = mediaImage.unsupportedFormat;
 
 const png_signature = [_]u8{ 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
 
+/// Non-PNG decode paths need the static MagickWand binding.
+fn requireMagickWand() !void {
+    if (!mediaImage.magickwand_available) return error.SkipZigTest;
+}
+
 fn writeU16(buffer: []u8, offset: usize, value: u16) void {
     std.mem.writeInt(u16, buffer[offset..][0..2], value, .little);
 }
@@ -43,6 +48,7 @@ test "mediaImage: PNG dimensions are read from IHDR and the bytes pass through" 
 }
 
 test "mediaImage: BMP is decoded and re-encoded as PNG" {
+    try requireMagickWand();
     // 14-byte file header + a 108-byte V4 info header + 16 bytes of bottom-up
     // 24-bit pixels.
     var bmp: [138]u8 = @splat(0);
@@ -87,6 +93,7 @@ test "mediaImage: oversized dimensions are rejected before decoding pixels" {
 }
 
 test "mediaImage: Windows 3.x top-down BMP decodes" {
+    try requireMagickWand();
     var bmp: [70]u8 = @splat(0);
     bmp[0] = 'B';
     bmp[1] = 'M';
@@ -141,6 +148,7 @@ test "mediaImage: PNG passthrough keeps ancillary chunks and known pixels" {
 }
 
 test "mediaImage: top-down 32-bit BMP keeps row order and alpha" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/top-down-32.bmp");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -155,6 +163,7 @@ test "mediaImage: top-down 32-bit BMP keeps row order and alpha" {
 }
 
 test "mediaImage: Windows 3.x 24-bit BMP row order" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/windows3-24.bmp");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -169,6 +178,7 @@ test "mediaImage: Windows 3.x 24-bit BMP row order" {
 }
 
 test "mediaImage: animated GIF selects the first frame" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/two-frame.gif");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -185,6 +195,7 @@ test "mediaImage: animated GIF selects the first frame" {
 }
 
 test "mediaImage: TIFF decodes its first page" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/one-page.tiff");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -201,6 +212,7 @@ test "mediaImage: TIFF decodes its first page" {
 }
 
 test "mediaImage: JPEG decodes with orientation and tolerant color" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/photo.jpg");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -217,6 +229,7 @@ test "mediaImage: JPEG decodes with orientation and tolerant color" {
 }
 
 test "mediaImage: two-page TIFF returns the first page" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/two-pages.tiff");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
@@ -233,12 +246,14 @@ test "mediaImage: two-page TIFF returns the first page" {
 }
 
 test "mediaImage: allocation failure while copying decoded output is OutOfMemory" {
+    try requireMagickWand();
     const fixture = @embedFile("fixtures/photo.jpg");
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
     try std.testing.expectError(error.OutOfMemory, decode(failing.allocator(), fixture));
 }
 
 test "mediaImage: truncated and unrecognized data are CorruptImage" {
+    try requireMagickWand();
     const jpeg = @embedFile("fixtures/photo.jpg");
     try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, jpeg[0..16]));
     try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "BMnot a bitmap"));

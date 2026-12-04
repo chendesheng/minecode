@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("magickwand");
 
 test "magickwand: Q8 static build initializes" {
+    if (@hasDecl(c, "minecode_stub")) return error.SkipZigTest;
     c.MagickWandGenesis();
     defer c.MagickWandTerminus();
 

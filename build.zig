@@ -111,6 +111,7 @@ pub fn build(b: *std.Build) void {
     const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds (~2x faster LLVM)") orelse false;
     const strip = b.option(bool, "strip", "Strip debug info from compiled Zig modules (defaults to -Dfast-dev)") orelse fast_dev;
     const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
+    const magickwand = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only fast dev builds)") orelse true;
     const codegen = CodegenOptions{
         .strip = if (strip) true else null,
         .error_tracing = if (fast_dev) false else null,
@@ -133,7 +134,7 @@ pub fn build(b: *std.Build) void {
     const onig_static = b.option(bool, "onig-static", "Compile and statically link the vendored Oniguruma sources") orelse
         (onig_paths.include_dir == null and onig_paths.lib_dir == null);
 
-    const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen);
+    const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen, magickwand);
 
     // The Windows spawn regression needs no editor or workbench dependencies.
     const process_tests = b.addTest(.{
@@ -173,6 +174,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .strip = dependency_codegen.strip,
             .@"fast-dev" = dependency_codegen.@"fast-dev",
+            .magickwand = magickwand,
         });
         const ui = ui_dep.module("ui");
         const minimist_dep = b.dependency("minimist", .{
@@ -265,12 +267,12 @@ pub fn build(b: *std.Build) void {
         setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
     }
 
-    setupWatcherTests(b, target, optimize, codegen);
+    setupWatcherTests(b, target, optimize, codegen, magickwand);
     setupExtensionHost(b, gallery_extensions);
 }
 
 // Keep public-registry downloads out of the deterministic local suites.
-fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Step {
+fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, magickwand: bool) *std.Build.Step {
     const capture = b.addExecutable(.{
         .name = "gallery-qualification-lock",
         .root_module = b.createModule(.{
@@ -282,7 +284,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
     });
     // RequestService shares the UI package's HTTP cache, including the
     // standalone signed gallery installation and lock-capture tools.
-    capture.root_module.addImport("ui", b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe }).module("ui"));
+    capture.root_module.addImport("ui", b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe, .magickwand = magickwand }).module("ui"));
     const run_capture = b.addRunArtifact(capture);
     run_capture.stdio = .inherit;
     b.step("capture-gallery-lock", "Resolve the frozen gallery targets and emit their package lock").dependOn(&run_capture.step);
@@ -299,7 +301,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
         .filters = &.{filter},
     });
     applyCompileOptions(tests, codegen);
-    tests.root_module.addImport("ui", b.dependency("ui", .{ .target = target, .optimize = optimize }).module("ui"));
+    tests.root_module.addImport("ui", b.dependency("ui", .{ .target = target, .optimize = optimize, .magickwand = magickwand }).module("ui"));
     const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
     run_tests.addArtifactArg(tests);
     run_tests.stdio = .inherit;
@@ -921,7 +923,7 @@ const onig_sources = [_][]const u8{
     "src/onig_init.c",
 };
 
-fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) void {
+fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, magickwand: bool) void {
     // Watcher-only tests: compile and run without the POSIX TUI. This root is
     // also used to cross-check the Linux/macOS/Windows backends on a host that
     // cannot run the other targets' tests.
@@ -939,6 +941,7 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
         .optimize = optimize,
         .strip = dependency_codegen.strip,
         .@"fast-dev" = dependency_codegen.@"fast-dev",
+        .magickwand = magickwand,
     }).module("ui");
     watcher_module.addImport("ui", watcher_ui);
     const enable_fsevents = fseventsEnabled(b, target);

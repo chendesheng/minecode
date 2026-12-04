@@ -21,6 +21,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("magickwand");
 
+/// False for the `-Dmagickwand=false` text-only build. PNG pass-through still
+/// works; every other format reports `UnsupportedFormat`.
+pub const magickwand_available = !@hasDecl(c, "minecode_stub");
+
 pub const max_file_bytes: usize = 32 * 1024 * 1024;
 pub const max_pixels: usize = 16 * 1024 * 1024;
 pub const max_dimension: usize = 16384;
@@ -191,7 +195,12 @@ pub fn decode(allocator: Allocator, bytes: []const u8) (Allocator.Error || Decod
     }
     if (unsupportedFormat(bytes)) return error.UnsupportedFormat;
     if (formatOf(bytes) == null) return error.CorruptImage;
+    if (comptime !magickwand_available) return error.UnsupportedFormat;
 
+    return decodeWithMagickWand(allocator, bytes);
+}
+
+fn decodeWithMagickWand(allocator: Allocator, bytes: []const u8) (Allocator.Error || DecodeError)!Decoded {
     ensureInitialized();
     const wand = c.NewMagickWand() orelse return error.OutOfMemory;
     defer _ = c.DestroyMagickWand(wand);

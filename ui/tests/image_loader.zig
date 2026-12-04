@@ -266,6 +266,7 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
 }
 
 test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});

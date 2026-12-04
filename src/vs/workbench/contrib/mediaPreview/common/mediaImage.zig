@@ -8,6 +8,9 @@
 
 const impl = @import("ui").image_decode;
 
+/// False when the ui package was built with `-Dmagickwand=false`.
+pub const magickwand_available = impl.magickwand_available;
+
 pub const max_file_bytes = impl.max_file_bytes;
 pub const max_pixels = impl.max_pixels;
 pub const max_dimension = impl.max_dimension;
