@@ -1148,15 +1148,23 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const widget = try DiffEditorWidget.create(View.init, allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nc", "Original", "Modified", 80, 20, .{});
             defer widget.destroy();
+            const filler: ui.Color = .{ .r = 19, .g = 83, .b = 147 };
+            widget.zones.setColors(.{ .filler = filler });
             var frame = try ui.Frame.init(allocator, 80, 20);
             defer frame.deinit();
             try widget.paint(&frame, 0, 0, 80, 20);
             const widths = widget.paneWidths();
             var arrows: usize = 0;
+            var filler_cells: usize = 0;
             for (0..20) |row| for (widths.modifiedLeft()..80 -| widths.overview) |column| {
-                if (frame.next.cluster[frame.next.index(column, row)] == '→') arrows += 1;
+                const cell = frame.next.index(column, row);
+                if (frame.next.cluster[cell] == '→') arrows += 1;
+                if (frame.next.bg[cell] == ui.cell.packColor(filler)) filler_cells += 1;
             };
             try testing.expect(arrows > 0);
+            // The content and revert margin share a zone delegate; both
+            // builders must use the correct context and the owner's colors.
+            try testing.expect(filler_cells > 0);
         }
 
         test "diffEditorWidget: moved blocks connect real ranges and compare them through view zones" {

@@ -635,7 +635,7 @@ pub const DiffEditorViewZones = struct {
             .show_in_hidden_areas = true,
             .suppress_mouse_down = true,
             .context = if (arrow) |data| @as(?*anyopaque, @ptrCast(data)) else @as(?*anyopaque, @ptrCast(self)),
-            .build = if (spec.blank) null else buildFiller,
+            .build = if (spec.blank) null else if (arrow != null) buildFillerWithArrow else buildFiller,
             .build_margin = if (arrow != null) buildRevertMargin else null,
         };
     }
@@ -654,6 +654,14 @@ pub const DiffEditorViewZones = struct {
         const data: *ArrowData = @ptrCast(@alignCast(context orelse return));
         const mapping = &data.owner.mappings[data.diff_index].line_range_mapping;
         if (data.owner.revert_mapping) |callback| callback(data.owner.revert_context, mapping) catch {};
+    }
+
+    // Upstream constructs the filler and margin arrow independently. The
+    // terminal zone has one shared context, so a zone with an arrow must
+    // recover the owner from ArrowData for its content builder as well.
+    fn buildFillerWithArrow(context: ?*anyopaque, doc: *ui.Document, info: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
+        const data: *ArrowData = @ptrCast(@alignCast(context.?));
+        return buildFiller(data.owner, doc, info);
     }
 
     fn buildFiller(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
