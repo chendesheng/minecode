@@ -40,8 +40,8 @@ pub const UserKeybindings = struct {
     allocator: Allocator,
     json_arena: std.heap.ArenaAllocator,
     key_arena: std.heap.ArenaAllocator,
-    items: std.array_list.Managed(*const ResolvedKeybindingItem),
-    removal_items: std.array_list.Managed(*const ResolvedKeybindingItem),
+    items: std.ArrayList(*const ResolvedKeybindingItem),
+    removal_items: std.ArrayList(*const ResolvedKeybindingItem),
     error_count: usize = 0,
     raw_keybindings: std.ArrayList(std.json.Value) = .empty,
 
@@ -51,8 +51,8 @@ pub const UserKeybindings = struct {
             .allocator = allocator,
             .json_arena = std.heap.ArenaAllocator.init(allocator),
             .key_arena = std.heap.ArenaAllocator.init(allocator),
-            .items = std.array_list.Managed(*const ResolvedKeybindingItem).init(allocator),
-            .removal_items = std.array_list.Managed(*const ResolvedKeybindingItem).init(allocator),
+            .items = .empty,
+            .removal_items = .empty,
         };
         errdefer self.deinit();
 
@@ -67,8 +67,8 @@ pub const UserKeybindings = struct {
 
     pub fn deinit(self: *UserKeybindings) void {
         self.raw_keybindings.deinit(self.allocator);
-        self.items.deinit();
-        self.removal_items.deinit();
+        self.items.deinit(self.allocator);
+        self.removal_items.deinit(self.allocator);
         self.key_arena.deinit();
         self.json_arena.deinit();
         self.allocator.destroy(self);
@@ -156,9 +156,9 @@ pub const UserKeybindings = struct {
             parsed.system_wide,
         );
         if (is_removal) {
-            try self.removal_items.append(item);
+            try self.removal_items.append(self.allocator, item);
         } else {
-            try self.items.append(item);
+            try self.items.append(self.allocator, item);
         }
     }
 };

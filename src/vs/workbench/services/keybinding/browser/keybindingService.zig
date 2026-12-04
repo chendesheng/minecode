@@ -64,7 +64,7 @@ pub const KeybindingService = struct {
     owns_context: bool,
     noop_notification: notification_mod.NoOpNotification = .{},
     commands: abstract_mod.CommandExecutor,
-    items: std.array_list.Managed(*ResolvedKeybindingItem),
+    items: std.ArrayList(*ResolvedKeybindingItem),
     resolved: std.array_list.Managed(*USLayoutResolvedKeybinding),
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
@@ -106,7 +106,7 @@ pub const KeybindingService = struct {
             .context = context,
             .owns_context = options.context == null,
             .commands = options.executor,
-            .items = std.array_list.Managed(*ResolvedKeybindingItem).init(allocator),
+            .items = .empty,
             .resolved = std.array_list.Managed(*USLayoutResolvedKeybinding).init(allocator),
             .resolver = undefined,
             .service = undefined,
@@ -130,7 +130,7 @@ pub const KeybindingService = struct {
                 item.isBuiltinExtension,
                 false,
             );
-            try self.items.append(entry);
+            try self.items.append(self.allocator, entry);
         }
         const item_ptrs = try self.arena.allocator().alloc(*const ResolvedKeybindingItem, self.items.items.len);
         for (self.items.items, 0..) |item, index| item_ptrs[index] = item;
@@ -158,7 +158,7 @@ pub const KeybindingService = struct {
             item.deinit(self.allocator);
             self.allocator.destroy(item);
         }
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         for (self.resolved.items) |resolved| {
             resolved.deinit();
             self.allocator.destroy(resolved);

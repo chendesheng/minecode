@@ -46,7 +46,7 @@ pub const ItemList = []const *const ResolvedKeybindingItem;
 pub const Aliases = struct {
     defaults: ItemList,
     overrides: ItemList,
-    ownedItems: ArrayList(*ResolvedKeybindingItem),
+    ownedItems: std.ArrayList(*ResolvedKeybindingItem),
 
     /// Releases the returned slices and any synthesized alias items.
     pub fn deinit(self: *Aliases, allocator: Allocator) void {
@@ -56,7 +56,7 @@ pub const Aliases = struct {
             item.deinit(allocator);
             allocator.destroy(item);
         }
-        self.ownedItems.deinit();
+        self.ownedItems.deinit(allocator);
     }
 };
 
@@ -71,8 +71,8 @@ pub const KeybindingResolver = struct {
     defaultKeybindings: ItemList,
     keybindings: ItemList,
     defaultBoundCommands: std.StringHashMap(bool),
-    map: std.StringHashMap(ArrayList(*const ResolvedKeybindingItem)),
-    lookupMap: std.StringHashMap(ArrayList(*const ResolvedKeybindingItem)),
+    map: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
+    lookupMap: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
     ownedKeys: ArrayList([]u8),
 
     pub fn init(allocator: Allocator, default_keybindings: ItemList, overrides: ItemList) !KeybindingResolver {
@@ -81,10 +81,10 @@ pub const KeybindingResolver = struct {
         for (default_keybindings) |item| try combined.append(item);
         for (overrides) |item| try combined.append(item);
 
-        var rules = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        defer rules.deinit();
+        var rules: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        defer rules.deinit(allocator);
         for (combined.items) |maybe| {
-            if (maybe) |item| try rules.append(item);
+            if (maybe) |item| try rules.append(allocator, item);
         }
 
         const merged = try handleRemovals(allocator, rules.items);
@@ -95,8 +95,8 @@ pub const KeybindingResolver = struct {
             .defaultKeybindings = default_keybindings,
             .keybindings = merged,
             .defaultBoundCommands = std.StringHashMap(bool).init(allocator),
-            .map = std.StringHashMap(ArrayList(*const ResolvedKeybindingItem)).init(allocator),
-            .lookupMap = std.StringHashMap(ArrayList(*const ResolvedKeybindingItem)).init(allocator),
+            .map = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
+            .lookupMap = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
             .ownedKeys = ArrayList([]u8).init(allocator),
         };
         errdefer resolver.deinit();
@@ -122,11 +122,11 @@ pub const KeybindingResolver = struct {
 
     pub fn deinit(self: *KeybindingResolver) void {
         var map_iterator = self.map.valueIterator();
-        while (map_iterator.next()) |list| list.deinit();
+        while (map_iterator.next()) |list| list.deinit(self.allocator);
         self.map.deinit();
 
         var lookup_iterator = self.lookupMap.valueIterator();
-        while (lookup_iterator.next()) |list| list.deinit();
+        while (lookup_iterator.next()) |list| list.deinit(self.allocator);
         self.lookupMap.deinit();
 
         for (self.ownedKeys.items) |key| self.allocator.free(key);
@@ -150,11 +150,11 @@ pub const KeybindingResolver = struct {
 
         const kb_candidates = self.map.get(pressed.items[0]) orelse return no_matching_kb;
 
-        var lookup = ArrayList(*const ResolvedKeybindingItem).init(self.allocator);
-        defer lookup.deinit();
+        var lookup: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        defer lookup.deinit(self.allocator);
 
         if (pressed.items.len < 2) {
-            try lookup.appendSlice(kb_candidates.items);
+            try lookup.appendSlice(self.allocator, kb_candidates.items);
         } else {
             for (kb_candidates.items) |candidate| {
                 if (pressed.items.len > candidate.chords.len) continue;
@@ -166,7 +166,7 @@ pub const KeybindingResolver = struct {
                         break;
                     }
                 }
-                if (prefix_matches) try lookup.append(candidate);
+                if (prefix_matches) try lookup.append(self.allocator, candidate);
             }
         }
 
@@ -191,7 +191,7 @@ pub const KeybindingResolver = struct {
     fn addKeyPress(self: *KeybindingResolver, keypress: []const u8, item: *const ResolvedKeybindingItem) !void {
         const entry = try self.map.getOrPut(try self.internKey(keypress));
         if (!entry.found_existing) {
-            entry.value_ptr.* = ArrayList(*const ResolvedKeybindingItem).init(self.allocator);
+            entry.value_ptr.* = .empty;
         }
 
         const conflicts = entry.value_ptr;
@@ -218,7 +218,7 @@ pub const KeybindingResolver = struct {
             }
         }
 
-        try conflicts.append(item);
+        try conflicts.append(self.allocator, item);
         try self.addToLookupMap(item);
     }
 
@@ -233,9 +233,9 @@ pub const KeybindingResolver = struct {
         const command = item.command orelse return;
         const entry = try self.lookupMap.getOrPut(command);
         if (!entry.found_existing) {
-            entry.value_ptr.* = ArrayList(*const ResolvedKeybindingItem).init(self.allocator);
+            entry.value_ptr.* = .empty;
         }
-        try entry.value_ptr.append(item);
+        try entry.value_ptr.append(self.allocator, item);
     }
 
     fn removeFromLookupMap(self: *KeybindingResolver, item: *const ResolvedKeybindingItem) void {
@@ -304,10 +304,10 @@ pub const KeybindingResolver = struct {
 
     /// Removes `-command` rules. The caller owns the returned outer slice.
     pub fn handleRemovals(allocator: Allocator, rules: ItemList) !ItemList {
-        var removals = std.StringHashMap(ArrayList(*const ResolvedKeybindingItem)).init(allocator);
+        var removals = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator);
         defer {
             var iterator = removals.valueIterator();
-            while (iterator.next()) |list| list.deinit();
+            while (iterator.next()) |list| list.deinit(allocator);
             removals.deinit();
         }
 
@@ -317,35 +317,35 @@ pub const KeybindingResolver = struct {
             const key = command[1..];
             const entry = try removals.getOrPut(key);
             if (!entry.found_existing) {
-                entry.value_ptr.* = ArrayList(*const ResolvedKeybindingItem).init(allocator);
+                entry.value_ptr.* = .empty;
             }
-            try entry.value_ptr.append(rule);
+            try entry.value_ptr.append(allocator, rule);
         }
 
         if (removals.count() == 0) {
             return try allocator.dupe(*const ResolvedKeybindingItem, rules);
         }
 
-        var result = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        errdefer result.deinit(allocator);
 
         for (rules) |rule| {
             const command = rule.command orelse {
-                try result.append(rule);
+                try result.append(allocator, rule);
                 continue;
             };
             if (command.len == 0) {
-                try result.append(rule);
+                try result.append(allocator, rule);
                 continue;
             }
             if (command[0] == '-') continue;
 
             const command_removals = removals.get(command) orelse {
-                try result.append(rule);
+                try result.append(allocator, rule);
                 continue;
             };
             if (!rule.isDefault) {
-                try result.append(rule);
+                try result.append(allocator, rule);
                 continue;
             }
 
@@ -356,10 +356,10 @@ pub const KeybindingResolver = struct {
                     break;
                 }
             }
-            if (!is_removed) try result.append(rule);
+            if (!is_removed) try result.append(allocator, rule);
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Binds each alias command to the keybindings of its source. The caller
@@ -374,28 +374,28 @@ pub const KeybindingResolver = struct {
             return .{
                 .defaults = try allocator.dupe(*const ResolvedKeybindingItem, defaults),
                 .overrides = try allocator.dupe(*const ResolvedKeybindingItem, overrides),
-                .ownedItems = ArrayList(*ResolvedKeybindingItem).init(allocator),
+                .ownedItems = .empty,
             };
         }
 
-        var source_removals = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        defer source_removals.deinit();
-        for (defaults) |rule| try appendIfSourceRemoval(&source_removals, rule, aliases);
-        for (overrides) |rule| try appendIfSourceRemoval(&source_removals, rule, aliases);
+        var source_removals: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        defer source_removals.deinit(allocator);
+        for (defaults) |rule| try appendIfSourceRemoval(allocator, &source_removals, rule, aliases);
+        for (overrides) |rule| try appendIfSourceRemoval(allocator, &source_removals, rule, aliases);
 
-        var owned_items = ArrayList(*ResolvedKeybindingItem).init(allocator);
+        var owned_items: std.ArrayList(*ResolvedKeybindingItem) = .empty;
         errdefer {
             for (owned_items.items) |item| {
                 item.deinit(allocator);
                 allocator.destroy(item);
             }
-            owned_items.deinit();
+            owned_items.deinit(allocator);
         }
         const DefaultCtx = struct {
             allocator: Allocator,
             aliases: []const KeybindingAlias,
             source_removals: []const *const ResolvedKeybindingItem,
-            owned_items: *ArrayList(*ResolvedKeybindingItem),
+            owned_items: *std.ArrayList(*ResolvedKeybindingItem),
         };
 
         const inherit_context = DefaultCtx{
@@ -405,15 +405,15 @@ pub const KeybindingResolver = struct {
             .owned_items = &owned_items,
         };
 
-        var inherited_defaults = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        defer inherited_defaults.deinit();
-        var inherited_overrides = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        errdefer inherited_overrides.deinit();
+        var inherited_defaults: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        defer inherited_defaults.deinit(allocator);
+        var inherited_overrides: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        errdefer inherited_overrides.deinit(allocator);
         try inheritRules(&inherited_defaults, defaults, inherit_context);
         try inheritRules(&inherited_overrides, overrides, inherit_context);
 
-        var filtered_defaults = ArrayList(*const ResolvedKeybindingItem).init(allocator);
-        errdefer filtered_defaults.deinit();
+        var filtered_defaults: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        errdefer filtered_defaults.deinit(allocator);
         for (inherited_defaults.items) |rule| {
             var removed_with_source = false;
             for (aliases) |alias| {
@@ -430,27 +430,28 @@ pub const KeybindingResolver = struct {
                 }
                 if (removed_with_source) break;
             }
-            if (!removed_with_source) try filtered_defaults.append(rule);
+            if (!removed_with_source) try filtered_defaults.append(allocator, rule);
         }
 
         return .{
-            .defaults = try filtered_defaults.toOwnedSlice(),
-            .overrides = try inherited_overrides.toOwnedSlice(),
+            .defaults = try filtered_defaults.toOwnedSlice(allocator),
+            .overrides = try inherited_overrides.toOwnedSlice(allocator),
             .ownedItems = owned_items,
         };
     }
 
     fn appendIfSourceRemoval(
-        list: *ArrayList(*const ResolvedKeybindingItem),
+        allocator: Allocator,
+        list: *std.ArrayList(*const ResolvedKeybindingItem),
         rule: *const ResolvedKeybindingItem,
         aliases: []const KeybindingAlias,
     ) !void {
         for (aliases) |alias| {
             if (rule.command == null) continue;
-            const expected = try std.fmt.allocPrint(list.allocator, "-{s}", .{alias.source});
-            defer list.allocator.free(expected);
+            const expected = try std.fmt.allocPrint(allocator, "-{s}", .{alias.source});
+            defer allocator.free(expected);
             if (std.mem.eql(u8, rule.command.?, expected)) {
-                try list.append(rule);
+                try list.append(allocator, rule);
                 return;
             }
         }
@@ -458,12 +459,12 @@ pub const KeybindingResolver = struct {
 };
 
 fn inheritRules(
-    result: *ArrayList(*const ResolvedKeybindingItem),
+    result: *std.ArrayList(*const ResolvedKeybindingItem),
     rules: ItemList,
     context: anytype,
 ) !void {
     for (rules) |rule| {
-        try result.append(rule);
+        try result.append(context.allocator, rule);
         for (context.aliases) |alias| {
             if (rule.command != null and std.mem.eql(u8, rule.command.?, alias.source)) {
                 const alias_item = try context.allocator.create(ResolvedKeybindingItem);
@@ -479,8 +480,8 @@ fn inheritRules(
                     rule.isBuiltinExtension,
                     false,
                 );
-                try context.owned_items.append(alias_item);
-                try result.append(alias_item);
+                try context.owned_items.append(context.allocator, alias_item);
+                try result.append(context.allocator, alias_item);
             }
         }
     }
