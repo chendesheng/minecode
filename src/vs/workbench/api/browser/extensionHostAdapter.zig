@@ -8102,8 +8102,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
             const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
             const vm = multi.widget.getViewModel().?;
-            try std.testing.expectEqual(@as(usize, 3), vm.items.len);
-            const last = vm.items[2];
+            try std.testing.expectEqual(@as(usize, 3), vm.items().len);
+            const last = vm.items()[2];
             try std.testing.expect(multi.widget.impl.bindingFor(last) == null);
             for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             const command_id = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
@@ -8144,7 +8144,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Virtualized templates retain their editor contributions, not just
             // the native editor pointers. In-flight old model requests detach
             // before the same contribution is mounted on the last item.
-            const first_control = multi.widget.impl.bindingFor(vm.items[0]).?.editor.?;
+            const first_control = multi.widget.impl.bindingFor(vm.items()[0]).?.editor.?;
             const Lens = @import("../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
             const Find = @import("../../../editor/contrib/find/browser/findController.zig").FindController;
             const Word = @import("../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution;
@@ -8163,7 +8163,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Blur the composite before forcing viewport eviction.
             try multi.widget.setFocused(false);
             try multi.widget.impl.setScrollState(@intCast(multi.widget.impl.scroll_view.layout.scrollHeight), null);
-            try std.testing.expect(multi.widget.impl.bindingFor(vm.items[0]) == null);
+            try std.testing.expect(multi.widget.impl.bindingFor(vm.items()[0]) == null);
             const recycled = multi.widget.impl.bindingFor(last).?.editor.?;
             try std.testing.expectEqual(first_control, recycled);
             try std.testing.expectEqual(first_lens, recycled.modified_editor.getContribution(Lens).?);
