@@ -30,7 +30,7 @@ pub const MarkerChangeEvent = struct {
 const Bucket = struct {
     resource: Resource,
     key: []u8,
-    markers: std.array_list.Managed(*Marker),
+    markers: std.ArrayList(*Marker),
     truncated_owners: std.StringHashMap(void),
     owners: std.StringHashMap(void),
     retired_next: ?*Bucket = null,
@@ -105,7 +105,7 @@ pub const MarkerService = struct {
             marker.deinit(self.allocator);
             self.allocator.destroy(marker);
         }
-        bucket.markers.deinit();
+        bucket.markers.deinit(self.allocator);
         bucket.truncated_owners.deinit();
         bucket.owners.deinit();
         self.allocator.free(bucket.key);
@@ -179,14 +179,14 @@ pub const MarkerService = struct {
         bucket.* = .{
             .resource = try cloneResource(self.allocator, resource),
             .key = key,
-            .markers = std.array_list.Managed(*Marker).init(self.allocator),
+            .markers = .empty,
             .truncated_owners = std.StringHashMap(void).init(self.allocator),
             .owners = std.StringHashMap(void).init(self.allocator),
         };
         errdefer {
             var owned = bucket.resource;
             owned.deinit(self.allocator);
-            bucket.markers.deinit();
+            bucket.markers.deinit(self.allocator);
             bucket.owners.deinit();
         }
         try self.by_resource.put(key, bucket);
@@ -276,7 +276,7 @@ pub const MarkerService = struct {
         for (data) |item| {
             if (item.message.len == 0) continue;
             const marker = try self.createMarker(owner, bucket, item);
-            try bucket.markers.append(marker);
+            try bucket.markers.append(self.allocator, marker);
         }
 
         const keys = [_][]const u8{key};
@@ -347,7 +347,7 @@ pub const MarkerService = struct {
                 try owner_bucket.resources.put(bucket.key, bucket);
             }
             const marker = try self.createMarker(owner, bucket, entry.marker);
-            try bucket.markers.append(marker);
+            try bucket.markers.append(self.allocator, marker);
         }
 
         self.fire(changes.items);
@@ -397,8 +397,8 @@ pub const MarkerService = struct {
     }
 
     pub fn read(self: *MarkerService, allocator: Allocator, options: ReadOptions) ![]*Marker {
-        var result = std.array_list.Managed(*Marker).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*Marker) = .empty;
+        errdefer result.deinit(allocator);
         const take: usize = if (options.take) |value| value else 0;
 
         if (options.owner != null and options.resource != null) {
@@ -406,8 +406,8 @@ pub const MarkerService = struct {
             defer self.allocator.free(key);
             if (self.filters.get(key)) |state| {
                 if (!options.ignore_resource_filters) {
-                    try result.append(state.marker);
-                    return result.toOwnedSlice();
+                    try result.append(allocator, state.marker);
+                    return result.toOwnedSlice(allocator);
                 }
             }
             if (self.by_resource.get(key)) |bucket| {
@@ -415,10 +415,10 @@ pub const MarkerService = struct {
                     if (!std.mem.eql(u8, marker.owner, options.owner.?)) continue;
                     if (!accept(marker, options.severities)) continue;
                     if (take > 0 and result.items.len >= take) break;
-                    try result.append(marker);
+                    try result.append(allocator, marker);
                 }
             }
-            return result.toOwnedSlice();
+            return result.toOwnedSlice(allocator);
         }
 
         if (options.resource) |resource| {
@@ -426,23 +426,23 @@ pub const MarkerService = struct {
             defer self.allocator.free(key);
             if (self.filters.get(key)) |state| {
                 if (!options.ignore_resource_filters) {
-                    try result.append(state.marker);
-                    return result.toOwnedSlice();
+                    try result.append(allocator, state.marker);
+                    return result.toOwnedSlice(allocator);
                 }
             }
-            if (self.by_resource.get(key)) |bucket| try self.appendBucket(bucket, &result, take, options);
-            return result.toOwnedSlice();
+            if (self.by_resource.get(key)) |bucket| try self.appendBucket(allocator, bucket, &result, take, options);
+            return result.toOwnedSlice(allocator);
         }
 
         if (options.owner) |owner| {
             if (self.by_owner.get(owner)) |owner_bucket| {
                 var iterator = owner_bucket.resources.valueIterator();
                 while (iterator.next()) |bucket_ptr| {
-                    try self.appendBucket(bucket_ptr.*, &result, take, options);
+                    try self.appendBucket(allocator, bucket_ptr.*, &result, take, options);
                     if (take > 0 and result.items.len >= take) break;
                 }
             }
-            return result.toOwnedSlice();
+            return result.toOwnedSlice(allocator);
         }
 
         var iterator = self.by_resource.valueIterator();
@@ -450,18 +450,18 @@ pub const MarkerService = struct {
             const bucket = bucket_ptr.*;
             if (self.filters.get(bucket.key)) |state| {
                 if (!options.ignore_resource_filters) {
-                    try result.append(state.marker);
+                    try result.append(allocator, state.marker);
                     if (take > 0 and result.items.len >= take) break;
                     continue;
                 }
             }
-            try self.appendBucket(bucket, &result, take, options);
+            try self.appendBucket(allocator, bucket, &result, take, options);
             if (take > 0 and result.items.len >= take) break;
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
-    fn appendBucket(self: *MarkerService, bucket: *Bucket, result: *std.array_list.Managed(*Marker), take: usize, options: ReadOptions) !void {
+    fn appendBucket(self: *MarkerService, allocator: Allocator, bucket: *Bucket, result: *std.ArrayList(*Marker), take: usize, options: ReadOptions) !void {
         _ = self;
         for (bucket.markers.items) |marker| {
             if (options.owner) |owner| {
@@ -469,7 +469,7 @@ pub const MarkerService = struct {
             }
             if (!accept(marker, options.severities)) continue;
             if (take > 0 and result.items.len >= take) return;
-            try result.append(marker);
+            try result.append(allocator, marker);
         }
     }
 

@@ -264,11 +264,11 @@ pub const MarkerDecorationsService = struct {
         const exceeded = count > MAX_MARKER_DECORATIONS_LIMIT;
         if (exceeded) count = MAX_MARKER_DECORATIONS_LIMIT;
 
-        var filtered = std.array_list.Managed(*Marker).init(self.allocator);
-        defer filtered.deinit();
+        var filtered: std.ArrayList(*Marker) = .empty;
+        defer filtered.deinit(self.allocator);
         for (read[0..count]) |marker| {
             if (self.isSuppressed(entry.key, marker)) continue;
-            try filtered.append(marker);
+            try filtered.append(self.allocator, marker);
         }
 
         if (try entry.decorations.update(filtered.items)) {
@@ -377,11 +377,11 @@ const MarkerDecorations = struct {
     fn update(self: *MarkerDecorations, markers_list: []const *Marker) !bool {
         var old_ids = std.array_list.Managed(u64).init(self.allocator);
         defer old_ids.deinit();
-        var added = std.array_list.Managed(*Marker).init(self.allocator);
-        defer added.deinit();
+        var added: std.ArrayList(*Marker) = .empty;
+        defer added.deinit(self.allocator);
 
         for (markers_list) |marker| {
-            if (!self.by_marker.contains(marker)) try added.append(marker);
+            if (!self.by_marker.contains(marker)) try added.append(self.allocator, marker);
         }
         var iterator = self.by_marker.iterator();
         while (iterator.next()) |entry| {
