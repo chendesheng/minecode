@@ -445,65 +445,65 @@ pub const OutgoingViewModelEvent = union(OutgoingViewModelEventKind) {
 
 pub const ViewModelEventsCollector = struct {
     allocator: Allocator,
-    view_events: std.array_list.Managed(ViewEvent),
-    outgoing_events: std.array_list.Managed(OutgoingViewModelEvent),
+    view_events: std.ArrayList(ViewEvent),
+    outgoing_events: std.ArrayList(OutgoingViewModelEvent),
 
     pub fn init(allocator: Allocator) ViewModelEventsCollector {
         return .{
             .allocator = allocator,
-            .view_events = std.array_list.Managed(ViewEvent).init(allocator),
-            .outgoing_events = std.array_list.Managed(OutgoingViewModelEvent).init(allocator),
+            .view_events = .empty,
+            .outgoing_events = .empty,
         };
     }
 
     pub fn deinit(self: *ViewModelEventsCollector) void {
-        self.view_events.deinit();
-        self.outgoing_events.deinit();
+        self.view_events.deinit(self.allocator);
+        self.outgoing_events.deinit(self.allocator);
     }
 
     pub fn emitViewEvent(self: *ViewModelEventsCollector, event: ViewEvent) !void {
-        try self.view_events.append(event);
+        try self.view_events.append(self.allocator, event);
     }
 
     pub fn emitOutgoingEvent(self: *ViewModelEventsCollector, event: OutgoingViewModelEvent) !void {
-        try self.outgoing_events.append(event);
+        try self.outgoing_events.append(self.allocator, event);
     }
 };
 
 pub const ViewModelEventDispatcher = struct {
     allocator: Allocator,
     on_event: Emitter(OutgoingViewModelEvent),
-    event_handlers: std.array_list.Managed(*ViewEventHandler),
-    view_event_queue: ?std.array_list.Managed(ViewEvent),
+    event_handlers: std.ArrayList(*ViewEventHandler),
+    view_event_queue: ?std.ArrayList(ViewEvent),
     is_consuming_view_event_queue: bool,
     collector: ?ViewModelEventsCollector,
     collector_cnt: usize,
-    outgoing_events: std.array_list.Managed(OutgoingViewModelEvent),
+    outgoing_events: std.ArrayList(OutgoingViewModelEvent),
 
     pub fn init(allocator: Allocator) ViewModelEventDispatcher {
         return .{
             .allocator = allocator,
             .on_event = Emitter(OutgoingViewModelEvent).init(allocator),
-            .event_handlers = std.array_list.Managed(*ViewEventHandler).init(allocator),
+            .event_handlers = .empty,
             .view_event_queue = null,
             .is_consuming_view_event_queue = false,
             .collector = null,
             .collector_cnt = 0,
-            .outgoing_events = std.array_list.Managed(OutgoingViewModelEvent).init(allocator),
+            .outgoing_events = .empty,
         };
     }
 
     pub fn deinit(self: *ViewModelEventDispatcher) void {
         if (self.view_event_queue) |*queue| {
-            queue.deinit();
+            queue.deinit(self.allocator);
             self.view_event_queue = null;
         }
         if (self.collector) |*collector| {
             collector.deinit();
             self.collector = null;
         }
-        self.outgoing_events.deinit();
-        self.event_handlers.deinit();
+        self.outgoing_events.deinit(self.allocator);
+        self.event_handlers.deinit(self.allocator);
         self.on_event.deinit();
     }
 
@@ -521,7 +521,7 @@ pub const ViewModelEventDispatcher = struct {
                 }
             }
         }
-        self.outgoing_events.append(event) catch {};
+        self.outgoing_events.append(self.allocator, event) catch {};
     }
 
     fn emitOutgoingEvents(self: *ViewModelEventDispatcher) void {
@@ -539,7 +539,7 @@ pub const ViewModelEventDispatcher = struct {
                 std.log.warn("Detected duplicate listener in ViewEventDispatcher", .{});
             }
         }
-        self.event_handlers.append(handler) catch {};
+        self.event_handlers.append(self.allocator, handler) catch {};
     }
 
     pub fn removeViewEventHandler(self: *ViewModelEventDispatcher, handler: *ViewEventHandler) void {
@@ -580,11 +580,11 @@ pub const ViewModelEventDispatcher = struct {
 
     fn emitMany(self: *ViewModelEventDispatcher, events: []const ViewEvent) void {
         if (self.view_event_queue) |*queue| {
-            queue.appendSlice(events) catch return;
+            queue.appendSlice(self.allocator, events) catch return;
         } else {
-            var queue = std.array_list.Managed(ViewEvent).init(self.allocator);
-            queue.appendSlice(events) catch {
-                queue.deinit();
+            var queue: std.ArrayList(ViewEvent) = .empty;
+            queue.appendSlice(self.allocator, events) catch {
+                queue.deinit(self.allocator);
                 return;
             };
             self.view_event_queue = queue;
@@ -606,7 +606,7 @@ pub const ViewModelEventDispatcher = struct {
             // Use a clone of the handler list; handlers may remove themselves.
             const handlers = self.allocator.dupe(*ViewEventHandler, self.event_handlers.items) catch {
                 var owned = queue;
-                owned.deinit();
+                owned.deinit(self.allocator);
                 return;
             };
             defer self.allocator.free(handlers);
@@ -614,7 +614,7 @@ pub const ViewModelEventDispatcher = struct {
             for (handlers) |handler| handler.handleEvents(queue.items);
 
             var owned = queue;
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
     }
 };
