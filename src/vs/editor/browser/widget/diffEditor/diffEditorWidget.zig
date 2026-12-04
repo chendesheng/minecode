@@ -742,7 +742,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.gutter_toolbar = .{ .allocator = allocator, .model = self.view_model, .original = original_editor, .modified = modified_editor };
             errdefer self.gutter_toolbar.deinit();
             try self.view_model.initializeUnchangedRegions(normalized_options.hide_unchanged_regions, normalized_options.hide_unchanged_regions_minimum_line_count, normalized_options.hide_unchanged_regions_context_line_count);
-            self.overview.init(allocator, original_editor, modified_editor);
+            try self.overview.init(allocator, original_editor, modified_editor);
             self.zones.init(allocator, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), modified_view.terminal_view_host, modified_view.lineStyleFunction(), modified_view.decorationBitsFunction(), normalized_options.render_indicators, self.state().?.mappings);
             self.zones.setRevertHandler(self, revertZoneArrow);
             errdefer self.zones.deinit();

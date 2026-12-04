@@ -24,15 +24,25 @@ const ScrollbarState = @import("../../../../../base/browser/ui/scrollbar/scrollb
 const ViewEventHandler = @import("../../../../common/viewEventHandler.zig").ViewEventHandler;
 const events = @import("../../../../common/viewEvents.zig");
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
+const observableModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 
 pub const width: usize = 2;
+
+pub const Markers = struct {
+    original: []?ruler.Marker,
+    modified: []?ruler.Marker,
+};
+
+fn disposeMarkers(_: ?*anyopaque, allocator: Allocator, value: Markers) void {
+    if (value.original.len > 0) allocator.free(value.original);
+    if (value.modified.len > 0) allocator.free(value.modified);
+}
 
 pub const OverviewRulerFeature = struct {
     allocator: Allocator,
     background: ?ui.Color = null,
     handler: ViewEventHandler = .{},
-    original: []?ruler.Marker = &.{},
-    modified: []?ruler.Marker = &.{},
+    markers_observable: *observableModule.ObservableValue(Markers, void),
     drag: ?struct { row: usize, state: ScrollbarState } = null,
     /// Pointer is over the viewport thumb (hover tint, upstream `.diffViewport:hover`).
     hovered: bool = false,
@@ -91,8 +101,11 @@ pub const OverviewRulerFeature = struct {
         self.cancelDrag();
     }
 
-    pub fn init(self: *OverviewRulerFeature, allocator: Allocator, original: *Editor, modified: *Editor) void {
-        self.* = .{ .allocator = allocator };
+    pub fn init(self: *OverviewRulerFeature, allocator: Allocator, original: *Editor, modified: *Editor) !void {
+        const markers = try observableModule.observableValue(Markers, void, allocator, "OverviewRulerFeature.markers", .{ .original = &.{}, .modified = &.{} }, null);
+        errdefer markers.destroy();
+        markers.dispose_value = disposeMarkers;
+        self.* = .{ .allocator = allocator, .markers_observable = markers };
         self.handler = ViewEventHandler.init(self, .{
             .onLineMappingChanged = onMapping,
             .onZonesChanged = onZones,
@@ -107,8 +120,7 @@ pub const OverviewRulerFeature = struct {
         self.cancelDrag();
         original.removeViewEventHandler(&self.handler);
         modified.removeViewEventHandler(&self.handler);
-        self.allocator.free(self.original);
-        self.allocator.free(self.modified);
+        self.markers_observable.destroy();
     }
 
     fn onMapping(_: *anyopaque, _: *const events.ViewLineMappingChangedEvent) bool {
@@ -159,10 +171,7 @@ pub const OverviewRulerFeature = struct {
         const left = try ruler.render(self.allocator, original_zones.items, &.{}, .{ .canvas_height = height, .outer_height = original.scrollHeight(), .hide_cursor = true });
         errdefer self.allocator.free(left);
         const right = try ruler.render(self.allocator, modified_zones.items, &.{}, .{ .canvas_height = height, .outer_height = modified.scrollHeight(), .hide_cursor = true });
-        self.allocator.free(self.original);
-        self.allocator.free(self.modified);
-        self.original = left;
-        self.modified = right;
+        self.markers_observable.set(.{ .original = left, .modified = right }, null, null);
         self.height = height;
         self.handler.onDidRender();
     }
@@ -173,6 +182,14 @@ pub const OverviewRulerFeature = struct {
 
     /// Builds the two ruler lanes and the viewport thumb as DOM cells. The
     /// marker projection and scrollbar state are the ported upstream ones.
+    pub fn currentMarkers(self: *const OverviewRulerFeature) Markers {
+        return self.markers_observable.get();
+    }
+
+    pub fn markersObservable(self: *OverviewRulerFeature) @import("../../../../../base/common/observableInternal/base.zig").Observable(Markers) {
+        return self.markers_observable.observable();
+    }
+
     pub fn renderDom(self: *const OverviewRulerFeature, canvas: *diff_chrome.Canvas, x: usize, y: usize, modified: *Editor, removed: ui.Color, inserted: ui.Color, thumb: ui.Color) !void {
         const state = scrollbar(modified, self.height);
         const first: usize = @intFromFloat(@max(0, state.getSliderPosition()));
@@ -180,7 +197,7 @@ pub const OverviewRulerFeature = struct {
         _ = try canvas.part("diff-overview-ruler", x, y, width, self.height);
         if (self.background) |background| try canvas.background(0, 0, width, self.height, background);
         for (0..self.height) |row| {
-            for ([_][]?ruler.Marker{ self.original, self.modified }, [_]ui.Color{ removed, inserted }, 0..) |markers, color, lane| {
+            for ([_][]?ruler.Marker{ self.currentMarkers().original, self.currentMarkers().modified }, [_]ui.Color{ removed, inserted }, 0..) |markers, color, lane| {
                 const glyph: u21 = if (markers[row]) |marker| switch (marker.vertical) {
                     .full => '█',
                     .upper => '▀',
@@ -270,15 +287,15 @@ test "overviewRulerFeature: per-side markers for each change kind" {
     defer allocator.free(mappings);
     for (mappings, diff.changes) |*mapping, change| mapping.* = .{ .line_range_mapping = change };
     var feature: OverviewRulerFeature = undefined;
-    feature.init(allocator, original, modified);
+    try feature.init(allocator, original, modified);
     defer feature.deinit(original, modified);
     try feature.prepareRender(mappings, original, modified, 8);
     var has_original = false;
     var has_modified = false;
-    for (feature.original) |marker| if (marker != null) {
+    for (feature.currentMarkers().original) |marker| if (marker != null) {
         has_original = true;
     };
-    for (feature.modified) |marker| if (marker != null) {
+    for (feature.currentMarkers().modified) |marker| if (marker != null) {
         has_modified = true;
     };
     try std.testing.expect(has_original);
