@@ -86,7 +86,7 @@ pub const PasteDropHost = struct {
     allocator: Allocator,
     services: Services,
     shared: controller_mod.CopyPasteControllerShared,
-    bindings: std.array_list.Managed(*Binding),
+    bindings: std.ArrayList(*Binding),
     /// Heap copy of `Services.language_features`; the per-editor controllers
     /// retain this pointer for their lifetime.
     language_features: *features.ILanguageFeaturesService,
@@ -101,7 +101,7 @@ pub const PasteDropHost = struct {
             .allocator = allocator,
             .services = services,
             .shared = controller_mod.CopyPasteControllerShared.init(allocator),
-            .bindings = std.array_list.Managed(*Binding).init(allocator),
+            .bindings = .empty,
             .language_features = language_features,
         };
         return self;
@@ -112,7 +112,7 @@ pub const PasteDropHost = struct {
             const binding = self.bindings.pop().?;
             binding.destroy();
         }
-        self.bindings.deinit();
+        self.bindings.deinit(self.allocator);
         self.shared.deinit();
         self.allocator.destroy(self.language_features);
     }
@@ -134,7 +134,7 @@ pub const PasteDropHost = struct {
         if (self.findBinding(editor) != null or editor.paste_drop_boundary != null) return;
         const binding = try Binding.create(self, editor);
         errdefer binding.destroy();
-        try self.bindings.append(binding);
+        try self.bindings.append(self.allocator, binding);
         binding.dispose_listener = editor.on_will_dispose.listen(binding, Binding.onEditorWillDispose) catch |err| {
             _ = self.bindings.pop();
             return err;
