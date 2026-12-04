@@ -240,7 +240,7 @@ comparison at the pinned upstream commit classifies the files as follows:
      `diffEditorDecorations` now publishes an owned decoration set, and the
      config/revert/gutter selection and action observables are landed via
      `observableCodeEditor`.
-  5. Widget/impl publishes the active control observable; the view model
+  5. Widget/impl publishes active-control and visible-item observables; the view model
      publishes items, active/focused/loading, collapsed/focus/template data,
      the virtualized manager publishes its template binding,
      hidden/size/max-scroll state, and compressed-scroll item changes are
