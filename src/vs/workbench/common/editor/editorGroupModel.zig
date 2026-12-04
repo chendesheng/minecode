@@ -668,13 +668,13 @@ pub const EditorGroupModel = struct {
         allocator: Allocator,
         registry: *editor_factory.EditorFactoryRegistry,
     ) !SerializedEditorGroupModel {
-        var serialized_editors = std.array_list.Managed(SerializedEditorInput).init(allocator);
+        var serialized_editors: std.ArrayList(SerializedEditorInput) = .empty;
         errdefer {
             for (serialized_editors.items) |entry| {
                 allocator.free(entry.id);
                 allocator.free(entry.value);
             }
-            serialized_editors.deinit();
+            serialized_editors.deinit(allocator);
         }
 
         var serializable_editors: std.ArrayList(*EditorInput) = .empty;
@@ -690,7 +690,7 @@ pub const EditorGroupModel = struct {
                 if (serializer.canSerialize(serializer.context, input)) {
                     if (try serializer.serialize(serializer.context, input, allocator)) |value| {
                         can_serialize = true;
-                        try serialized_editors.append(.{
+                        try serialized_editors.append(allocator, .{
                             .id = try allocator.dupe(u8, input.type_id),
                             .value = @constCast(value),
                         });
@@ -718,7 +718,7 @@ pub const EditorGroupModel = struct {
         return .{
             .id = self.id,
             .locked = self.locked,
-            .editors = try serialized_editors.toOwnedSlice(),
+            .editors = try serialized_editors.toOwnedSlice(allocator),
             .mru = try serializable_mru.toOwnedSlice(),
             .preview = serializable_preview,
             .sticky = if (serializable_sticky >= 0) serializable_sticky else null,
