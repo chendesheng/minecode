@@ -35,6 +35,7 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
         .modified = .{ .uri = working.model.uri(), .input = .{ .file = file } },
     }});
     try testing.expectEqualStrings("Commit (1 file)", input.base.getName());
+    try testing.expectEqualStrings("Commit (1 file)", input.nameObservable().get());
     try testing.expect(input.base.isReadonly());
     try testing.expect(!input.base.isDirty());
     var queue: dispatch.Queue = .{ .io = testing.io };

@@ -149,7 +149,7 @@ pub const MultiDiffEditorInput = struct {
     source_uri: []u8,
     label: []u8,
     has_explicit_label: bool,
-    name: []u8,
+    name_observable: *observableModule.ObservableValue([]u8, void),
     is_transient: bool,
     document_set: model.MultiDiffEditorModel,
     vm: ?*view_model.MultiDiffEditorViewModel = null,
@@ -321,14 +321,12 @@ pub const MultiDiffEditorInput = struct {
         if (self.resolved_label) |previous| self.allocator.free(previous);
         self.resolved_label = label;
         self.resolved_resource_count = count;
-        if (std.mem.eql(u8, name, self.name)) {
+        if (std.mem.eql(u8, name, self.currentName())) {
             self.allocator.free(name);
             return;
         }
-        const previous = self.name;
-        self.name = name;
-        self.base.name = name;
-        defer self.allocator.free(previous);
+        self.name_observable.set(name, null, null);
+        self.base.name = self.currentName();
         self.base.fireLabel() catch {};
     }
 
@@ -360,6 +358,18 @@ pub const MultiDiffEditorInput = struct {
         return self.is_resolving_documents_observable.observable();
     }
 
+    pub fn currentName(self: *const MultiDiffEditorInput) []const u8 {
+        return self.name_observable.get();
+    }
+
+    pub fn nameObservable(self: *MultiDiffEditorInput) @import("../../../../base/common/observableInternal/base.zig").Observable([]u8) {
+        return self.name_observable.observable();
+    }
+
+    fn disposeName(_: ?*anyopaque, allocator: Allocator, value: []u8) void {
+        if (value.len > 0) allocator.free(value);
+    }
+
     pub fn create(allocator: Allocator, source_uri: []const u8, label: ?[]const u8, transient: bool) !*MultiDiffEditorInput {
         const self = try allocator.create(MultiDiffEditorInput);
         errdefer allocator.destroy(self);
@@ -369,6 +379,9 @@ pub const MultiDiffEditorInput = struct {
         errdefer allocator.free(owned_label);
         const name = try allocator.dupe(u8, owned_label);
         errdefer allocator.free(name);
+        const name_observable = try observableModule.observableValue([]u8, void, allocator, "MultiDiffEditorInput.name", name, null);
+        errdefer name_observable.destroy();
+        name_observable.dispose_value = disposeName;
         const resolving = try observableModule.observableValue(bool, void, allocator, "MultiDiffEditorInput.isResolvingDocuments", false, null);
         errdefer resolving.destroy();
         self.* = .{
@@ -377,7 +390,7 @@ pub const MultiDiffEditorInput = struct {
             .source_uri = uri,
             .label = owned_label,
             .has_explicit_label = label != null,
-            .name = name,
+            .name_observable = name_observable,
             .is_transient = transient,
             .document_set = .init(allocator),
             .is_resolving_documents_observable = resolving,
@@ -385,7 +398,7 @@ pub const MultiDiffEditorInput = struct {
         };
         self.base.impl = self;
         self.base.resource = self.source_uri;
-        self.base.name = self.name;
+        self.base.name = self.currentName();
         self.base.editor_id = "default";
         self.base.capabilities = editor_common.EditorInputCapabilities.Readonly;
         self.base.matches_fn = matches;
@@ -430,7 +443,7 @@ pub const MultiDiffEditorInput = struct {
         self.allocator.free(self.source_uri);
         self.allocator.free(self.label);
         if (self.resolved_label) |name| self.allocator.free(name);
-        self.allocator.free(self.name);
+        self.name_observable.destroy();
         self.allocator.destroy(self);
     }
     pub fn interface(self: *MultiDiffEditorInput) *EditorInput {
@@ -600,17 +613,14 @@ pub const MultiDiffEditorInput = struct {
         }
         const name = try self.formatName(self.resolved_label orelse self.label, self.resolved_resource_count orelse entries.len);
         const previous = self.entries;
-        const previous_name = self.name;
+        const name_changed = !std.mem.eql(u8, name, self.currentName());
         self.entries = entries;
-        self.name = name;
-        self.base.name = name;
+        self.name_observable.set(name, null, null);
+        self.base.name = self.currentName();
         adopted = true;
-        defer {
-            self.releaseEntries(previous);
-            self.allocator.free(previous_name);
-        }
+        defer self.releaseEntries(previous);
         try self.document_set.setOwnedDocuments(documents);
-        if (!std.mem.eql(u8, previous_name, name)) try self.base.fireLabel();
+        if (name_changed) try self.base.fireLabel();
         try self.base.fireDirty();
     }
     fn onSideDirty(_: void, self: *MultiDiffEditorInput) !void {
