@@ -71,7 +71,7 @@ pub const Controller = struct {
     model: *TextModel,
     store: IBackgroundTokenizationStore,
     states: TokenizationStateStore,
-    pending_changes: ArrayList(PendingChange),
+    pending_changes: std.ArrayList(PendingChange),
     state_arena: std.heap.ArenaAllocator,
     initial_state: IState,
     max_tokenization_line_length: *const usize,
@@ -97,13 +97,13 @@ pub const Controller = struct {
             .model = model,
             .store = store,
             .states = TokenizationStateStore.init(allocator),
-            .pending_changes = ArrayList(PendingChange).init(allocator),
+            .pending_changes = .empty,
             .state_arena = arena,
             .initial_state = initial,
             .max_tokenization_line_length = max_tokenization_line_length,
         };
         errdefer self.states.deinit();
-        errdefer self.pending_changes.deinit();
+        errdefer self.pending_changes.deinit(self.allocator);
 
         var text = try model.getValue(.TextDefined, false);
         defer text.deinit();
@@ -131,7 +131,7 @@ pub const Controller = struct {
     pub fn deinit(self: *Controller) void {
         self.disposed = true;
         for (self.pending_changes.items) |*change| change.deinit(self.allocator);
-        self.pending_changes.deinit();
+        self.pending_changes.deinit(self.allocator);
         self.states.deinit();
         self.state_arena.deinit();
         self.allocator.destroy(self);
@@ -324,7 +324,7 @@ pub const Controller = struct {
             changes[i] = .{ .range = change.range, .text = pending.texts[i].retain() };
         }
 
-        self.pending_changes.append(pending) catch return;
+        self.pending_changes.append(self.allocator, pending) catch return;
         pending_moved = true;
         self.host.enqueue(self.host.context, .{ .accept_model_changed = .{
             .controller_id = self.id,
