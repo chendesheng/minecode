@@ -87,6 +87,7 @@ const HistoryService = history_mod.HistoryService;
 const history_common = @import("../vs/workbench/services/history/common/history.zig");
 const commands_mod = @import("../vs/workbench/browser/commands.zig");
 const CommandRegistry = commands_mod.CommandRegistry;
+const platform_commands = @import("../vs/platform/commands/common/commands.zig");
 const SimpleBrowserManager = @import("../extensions/simple-browser/src/simpleBrowserManager.zig").SimpleBrowserManager;
 const terminal_platform = @import("../vs/platform/terminal/common/terminal.zig");
 const quick_access_mod = @import("../vs/workbench/browser/quickaccess.zig");
@@ -469,6 +470,11 @@ pub const TerminalWorkbench = struct {
     editor_service: ?*keybinding_service.KeybindingService = null,
     /// Window-owned copy/paste/drop controllers; one binding per editor view.
     paste_drop: ?*paste_drop_host_mod.PasteDropHost = null,
+    /// Portable clipboard contribution handlers captured before the terminal
+    /// paste/drop host overrides them; used when no paste host is attached.
+    clipboard_copy_fallback: ?platform_commands.Command = null,
+    clipboard_cut_fallback: ?platform_commands.Command = null,
+    clipboard_paste_fallback: ?platform_commands.Command = null,
     /// Editor that owns the key event currently being dispatched through the
     /// editor keybinding service.
     editor_keybinding_target: ?*Editor = null,
@@ -805,6 +811,9 @@ pub const TerminalWorkbench = struct {
         self.markdown_workspace_symbols_registration = null;
         self.markdown_open_link = null;
         self.paste_drop = null;
+        self.clipboard_copy_fallback = null;
+        self.clipboard_cut_fallback = null;
+        self.clipboard_paste_fallback = null;
         self.language_features = null;
         self.document_semantic_tokens = null;
         self.marker_service = null;
@@ -2074,6 +2083,20 @@ pub const TerminalWorkbench = struct {
         return @import("workbenchServices.zig").extensionHostServices(self);
     }
 
+    fn overrideCommand(
+        self: *TerminalWorkbench,
+        id: []const u8,
+        run: *const fn (*anyopaque) anyerror!void,
+        fallback: *?platform_commands.Command,
+    ) !void {
+        fallback.* = self.commands.platform.get(id);
+        try self.commands.platform.register(.{
+            .id = id,
+            .context = self,
+            .run = run,
+        });
+    }
+
     fn registerActions(self: *TerminalWorkbench) !void {
         const main = @import("../vs/workbench/workbench.common.main.zig");
         try main.registerActions(&self.commands, self.instantiation, .{
@@ -2107,27 +2130,13 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
         });
-        // Clipboard contribution. The editor keybindings route the same ids
-        // through `executeEditorCommand`; palette execution resolves the
-        // active editor here.
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = "editor.action.clipboardCopyAction", .title = "Copy" },
-            .f1 = true,
-            .context = self,
-            .run_fn = runCopyAction,
-        });
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = "editor.action.clipboardCutAction", .title = "Cut" },
-            .f1 = true,
-            .context = self,
-            .run_fn = runCutAction,
-        });
-        try self.commands.registerEditorAction(self.instantiation, .{
-            .command = .{ .id = "editor.action.clipboardPasteAction", .title = "Paste" },
-            .f1 = true,
-            .context = self,
-            .run_fn = runPasteAction,
-        });
+        // The portable clipboard contribution owns the palette entries. Keep
+        // those registrations, but route their command handlers through the
+        // terminal paste/drop host so copy metadata and paste providers stay
+        // active for palette and keybinding execution alike.
+        try self.overrideCommand("editor.action.clipboardCopyAction", runCopyAction, &self.clipboard_copy_fallback);
+        try self.overrideCommand("editor.action.clipboardCutAction", runCutAction, &self.clipboard_cut_fallback);
+        try self.overrideCommand("editor.action.clipboardPasteAction", runPasteAction, &self.clipboard_paste_fallback);
         // Upstream `editor.changePasteType`/`editor.changeDropType` open the
         // post-edit variant picker for the pending edit.
         try self.commands.registerEditorAction(self.instantiation, .{
@@ -6759,25 +6768,32 @@ fn paletteEditor(host: *TerminalWorkbench) ?*Editor {
     return host.code_editor_api.getFocusedCodeEditor();
 }
 
-fn runCopyAction(context: *anyopaque, _: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
+fn runCopyAction(context: *anyopaque) anyerror!void {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const paste_drop = host.paste_drop orelse return;
-    const editor = paletteEditor(host) orelse return;
-    try paste_drop.copy(editor, false);
+    if (host.paste_drop) |paste_drop| {
+        const editor = paletteEditor(host) orelse return;
+        return paste_drop.copy(editor, false);
+    }
+    if (host.clipboard_copy_fallback) |command| try command.execute();
 }
 
-fn runCutAction(context: *anyopaque, _: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
+fn runCutAction(context: *anyopaque) anyerror!void {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const paste_drop = host.paste_drop orelse return;
-    const editor = paletteEditor(host) orelse return;
-    try paste_drop.copy(editor, true);
+    if (host.paste_drop) |paste_drop| {
+        const editor = paletteEditor(host) orelse return;
+        return paste_drop.copy(editor, true);
+    }
+    if (host.clipboard_cut_fallback) |command| try command.execute();
 }
 
-fn runPasteAction(context: *anyopaque, _: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
+fn runPasteAction(context: *anyopaque) anyerror!void {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const paste_drop = host.paste_drop orelse return;
-    const editor = paletteEditor(host) orelse return;
-    _ = try paste_drop.pasteFromClipboard(editor);
+    if (host.paste_drop) |paste_drop| {
+        const editor = paletteEditor(host) orelse return;
+        _ = try paste_drop.pasteFromClipboard(editor);
+        return;
+    }
+    if (host.clipboard_paste_fallback) |command| try command.execute();
 }
 
 fn runChangePasteTypeAction(context: *anyopaque, _: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) anyerror!void {
