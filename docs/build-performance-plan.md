@@ -444,7 +444,11 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   and a follow-up pass migrated the aliased `ArrayList(Range)` uses in the
   vim/helix engines, smart select, folding, word highlighter, view-model lines
   and text-model search. All six type families are gone; the total
-  `AlignedManaged` count is now 5,916 (from 6,017).
+  `AlignedManaged` count is now 5,906 (from 6,017). A second pass removed
+  every managed `u16`, `i32` and `[]const []const u8` list (encoding units,
+  observable recorder logs, menu snapshot groups) and the direct `u32`
+  lists; the few remaining `u32` symbols come from generic/test code and
+  dependencies.
 - Pending: the remaining high-fan-in types are much larger migrations:
   `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
   `usize`/large struct lists are similar. Each type only removes the duplicate
