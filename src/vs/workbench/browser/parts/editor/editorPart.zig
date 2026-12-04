@@ -60,7 +60,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         part_options: struct { show_tabs: layout_service.EditorTabsMode = .multiple, breadcrumbs_enabled: bool = false } = .{},
         allocator: Allocator,
         service: *editor_groups.EditorGroupsService,
-        group_views: std.array_list.Managed(*GroupView),
+        group_views: std.ArrayList(*GroupView),
         root: *LayoutNode,
         grid_element: ?*ui.Node = null,
         /// Cell-border terminals draw dividers on cell edges. The glyph
@@ -96,12 +96,12 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .base = Part.init(allocator, .editor, Self),
                 .allocator = allocator,
                 .service = service,
-                .group_views = std.array_list.Managed(*GroupView).init(allocator),
+                .group_views = .empty,
                 .root = undefined,
             };
             self.base.create_content_area = createContentArea;
             errdefer self.base.deinit();
-            errdefer self.group_views.deinit();
+            errdefer self.group_views.deinit(self.allocator);
 
             errdefer for (self.group_views.items) |view| {
                 view.deinit();
@@ -171,7 +171,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 view.deinit();
                 self.allocator.destroy(view);
             }
-            self.group_views.deinit();
+            self.group_views.deinit(self.allocator);
             grid.deinitRoot(*GroupView, self.allocator, self.root);
             self.allocator.destroy(self);
         }
@@ -717,10 +717,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// binary split tree (first branch before second). The workbench uses
         /// this for first/last/next/previous group commands.
         pub fn orderedViews(self: *Self, allocator: Allocator) ![]*GroupView {
-            var views = std.array_list.Managed(*GroupView).init(allocator);
-            errdefer views.deinit();
-            try collectOrdered(GroupView, self.root, &views);
-            return views.toOwnedSlice();
+            var views: std.ArrayList(*GroupView) = .empty;
+            errdefer views.deinit(allocator);
+            try collectOrdered(GroupView, self.root, allocator, &views);
+            return views.toOwnedSlice(allocator);
         }
 
         /// Moves `source` beside `target` without destroying either view.
@@ -890,7 +890,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             // Upstream `doCreateGroupView`: a focused group becomes the active
             // group (`doSetGroupActive`); the group view owns the focus event.
             _ = try view.on_did_focus.listen(self, onGroupDidFocus);
-            try self.group_views.append(view);
+            try self.group_views.append(self.allocator, view);
             return view;
         }
 
@@ -940,12 +940,12 @@ pub fn EditorPart(comptime GroupView: type) type {
     };
 }
 
-fn collectOrdered(comptime T: type, node: *grid.Node(*T), views: *std.array_list.Managed(*T)) !void {
+fn collectOrdered(comptime T: type, node: *grid.Node(*T), allocator: Allocator, views: *std.ArrayList(*T)) !void {
     switch (node.kind) {
-        .leaf => |value| try views.append(value),
+        .leaf => |value| try views.append(allocator, value),
         .split => |split| {
-            try collectOrdered(T, split.first, views);
-            try collectOrdered(T, split.second, views);
+            try collectOrdered(T, split.first, allocator, views);
+            try collectOrdered(T, split.second, allocator, views);
         },
     }
 }
