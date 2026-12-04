@@ -54,7 +54,7 @@ const Persisted = struct {
 pub const SecretStorageService = struct {
     allocator: Allocator,
     backend: ?Backend,
-    entries: std.array_list.Managed(Entry),
+    entries: std.ArrayList(Entry),
     loaded: bool = false,
     onDidChangeSecret: Emitter(Change),
 
@@ -67,7 +67,7 @@ pub const SecretStorageService = struct {
         self.* = .{
             .allocator = allocator,
             .backend = backend,
-            .entries = std.array_list.Managed(Entry).init(allocator),
+            .entries = .empty,
             .onDidChangeSecret = Emitter(Change).init(allocator),
         };
         self.load();
@@ -76,7 +76,7 @@ pub const SecretStorageService = struct {
 
     pub fn deinit(self: *SecretStorageService) void {
         for (self.entries.items) |entry| entry.free(self.allocator);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
         self.onDidChangeSecret.deinit();
         self.allocator.destroy(self);
     }
@@ -115,7 +115,7 @@ pub const SecretStorageService = struct {
                 erase(self.allocator, self.entries.items[index].value);
                 self.entries.items[index].value = value;
             } else {
-                self.entries.append(.{ .scope = scope, .key = key, .value = value }) catch {
+                self.entries.append(self.allocator, .{ .scope = scope, .key = key, .value = value }) catch {
                     self.allocator.free(scope);
                     self.allocator.free(key);
                     erase(self.allocator, value);
@@ -155,7 +155,7 @@ pub const SecretStorageService = struct {
             self.allocator.free(scope_copy);
             self.allocator.free(key_copy);
         } else {
-            self.entries.append(.{ .scope = scope_copy, .key = key_copy, .value = value_copy }) catch |err| {
+            self.entries.append(self.allocator, .{ .scope = scope_copy, .key = key_copy, .value = value_copy }) catch |err| {
                 return err;
             };
             self.persist() catch |err| {
@@ -170,7 +170,7 @@ pub const SecretStorageService = struct {
         const index = self.find(scope, key) orelse return;
         const entry = self.entries.orderedRemove(index);
         self.persist() catch |err| {
-            self.entries.insert(index, entry) catch entry.free(self.allocator);
+            self.entries.insert(self.allocator, index, entry) catch entry.free(self.allocator);
             return err;
         };
         entry.free(self.allocator);
