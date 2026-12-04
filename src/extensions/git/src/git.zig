@@ -266,8 +266,8 @@ pub const Git = struct {
     cancellation: ?*ProcessCancellation,
 
     cache: Cache,
-    repo_list: std.array_list.Managed(*git_browser.GitRepository),
-    repository_interfaces: std.array_list.Managed(IGitRepository),
+    repo_list: std.ArrayList(*git_browser.GitRepository),
+    repository_interfaces: std.ArrayList(IGitRepository),
     delegate_interface: IGitExtensionDelegate,
 
     disabled: bool = false,
@@ -319,8 +319,8 @@ pub const Git = struct {
             } },
             .max_file_size = max_file_size,
             .cache = Cache.init(allocator),
-            .repo_list = std.array_list.Managed(*git_browser.GitRepository).init(allocator),
-            .repository_interfaces = std.array_list.Managed(IGitRepository).init(allocator),
+            .repo_list = .empty,
+            .repository_interfaces = .empty,
             .delegate_interface = undefined,
             .on_disabled = options.on_disabled,
             .on_disabled_context = options.on_disabled_context,
@@ -349,8 +349,8 @@ pub const Git = struct {
 
     pub fn deinit(self: *Git) void {
         for (self.repo_list.items) |repository| repository.destroy();
-        self.repo_list.deinit();
-        self.repository_interfaces.deinit();
+        self.repo_list.deinit(self.allocator);
+        self.repository_interfaces.deinit(self.allocator);
         self.cache.deinit();
         if (self.owns_io) self.threaded.deinit();
         self.allocator.free(self.exe);
@@ -1326,9 +1326,9 @@ pub const Git = struct {
         if (self.findRepository(root)) |existing| return existing.interface();
         const repository = try git_browser.GitRepository.create(self.allocator, root, state, &self.delegate_interface);
         errdefer repository.destroy();
-        try self.repo_list.append(repository);
+        try self.repo_list.append(self.allocator, repository);
         errdefer _ = self.repo_list.pop();
-        try self.repository_interfaces.append(repository.interface());
+        try self.repository_interfaces.append(self.allocator, repository.interface());
         return repository.interface();
     }
 
