@@ -22,7 +22,7 @@ const Collection = view_layer.RenderedLinesCollection(TestLine);
 fn reset(collection: *Collection, start: usize, ids: []const []const u8) !void {
     collection.lines.clearRetainingCapacity();
     collection.rend_line_number_start = start;
-    for (ids) |id| try collection.lines.append(.{ .id = id });
+    for (ids) |id| try collection.lines.append(collection.allocator, .{ .id = id });
 }
 
 fn assertState(collection: *const Collection, start: usize, ids: []const []const u8, pinged: []const bool) !void {

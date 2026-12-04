@@ -50,7 +50,7 @@ pub const LineDecoration = struct {
     background: ?@import("../../../../base/common/color.zig").Color = null,
 };
 
-const LineDecorations = std.array_list.Managed(LineDecoration);
+const LineDecorations = std.ArrayList(LineDecoration);
 
 /// Port of the `DecorationsOverlay` render-data subset.
 pub const DecorationsOverlay = struct {
@@ -156,13 +156,13 @@ pub const DecorationsOverlay = struct {
 
         const line_count = visible_end - visible_start + 1;
         const output = self.allocator.alloc(LineDecorations, line_count) catch return;
-        for (output) |*line| line.* = LineDecorations.init(self.allocator);
+        for (output) |*line| line.* = .empty;
         errdefer {
-            for (output) |*line| line.deinit();
+            for (output) |*line| line.deinit(self.allocator);
             self.allocator.free(output);
         }
 
-        self.renderWholeLineDecorations(decorations.items, visible_start, visible_end, output);
+        DecorationsOverlay.renderWholeLineDecorations(self.allocator, self, decorations.items, visible_start, visible_end, output);
         self.renderNormalDecorations(context, decorations.items, visible_start, output);
 
         self.render_result = output;
@@ -181,6 +181,7 @@ pub const DecorationsOverlay = struct {
     }
 
     fn renderWholeLineDecorations(
+        allocator: Allocator,
         _: *DecorationsOverlay,
         decorations: []const ViewModelDecoration,
         visible_start: usize,
@@ -194,7 +195,7 @@ pub const DecorationsOverlay = struct {
             const end_line = @min(decoration.range.endLineNumber, visible_end);
             var line = start_line;
             while (line <= end_line) : (line += 1) {
-                output[line - visible_start].append(.{
+                output[line - visible_start].append(allocator, .{
                     .class_name = class_name,
                     .whole_line = true,
                     .background = decoration.options.terminal_background,
@@ -242,7 +243,7 @@ pub const DecorationsOverlay = struct {
                 continue;
             }
             if (prev_class != null) {
-                renderNormalDecoration(context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
+                renderNormalDecoration(self.allocator, context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
             }
             prev_class = class_name;
             prev_background = decoration.options.terminal_background;
@@ -251,11 +252,12 @@ pub const DecorationsOverlay = struct {
             prev_range = range;
         }
         if (prev_class != null) {
-            renderNormalDecoration(context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
+            renderNormalDecoration(self.allocator, context, prev_range.?, prev_class.?, prev_background, prev_should_fill_line_on_line_break, prev_show_if_collapsed, visible_start, output);
         }
     }
 
     fn renderNormalDecoration(
+        allocator: Allocator,
         context: *const RenderingContext,
         range: Range,
         class_name: []const u8,
@@ -282,7 +284,7 @@ pub const DecorationsOverlay = struct {
                 if (should_fill_line_on_line_break and line.continuesOnNextLine and line.ranges.len == 1) {
                     end = std.math.maxInt(usize);
                 }
-                output[line_index].append(.{
+                output[line_index].append(allocator, .{
                     .class_name = class_name,
                     .whole_line = false,
                     .background = background,
@@ -324,7 +326,7 @@ pub const DecorationsOverlay = struct {
 
     fn clearRenderResult(self: *DecorationsOverlay) void {
         const result = self.render_result orelse return;
-        for (result) |*line| line.deinit();
+        for (result) |*line| line.deinit(self.allocator);
         self.allocator.free(result);
         self.render_result = null;
     }

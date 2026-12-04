@@ -49,8 +49,8 @@ pub const LineDecoration = struct {
             return allocator.alloc(LineDecoration, 0);
         }
 
-        var result = ArrayList(LineDecoration).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(LineDecoration) = .empty;
+        errdefer result.deinit(allocator);
 
         const startColumn = startOffset + 1;
         const endColumn = endOffset + 1;
@@ -60,7 +60,7 @@ pub const LineDecoration = struct {
             if (dec.endColumn <= startColumn or dec.startColumn >= endColumn) {
                 continue;
             }
-            try result.append(LineDecoration.init(
+            try result.append(allocator, LineDecoration.init(
                 (dec.startColumn -| startColumn) + 1,
                 @min(lineLength, dec.endColumn - startColumn) + 1,
                 dec.className,
@@ -68,7 +68,7 @@ pub const LineDecoration = struct {
             ));
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn filter(
@@ -82,8 +82,8 @@ pub const LineDecoration = struct {
             return allocator.alloc(LineDecoration, 0);
         }
 
-        var result = ArrayList(LineDecoration).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(LineDecoration) = .empty;
+        errdefer result.deinit(allocator);
 
         for (lineDecorations) |dec| {
             const range = dec.range;
@@ -101,10 +101,10 @@ pub const LineDecoration = struct {
             const startColumn = if (range.startLineNumber == lineNumber) range.startColumn else minLineColumn;
             const endColumn = if (range.endLineNumber == lineNumber) range.endColumn else maxLineColumn;
 
-            try result.append(LineDecoration.init(startColumn, endColumn, dec.inlineClassName, dec.type));
+            try result.append(allocator, LineDecoration.init(startColumn, endColumn, dec.inlineClassName, dec.type));
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn typeCompare(a: InlineDecorationType, b: InlineDecorationType) i32 {

@@ -24,7 +24,7 @@ pub fn RenderedLinesCollection(comptime T: type) type {
         const Self = @This();
 
         allocator: Allocator,
-        lines: std.array_list.Managed(T),
+        lines: std.ArrayList(T),
         rend_line_number_start: usize,
         factory: Factory,
         /// Optional host hook run before a rendered line is disposed. The
@@ -40,14 +40,14 @@ pub fn RenderedLinesCollection(comptime T: type) type {
         pub fn init(allocator: Allocator, factory: Factory) Self {
             return .{
                 .allocator = allocator,
-                .lines = std.array_list.Managed(T).init(allocator),
+                .lines = .empty,
                 .rend_line_number_start = 1,
                 .factory = factory,
             };
         }
 
         pub fn deinit(self: *Self) void {
-            self.lines.deinit();
+            self.lines.deinit(self.allocator);
         }
 
         pub fn flush(self: *Self) void {
@@ -162,15 +162,15 @@ pub fn RenderedLinesCollection(comptime T: type) type {
                 return deleted;
             }
 
-            var new_lines = std.array_list.Managed(T).init(self.allocator);
-            defer new_lines.deinit();
-            for (0..insert_count) |_| try new_lines.append(try self.factory.create(self.factory.context));
+            var new_lines: std.ArrayList(T) = .empty;
+            defer new_lines.deinit(self.allocator);
+            for (0..insert_count) |_| try new_lines.append(self.allocator, try self.factory.create(self.factory.context));
 
             const insert_index = insert_from - self.rend_line_number_start;
             const delete_start = self.lines.items.len - insert_count;
             const deleted = try self.allocator.dupe(T, self.lines.items[delete_start..]);
             removeRangeFrom(&self.lines, delete_start, insert_count);
-            try self.lines.insertSlice(insert_index, new_lines.items);
+            try self.lines.insertSlice(self.allocator, insert_index, new_lines.items);
             return deleted;
         }
 
@@ -193,7 +193,7 @@ pub fn RenderedLinesCollection(comptime T: type) type {
             return notified_someone;
         }
 
-        fn removeRangeFrom(list: *std.array_list.Managed(T), start: usize, count: usize) void {
+        fn removeRangeFrom(list: *std.ArrayList(T), start: usize, count: usize) void {
             std.mem.copyForwards(T, list.items[start..], list.items[start + count ..]);
             list.items.len -= count;
         }
@@ -247,10 +247,10 @@ test "rendered lines collection tracks start, changes and insertions" {
     var lines = RenderedLinesCollection(Line).init(allocator, factory_state.factory());
     defer lines.deinit();
 
-    try lines.lines.append(.{ .id = 1 });
-    try lines.lines.append(.{ .id = 2 });
-    try lines.lines.append(.{ .id = 3 });
-    try lines.lines.append(.{ .id = 4 });
+    try lines.lines.append(allocator, .{ .id = 1 });
+    try lines.lines.append(allocator, .{ .id = 2 });
+    try lines.lines.append(allocator, .{ .id = 3 });
+    try lines.lines.append(allocator, .{ .id = 4 });
     lines.rend_line_number_start = 10;
 
     try std.testing.expectEqual(@as(usize, 10), lines.getStartLineNumber());
@@ -422,8 +422,8 @@ pub fn VisibleLinesCollection(comptime T: type) type {
             try after.ensureTotalCapacity(after_count);
             for (0..after_count) |_| after.appendAssumeCapacity(try self.line_factory.create(self.line_factory.context));
 
-            var replacement = std.array_list.Managed(T).init(self.allocator);
-            try replacement.ensureTotalCapacity(target_count);
+            var replacement: std.ArrayList(T) = .empty;
+            try replacement.ensureTotalCapacity(self.allocator, target_count);
             for (before.items) |line| replacement.appendAssumeCapacity(line);
             if (has_overlap) {
                 for (overlap_start..overlap_end + 1) |line_number| {
@@ -440,7 +440,7 @@ pub fn VisibleLinesCollection(comptime T: type) type {
                     self.lines.disposeLine(&self.lines.lines.items[index]);
                 }
             }
-            self.lines.lines.deinit();
+            self.lines.lines.deinit(self.lines.allocator);
 
             self.lines.lines = replacement;
             self.lines.rend_line_number_start = start;

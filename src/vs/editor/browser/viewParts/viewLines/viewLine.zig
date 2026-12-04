@@ -178,9 +178,9 @@ pub const ViewLine = struct {
         errdefer self.allocator.free(actual_inline_decorations);
 
         // High-contrast themes draw the selection as an inline decoration.
-        var decorations = std.array_list.Managed(LineDecoration).init(self.allocator);
-        defer decorations.deinit();
-        decorations.appendSlice(actual_inline_decorations) catch return false;
+        var decorations: std.ArrayList(LineDecoration) = .empty;
+        defer decorations.deinit(self.allocator);
+        decorations.appendSlice(self.allocator, actual_inline_decorations) catch return false;
         self.allocator.free(actual_inline_decorations);
 
         var selection_ranges: std.ArrayList(OffsetRange) = .empty;
@@ -197,7 +197,7 @@ pub const ViewLine = struct {
                 const end_column = if (selection.endLineNumber == line_number) selection.endColumn else line_data.maxColumn;
                 if (start_column >= end_column) continue;
                 if (theme.isHighContrast(self.options.theme_type)) {
-                    decorations.append(LineDecoration.init(start_column, end_column, "inline-selected-text", .Regular)) catch return false;
+                    decorations.append(self.allocator, LineDecoration.init(start_column, end_column, "inline-selected-text", .Regular)) catch return false;
                 }
                 if (render_whitespace == .selection) {
                     selection_ranges.append(self.allocator, OffsetRange.init(start_column - 1, end_column - 1)) catch return false;
@@ -207,7 +207,7 @@ pub const ViewLine = struct {
 
         // Upstream compares the rendered input to avoid rebuilding the DOM.
         // The terminal renderer uses the same input equality contract.
-        const owned_decorations = decorations.toOwnedSlice() catch return false;
+        const owned_decorations = decorations.toOwnedSlice(self.allocator) catch return false;
         errdefer self.allocator.free(owned_decorations);
         const owned_selections = selection_ranges.toOwnedSlice(self.allocator) catch return false;
         errdefer self.allocator.free(owned_selections);
