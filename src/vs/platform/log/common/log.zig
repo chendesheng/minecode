@@ -451,10 +451,10 @@ pub const AbstractMessageLogger = struct {
     }
 
     fn logWithMessage(self: *AbstractMessageLogger, level: LogLevel, message: []const u8, args: []const LogArg, verbose: bool) !void {
-        var all = std.array_list.Managed(LogArg).init(self.base.allocator);
-        defer all.deinit();
-        try all.append(.{ .string = message });
-        try all.appendSlice(args);
+        var all: std.ArrayList(LogArg) = .empty;
+        defer all.deinit(self.base.allocator);
+        try all.append(self.base.allocator, .{ .string = message });
+        try all.appendSlice(self.base.allocator, args);
 
         const text = try format(self.base.allocator, all.items, verbose);
         defer self.base.allocator.free(text);
@@ -546,8 +546,8 @@ pub const AdapterLogger = struct {
     fn forward(self: *AdapterLogger, level: LogLevel, message: LogMessage, args: []const LogArg, verbose: bool) !void {
         if (!self.canLog(level)) return;
 
-        var all = std.array_list.Managed(LogArg).init(self.base.allocator);
-        defer all.deinit();
+        var all: std.ArrayList(LogArg) = .empty;
+        defer all.deinit(self.base.allocator);
 
         var formatted: ?[]u8 = null;
         defer if (formatted) |text| self.base.allocator.free(text);
@@ -564,8 +564,8 @@ pub const AdapterLogger = struct {
             },
         };
 
-        try all.append(.{ .string = first });
-        try all.appendSlice(args);
+        try all.append(self.base.allocator, .{ .string = first });
+        try all.appendSlice(self.base.allocator, args);
         try self.adapter.log_fn(self.adapter.context, level, all.items);
     }
 };

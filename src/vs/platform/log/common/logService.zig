@@ -114,14 +114,14 @@ pub const LogService = struct {
 test "LogService forwards level changes from the primary logger" {
     const allocator = std.testing.allocator;
 
-    var received = std.array_list.Managed(LogArg).init(allocator);
-    defer received.deinit();
+    var received: std.ArrayList(LogArg) = .empty;
+    defer received.deinit(allocator);
 
     const sink = struct {
         fn call(context: *anyopaque, level: LogLevel, args: []const LogArg) anyerror!void {
             _ = level;
-            const list: *std.array_list.Managed(LogArg) = @ptrCast(@alignCast(context));
-            for (args) |arg| try list.append(arg);
+            const list: *std.ArrayList(LogArg) = @ptrCast(@alignCast(context));
+            for (args) |arg| try list.append(allocator, arg);
         }
     };
 
