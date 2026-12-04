@@ -1655,7 +1655,12 @@ pub const EditorOpening = struct {
                     if (!self.samePath(resource, path)) continue;
                     const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true }, self.group_actions.transfer.copy);
                     try destination.activateTab(copy);
-                    if (destination.activeTab()) |active| try active.ensureControllers();
+                    if (destination.activeTab()) |active| {
+                        try active.ensureControllers();
+                        if (options.selection_model) |selection| try active.editor.setSelection(selection);
+                        if (options.selection_range_utf16) |selection| try revealUtf16Range(active.editor, selection);
+                        if (options.on_text_editor_opened) |opened| opened(active.editor);
+                    }
                     destination.focus();
                     try self.history.add(path);
                     return;
@@ -1759,8 +1764,21 @@ pub const EditorOpening = struct {
         const self: *EditorOpening = @ptrCast(@alignCast(context));
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const path = try resource_uri.path(request.resource, arena.allocator());
-        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), .{ .pinned = request.pinned, .force_text = true, .selection_model = if (request.selection_utf16 == null) request.selection else null, .selection_range_utf16 = request.selection_utf16, .on_text_editor_opened = request.on_opened });
+        const a = arena.allocator();
+        const path = try resource_uri.path(request.resource, a);
+        const options: OpenOptions = .{ .pinned = request.pinned, .force_text = true, .selection_model = if (request.selection_utf16 == null) request.selection else null, .selection_range_utf16 = request.selection_utf16, .on_text_editor_opened = request.on_opened };
+        if (request.side_by_side) {
+            if (std.mem.eql(u8, request.resource.scheme, "file")) {
+                try self.requestOpenEditor(try resource_uri.fsPath(request.resource, a), options, .side);
+                return;
+            }
+            self.group_actions.transfer.layout(self.group_actions.transfer.copy.context);
+            const source = self.part.activeView() orelse return;
+            const direction = self.group_actions.preferredSideBySideDirection();
+            const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse try self.group_actions.newEmptyGroup(direction);
+            destination.focus();
+        }
+        try self.requestOpenResourceUriWithOptions(request.resource, std.fs.path.basename(path), options);
     }
 
     fn requestOpenResourceUriWithOptions(self: *EditorOpening, resource: std.Uri, label: []const u8, options: OpenOptions) !void {

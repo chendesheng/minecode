@@ -28,6 +28,8 @@ pub const ActionDescriptor = struct {
     no_result_template: []const u8,
     no_result_generic: []const u8,
     always_show_list: bool = false,
+    open_to_side: bool = false,
+    open_in_peek: bool = false,
     compact_references: bool = true,
 
     /// Portable provider dispatch of SymbolNavigationAction's concrete subclasses.
@@ -132,6 +134,24 @@ pub const find_references = ActionDescriptor{
     .compact_references = false,
 };
 
+fn withNavigationMode(base: ActionDescriptor, id: []const u8, label: []const u8, side: bool, peek: bool) ActionDescriptor {
+    var action = base;
+    action.id = id;
+    action.label = label;
+    action.description = "";
+    action.keybinding = null;
+    action.open_to_side = side;
+    action.open_in_peek = peek;
+    action.always_show_list = peek;
+    return action;
+}
+
+pub const definition_aside = withNavigationMode(definition, "editor.action.revealDefinitionAside", "Open Definition to the Side", true, false);
+pub const peek_definition = withNavigationMode(definition, "editor.action.peekDefinition", "Peek Definition", false, true);
+pub const peek_declaration = withNavigationMode(declaration, "editor.action.peekDeclaration", "Peek Declaration", false, true);
+pub const peek_type_definition = withNavigationMode(type_definition, "editor.action.peekTypeDefinition", "Peek Type Definition", false, true);
+pub const peek_implementation = withNavigationMode(implementation, "editor.action.peekImplementation", "Peek Implementations", false, true);
+
 pub const actions = [_]ActionDescriptor{
     definition,
     declaration,
@@ -140,6 +160,11 @@ pub const actions = [_]ActionDescriptor{
     go_to_references,
     peek_references,
     find_references,
+    definition_aside,
+    peek_definition,
+    peek_declaration,
+    peek_type_definition,
+    peek_implementation,
 };
 
 pub fn find(id: []const u8) ?*const ActionDescriptor {
@@ -206,8 +231,13 @@ pub const SymbolNavigationActionHost = struct {
         workspace_root: *const fn (*anyopaque) ?[]const u8,
         find_open_editor: *const fn (*anyopaque, []const u8) ?*Editor,
         open_link: *const fn (*anyopaque, @import("../../../common/languages.zig").LocationLink) anyerror!void,
+        open_link_side: ?*const fn (*anyopaque, LocationLink) anyerror!void = null,
+        show_peek: ?*const fn (*anyopaque, []const LocationLink, Position, []const u8) void = null,
+        close_peek: ?*const fn (*anyopaque) void = null,
+        open_peek: ?*const fn (*anyopaque) void = null,
     },
     pending_references: ?*ReferencesModel = null,
+    pending_open_side: bool = false,
     window: ?*window_dispatch.Queue = null,
     pending_navigation: ?*NavigationRequest = null,
 
@@ -220,6 +250,7 @@ pub const SymbolNavigationActionHost = struct {
     fn cleanupReferencePicker(context: *anyopaque) void {
         const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
         self.pending_references = null;
+        self.pending_open_side = false;
     }
 
     pub fn actionDescriptors(self: *SymbolNavigationActionHost) [actions.len]platform_actions.Action2 {
@@ -232,6 +263,7 @@ pub const SymbolNavigationActionHost = struct {
         return .{
             .command = .{ .id = action.id, .title = action.label, .category = "Go", .tooltip = action.description },
             .f1 = true,
+            .keybindings = comptime navigationBindings(action),
             .context = self,
             .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
@@ -242,6 +274,23 @@ pub const SymbolNavigationActionHost = struct {
                     };
                 }
             }.run,
+        };
+    }
+
+    pub fn referenceActions(self: *SymbolNavigationActionHost) [2]platform_actions.Action2 {
+        return .{
+            .{ .command = .{ .id = "closeReferenceSearch", .title = "Close Reference Search", .precondition = &reference_visible }, .keybindings = &close_reference_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    if (owner.host.close_peek) |close| close(owner.host.context);
+                }
+            }.run },
+            .{ .command = .{ .id = "openReference", .title = "Open Reference", .precondition = &reference_visible }, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    if (owner.host.open_peek) |open| open(owner.host.context);
+                }
+            }.run },
         };
     }
 
@@ -292,7 +341,7 @@ pub const SymbolNavigationActionHost = struct {
             const references = try arena.create(ReferencesModel);
             references.* = try ReferencesModel.init(arena, links, descriptor.title);
             if (references.references.len == 0) return;
-            try self.navigateToReference(&references.references[0]);
+            try self.navigateToReference(&references.references[0], false);
             if (args.multiple == .goto or references.references.len < 2) return;
             self.pending_references = references;
             try self.showReferencePicker(self.host.active_editor(self.host.context) orelse editor, references, &descriptor);
@@ -470,8 +519,16 @@ pub const SymbolNavigationActionHost = struct {
             self.setNoResultMessage(editor, action.kind, position);
             return false;
         }
+        if (action.open_in_peek) {
+            if (self.host.show_peek) |show| {
+                const unique = try arena.alloc(LocationLink, references.references.len);
+                for (unique, references.references) |*link, reference| link.* = reference.link;
+                show(self.host.context, unique, position, action.title);
+                return true;
+            }
+        }
         if (references.references.len == 1 and !action.always_show_list) {
-            self.navigateToReference(&references.references[0]) catch |err| {
+            self.navigateToReference(&references.references[0], action.open_to_side) catch |err| {
                 editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
                 return false;
             };
@@ -479,6 +536,7 @@ pub const SymbolNavigationActionHost = struct {
         }
 
         self.pending_references = references;
+        self.pending_open_side = action.open_to_side;
         self.showReferencePicker(editor, references, action) catch |err| {
             self.pending_references = null;
             editor.setMessage("References failed: {s}", .{@errorName(err)});
@@ -561,7 +619,11 @@ pub const SymbolNavigationActionHost = struct {
         });
     }
 
-    fn navigateToReference(self: *SymbolNavigationActionHost, reference: *const references_model.OneReference) !void {
+    fn navigateToReference(self: *SymbolNavigationActionHost, reference: *const references_model.OneReference, side: bool) !void {
+        if (side) {
+            const open = self.host.open_link_side orelse return error.SideEditorUnavailable;
+            return open(self.host.context, reference.link);
+        }
         try self.host.open_link(self.host.context, reference.link);
     }
 
@@ -596,7 +658,7 @@ pub const SymbolNavigationActionHost = struct {
         self.pending_references = null;
         const index = itemIndex(item.id, "ref:") orelse return;
         if (index >= model.references.len) return;
-        self.navigateToReference(&model.references[index]) catch |err| {
+        self.navigateToReference(&model.references[index], self.pending_open_side) catch |err| {
             if (self.host.active_editor(self.host.context)) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
         };
     }
@@ -611,4 +673,28 @@ fn pathForUri(allocator: Allocator, uri: []const u8) []const u8 {
 fn itemIndex(id: []const u8, prefix: []const u8) ?usize {
     if (!std.mem.startsWith(u8, id, prefix)) return null;
     return std.fmt.parseInt(usize, id[prefix.len..], 10) catch null;
+}
+
+const key_codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+const reference_visible = contextkey.Expr{ .Defined = "referenceSearchVisible" };
+
+const stable_peek_disabled = contextkey.Expr{ .Not = "config.editor.stablePeek" };
+const input_not_focused = contextkey.Expr{ .Not = "inputFocus" };
+const close_focus = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &text_focus, &input_not_focused }) };
+const close_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &reference_visible, &stable_peek_disabled, &close_focus }) };
+const close_reference_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "closeReferenceSearch",
+    .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + 50,
+    .when = &close_when,
+    .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Escape)} },
+}};
+
+fn navigationBindings(comptime action: ActionDescriptor) []const bindings.IKeybindingRule {
+    if (action.open_to_side) return &.{.{ .id = action.id, .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), @backingInt(key_codes.KeyCode.F12)) } }};
+    if (action.open_in_peek and action.kind == .definition) return &.{.{ .id = action.id, .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = key_codes.KeyMod.Alt | @backingInt(key_codes.KeyCode.F12), .linux = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F10) } } }};
+    if (action.open_in_peek and action.kind == .implementation) return &.{.{ .id = action.id, .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F12) } }};
+    return &.{};
 }

@@ -32,6 +32,7 @@ pub const OpenCodeEditorOptions = struct {
     selection: Range,
     selection_utf16: ?Range = null,
     pinned: bool = false,
+    side_by_side: bool = false,
     on_opened: ?*const fn (*Editor) void = null,
 };
 

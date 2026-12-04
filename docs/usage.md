@@ -809,7 +809,11 @@ settings drive validation, completion, hover, formatting and schema fetching.
 TypeScript and JavaScript use the real `typescript-language-features`
 extension through the Node host: tsserver diagnostics, completion, hover,
 go-to-definition/implementation/references, go-to-symbol, formatting and
-breadcrumb symbols. Without the host bundle, TS/JS tabs keep the bundled
+breadcrumb symbols. Open Definition to the Side opens the target in the
+configured neighboring editor group. Peek Definition, Declaration, Type
+Definition and Implementations show targets in an inline list, with a source
+preview for targets in the current file; Enter on a focused row opens it and
+Escape closes the peek. Without the host bundle, TS/JS tabs keep the bundled
 grammar and indentation behavior. CodeLens, semantic tokens, inlay hints and
 the remaining language features are forwarded through the ported
 language-feature bridge.

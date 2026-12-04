@@ -31,6 +31,7 @@ pub const DefinitionsPeek = struct {
     actions: [1]PeekViewWidget.Action = undefined,
     arena: std.heap.ArenaAllocator,
     entries: []const Entry = &.{},
+    selected_index: usize = 0,
 
     pub fn create(allocator: std.mem.Allocator, view: *View, host: Host) !*DefinitionsPeek {
         const self = try allocator.create(DefinitionsPeek);
@@ -52,6 +53,7 @@ pub const DefinitionsPeek = struct {
     }
 
     pub fn deinit(self: *DefinitionsPeek) void {
+        self.peek.zone.editor.setReferenceSearchVisible(false);
         self.peek.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -68,14 +70,30 @@ pub const DefinitionsPeek = struct {
             copies[index].detail = try a.dupe(u8, entry.detail);
         }
         self.entries = copies;
+        self.selected_index = 0;
         try self.peek.setTitle(title, "");
         const height = @min(@max(entries.len * 2 + 1, 3), 12);
         try self.peek.show(anchor, height);
+        self.peek.zone.editor.setReferenceSearchVisible(true);
     }
 
     fn close(context: *anyopaque) void {
         const self: *DefinitionsPeek = @ptrCast(@alignCast(context));
+        self.hide();
+    }
+
+    pub fn hide(self: *DefinitionsPeek) void {
         self.peek.zone.hide();
+        self.peek.zone.editor.setReferenceSearchVisible(false);
+    }
+
+    pub fn openSelected(self: *DefinitionsPeek) void {
+        if (self.peek.zone.zone_id == null or self.selected_index >= self.entries.len) return;
+        const link = self.entries[self.selected_index].link;
+        const host = self.host;
+        // Hiding removes focusable view nodes before opening the destination.
+        self.hide();
+        host.navigate(host.context, link);
     }
 
     fn removeBody(_: *anyopaque) void {}
@@ -94,7 +112,7 @@ pub const DefinitionsPeek = struct {
             .overflow = .hidden,
         });
         var row_index: usize = 0;
-        for (self.entries) |*entry| {
+        for (self.entries, 0..) |*entry, index| {
             if (row_index >= height) break;
             const row = try doc.createElement(.div);
             row.setStyle(.{
@@ -108,8 +126,8 @@ pub const DefinitionsPeek = struct {
             });
             row.asElement().focusable = true;
             const click = try doc.arena.allocator().create(ClickContext);
-            click.* = .{ .owner = self, .entry = entry };
-            _ = try row.addEventListener(.{ .context = click, .click = onEntryClick, .key_down = onEntryKey });
+            click.* = .{ .owner = self, .index = index };
+            _ = try row.addEventListener(.{ .context = click, .click = onEntryClick, .key_down = onEntryKey, .focus = onEntryFocus });
             _ = try body.appendChild(row);
             const label = try doc.createText(entry.label);
             label.setStyle(.{ .color = self.peekColor("peekViewResult.fileForeground", .{ 255, 255, 255 }), .bold = true });
@@ -137,11 +155,16 @@ pub const DefinitionsPeek = struct {
 
     const ClickContext = struct {
         owner: *DefinitionsPeek,
-        entry: *const Entry,
+        index: usize,
     };
 
     fn peekColor(self: *DefinitionsPeek, id: []const u8, fallback: [3]u8) ui.Color {
         return @import("../vs/editor/common/editorTheme.zig").resolveColor(self.view.themeColors(), id, fallback);
+    }
+
+    fn onEntryFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const click: *ClickContext = @ptrCast(@alignCast(context orelse return));
+        click.owner.selected_index = click.index;
     }
 
     fn onEntryClick(context: ?*anyopaque, _: *ui.MouseEvent) void {
@@ -157,7 +180,7 @@ pub const DefinitionsPeek = struct {
 
     fn navigate(context: ?*anyopaque) void {
         const click: *ClickContext = @ptrCast(@alignCast(context orelse return));
-        click.owner.host.navigate(click.owner.host.context, click.entry.link);
-        click.owner.peek.zone.hide();
+        click.owner.selected_index = click.index;
+        click.owner.openSelected();
     }
 };

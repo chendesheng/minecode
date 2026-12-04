@@ -533,6 +533,9 @@ pub const TerminalWorkbench = struct {
     sticky_definition_version: u64 = std.math.maxInt(u64),
     sticky_definition_present: bool = false,
     definitions_peek: ?*definitions_peek_mod.DefinitionsPeek = null,
+    definitions_peek_owner: ?*Tab = null,
+    definitions_peek_dispose_listener: ?usize = null,
+    definitions_peek_model_listener: ?usize = null,
     list_search_surface: ?ui.Surface = null,
     placeholder_surface: ?ui.Surface = null,
     document_semantic_tokens: ?*@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature = null,
@@ -598,6 +601,9 @@ pub const TerminalWorkbench = struct {
         self.sticky_definition_version = std.math.maxInt(u64);
         self.sticky_definition_present = false;
         self.definitions_peek = null;
+        self.definitions_peek_owner = null;
+        self.definitions_peek_dispose_listener = null;
+        self.definitions_peek_model_listener = null;
         self.list_search_surface = null;
         self.placeholder_surface = null;
         self.allocator = allocator;
@@ -1292,6 +1298,36 @@ pub const TerminalWorkbench = struct {
                     fn open(context: *anyopaque, link: languages.LocationLink) !void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         try host.navigateToLink(link);
+                    }
+                }.open,
+                .open_link_side = struct {
+                    fn open(context: *anyopaque, link: languages.LocationLink) !void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        try host.code_editor_api.openCodeEditor(.{
+                            .resource = try std.Uri.parse(link.uri),
+                            .selection = link.target_selection_range,
+                            .selection_utf16 = link.target_selection_range_utf16,
+                            .pinned = true,
+                            .side_by_side = true,
+                        });
+                    }
+                }.open,
+                .show_peek = struct {
+                    fn show(context: *anyopaque, links: []const languages.LocationLink, anchor: @import("../vs/editor/common/core/position.zig").Position, title: []const u8) void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        host.showDefinitionsPeek(links, anchor, title);
+                    }
+                }.show,
+                .close_peek = struct {
+                    fn close(context: *anyopaque) void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        if (host.definitions_peek_owner == host.activeTab()) host.dismissDefinitionsPeek();
+                    }
+                }.close,
+                .open_peek = struct {
+                    fn open(context: *anyopaque) void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        if (host.definitions_peek_owner == host.activeTab()) if (host.definitions_peek) |peek| peek.openSelected();
                     }
                 }.open,
             },
@@ -2092,10 +2128,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
-        if (self.definitions_peek) |peek| {
-            peek.deinit();
-            self.definitions_peek = null;
-        }
+        self.dismissDefinitionsPeek();
         if (self.list_search_surface) |*surface| surface.deinit();
         self.list_search_surface = null;
         if (self.placeholder_surface) |*surface| surface.deinit();
@@ -3618,15 +3651,21 @@ pub const TerminalWorkbench = struct {
 
     pub fn showDefinitionsPeek(self: *TerminalWorkbench, links: []const @import("../vs/editor/common/languages.zig").LocationLink, anchor: @import("../vs/editor/common/core/position.zig").Position, title: []const u8) void {
         const tab = self.activeTab() orelse return;
-        if (self.definitions_peek) |old| {
-            old.deinit();
-            self.definitions_peek = null;
-        }
+        self.dismissDefinitionsPeek();
         const peek = definitions_peek_mod.DefinitionsPeek.create(self.allocator, tab.view, .{
             .context = self,
             .navigate = definitionsPeekNavigate,
         }) catch return;
         self.definitions_peek = peek;
+        self.definitions_peek_owner = tab;
+        self.definitions_peek_dispose_listener = tab.listenWillDispose(self, definitionsPeekOwnerDisposed) catch {
+            self.dismissDefinitionsPeek();
+            return;
+        };
+        self.definitions_peek_model_listener = tab.editor.on_will_change_model.listen(self, definitionsPeekModelChanging) catch {
+            self.dismissDefinitionsPeek();
+            return;
+        };
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -3655,10 +3694,27 @@ pub const TerminalWorkbench = struct {
             }
             entries.append(self.allocator, .{ .link = link, .label = label, .detail = detail }) catch break;
         }
-        peek.show(anchor, title, entries.items) catch {
-            peek.deinit();
-            self.definitions_peek = null;
-        };
+        peek.show(anchor, title, entries.items) catch self.dismissDefinitionsPeek();
+    }
+
+    fn definitionsPeekOwnerDisposed(_: void, self: *TerminalWorkbench) !void {
+        self.dismissDefinitionsPeek();
+    }
+
+    fn definitionsPeekModelChanging(_: @import("../vs/editor/common/editorCommon.zig").IModelChangedEvent, self: *TerminalWorkbench) !void {
+        self.dismissDefinitionsPeek();
+    }
+
+    fn dismissDefinitionsPeek(self: *TerminalWorkbench) void {
+        if (self.definitions_peek_owner) |owner| {
+            if (self.definitions_peek_dispose_listener) |id| owner.unlistenWillDispose(id);
+            if (self.definitions_peek_model_listener) |id| owner.editor.on_will_change_model.unlisten(id);
+        }
+        self.definitions_peek_model_listener = null;
+        self.definitions_peek_owner = null;
+        self.definitions_peek_dispose_listener = null;
+        if (self.definitions_peek) |peek| peek.deinit();
+        self.definitions_peek = null;
     }
 
     fn definitionsPeekNavigate(context: *anyopaque, link: @import("../vs/editor/common/languages.zig").LocationLink) void {

@@ -17484,3 +17484,51 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
     defer allocator.free(restored);
     try std.testing.expectEqualStrings(bottom, restored);
 }
+
+test "Remaining commands: symbol peek and open to side use provider targets" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "symbol.txt", "definition\nreference\ncall");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    const Fake = struct {
+        fn definition(_: *anyopaque, a: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+            const links = try a.alloc(languages.LocationLink, 1);
+            const range = Range.init(1, 1, 1, 11);
+            links[0] = .{ .uri = try std_uri.resourceKey(a, model.uri()), .range = range, .target_selection_range = range };
+            return links;
+        }
+    };
+    var context: usize = 0;
+    const registration = try wb.language_features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_definition = Fake.definition });
+    defer registration.dispose();
+    const editor = wb.activeTab().?.editor;
+    const keys = try wb.ensureContextKeys();
+    try editor.setCursorPosition(Position.init(3, 1));
+    try wb.commands.execute("editor.action.peekDefinition");
+    try std.testing.expect(wb.definitions_peek != null);
+    try std.testing.expect(keys.getValue("referenceSearchVisible").boolean);
+    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("openReference");
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+    try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
+    try wb.commands.execute("editor.action.peekDefinition");
+    try wb.commands.execute("closeReferenceSearch");
+    try std.testing.expect(wb.definitions_peek == null);
+    try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
+    try editor.setCursorPosition(Position.init(3, 1));
+    try wb.commands.execute("editor.action.revealDefinitionAside");
+    try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
+    try std.testing.expect(wb.activeTab().?.editor != editor);
+    try std.testing.expectEqual(@as(usize, 1), wb.activeTab().?.editor.modelCursorPosition().lineNumber);
+    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("editor.action.peekDefinition");
+    try std.testing.expect(wb.definitions_peek != null);
+    try wb.commands.execute("workbench.action.closeActiveEditor");
+    try std.testing.expect(wb.definitions_peek == null);
+}

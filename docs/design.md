@@ -593,8 +593,14 @@ delta is queued; its own tsserver client provides semantic/syntax diagnostics
 `Ctrl-Space` completion, hover, `F12`/`Ctrl-]` go-to-definition,
 `Ctrl-F12` go-to-implementation, `Shift-F12` go-to-references, the
 `Go to Declaration`, `Go to Type Definition`, `Peek References` and
-`Find All References` commands, `Ctrl-Shift-O`/`Ctrl-O`/`gO` go-to-symbol,
-`Alt-F` document formatting and breadcrumb document symbols. Without the extension bundle, TS/JS tabs keep the bundled
+`Find All References` commands, Open Definition to the Side (configured split
+direction), and Peek Definition/Declaration/Type Definition/Implementations.
+These explicit peek commands share the terminal reference zone, listing target
+locations and source previews rather than embedding the upstream editor and
+reference tree. The full reference controller/tree and provider-aware palette
+enablement remain portable gaps. Other language features include
+`Ctrl-Shift-O`/`Ctrl-O`/`gO` go-to-symbol, `Alt-F` document formatting and
+breadcrumb document symbols. Without the extension bundle, TS/JS tabs keep the bundled
 grammar and indentation behavior. The extension host receives the extension's
 `contributes.configuration` defaults, so settings such as
 `js/ts.format.enabled` resolve like VS Code. Position-bearing RPCs (diagnostics,

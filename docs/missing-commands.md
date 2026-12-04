@@ -40,6 +40,8 @@ and the common Action2/CommandRegistry path (not palette-only placeholders):
 - Copy full/relative file paths (active editor, selected tab resources or focused
   Explorer item), reveal active files in Explorer, F6 part navigation and resize
   focused views, terminal scroll to top/bottom and select a native default profile.
+- Open Definition to the Side, Peek Definition/Declaration/Type Definition/Implementations,
+  and the peek close/open-reference commands.
 
 Clipboard commands use the window clipboard service, including local linewise
 and multi-cursor metadata. Native clipboard reads from other applications
@@ -54,6 +56,11 @@ when a resource argument identifies one of them. F6 skips the non-focusable
 activity rail and absent auxiliary bar. The default terminal profile picker
 lists native discovered shells; contributed/default custom profile creation
 and registration are still outside that picker.
+
+The symbol peek commands use the existing terminal reference zone with target
+rows and source-line previews rather than upstream's embedded editors and
+reference tree. Provider-aware palette preconditions and the full portable
+reference navigation/tree lifecycle remain to be ported.
 
 The registry snapshot and focused workbench regressions cover the registration
 and representative execution paths. These are ports through the existing
@@ -106,7 +113,7 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - **Lines Operations (`linesOperations/browser/linesOperations.ts`)**:
   - Case transforms: `editor.action.transformToUppercase`, `transformToLowercase`, `transformToTitlecase`, `transformToSnakecase`, `transformToCamelcase`, `transformToPascalcase`, `transformToKebabcase`
 - **Go to Symbol / Peek (`gotoSymbol/browser/goToCommands.ts`)**:
-  - `editor.action.revealDefinitionAside`, `editor.action.peekDefinition`, `editor.action.peekDeclaration`, `editor.action.peekTypeDefinition`, `editor.action.peekImplementation`, `closeReferenceSearch`, `openReference`, `editor.gotoNextSymbolFromResult`.
+  - `editor.gotoNextSymbolFromResult`.
 - **Inline Completions (`inlineCompletions/browser/controller/commands.ts`)**:
   - `editor.action.inlineSuggest.trigger`, `commit`, `hide`, `showNext`, `showPrevious`, `acceptNextWord`, `acceptNextLine`.
 - **Rename (`rename/browser/rename.ts`)**:

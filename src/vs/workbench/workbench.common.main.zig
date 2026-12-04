@@ -296,6 +296,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
 pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *@import("../editor/contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
     for (navigation.actionDescriptors()) |action| try commands.registerEditorAction(instantiation, action);
     for (navigation.genericActions()) |action| try commands.registerAction(instantiation, action);
+    for (navigation.referenceActions()) |action| try commands.registerEditorAction(instantiation, action);
     try commands.registerEditorAction(instantiation, quick_access.actionDescriptor());
     try commands.registerEditorAction(instantiation, hover_actions.show_or_focus_hover_action);
     try commands.registerEditorAction(instantiation, hover_actions.hide_hover_action);

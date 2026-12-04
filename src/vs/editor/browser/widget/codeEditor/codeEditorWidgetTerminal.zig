@@ -793,6 +793,7 @@ pub const Editor = struct {
     on_did_change_rename: Emitter(void),
     on_did_change_markers_navigation: Emitter(bool),
     on_did_change_find_widget_visible: Emitter(bool),
+    on_did_change_reference_search_visible: Emitter(bool),
     on_did_change_snippet_state: Emitter(SnippetState),
     on_did_mouse_event: Emitter(editorBrowser.EditorMouseEvent),
     on_did_key_down: Emitter(*input.KeyEvent),
@@ -821,6 +822,7 @@ pub const Editor = struct {
     parameter_hints_multiple: bool = false,
     markers_navigation_visible: bool = false,
     find_widget_visible: bool = false,
+    reference_search_visible: bool = false,
     snippet_state: SnippetState = .{},
     screen_width: usize,
     screen_height: usize,
@@ -1112,6 +1114,7 @@ pub const Editor = struct {
             .on_did_change_rename = .init(allocator),
             .on_did_change_markers_navigation = .init(allocator),
             .on_did_change_find_widget_visible = .init(allocator),
+            .on_did_change_reference_search_visible = .init(allocator),
             .on_did_change_snippet_state = .init(allocator),
             .on_did_mouse_event = .init(allocator),
             .on_did_key_down = .init(allocator),
@@ -1804,6 +1807,7 @@ pub const Editor = struct {
         self.on_did_change_rename.deinit();
         self.on_did_change_markers_navigation.deinit();
         self.on_did_change_find_widget_visible.deinit();
+        self.on_did_change_reference_search_visible.deinit();
         self.on_did_change_snippet_state.deinit();
         self.on_did_mouse_event.deinit();
         self.on_did_key_down.deinit();
@@ -2373,6 +2377,12 @@ pub const Editor = struct {
         if (std.meta.eql(self.snippet_state, state)) return;
         self.snippet_state = state;
         self.on_did_change_snippet_state.fire(state) catch {};
+    }
+
+    pub fn setReferenceSearchVisible(self: *Editor, visible: bool) void {
+        if (self.reference_search_visible == visible) return;
+        self.reference_search_visible = visible;
+        self.on_did_change_reference_search_visible.fire(visible) catch {};
     }
 
     pub fn setFindWidgetVisible(self: *Editor, visible: bool) void {
