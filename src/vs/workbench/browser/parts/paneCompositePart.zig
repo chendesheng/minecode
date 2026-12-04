@@ -71,7 +71,7 @@ pub const PaneCompositePart = struct {
     registry_id: []const u8,
     part_id: []const u8,
     location: views.ViewContainerLocation,
-    pane_composites: std.array_list.Managed(PaneCompositeDescriptor),
+    pane_composites: std.ArrayList(PaneCompositeDescriptor),
     bar: composite_bar.CompositeBarModel,
     /// Layout visibility of the owning part, like
     /// `layoutService.isVisible(partId)` upstream.
@@ -106,7 +106,7 @@ pub const PaneCompositePart = struct {
             .registry_id = registry_id,
             .part_id = part_id,
             .location = location,
-            .pane_composites = std.array_list.Managed(PaneCompositeDescriptor).init(allocator),
+            .pane_composites = .empty,
             .bar = composite_bar.CompositeBarModel.init(allocator),
             .primary_actions = std.array_list.Managed(TitleAction).init(allocator),
             .secondary_actions = std.array_list.Managed(TitleAction).init(allocator),
@@ -123,7 +123,7 @@ pub const PaneCompositePart = struct {
         self.secondary_actions.deinit();
         self.primary_actions.deinit();
         self.bar.deinit();
-        self.pane_composites.deinit();
+        self.pane_composites.deinit(self.allocator);
     }
 
     /// Registers a composite in the part and in its composite bar.
@@ -137,7 +137,7 @@ pub const PaneCompositePart = struct {
                 return;
             }
         }
-        try self.pane_composites.append(descriptor);
+        try self.pane_composites.append(self.allocator, descriptor);
         _ = try self.bar.add(descriptor.id, descriptor.name, descriptor.order, null);
         try self.on_did_change.fire({});
     }
@@ -394,13 +394,13 @@ pub const PaneCompositePart = struct {
     pub fn visibleComposites(self: *const PaneCompositePart, allocator: Allocator) ![]PaneCompositeDescriptor {
         const ids = try self.getVisibleBarIds(allocator);
         defer allocator.free(ids);
-        var result = std.array_list.Managed(PaneCompositeDescriptor).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(PaneCompositeDescriptor) = .empty;
+        errdefer result.deinit(allocator);
         for (ids) |id| {
             const descriptor = self.getPaneComposite(id) orelse continue;
-            try result.append(descriptor);
+            try result.append(allocator, descriptor);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Visible bar ids regardless of whether the composite bar is hosted by the
