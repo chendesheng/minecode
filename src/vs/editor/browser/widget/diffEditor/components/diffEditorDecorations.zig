@@ -39,6 +39,30 @@ pub const removed_line_background = [3]u8{ 75, 24, 24 };
 pub const inserted_text_background = [3]u8{ 74, 84, 45 };
 pub const removed_text_background = [3]u8{ 92, 30, 30 };
 
+pub const DecorationSet = struct {
+    allocator: Allocator,
+    original: []ModelDeltaDecoration,
+    modified: []ModelDeltaDecoration,
+    injected: []*ModelDecorationOptions,
+
+    pub fn deinit(self: *DecorationSet) void {
+        for (self.injected) |option| {
+            self.allocator.free(option.before.?.content);
+            self.allocator.destroy(option);
+        }
+        if (self.injected.len > 0) self.allocator.free(self.injected);
+        if (self.original.len > 0) self.allocator.free(self.original);
+        if (self.modified.len > 0) self.allocator.free(self.modified);
+    }
+};
+
+fn disposeDecorationSet(_: ?*anyopaque, allocator: Allocator, value: ?*DecorationSet) void {
+    if (value) |set| {
+        set.deinit();
+        allocator.destroy(set);
+    }
+}
+
 pub const DiffEditorDecorations = struct {
     allocator: Allocator,
     original_model: *TextModel,
@@ -48,7 +72,7 @@ pub const DiffEditorDecorations = struct {
     config_observable: *observableModule.ObservableValue(Config, void),
     original_ids: []u64 = &.{},
     modified_ids: []u64 = &.{},
-    injected_options: std.ArrayList(*ModelDecorationOptions) = .empty,
+    decorations_observable: *observableModule.ObservableValue(?*DecorationSet, void),
 
     line_insert: ModelDecorationOptions,
     line_delete: ModelDecorationOptions,
@@ -73,6 +97,9 @@ pub const DiffEditorDecorations = struct {
     ) !DiffEditorDecorations {
         const config_observable = try observableModule.observableValue(Config, void, allocator, "DiffEditorDecorations.config", config, null);
         errdefer config_observable.destroy();
+        const decorations_observable = try observableModule.observableValue(?*DecorationSet, void, allocator, "DiffEditorDecorations.decorations", null, null);
+        errdefer decorations_observable.destroy();
+        decorations_observable.dispose_value = disposeDecorationSet;
         var self = DiffEditorDecorations{
             .allocator = allocator,
             .original_model = original_model,
@@ -80,6 +107,7 @@ pub const DiffEditorDecorations = struct {
             .original_owner = original_owner,
             .modified_owner = modified_owner,
             .config_observable = config_observable,
+            .decorations_observable = decorations_observable,
             .line_insert = undefined,
             .line_delete = undefined,
             .char_insert = undefined,
@@ -99,6 +127,7 @@ pub const DiffEditorDecorations = struct {
 
     pub fn deinit(self: *DiffEditorDecorations) void {
         self.detach();
+        self.decorations_observable.destroy();
         self.config_observable.destroy();
         self.* = undefined;
     }
@@ -113,11 +142,19 @@ pub const DiffEditorDecorations = struct {
         if (new_modified.len > 0) self.allocator.free(new_modified);
         if (self.modified_ids.len > 0) self.allocator.free(self.modified_ids);
         self.modified_ids = &.{};
-        self.freeInjectedOptions(&self.injected_options);
+        self.decorations_observable.set(null, null, null);
     }
 
     pub fn currentConfig(self: *const DiffEditorDecorations) Config {
         return self.config_observable.get();
+    }
+
+    pub fn decorationSet(self: *const DiffEditorDecorations) ?*const DecorationSet {
+        return self.decorations_observable.get();
+    }
+
+    pub fn decorationsObservable(self: *DiffEditorDecorations) @import("../../../../../base/common/observableInternal/base.zig").Observable(?*DecorationSet) {
+        return self.decorations_observable.observable();
     }
 
     pub fn setConfig(self: *DiffEditorDecorations, config: Config, state: *const DiffState, show_moves: bool) !void {
@@ -237,14 +274,24 @@ pub const DiffEditorDecorations = struct {
             if (moved.lineRangeMapping.original.toInclusiveRange()) |range| try original_decorations.append(.{ .range = range, .options = if (active == index) &self.moved_original_active else &self.moved_original });
             if (moved.lineRangeMapping.modified.toInclusiveRange()) |range| try modified_decorations.append(.{ .range = range, .options = if (active == index) &self.moved_modified_active else &self.moved_modified });
         };
-        const new_original = try self.applyTo(self.original_model, self.original_owner, self.original_ids, original_decorations.items);
+        const set = try self.allocator.create(DecorationSet);
+        errdefer self.allocator.destroy(set);
+        set.* = .{
+            .allocator = self.allocator,
+            .original = try self.allocator.dupe(ModelDeltaDecoration, original_decorations.items),
+            .modified = &.{},
+            .injected = &.{},
+        };
+        errdefer set.deinit();
+        set.modified = try self.allocator.dupe(ModelDeltaDecoration, modified_decorations.items);
+        set.injected = try injected.toOwnedSlice(self.allocator);
+        const new_original = try self.applyTo(self.original_model, self.original_owner, self.original_ids, set.original);
         self.allocator.free(self.original_ids);
         self.original_ids = new_original;
-        const new_modified = try self.applyTo(self.modified_model, self.modified_owner, self.modified_ids, modified_decorations.items);
+        const new_modified = try self.applyTo(self.modified_model, self.modified_owner, self.modified_ids, set.modified);
         self.allocator.free(self.modified_ids);
         self.modified_ids = new_modified;
-        self.freeInjectedOptions(&self.injected_options);
-        self.injected_options = injected;
+        self.decorations_observable.set(set, null, null);
     }
 
     fn applyTo(
@@ -392,6 +439,9 @@ test "diffEditorDecorations: real line and char classes without filler model dec
 
     try testing.expect(decorations.originalDecorationCount() > 0);
     try testing.expect(decorations.modifiedDecorationCount() > 0);
+    const set = decorations.decorationSet().?;
+    try testing.expect(set.original.len > 0);
+    try testing.expect(set.modified.len > 0);
 
     const modified = try fixture.modified.model.getAllDecorations(101, false);
     defer allocator.free(modified);
