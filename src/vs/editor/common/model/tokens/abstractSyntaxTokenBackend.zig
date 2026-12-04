@@ -29,14 +29,14 @@ pub const VisibleLine = struct { startLineNumber: usize, endLineNumber: usize };
 pub const AttachedViews = struct {
     _onDidChangeVisibleRanges: Emitter(AttachedViewAndState),
     _views: ArrayList(*AttachedView),
-    visibleLineRanges: ArrayList(LineRange),
+    visibleLineRanges: std.ArrayList(LineRange),
     allocator: Allocator,
 
     pub fn init(allocator: Allocator) AttachedViews {
         return .{
             ._onDidChangeVisibleRanges = Emitter(AttachedViewAndState).init(allocator),
             ._views = ArrayList(*AttachedView).init(allocator),
-            .visibleLineRanges = ArrayList(LineRange).init(allocator),
+            .visibleLineRanges = .empty,
             .allocator = allocator,
         };
     }
@@ -50,12 +50,12 @@ pub const AttachedViews = struct {
             self.allocator.destroy(view);
         }
         self._views.deinit();
-        self.visibleLineRanges.deinit();
+        self.visibleLineRanges.deinit(self.allocator);
         self._onDidChangeVisibleRanges.deinit();
     }
 
     fn triggerViewChanged(self: *AttachedViews) !void {
-        var set = LineRangeSet.empty(self.visibleLineRanges.allocator);
+        var set = LineRangeSet.empty(self.allocator);
         defer set.deinit();
 
         for (self._views.items) |view| {
@@ -67,7 +67,7 @@ pub const AttachedViews = struct {
         }
 
         self.visibleLineRanges.clearRetainingCapacity();
-        try self.visibleLineRanges.appendSlice(set.ranges());
+        try self.visibleLineRanges.appendSlice(self.allocator, set.ranges());
     }
 
     pub fn onDidChangeVisibleRanges(self: *AttachedViews, ctx: anytype, callback: fn (e: AttachedViewAndState, ctx: @TypeOf(ctx)) anyerror!void) !Emitter(AttachedViewAndState).ListenerId {
@@ -118,15 +118,16 @@ fn lineRangeSliceEquals(a: []const LineRange, b: []const LineRange) bool {
 }
 
 pub const AttachedViewState = struct {
-    visibleLineRanges: ArrayList(LineRange),
+    allocator: Allocator,
+    visibleLineRanges: std.ArrayList(LineRange),
     stabilized: bool,
 
-    pub fn init(visibleLineRanges: ArrayList(LineRange), stabilized: bool) AttachedViewState {
-        return .{ .visibleLineRanges = visibleLineRanges, .stabilized = stabilized };
+    pub fn init(allocator: Allocator, visibleLineRanges: std.ArrayList(LineRange), stabilized: bool) AttachedViewState {
+        return .{ .allocator = allocator, .visibleLineRanges = visibleLineRanges, .stabilized = stabilized };
     }
 
     pub fn deinit(self: *AttachedViewState) void {
-        self.visibleLineRanges.deinit();
+        self.visibleLineRanges.deinit(self.allocator);
     }
 
     pub fn equals(self: AttachedViewState, other: AttachedViewState) bool {
@@ -153,14 +154,14 @@ pub const AttachedView = struct {
     }
 
     pub fn setVisibleLines(self: *AttachedView, allocator: Allocator, visibleLines: []const VisibleLine, stabilized: bool) !void {
-        var visibleLineRanges = ArrayList(LineRange).init(allocator);
-        errdefer visibleLineRanges.deinit();
+        var visibleLineRanges: std.ArrayList(LineRange) = .empty;
+        errdefer visibleLineRanges.deinit(allocator);
         for (visibleLines) |line| {
-            try visibleLineRanges.append(LineRange.init(line.startLineNumber, line.endLineNumber + 1));
+            try visibleLineRanges.append(allocator, LineRange.init(line.startLineNumber, line.endLineNumber + 1));
         }
 
         if (self._state) |*state| state.deinit();
-        const state = AttachedViewState.init(visibleLineRanges, stabilized);
+        const state = AttachedViewState.init(allocator, visibleLineRanges, stabilized);
         self._state = state;
         self.handleStateChange(self._ctx, self, state);
     }

@@ -358,12 +358,12 @@ fn computeUnchangedMoves(
     var original_set = LineRangeSet.empty(allocator);
     defer original_set.deinit();
 
-    var mod_sections = ArrayList(LineRange).init(allocator);
-    defer mod_sections.deinit();
-    var orig_sections = ArrayList(LineRange).init(allocator);
-    defer orig_sections.deinit();
-    var intersected_sections = ArrayList(LineRange).init(allocator);
-    defer intersected_sections.deinit();
+    var mod_sections: std.ArrayList(LineRange) = .empty;
+    defer mod_sections.deinit(allocator);
+    var orig_sections: std.ArrayList(LineRange) = .empty;
+    defer orig_sections.deinit(allocator);
+    var intersected_sections: std.ArrayList(LineRange) = .empty;
+    defer intersected_sections.deinit(allocator);
 
     const start_move_idx = out_moves.items.len;
 
@@ -381,7 +381,7 @@ fn computeUnchangedMoves(
             r.* = r.deltaSigned(diff_orig_to_mod);
         }
 
-        try intersectNormalizedRanges(mod_sections.items, orig_sections.items, &intersected_sections);
+        try intersectNormalizedRanges(allocator, mod_sections.items, orig_sections.items, &intersected_sections);
 
         for (intersected_sections.items) |s| {
             if (s.length() < 3) {
@@ -530,9 +530,10 @@ fn computeUnchangedMoves(
 }
 
 fn intersectNormalizedRanges(
+    allocator: Allocator,
     a: []const LineRange,
     b: []const LineRange,
-    out: *ArrayList(LineRange),
+    out: *std.ArrayList(LineRange),
 ) !void {
     out.clearRetainingCapacity();
     var i_1: usize = 0;
@@ -542,7 +543,7 @@ fn intersectNormalizedRanges(
         const r2 = b[i_2];
         if (r1.intersect(r2)) |inter| {
             if (!inter.isEmpty()) {
-                try out.append(inter);
+                try out.append(allocator, inter);
             }
         }
         if (r1.endLineNumberExclusive < r2.endLineNumberExclusive) {

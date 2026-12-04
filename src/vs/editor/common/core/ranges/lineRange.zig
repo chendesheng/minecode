@@ -267,26 +267,27 @@ test "LineRange/subtract" {
 pub const ISerializedLineRange = [2]usize;
 
 pub const LineRangeSet = struct {
+    allocator: Allocator,
     // Sorted by start line number.
     // No two line ranges are touching or intersecting.
-    _normalizedRanges: ArrayList(LineRange),
+    _normalizedRanges: std.ArrayList(LineRange),
 
-    pub fn init(
-        rgs: ArrayList(LineRange),
-    ) LineRangeSet {
+    pub fn init(allocator: Allocator, rgs: std.ArrayList(LineRange)) LineRangeSet {
         return LineRangeSet{
+            .allocator = allocator,
             ._normalizedRanges = rgs,
         };
     }
 
     pub fn empty(allocator: Allocator) LineRangeSet {
         return LineRangeSet{
-            ._normalizedRanges = ArrayList(LineRange).init(allocator),
+            .allocator = allocator,
+            ._normalizedRanges = .empty,
         };
     }
 
     pub fn deinit(self: *LineRangeSet) void {
-        self._normalizedRanges.deinit();
+        self._normalizedRanges.deinit(self.allocator);
     }
 
     pub fn ranges(self: *const LineRangeSet) []const LineRange {
@@ -316,7 +317,7 @@ pub const LineRangeSet = struct {
 
         if (joinRangeStartIdx == joinRangeEndIdxExclusive) {
             // If there is no element that touches range, then joinRangeStartIdx === joinRangeEndIdxExclusive and that value is the index of the element after range
-            try self._normalizedRanges.insert(joinRangeStartIdx, range);
+            try self._normalizedRanges.insert(self.allocator, joinRangeStartIdx, range);
         } else if (joinRangeStartIdx == joinRangeEndIdxExclusive - 1) {
             // Else, there is an element that touches range and in this case it is both the first and last element. Thus we can replace it
             const joinRange = self._normalizedRanges.items[joinRangeStartIdx];
@@ -324,7 +325,7 @@ pub const LineRangeSet = struct {
         } else {
             // First and last element are different - we need to replace the entire range
             const joinRange = self._normalizedRanges.items[joinRangeStartIdx].join(self._normalizedRanges.items[joinRangeEndIdxExclusive - 1]).join(range);
-            try self._normalizedRanges.replaceRange(joinRangeStartIdx, joinRangeEndIdxExclusive - joinRangeStartIdx, &[_]LineRange{joinRange});
+            try self._normalizedRanges.replaceRange(self.allocator, joinRangeStartIdx, joinRangeEndIdxExclusive - joinRangeStartIdx, &[_]LineRange{joinRange});
         }
     }
 
@@ -351,9 +352,9 @@ pub const LineRangeSet = struct {
     }
 
     pub fn getUnion(self: *const LineRangeSet, other: LineRangeSet) !LineRangeSet {
-        const allocator = self._normalizedRanges.allocator;
-        var result = ArrayList(LineRange).init(allocator);
-        errdefer result.deinit();
+        const allocator = self.allocator;
+        var result: std.ArrayList(LineRange) = .empty;
+        errdefer result.deinit(allocator);
 
         var i_1: usize = 0;
         var i_2: usize = 0;
@@ -384,7 +385,7 @@ pub const LineRangeSet = struct {
                     current = LineRange.init(current_.startLineNumber, @max(current_.endLineNumberExclusive, next.endLineNumberExclusive));
                 } else {
                     // push
-                    try result.append(current_);
+                    try result.append(allocator, current_);
                     current = next;
                 }
             } else {
@@ -392,23 +393,23 @@ pub const LineRangeSet = struct {
             }
         }
         if (current) |current_| {
-            try result.append(current_);
+            try result.append(allocator, current_);
         }
-        return LineRangeSet.init(result);
+        return LineRangeSet.init(allocator, result);
     }
 
     // Subtracts all ranges in this set from `range` and returns the result.
     pub fn subtractFrom(self: *const LineRangeSet, range: LineRange) !LineRangeSet {
-        const allocator = self._normalizedRanges.allocator;
-        var result = ArrayList(LineRange).init(allocator);
-        errdefer result.deinit();
+        const allocator = self.allocator;
+        var result: std.ArrayList(LineRange) = .empty;
+        errdefer result.deinit(allocator);
         try self.subtractFromInto(range, &result);
-        return LineRangeSet.init(result);
+        return LineRangeSet.init(allocator, result);
     }
 
     /// Subtracts all ranges in this set from `range`, writing the resulting
     /// normalized ranges into `out` (reusing its existing capacity).
-    pub fn subtractFromInto(self: *const LineRangeSet, range: LineRange, out: *ArrayList(LineRange)) !void {
+    pub fn subtractFromInto(self: *const LineRangeSet, range: LineRange, out: *std.ArrayList(LineRange)) !void {
         out.clearRetainingCapacity();
         // idx of first element that touches range or that is after range
         const joinRangeStartIdx = findFirstIdxMonotonousOrArrLen(LineRange, self._normalizedRanges.items, range, struct {
@@ -424,7 +425,7 @@ pub const LineRangeSet = struct {
         }.pred, 0, self._normalizedRanges.items.len)) |i| i + 1 else 0;
 
         if (joinRangeStartIdx == joinRangeEndIdxExclusive) {
-            try out.append(range);
+            try out.append(self.allocator, range);
             return;
         }
 
@@ -432,12 +433,12 @@ pub const LineRangeSet = struct {
         for (joinRangeStartIdx..joinRangeEndIdxExclusive) |i| {
             const r = self._normalizedRanges.items[i];
             if (r.startLineNumber > startLineNumber) {
-                try out.append(LineRange.init(startLineNumber, r.startLineNumber));
+                try out.append(self.allocator, LineRange.init(startLineNumber, r.startLineNumber));
             }
             startLineNumber = r.endLineNumberExclusive;
         }
         if (startLineNumber < range.endLineNumberExclusive) {
-            try out.append(LineRange.init(startLineNumber, range.endLineNumberExclusive));
+            try out.append(self.allocator, LineRange.init(startLineNumber, range.endLineNumberExclusive));
         }
     }
 
@@ -451,8 +452,8 @@ pub const LineRangeSet = struct {
     }
 
     pub fn getIntersection(self: *const LineRangeSet, other: LineRangeSet) !LineRangeSet {
-        const allocator = self._normalizedRanges.allocator;
-        var result = ArrayList(LineRange).init(allocator);
+        const allocator = self.allocator;
+        var result: std.ArrayList(LineRange) = .empty;
 
         var i_1: usize = 0;
         var i_2: usize = 0;
@@ -462,7 +463,7 @@ pub const LineRangeSet = struct {
 
             if (r1.intersect(r2)) |i| {
                 if (!i.isEmpty()) {
-                    try result.append(i);
+                    try result.append(allocator, i);
                 }
             }
 
@@ -473,25 +474,25 @@ pub const LineRangeSet = struct {
             }
         }
 
-        return LineRangeSet.init(result);
+        return LineRangeSet.init(allocator, result);
     }
 
     pub fn getWithDelta(self: *const LineRangeSet, value: usize) !LineRangeSet {
-        const allocator = self._normalizedRanges.allocator;
-        var result = ArrayList(LineRange).init(allocator);
+        const allocator = self.allocator;
+        var result: std.ArrayList(LineRange) = .empty;
         for (self._normalizedRanges.items) |r| {
-            try result.append(r.delta(value));
+            try result.append(allocator, r.delta(value));
         }
-        return LineRangeSet.init(result);
+        return LineRangeSet.init(allocator, result);
     }
 
     pub fn getWithDeltaSigned(self: *const LineRangeSet, value: isize) !LineRangeSet {
-        const allocator = self._normalizedRanges.allocator;
-        var result = ArrayList(LineRange).init(allocator);
+        const allocator = self.allocator;
+        var result: std.ArrayList(LineRange) = .empty;
         for (self._normalizedRanges.items) |r| {
-            try result.append(r.deltaSigned(value));
+            try result.append(allocator, r.deltaSigned(value));
         }
-        return LineRangeSet.init(result);
+        return LineRangeSet.init(allocator, result);
     }
 };
 
