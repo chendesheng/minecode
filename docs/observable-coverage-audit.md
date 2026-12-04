@@ -271,3 +271,35 @@ comparison at the pinned upstream commit classifies the files as follows:
 The target is therefore the 22 real gaps in the order above, not mechanical
 rewrites of the 22 event-shaped contracts. Each landing step keeps the full
 suite green and updates this section.
+
+## Target completion status
+
+The 22 real-gap clusters in the triage above are resolved:
+
+- Diff options/layout: normalized options, width/height, inline mode, derived
+  side-by-side, width-based layout state and the `showMoves`/
+  `useTrueInlineView` derived combinations are observable.
+- Diff decorations: the owned decoration set, configuration, editor selections
+  and injected options are observable; terminal style resolution happens at
+  paint time, so there is no remaining observable decoration/style consumer.
+- Diff widget/features: gutter selection/action/inline/current-diff/selected
+  mapping state, revert-button selections, overview-ruler markers and the view
+  model's items/state/moved-text/unchanged-region observables are landed.
+  `accessibleDiffViewer.ts` itself has no upstream observables.
+- Multi-diff: view-model items/active/focused/loading/collapsed/template data,
+  input resolving/name, preferences/variant, item template bindings,
+  hidden/size/max-scroll state, scroll item signals, active control and visible
+  items are observable.
+- Workbench/testing/code-action/merge: multi-diff context keys remain globally
+  owned; provider count/capabilities, controller count/capabilities, lightbulb
+  info and the merge diff algorithm are observable. The testing controller
+  label/capability map has no separate terminal consumer beyond those aggregate
+  observables, so it remains plain storage.
+- SCM: state, history, view graph, activity badges and compact-folders are
+  observable. The remaining action-button autorun depends on the unported
+  action-button producer, and Quick Diff stays event-shaped per the event
+  contract category.
+
+The event-shaped contracts, unported features and test-support fixtures are not
+part of the 22-gap target; the remaining derived option getters are field reads
+of the normalized options observable rather than separate state.
