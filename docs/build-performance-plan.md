@@ -1,0 +1,333 @@
+# Build Performance Plan
+
+## Goal Description
+
+`zig build` and `zig build test` are currently too slow for day-to-day iteration on this 566K-LOC Zig 0.17.1 codebase (~66–120+ s for `minecode`, 3–5 GB peak RAM, and 2+ minutes even for "focused" filtered test steps like `zig build test-core`).
+
+This document records empirical profiling results on `aarch64-macos` (Apple Silicon, 10 cores, 16 GB RAM, Zig 0.17.1), answers the three architectural questions raised during investigation, and lays out a phased plan to speed up compilation **without changing the `src/vs/*` directory structure** that mirrors upstream VS Code.
+
+---
+
+## Executive Summary & Measured Baseline
+
+### 1. Where `zig build` Time Actually Goes
+
+Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig functions + 10,686 C library functions in cached `.a` archives), Zig 0.17.1 on `aarch64-macos`:
+
+| Phase / Configuration | Wall Time | User CPU | Peak Memory | `.o` / Binary Size | Notes |
+|---|---:|---:|---:|---:|---|
+| Cached configure (`zig build --help`) | `0.09s` | `0.04s` | — | — | Fast once `build.zig` is cached |
+| Cached no-op build (`zig build --summary new`) | `0.41s` | `0.77s` | — | — | All 390+ `builtin-extensions` + C `.a` cached |
+| **Frontend only (`-fno-emit-bin`)** | **`6.75s`** | `7.43s` | **`0.68 GB`** RSS | `0 MB` | Parse + AstGen + Sema + AIR of all 443K LOC |
+| **`build-obj` with per-module `-fstrip -fno-error-tracing -fno-unwind-tables`** | **`31.40s`** | `31.18s` | **`2.42 GB`** | `58.7 MB` `.o` | **2.1× faster**, **-52% peak RAM** |
+| **`build-obj` with per-module `-fstrip`** | **`33.53s`** | `33.03s` | **`3.00 GB`** | `67.7 MB` `.o` | **2.0× faster** (eliminates DWARF gen) |
+| **`build-obj` default Debug (LLVM + DWARF)** | **`66.32s`** | `62.28s` | **`5.04 GB`** | `127.0 MB` `.o` | **100% single-threaded** (1 of 10 cores!) |
+| Full `compile exe minecode` (LLVM + Mach-O link) | **`~1.5–2.5m`** | `~58–65s` | **`3–5 GB`** | `113 MB` bin | Links 123 MB of C `.a` archives |
+
+**Key profiling takeaways:**
+1. **Zig frontend (Parse + Sema) is fast (`6.75s`)** — **~90% of compile time** is **single-threaded LLVM codegen** operating on one giant 76,105-function LLVM module.
+2. **DWARF debug info alone costs ~33s and ~2 GB peak RAM** (`66.3s / 5.04 GB` → `33.5s / 3.00 GB` with per-module `-fstrip`).
+3. **57.9% of all Zig functions compiled by LLVM are monomorphized `std` generics**:
+
+| Symbol Category in `minecode` (`__text`) | Functions | % of Zig fns | `__text` Size | % of Zig `__text` |
+|---|---:|---:|---:|---:|
+| **`zig std` generics** (`ArrayList` [11,384], `HashMap` [7,669], `ArrayHashMap` [1,853], `mem` [3,056], `fmt`, `Io`, `crypto`, …) | **44,094** | **57.9%** | **22.19 MB** | **52.8%** |
+| `src/vs/workbench` | 9,364 | 12.3% | 7.02 MB | 16.7% |
+| `src/vs/editor` | 8,721 | 11.5% | 4.99 MB | 11.9% |
+| `src/vs/base` | 4,784 | 6.3% | 1.71 MB | 4.1% |
+| `ui` + `ghostty-vt` | 2,962 | 3.9% | 2.21 MB | 5.3% |
+| `src/vs/platform` | 1,890 | 2.5% | 1.13 MB | 2.7% |
+| `src/tui` | 1,235 | 1.6% | 1.02 MB | 2.4% |
+| `src/extensions` | 659 | 0.9% | 0.53 MB | 1.3% |
+| Other Zig (`textmate`, `markdown`, `compiler_rt`, …) | ~2,396 | 3.1% | ~1.20 MB | 2.9% |
+| **Total Zig recompiled by LLVM per edit** | **76,105** | **100%** | **42.00 MB** | **100%** |
+| *(Pre-compiled C `.a` libs: MagickWand 36M, MagickCore 29M, jpeg 19M, sqlite 17M, tiff 8.3M, onig 5.9M, png 3.8M, wcwidth 2.1M, zlib 1.9M)* | *(10,686)* | — | *(30.43 MB)* | — |
+
+4. **Test builds amplify the bottleneck**: **11 focused test steps** (`test-core`, `test-storage`, `test-diff`, `test-tree`, `test-vim`, `test-helix`, `test-view`, `test-cli`, `test-markdown`, `test-media-image`, `test-window-cassettes`) all reuse `tests.root_module` = `src/tests.zig` (**1,582 files / 563K LOC**) and only filter at runtime. Meanwhile `zig build test` compiles that entire 563K-LOC monolith on **1 core** instead of compiling per-layer suites in parallel.
+
+---
+
+### 2. Answers to the Three Investigation Questions
+
+#### Q1: Do `src/vs/*` modules have dependency cycles compared to upstream VS Code, and how does that affect incremental builds?
+
+**Comparison against pinned upstream `vscode/src/vs/` (`e31c2e52`):**
+
+| Layer / Sub-layer Boundary | Upstream VS Code (prod `.ts`) | Minecode (prod `.zig`) | Status |
+|---|---|---|---|
+| Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
+| `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
+| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **49 prod edges → 49-file SCC** | **Major divergence** (`codeEditorWidgetTerminal` [17], `editorCss` [10], `diffEditorWidget` [8], `codeEditorWidgetTerminalInput` [6], …) |
+| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **34 prod edges** | **Major divergence** (`editorPane` [20], `quickaccess` [3], `workbenchCss` [3], `editorGroupView` [2], `editorTitleControl` [2], …) |
+| `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **7 prod edges** | **Major divergence** (all in `editorService.zig`) |
+| `workbench/browser → workbench.common.main` | **0 edges** | **1 prod edge** | **Divergence** (`workbench.zig:94` imports `workbench.common.main.zig`) |
+| `workbench/services → workbench/api` | **0 edges** | **5 prod edges** | **Divergence** (`extHost.protocol.zig` [3], `positionConverter.zig` [2]) |
+| `workbench/common → workbench/services` | Present (part of upstream core workbench SCC) | 3 prod edges | Matches upstream |
+| `editor/common` internal (`languages` ↔ `model`) | 35-file SCC | 38-file SCC | Matches upstream |
+
+```mermaid
+flowchart TD
+    subgraph Upstream ["Upstream VS Code (clean sub-layer DAG)"]
+        direction TB
+        u_base["vs/base"]
+        u_plat["vs/platform"]
+        u_ed_c["vs/editor/common"]
+        u_ed_b["vs/editor/browser"]
+        u_ed_ct["vs/editor/contrib"]
+        u_wb_core["vs/workbench/{common,browser,services}"]
+        u_wb_ct["vs/workbench/contrib"]
+        u_wb_api["vs/workbench/api"]
+        u_wb_main["workbench.common.main"]
+
+        u_plat --> u_base
+        u_ed_c --> u_plat
+        u_ed_b --> u_ed_c
+        u_ed_ct --> u_ed_b
+        u_wb_core --> u_ed_ct
+        u_wb_ct --> u_wb_core
+        u_wb_api --> u_wb_core
+        u_wb_main --> u_wb_ct
+        u_wb_main --> u_wb_api
+    end
+
+    subgraph Minecode ["Minecode Today (collapsed sub-layer SCCs)"]
+        direction TB
+        m_base["vs/base"]
+        m_plat["vs/platform"]
+        m_ed_c["vs/editor/common"]
+        m_ed_scc["49-file SCC: editor/browser <-> editor/contrib"]
+        m_wb_scc["46-pkg SCC: workbench/{common,browser,services,contrib,api,main}"]
+
+        m_plat --> m_base
+        m_ed_c --> m_plat
+        m_ed_scc --> m_ed_c
+        m_wb_scc --> m_ed_scc
+    end
+```
+
+**How cycles affect incremental compilation in Zig:**
+- **Compiler-internal `-fincremental`**: Tracks dependencies at the *declaration* (Decl/Nav) level, so file-level cycles do not block it — though mega-hubs like `codeEditorWidgetTerminal.zig` (126 fan-in / 88 fan-out) and `editorPane.zig` (90 fan-out) widen invalidation blast radius.
+- **Build-system artifact caching (`std.Build` — separate test binaries & static libraries)**: **Requires an acyclic DAG.**
+  - Because top-level `base ← platform ← editor ← workbench` is **already a DAG**, we can immediately split tests (and clean leaf artifacts) along those boundaries right now.
+  - Breaking the `editor/browser → editor/contrib` and `workbench/{browser,services} → workbench/contrib` cycles unlocks finer-grained DAG splits (`editor-core`/`editor-browser` vs `editor-contrib`; `workbench-core` vs `workbench-contrib`) and restores upstream VS Code architecture.
+
+#### Q2: Do we use LLVM for Debug builds? Can we switch to the self-hosted backend or `-fincremental`?
+
+- **Yes**, `minecode` uses LLVM by default on `aarch64-macos` (`zig build-exe -Odebug -target aarch64-native ...`).
+- **Empirical probe on Zig 0.17.1 `aarch64-macos` (4-line hello world):**
+  - Default (LLVM): `3.19s`, exit `0`.
+  - `-fno-llvm` (self-hosted `aarch64` backend): ran `1m48s` and was **killed (`exit 137`, OOM/SIGKILL)** — **not usable on `aarch64-macos` in Zig 0.17.1**.
+  - `-fincremental` (both `-fno-llvm` and `-fllvm`): **immediate panic `TODO(MachO2): load archive`** — Zig 0.17.1's incremental compilation only works reliably on **`x86_64-linux`** (new ELF linker); macOS Mach-O incremental (`MachO2`) is still incomplete.
+- **What works TODAY on `aarch64-macos` (and Linux/Windows):**
+  1. **Per-module `.strip = true` + `.error_tracing = false` + `.unwind_tables = .none` in an opt-in `-Dfast-dev` Debug mode**: **measured 2.1× faster LLVM codegen (`66.3s → 31.4s`) and -52% peak RAM (`5.04 GB → 2.42 GB`)**.
+  2. **`-fno-emit-bin` (`zig build check`)**: **measured `6.75s` (9.8× faster)** for type-checking / compile feedback without invoking LLVM at all.
+  3. **Opt-in `-Duse-llvm=false` for `x86_64-linux` hosts**: lets Linux developers/CI use Zig's self-hosted x86_64 backend + `-fincremental --watch` where supported, while keeping LLVM on `aarch64-macos` / Windows until Zig 0.18 ships `MachO2` + stable `aarch64` self-hosted codegen.
+
+#### Q3: Can we split `src/` into different modules without changing the directory structure?
+
+**Crucial Zig compiler distinction:**
+- **`b.createModule(...)` (`std.Build.Module`) inside one `b.addExecutable("minecode")`**:
+  - Does **NOT** create separate compilation units, separate `.o` files, or separate caches. Zig merges all imported Zig modules of an executable into **one single LLVM module** compiled on one core.
+  - Also forbids relative `@import("../...")` across module roots, which would force rewriting hundreds of imports for **zero** speedup on `minecode`.
+- **What DOES create parallel, cached LLVM compilation units (with ZERO directory restructuring!):**
+  1. **Separate `b.addTest` executables per layer** (`base`, `platform`, `editor-core`, `editor`, `workbench`, `tui`) using tiny root aggregator files under `src/` (mirroring existing `src/watcher_tests.zig`, `src/terminal_tests.zig`, `src/json_tests.zig`). All `src/vs/*` files stay in their exact upstream paths.
+  2. **Separate `b.addLibrary(.{ .linkage = .static })` artifacts across narrow C-ABI boundaries** (compiled once to `.a`, cached across edits, built in parallel on cold builds):
+     - **`libghostty-vt.a`** (already built by `zig-pkg/ghostty-*/build.zig` with a stable C header `ghostty/vt.h` — only 3 files import `ghostty-vt`!).
+     - Optionally **`vscode_textmate`**, **`markdown`**, and **`jsonLanguageService`** (narrow APIs that rarely change when editing workbench/TUI code).
+     - *Not recommended* for `vs/base`, `vs/platform`, `vs/editor`, or `ui`: they share heavy Zig generics (`ArrayList`, `Emitter(T)`, `TextModel`, `Range`, `ui.Document`) across hundreds of call sites; forcing a C-ABI seam there would require massive invasive shims.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **1. `-Dfast-dev` default vs opt-in**
+> Disabling DWARF + unwind tables + error tracing (`-Dfast-dev=true`) cuts LLVM compile time in half (`66s → 31s`) and peak RAM by 52%, at the cost of no source-line stack traces / lldb symbols in that build.
+> - **Recommendation**: keep default `zig build` unchanged (full debug info for debugging & CI), and add `-Dfast-dev` (plus `-Dstrip`) for fast local iteration. Let me know if you prefer `-Dfast-dev` on by default or opt-in.
+
+> [!IMPORTANT]
+> **2. Priority & scope of Phase 4 (`libghostty-vt.a` static C-ABI boundary) and Phase 5 (internal cycle-breaking)**
+> - **Phases 1–3** (`zig build check`, `-Dfast-dev`, parallel per-layer test roots, `build.zig` cleanup, and `Emitter(T)` / generic bloat reduction) deliver the largest immediate wall-time speedup with minimal risk and zero architectural churn.
+> - **Phase 4** (switching `ghostty-vt` from Zig source import to its pre-built `libghostty-vt.a` C API, plus deduplicating/gating ImageMagick linking in dev) trims `minecode`'s LLVM & link payload further.
+> - **Phase 5** (breaking the 49 `editor/browser → editor/contrib` and 42 `workbench/{browser,services} → workbench/contrib|main` reverse edges) restores upstream VS Code architecture and enables future `editor-browser` / `workbench-core` isolation, but is multi-PR refactoring work.
+
+---
+
+## Proposed Changes
+
+Ordered from highest immediate ROI / lowest risk to deeper architectural improvements. **No `src/vs/*` files are moved or renamed in any phase.**
+
+---
+
+### Phase 1: Instant Build-Graph Wins (`build.zig`)
+
+Expected impact:
+- **Type-check loop**: `~120s` → **`6.75s`** (`zig build check`)
+- **Full `minecode` Debug rebuild (fast-dev)**: `66s` → **`31s`** (`zig build -Dfast-dev`)
+- **Binary-only install**: skips 390+ `builtin-extensions` steps during tight edit-run loops (`zig build exe`)
+- **Configure overhead**: eliminates duplicate `ui` (`.ReleaseSafe` + `.Debug`) and `vscode_textmate` dependency graph evaluations
+
+#### [MODIFY] [build.zig](file:///Users/roy/Sources/vscode-textbuffer/build.zig)
+
+1. **Add `check` and `check-tests` no-emit steps** (Zig omits LLVM codegen and linking automatically when an artifact's binary is not installed or emitted):
+   ```zig
+   const check_exe = b.addExecutable(.{
+       .name = "minecode-check",
+       .root_module = exe.root_module,
+   });
+   const check_step = b.step("check", "Type-check minecode without LLVM codegen or linking (~7s)");
+   check_step.dependOn(&check_exe.step);
+   ```
+   *(Verify in Zig 0.17.1 that `check_exe` without `installArtifact` emits `-fno-emit-bin`; if `Compile` still emits by default when not installed, pass `.root_module` with no `getEmittedBin()` consumer or set the check artifact's emit flag explicitly.)*
+
+2. **Add `-Dfast-dev` and `-Dstrip` build options** (applied consistently across `exe.root_module` and internal Zig dependency modules when `optimize == .Debug`):
+   ```zig
+   const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables, and error tracing in Debug builds (~2x faster LLVM)") orelse false;
+   const strip = b.option(bool, "strip", "Strip debug info from compiled Zig modules") orelse fast_dev;
+   const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
+   ```
+   Apply `.strip = strip`, `.error_tracing = if (fast_dev) false else null`, `.unwind_tables = if (fast_dev) .none else null` on `exe.root_module`, test root modules, and forward `strip` / `fast_dev` to local path dependencies (`ui`, `vscode_textmate`, `minimist`) so LLVM doesn't still generate DWARF for imported packages. Also apply `exe.use_llvm = use_llvm;` when non-null.
+
+3. **Add `exe` step (`zig build exe`)**:
+   Install `minecode` without re-evaluating the 390+ `builtin-extensions` file install steps (`zig build` / `install` keeps installing both `minecode` and `builtin-extensions` for full compatibility).
+
+4. **Eliminate redundant `b.dependency(...)` evaluations in `build.zig`**:
+   - Reuse the already-resolved `ui_dep` and `vscode_textmate_dep` in `setupTests` instead of calling `b.dependency("ui", ...)` (line 1369) and `b.dependency("vscode_textmate", ...)` (line 1378) a second time.
+   - Make `setupGalleryQualification`'s `.ReleaseSafe` `ui` dependency lazy (or share `ui_dep` when host == target and optimize matches) so `ui/build.zig` (27 example executables + ImageMagick) isn't evaluated twice during every `zig build`.
+
+#### [MODIFY] [ui/build.zig](file:///Users/roy/Sources/vscode-textbuffer/ui/build.zig), [textmate/build.zig](file:///Users/roy/Sources/vscode-textbuffer/textmate/build.zig), [minimist/build.zig](file:///Users/roy/Sources/vscode-textbuffer/minimist/build.zig)
+- Accept optional `-Dstrip` / `-Dfast-dev` build options and apply them to their exported modules so per-module `-fstrip` actually strips all Zig modules in the `minecode` compilation unit (recall our measurement showed `-fstrip` must be set on every `-M` module).
+- In `ui/native/magickwand.zig`, deduplicate transitive `linkLibrary` edges so `libminecode_zlib.a` (currently linked 3×) and `libminecode_jpeg.a` (currently linked 2×) are only passed once to the linker.
+
+---
+
+### Phase 2: Parallel Per-Layer Test Executables (Zero Directory Changes)
+
+Expected impact:
+- **`zig build test-core` / `test-diff` / `test-storage` / `test-base` / `test-platform`**: `~2m` → **`~3–15s`** (**8×–20× faster**)
+- **Cold `zig build test`**: compiles 6 smaller test binaries **in parallel across all 10 CPU cores** instead of 1 monolithic 563K-LOC LLVM module on 1 core (**~2.5×–3.5× faster wall time**, dramatically lower peak RAM per process)
+- **Incremental `zig build test`**: editing `src/vs/workbench/` or `src/tui/` leaves `base_tests`, `platform_tests`, and `editor_tests` **100% cached**
+
+Currently `src/tests.zig` aggregates 1,001 `@import`s across every layer, and 11 focused test steps (`test-core`, `test-storage`, `test-diff`, `test-tree`, `test-vim`, `test-helix`, `test-view`, `test-cli`, `test-markdown`, `test-media-image`, `test-window-cassettes`) all compile the entire 563K-LOC monolith and only pass `.filters`.
+
+#### [NEW] Layer test roots under `src/` (following existing `src/watcher_tests.zig`, `src/terminal_tests.zig`, `src/json_tests.zig`)
+- `src/base_tests.zig` — imports the 109 `src/vs/base/**` entries (links only `ui` + `sqlite` for `base/parts/storage`; zero `editor`/`workbench`/`onig`/`ghostty-vt`)
+- `src/platform_tests.zig` — imports the 106 `src/vs/platform/**` entries (links `ui` + `minimist` + PTY/macOS frameworks; zero `editor`/`workbench`/`sqlite`)
+- `src/editor_core_tests.zig` — imports `src/vs/editor/common/{core,diff}/**` tests (tiny ~25K-LOC root for `test-core` and `test-diff`!)
+- `src/editor_tests.zig` — imports the 402 `src/vs/editor/**` entries (links `ui` + `onig` + `vscode_textmate` + `markdown` + `vscode-syntax`; zero `workbench`/`tui`/`ghostty-vt`/`sqlite`)
+- `src/workbench_tests.zig` — imports the 334 `src/vs/workbench/**` entries (zero `tui`)
+- `src/tui_tests.zig` — imports the 48 `src/tui/**` and `src/extensions/**` entries
+
+#### [MODIFY] [src/tests.zig](file:///Users/roy/Sources/vscode-textbuffer/src/tests.zig) & [build.zig](file:///Users/roy/Sources/vscode-textbuffer/build.zig)
+- Wire `zig build test` to run all layer test artifacts (`base_tests`, `platform_tests`, `editor_tests`, `workbench_tests`, `tui_tests`, plus existing `ui_tests`, `vscode_textmate_tests`, `minimist_tests`, `json_bench`, etc.) — preserving 100% test coverage and `-Dtest-filter` support (forwarded to every layer test step!).
+- Point focused steps at their minimal owning root:
+  - `test-core` & `test-diff` → `src/editor_core_tests.zig`
+  - `test-storage` & `test-tree` (base tree tests) → `src/base_tests.zig` (with workbench tree consumers in `workbench_tests`)
+  - `test-markdown` & `test-vim` & `test-helix` (editor-level) → `src/editor_tests.zig` (keeping window cassettes on `src/tui_tests.zig`)
+  - Add new ergonomic layer steps: `zig build test-base`, `zig build test-platform`, `zig build test-editor`, `zig build test-workbench`, `zig build test-tui`.
+- Keep `src/tests.zig` as a thin umbrella re-exporting the layer roots (or used by `test-e2e` / `bench-open`) so existing tools/docs referencing `src/tests.zig` don't break, and add a check in `scripts/check-workbench.zig` (or a small test) ensuring every `*.test.zig` under `src/vs/` is registered in its owning layer root.
+
+---
+
+### Phase 3: Reduce Generic Monomorphization Bloat (Speeds Up ALL Builds & Shrinks Binary)
+
+Expected impact:
+- Cuts **~8,000–12,000 duplicate LLVM functions** out of the 44,094 `std` generic instantiations (**~15–25% faster LLVM codegen & smaller binary across Debug and Release**, zero API breakages).
+
+#### [MODIFY] [src/vs/base/common/event.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/base/common/event.zig)
+- **Type-erase `Emitter(T)` listener storage**:
+  Currently `Emitter(T)` stores `_listeners: std.array_list.Managed(?Listener)` where `Listener` depends on `T`, generating **1,923 `Emitter` functions** plus ~150 separate `std.array_list.Managed(?Listener)` monomorphizations.
+  Refactor to a single non-generic `RawEmitter` storing `std.ArrayList(?RawListener)` (3 words: `{ kind, fn_ptr: *const anyopaque, ctx: ?*anyopaque }`), with `Emitter(T)` as a tiny zero-cost typed wrapper around `RawEmitter`. All `addListener`, `removeListener`, `dispose`, `listenerCount`, `hasListeners`, `deinit`, and `ArrayList` growth logic compile **once** instead of ~150 times!
+
+#### [MODIFY] High-fan-in legacy `std.array_list.Managed` sites
+- Currently `std.array_list.AlignedManaged` (6,349 functions) and `std.array_list.Aligned` (5,035 functions) coexist for many identical element types (`u8`, `[]const u8`, `Range`, `ModelDecoration`, etc.).
+- Migrate the highest-impact shared containers in `src/vs/base/` and `src/vs/editor/common/` to Zig 0.17 unmanaged `std.ArrayList` (and `std.StringHashMapUnmanaged` / `std.AutoHashMapUnmanaged`), eliminating duplicate monomorphization pairs.
+
+#### [MODIFY] [src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig), [src/vs/workbench/browser/parts/editor/textDiffEditor.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/workbench/browser/parts/editor/textDiffEditor.zig), [src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig)
+- These widgets are parameterized by `comptime View: type`, yet production always passes the already-type-erased `IEditorView` (while tests instantiate a second copy with concrete `editorView.View`). Making them concrete over `IEditorView` removes duplicate monomorphizations in test binaries and simplifies signatures.
+
+---
+
+### Phase 4: Pre-Compiled Static Library Boundaries for Clean Leaf Dependencies
+
+Expected impact:
+- Moves infrequently-edited third-party / leaf subsystems out of `minecode`'s single LLVM module into cached `.a` archives that compile **once** and **in parallel** on cold builds.
+
+#### [MODIFY] [build.zig](file:///Users/roy/Sources/vscode-textbuffer/build.zig) & [src/vs/workbench/contrib/terminal/browser/terminalEmulator.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/workbench/contrib/terminal/browser/terminalEmulator.zig)
+- **Link `libghostty-vt.a` instead of compiling `ghostty-vt` + `uucode` Zig source inside `minecode`**:
+  `zig-pkg/ghostty-*/build.zig` already builds a static archive (`dep.artifact("ghostty-vt-static")`) with a stable C header (`include/ghostty/vt.h`). Only 3 files in `src/` import `ghostty-vt`. First verify whether the C API covers all operations `terminalEmulator.zig` uses; if so, switch to the static library (or wrap the exact Zig calls in a thin local `libghostty_vt_shim.a` built by `b.addLibrary(.static)` so `ghostty-vt` + `uucode` compile once into `.a` and never recompile on `minecode` edits!).
+  *(Note: a thin local `b.addLibrary(.static)` wrapper around `ghostty-vt`, `vscode_textmate`, or `markdown_zig` achieves the exact same `.a` caching even when calling Zig APIs internally!)*
+
+#### [MODIFY] [ui/build.zig](file:///Users/roy/Sources/vscode-textbuffer/ui/build.zig) (Optional Dev Flag)
+- Investigate an optional `-Dmagickwand=false` (stub image decoder) for fast non-image dev/test loops so `ui` consumers don't link 96 MB of ImageMagick `.a` archives (`MagickWand`, `MagickCore`, `jpeg`, `tiff`, `png`, `zlib`) when testing text-only editor/workbench features. Default stays `true` (full image support).
+
+---
+
+### Phase 5: Break Non-Upstream Sub-Layer Cycles & Extend `check-workbench`
+
+Expected impact:
+- Eliminates the 49-file `editor/browser ↔ editor/contrib` SCC and the 46-package `workbench` SCC, restoring upstream VS Code's internal DAG without changing any directory paths.
+- Enables future isolated test roots (e.g., `editor-browser` without `editor-contrib`; `workbench-core` without `workbench-contrib`) and reduces incremental Sema invalidation blast radius once Zig's `MachO2` / `-fincremental` lands.
+
+Execute in 4 small, independently reviewable PRs (matching the pattern of `docs/editor-workbench-boundary-plan.md`):
+
+1. **Clean `editor/common` (5 test-only edges → 0)**:
+   - Move the `Fixture` and browser-view tests from [viewModelImpl.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/editor/common/viewModel/viewModelImpl.zig#L619-L933) to `src/vs/editor/test/browser/viewModel/viewModelImpl.test.zig` (or `editor/test/common/...`).
+2. **Invert `workbench/browser → workbench.common.main.zig` (1 edge → 0)**:
+   - Remove `@import("../workbench.common.main.zig").registerMenus(...)` from [workbench.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/workbench/browser/workbench.zig#L94); invoke `workbench.common.main.registerMenus(...)` from the composition entry point (`workbenchWindow.zig` / `workbench.common.main.zig`), matching upstream `workbench.common.main.ts`.
+3. **Break `editor/browser → editor/contrib` (49 edges → 0)**:
+   - Split [editorCss.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/editor/browser/editorCss.zig) (10 edges): keep core `editor/browser` sheets in `editorCss.zig`; move contrib sheet registration to `editor/contrib/editorContribCss.zig` (or register each sheet when its contribution initializes).
+   - Decouple `codeEditorWidgetTerminal.zig` (17), `codeEditorWidgetTerminalInput.zig` (6), `diffEditorWidget.zig` (8), `view.zig`/`margin.zig`/`terminalViewHost.zig`/`terminalEditorView.zig` (8) via `IEditorContribution` registry / service interfaces (matching upstream `codeEditorWidget.ts` where `editor/browser` never imports `editor/contrib`).
+4. **Break `workbench/{browser,services} → workbench/contrib` (41 edges) & `services → api` (5 edges)**:
+   - Decouple `editorPane.zig` (20 edges) and `editorService.zig` (7 edges) via `editorPaneRegistry.zig` and `EditorInput` factories/descriptors registered by each contrib (`files`, `mediaPreview`, `multiDiffEditor`, `extensions`, `preferences`, `terminal`, `markdown`, `searchEditor`, `webviewPanel`).
+   - Register contrib CSS sheets (`workbenchCss.zig`, 3 edges) and quick-access providers (`quickaccess.zig`, 3 edges) from `workbench.common.main.zig`.
+   - Move shared protocol/converter types (`positionConverter.zig`, `extHost.protocol.zig` identifiers) or decouple `services/extensions` ↔ `workbench/api` per upstream boundaries.
+5. **Enforce in [scripts/check-workbench.zig](file:///Users/roy/Sources/vscode-textbuffer/scripts/check-workbench.zig)**:
+   - Add sub-layer boundary checks (`editor/common ↛ editor/browser`, `editor/browser ↛ editor/contrib`, `workbench/{browser,services} ↛ workbench/contrib`, `workbench/browser ↛ workbench.common.main.zig`) with a shrinking exception file so regressions cannot creep back in.
+
+---
+
+## Verification Plan
+
+### Benchmark Matrix (Record Before & After Each Phase)
+
+Measure on a clean local cache (and warm incremental single-line edit in `src/tui/workbenchWindow.zig` and `src/vs/editor/common/core/range.zig`):
+
+```bash
+# 1. Type-check only (Phase 1)
+time zig build check
+
+# 2. Full minecode binary: default vs fast-dev vs exe-only (Phase 1, 3, 4)
+time zig build
+time zig build exe -Dfast-dev
+
+# 3. Focused test targets (Phase 2)
+time zig build test-core
+time zig build test-storage
+time zig build test-diff
+time zig build test-base
+time zig build test-platform
+time zig build test-editor
+
+# 4. Full test suite: cold & incremental after 1-line edit in src/tui/ (Phase 2, 3)
+time zig build test
+
+# 5. Binary & symbol count audit (Phase 3, 4)
+ls -lh zig-out/bin/minecode
+nm -n zig-out/bin/minecode | grep -E ' [tT] ' | wc -l
+
+# 6. Dependency boundary enforcement (Phase 5)
+zig build check-workbench
+```
+
+### Automated Regression Checks
+
+After every phase:
+- `zig build` (default Debug, full debug info intact)
+- `zig build -Dfast-dev` (smoke-test running `zig-out/bin/minecode --version`)
+- `zig build check`
+- `zig build check-workbench`
+- `zig build test` (verify total executed test count matches baseline — zero dropped tests when splitting `src/tests.zig`!)
+- `zig build test-watcher`
+- `zig build test-terminal`
+- `zig build test-json`
