@@ -391,7 +391,7 @@ pub const QuickDiffWorkbenchController = struct {
     allocator: Allocator,
     service: IQuickDiffService,
     model_service: *quick_diff_model_mod.QuickDiffModelService,
-    entries: std.array_list.Managed(*Entry),
+    entries: std.ArrayList(*Entry),
     config: Config = .{},
     ignore_trim_whitespace: bool = false,
     view_factory: ?EditorViewFactory = null,
@@ -409,7 +409,7 @@ pub const QuickDiffWorkbenchController = struct {
             .service = service,
             .model_service = models,
             .window = models.window,
-            .entries = std.array_list.Managed(*Entry).init(allocator),
+            .entries = .empty,
         };
     }
 
@@ -417,7 +417,7 @@ pub const QuickDiffWorkbenchController = struct {
         self.detachConfiguration();
         if (self.visible_listener) |id| self.editors.?.onDidVisibleEditorsChange().unlisten(id);
         for (self.entries.items) |entry| self.destroyEntry(entry);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -460,7 +460,7 @@ pub const QuickDiffWorkbenchController = struct {
         errdefer entry.model.on_did_change.unlisten(entry.diff_listener);
         try entry.decorator.update();
 
-        try self.entries.append(entry);
+        try self.entries.append(self.allocator, entry);
         self.applyEditorState(entry);
     }
 
