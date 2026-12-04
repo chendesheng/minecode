@@ -123,7 +123,7 @@ pub fn BaseEdit(comptime T: type) type {
             defer temp.deinit();
             const temp_allocator = temp.allocator();
 
-            var new_replacements = ArrayList(T).init(temp_allocator);
+            var new_replacements: std.ArrayList(T) = .empty;
             var last_replacement: ?T = null;
             for (self.replacements) |replacement| {
                 if (replacement.getNewLength() == 0 and replacement.replaceRange.length() == 0) {
@@ -139,13 +139,13 @@ pub fn BaseEdit(comptime T: type) type {
                 }
 
                 if (last_replacement) |last| {
-                    try new_replacements.append(last);
+                    try new_replacements.append(temp_allocator, last);
                 }
                 last_replacement = replacement;
             }
 
             if (last_replacement) |last| {
-                try new_replacements.append(last);
+                try new_replacements.append(temp_allocator, last);
             }
             return Self.create(self.allocator, new_replacements.items);
         }
@@ -168,9 +168,9 @@ pub fn BaseEdit(comptime T: type) type {
             defer temp.deinit();
             const temp_allocator = temp.allocator();
 
-            var edit1_queue = ArrayList(T).init(temp_allocator);
-            try edit1_queue.appendSlice(edits1.replacements);
-            var result = ArrayList(T).init(temp_allocator);
+            var edit1_queue: std.ArrayList(T) = .empty;
+            try edit1_queue.appendSlice(temp_allocator, edits1.replacements);
+            var result: std.ArrayList(T) = .empty;
 
             var edit1_to_edit2: isize = 0;
 
@@ -183,7 +183,7 @@ pub fn BaseEdit(comptime T: type) type {
                     }
                     _ = edit1_queue.orderedRemove(0);
 
-                    try result.append(r1);
+                    try result.append(temp_allocator, r1);
                     edit1_to_edit2 += replacementLengthDelta(T, r1);
                 }
 
@@ -207,7 +207,7 @@ pub fn BaseEdit(comptime T: type) type {
                 }
 
                 if (first_intersecting == null) {
-                    try result.append(try replacementDelta(T, r2, temp_allocator, -edit1_to_edit2));
+                    try result.append(temp_allocator, try replacementDelta(T, r2, temp_allocator, -edit1_to_edit2));
                 } else {
                     const first = first_intersecting.?;
                     const new_replace_range_start = @min(toIsize(first.replaceRange.start), toIsize(r2.replaceRange.start) - first_edit1_to_edit2);
@@ -219,7 +219,7 @@ pub fn BaseEdit(comptime T: type) type {
                             OffsetRange.emptyAt(@intCast(new_replace_range_start)),
                             OffsetRange.init(0, @intCast(prefix_length)),
                         );
-                        try result.append(prefix);
+                        try result.append(temp_allocator, prefix);
                     }
 
                     const last = last_intersecting orelse return error.InvariantViolation;
@@ -230,7 +230,7 @@ pub fn BaseEdit(comptime T: type) type {
                             OffsetRange.ofStartAndLength(last.replaceRange.endExclusive, 0),
                             OffsetRange.init(@intCast(toIsize(last.getNewLength()) - suffix_length), last.getNewLength()),
                         );
-                        try edit1_queue.insert(0, e);
+                        try edit1_queue.insert(temp_allocator, 0, e);
                         edit1_to_edit2 -= replacementLengthDelta(T, e);
                     }
 
@@ -239,12 +239,12 @@ pub fn BaseEdit(comptime T: type) type {
                         @intCast(toIsize(r2.replaceRange.endExclusive) - edit1_to_edit2),
                     );
                     const middle = try r2.slice(temp_allocator, new_replace_range, OffsetRange.ofLength(r2.getNewLength()));
-                    try result.append(middle);
+                    try result.append(temp_allocator, middle);
                 }
             }
 
             while (edit1_queue.items.len > 0) {
-                try result.append(edit1_queue.orderedRemove(0));
+                try result.append(temp_allocator, edit1_queue.orderedRemove(0));
             }
 
             var composed = try Self.create(self.allocator, result.items);
@@ -263,16 +263,16 @@ pub fn BaseEdit(comptime T: type) type {
             defer temp.deinit();
             const temp_allocator = temp.allocator();
 
-            var e1 = ArrayList(T).init(temp_allocator);
-            var e2 = ArrayList(T).init(temp_allocator);
+            var e1: std.ArrayList(T) = .empty;
+            var e2: std.ArrayList(T) = .empty;
 
             var e2_delta: isize = 0;
             for (self.replacements) |replacement| {
                 if (should_be_in_e1(context, replacement)) {
-                    try e1.append(replacement);
+                    try e1.append(temp_allocator, replacement);
                     e2_delta += replacementLengthDelta(T, replacement);
                 } else {
-                    try e2.append(try replacement.slice(
+                    try e2.append(temp_allocator, try replacement.slice(
                         temp_allocator,
                         replacement.replaceRange.delta(e2_delta),
                         OffsetRange.ofLength(replacement.getNewLength()),

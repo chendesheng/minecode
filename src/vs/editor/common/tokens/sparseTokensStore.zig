@@ -19,13 +19,15 @@ const ColorId = @import("../encodedTokenAttributes.zig").ColorId;
 const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 
 pub const SparseTokensStore = struct {
-    _pieces: ArrayList(SparseMultilineTokens),
+    allocator: Allocator,
+    _pieces: std.ArrayList(SparseMultilineTokens),
     _isComplete: bool,
     _languageIdCodec: *LanguageIdCodec,
 
     pub fn init(allocator: Allocator, languageIdCodec: *LanguageIdCodec) SparseTokensStore {
         return .{
-            ._pieces = ArrayList(SparseMultilineTokens).init(allocator),
+            .allocator = allocator,
+            ._pieces = .empty,
             ._isComplete = false,
             ._languageIdCodec = languageIdCodec,
         };
@@ -33,7 +35,7 @@ pub const SparseTokensStore = struct {
 
     pub fn deinit(self: *SparseTokensStore) void {
         for (self._pieces.items) |*piece| piece.deinit();
-        self._pieces.deinit();
+        self._pieces.deinit(self.allocator);
     }
 
     pub fn flush(self: *SparseTokensStore) void {
@@ -55,7 +57,7 @@ pub const SparseTokensStore = struct {
         for (self._pieces.items) |*piece| piece.deinit();
         self._pieces.clearRetainingCapacity();
         if (pieces) |newPieces| {
-            try self._pieces.appendSlice(newPieces);
+            try self._pieces.appendSlice(self.allocator, newPieces);
         }
         self._isComplete = isComplete_;
 
@@ -122,7 +124,7 @@ pub const SparseTokensStore = struct {
 
             // Replacing one piece with two can move the backing array.
             var original = piece.*;
-            self._pieces.replaceRange(i, 1, &split) catch |err| {
+            self._pieces.replaceRange(self.allocator, i, 1, &split) catch |err| {
                 split[0].deinit();
                 split[1].deinit();
                 return err;
@@ -135,8 +137,8 @@ pub const SparseTokensStore = struct {
 
         const index = insertPosition orelse self._pieces.items.len;
         if (pieces.len > 0) {
-            try self._pieces.ensureUnusedCapacity(pieces.len);
-            try self._pieces.insertSlice(index, pieces);
+            try self._pieces.ensureUnusedCapacity(self.allocator, pieces.len);
+            try self._pieces.insertSlice(self.allocator, index, pieces);
         }
         return range;
     }
@@ -155,7 +157,7 @@ pub const SparseTokensStore = struct {
         const aLen = aTokens.getCount();
         const bLen = bTokens.getCount();
         var aIndex: usize = 0;
-        var result = ArrayList(TokenPacked).init(self._pieces.allocator);
+        var result = ArrayList(TokenPacked).init(self.allocator);
         errdefer result.deinit();
         var lastEndOffset: usize = 0;
 

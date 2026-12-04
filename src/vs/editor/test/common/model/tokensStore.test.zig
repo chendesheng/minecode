@@ -463,7 +463,7 @@ test "tokensStore: partial tokens 3" {
     var store = SparseTokensStore.init(allocator, &codec);
     defer store.deinit();
     // The first update fills the store. Splitting that piece must grow it.
-    try store._pieces.ensureTotalCapacityPrecise(1);
+    try store._pieces.ensureTotalCapacityPrecise(allocator, 1);
 
     var p1 = try createSparseTokens(allocator, 5, &[_]u32{
         0,  5, 10, 1,

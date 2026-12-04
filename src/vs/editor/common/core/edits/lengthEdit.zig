@@ -75,9 +75,9 @@ pub fn empty(allocator: Allocator) LengthEdit {
 }
 
 pub fn fromEdit(comptime T: type, allocator: Allocator, source: *const edit.BaseEdit(T)) !LengthEdit {
-    var replacements = ArrayList(LengthReplacement).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(source.replacements.len);
+    var replacements: std.ArrayList(LengthReplacement) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, source.replacements.len);
     for (source.replacements) |replacement| {
         replacements.appendAssumeCapacity(LengthReplacement.init(replacement.replaceRange, replacement.getNewLength()));
     }
@@ -118,9 +118,9 @@ pub fn composeAll(allocator: Allocator, edits: []const LengthEdit) !LengthEdit {
 
 /// Creates an edit that reverts this edit.
 pub fn inverse(allocator: Allocator, length_edit: *const LengthEdit) !LengthEdit {
-    var replacements = ArrayList(LengthReplacement).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(length_edit.replacements.len);
+    var replacements: std.ArrayList(LengthReplacement) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, length_edit.replacements.len);
 
     var offset: isize = 0;
     for (length_edit.replacements) |replacement| {
