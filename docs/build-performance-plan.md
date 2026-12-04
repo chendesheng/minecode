@@ -511,7 +511,9 @@ since it composes the contribution's providers. The image-preview predicate
 is a host callback and the markdown preview computes its own visible line.
 The terminal file input moved to `workbench/common/editor/fileEditorInput.zig`
 (the files contribution keeps its serializer), so the editor pane, diff pane
-and editor service share a common input contract. The editor group also reuses the
+and editor service share a common input contract. The folding decoration
+projection moved to the margin view (with a re-export at the contrib path),
+removing the view-side `contrib/folding` imports. The editor group also reuses the
 shared cell-geometry helper, carries the active pane id in the window context,
 and no longer names the terminal instance type in its copy callback.
 `api/common/extHostProxy.zig` now owns every generated protocol lookup, and
@@ -519,7 +521,7 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (55 exception lines at the last measurement) are
+Remaining production edges (52 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
