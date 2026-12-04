@@ -52,7 +52,7 @@ const Placement = struct {
 /// Port of `ViewContentWidgets` (terminal paint boundary).
 pub const ViewContentWidgets = struct {
     allocator: Allocator,
-    widgets: std.array_list.Managed(IContentWidget),
+    widgets: std.ArrayList(IContentWidget),
     /// Retained containers in insertion (registration) order.
     entries: std.ArrayList(ContentWidgetEntry),
     next_entries: std.ArrayList(ContentWidgetEntry),
@@ -61,7 +61,7 @@ pub const ViewContentWidgets = struct {
     pub fn init(allocator: Allocator) ViewContentWidgets {
         return .{
             .allocator = allocator,
-            .widgets = std.array_list.Managed(IContentWidget).init(allocator),
+            .widgets = .empty,
             .entries = .empty,
             .next_entries = .empty,
         };
@@ -71,13 +71,13 @@ pub const ViewContentWidgets = struct {
         for (self.entries.items) |entry| {
             if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
         }
-        self.widgets.deinit();
+        self.widgets.deinit(self.allocator);
         self.entries.deinit(self.allocator);
         self.next_entries.deinit(self.allocator);
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
-        try self.widgets.append(widget);
+        try self.widgets.append(self.allocator, widget);
     }
 
     pub fn remove(self: *ViewContentWidgets, id: []const u8) bool {
