@@ -331,3 +331,118 @@ After every phase:
 - `zig build test-watcher`
 - `zig build test-terminal`
 - `zig build test-json`
+
+---
+
+## Implementation Status
+
+Implemented on `aarch64-macos` (Zig 0.17.1) in the `build-performance`
+worktree. Measurements are Debug, warm caches unless noted.
+
+### Phase 1 — landed
+
+- `zig build check` compiles `minecode` with `-fno-emit-bin` (Zig omits the
+  binary when no step consumes it): **12.2 s cold / 0.7 s warm**, ~0.86 GB
+  peak RSS. No LLVM codegen or linking.
+- `zig build check-tests` type-checks all six layer test binaries: **8.2 s
+  cold / 0.7 s warm** with cached C archives and dependencies.
+- After a real edit to `vs/editor/common/core/range.zig`, `zig build check`
+  takes **6.5 s** (683 MB peak) and `zig build check-tests` **7.3 s**
+  (708 MB), confirming the plan's type-check-loop target.
+- `-Dfast-dev` (implies `-Dstrip`, `error_tracing = false`,
+  `unwind_tables = .none`) is forwarded to `ui`, `vscode_textmate`, `minimist`,
+  `markdown`, `vscode-syntax`, `ghostty-vt`, `sqlite` and every generated test
+  root. `-Dstrip` is independent so full debug info stays the default.
+- `-Duse-llvm=<bool>` overrides the codegen backend on `minecode` and every
+  test artifact.
+- `zig build exe` installs only the binary; `zig build` / `install` still stage
+  the built-in extension assets.
+- `setupTests` reuses the already-resolved `ui_tests` module and the
+  `vscode_textmate` module instead of evaluating those dependencies a second
+  time.
+- `zig build test-watcher` and `zig build test-terminal` had regressed on
+  `main` (the watcher root was missing the `ui` module and the terminal root
+  the `sqlite` module); both roots are wired again.
+- The `ui/native/magickwand.zig` `linkLibrary` dedupe was evaluated and left
+  unchanged: the repeated `libminecode_zlib.a` / `libminecode_jpeg.a` entries
+  are the edges of `png` and `tiff`, which must both follow their own
+  dependencies on a single-pass static link. Removing them would break link
+  order; dependency *evaluation* is already deduplicated by `std.Build`.
+
+### Phase 2 — landed
+
+- `src/tests.zig` is now an umbrella that re-exports six layer roots:
+  `src/base_tests.zig`, `src/platform_tests.zig`, `src/editor_core_tests.zig`,
+  `src/editor_tests.zig`, `src/workbench_tests.zig` and `src/tui_tests.zig`.
+  Test files keep their upstream paths; only the registration file moved.
+- `zig build test` compiles and runs those roots as separate binaries in
+  parallel. `zig build test-<layer>` runs one of them. The focused steps point
+  at the minimal owning roots (`test-core`/`test-diff` →
+  `editor_core_tests`; `test-storage` → base + platform; `test-tree` → base +
+  workbench; `test-vim`/`test-helix` → editor + workbench + tui; ...); filters
+  are still compile-time, so each focused step only lowers the matched tests.
+- `zig build check-workbench` now also fails when a `*.test.zig` file under
+  `src/` is not reachable from any test root, so a new suite cannot silently
+  stop running.
+- The decoration-visibility model test registers a deterministic
+  comment/string tokenizer instead of relying on another test having
+  registered the TextMate tokenizer process-wide.
+
+Per-layer measurements (`zig build test-<layer>`, cold compile + run):
+
+| Layer | Compile | Tests run | Peak RSS |
+|---|---:|---:|---:|
+| `base` | 8 s | 475 | 1.0 GB |
+| `platform` | 12 s | 760 | 1.0 GB |
+| `editor-core` | 6 s | 513 | 0.9 GB |
+| `editor` | 27 s | 2,219 | 2.8 GB |
+| `workbench` | 54 s | 2,445 | 3.0 GB |
+| `tui` | 1 min | 2,195 | 3.9 GB (5 min run) |
+
+The `tui` suite is the slowest by far (about five minutes of wall time, with 86
+skips). A monolithic `zig build test` baseline was also still inside those
+terminal-workbench suites after several minutes, so this is a pre-existing
+runtime cost of those integration tests rather than a consequence of the
+split. They now run in their own binary instead of blocking the editor and
+workbench suites.
+
+Focused steps are the biggest win: a cold `zig build test-core test-diff
+test-storage` now takes **5.2 s total** (3 s + 3 s + 2 s filtered compiles,
+208 tests) versus a full `src/tests.zig` compile per step before.
+
+A complete `zig build test` (six layer binaries plus the standalone
+ui/textmate/minimist/json suites) took **412 s** wall, 564 s user CPU and
+**4.07 GB** peak RSS, with 8,491 passed / 116 skipped. Almost all of that wall
+time is the `tui` integration suite (5 min); the other five binaries compile
+and run in parallel.
+
+`zig build exe -Dfast-dev` measured **30.1 s** wall / 29 s compile / 2.56 GB
+peak RSS (84 MB binary), matching the plan's 31.4 s / 2.42 GB target. The
+default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
+
+### Phase 3 — partially implemented
+
+- **`Emitter(T)` listener storage is type-erased** (`src/vs/base/common/event.zig`):
+  every emitter now shares one non-generic `RawEmitter` holding
+  `Managed(?RawListener)`, so list growth, delivery and listener bookkeeping
+  compile once instead of once per payload type. `Emitter(T)` adds only the
+  typed trampoline. `eventVoid` keeps accepting runtime function pointers
+  (Zig 0.17 function values are comptime-only; the trampoline calls through a
+  cast pointer without loading the function type). The base, platform,
+  editor-core, editor and workbench layers pass unchanged.
+- Pending: migrating high-fan-in `std.array_list.Managed` sites to unmanaged
+  containers, and making the diff-editor widgets concrete over `IEditorView`.
+  These change shared production types across many call sites and should land
+  as separate commits.
+
+### Phase 4 — not implemented
+
+`libghostty-vt.a` has a stable C header, but `terminalEmulator.zig` uses Zig
+APIs; the C-ABI seam needs a local shim library. `-Dmagickwand=false` was not
+added. Both are opt-in link-payload reductions, not compile-frontend wins.
+
+### Phase 5 — partially implemented
+
+Only the `check-workbench` registration check landed. Breaking the
+`editor/browser ↔ editor/contrib` and `workbench/{browser,services} ↔
+workbench/contrib` cycles requires the multi-PR refactor described above.

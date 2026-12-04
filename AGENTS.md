@@ -52,7 +52,16 @@ When asked to commit changes or prepare a commit message, follow these rules str
   `src/vs/editor/contrib/lineSelection/test/browser/lineSelection.test.ts`
   becomes `.../lineSelection.test.zig`. Do not relocate tests to an alternative
   tree and do not rename them to `...Tests.zig`.
-- Register new test files in `src/tests.zig` so `zig build test` discovers them.
+- Register new test files in the layer test root that owns the upstream path so
+  `zig build test` discovers them: `src/base_tests.zig` for `vs/base`,
+  `src/platform_tests.zig` for `vs/platform`, `src/editor_core_tests.zig` for
+  `vs/editor/common/{core,diff}` and their tests, `src/editor_tests.zig` for the
+  rest of `vs/editor`, `src/workbench_tests.zig` for `vs/workbench` and
+  `json_tests.zig`, and `src/tui_tests.zig` for `tui/`, `extensions/` and the
+  workbench suites instantiated with the terminal workbench. `src/tests.zig`
+  is only the umbrella root for the E2E and benchmark binaries;
+  `zig build check-workbench` fails when a `*.test.zig` file is not reachable
+  from a test root.
 - Add a short header comment naming the upstream file being ported:
 
 ```zig
@@ -421,6 +430,17 @@ by hand instead of copying the styling decisions into the widget:
   and tests use `std.testing.io`.
 - Keep lazy-analysis-friendly code: avoid unnecessarily forcing large
   tokenization or decoration work.
+- Iterate with `zig build check` (parse + AstGen + Sema of `minecode` without
+  LLVM codegen or linking, several times faster than a full build) or
+  `zig build check-tests` (the same for every layer test binary). Use
+  `zig build test-<layer>` (`test-base`, `test-platform`, `test-editor-core`,
+  `test-editor`, `test-workbench`, `test-tui`) or the focused steps
+  (`test-core`, `test-diff`, ...) instead of the full suite while developing.
+  `zig build -Dfast-dev` skips DWARF, unwind tables and error tracing in Debug
+  builds (~2x faster LLVM codegen); it has no source-line stack traces or lldb
+  symbols, so keep plain `zig build` for debugging and CI.
+  `zig build exe -Dfast-dev` installs only the binary and skips the built-in
+  extension assets.
 - Run `zig fmt` on changed Zig files.
 
 ### Integer indices and counts
@@ -566,7 +586,8 @@ src/vs/editor/contrib/lineSelection/test/browser/lineSelection.test.zig
 
 Do not move a contribution test to a separate parent tree, and do not rename it
 to a custom `...Tests.zig` name. When touching a legacy test that does not match
-the upstream path, move and rename it to match, then update `src/tests.zig`.
+the upstream path, move and rename it to match, then register it in the owning
+layer test root.
 
 Port upstream tests completely:
 
@@ -581,6 +602,16 @@ Port upstream tests completely:
 - Use descriptive test names, including upstream test names where useful.
 
 ## Definition of done
+
+Fast iteration while developing (`zig build check` type-checks the binary,
+`zig build check-tests` type-checks every test layer, and
+`zig build -Dfast-dev` produces a faster Debug binary):
+
+```sh
+zig build check
+zig build check-tests
+zig build test-editor   # or the layer that owns the change
+```
 
 Before reporting a port as complete:
 
