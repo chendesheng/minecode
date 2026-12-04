@@ -299,7 +299,7 @@ pub const Tab = struct {
     last_height: usize = 0,
     top_view_zone_rows: usize = 0,
     on_will_dispose: ?@import("../../../../base/common/event.zig").Emitter(void) = null,
-    selection_listeners: ?*std.array_list.Managed(SelectionListener) = null,
+    selection_listeners: ?*std.ArrayList(SelectionListener) = null,
     selection_handler: ViewEventHandler = .{},
     selection_handler_added: bool = false,
 
@@ -1524,11 +1524,11 @@ pub const Tab = struct {
 
     pub fn addSelectionListener(self: *Tab, listener: SelectionListener) !void {
         if (self.selection_listeners == null) {
-            const listeners = try self.allocator.create(std.array_list.Managed(SelectionListener));
-            listeners.* = std.array_list.Managed(SelectionListener).init(self.allocator);
+            const listeners = try self.allocator.create(std.ArrayList(SelectionListener));
+            listeners.* = .empty;
             self.selection_listeners = listeners;
         }
-        try self.selection_listeners.?.append(listener);
+        try self.selection_listeners.?.append(self.allocator, listener);
         if (!self.selection_handler_added) {
             self.selection_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onSelectionEvent });
             self.editor.addViewEventHandler(&self.selection_handler);
@@ -1577,7 +1577,7 @@ pub const Tab = struct {
             self.selection_handler_added = false;
         }
         if (self.selection_listeners) |listeners| {
-            listeners.deinit();
+            listeners.deinit(self.allocator);
             self.allocator.destroy(listeners);
             self.selection_listeners = null;
         }
