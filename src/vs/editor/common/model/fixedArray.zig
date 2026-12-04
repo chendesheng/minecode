@@ -1,6 +1,5 @@
 // Port of `src/vs/editor/common/model/fixedArray.ts`.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
 
 // An array that avoids being sparse by always
@@ -9,15 +8,16 @@ pub fn FixedArray(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        _store: ArrayList(T),
+        allocator: Allocator,
+        _store: std.ArrayList(T),
         _default: T,
 
         pub fn init(allocator: Allocator, default: T) Self {
-            return Self{ ._store = ArrayList(T).init(allocator), ._default = default };
+            return Self{ .allocator = allocator, ._store = .empty, ._default = default };
         }
 
         pub fn deinit(self: *Self) void {
-            self._store.deinit();
+            self._store.deinit(self.allocator);
         }
 
         pub fn get(self: *const Self, index: usize) T {
@@ -29,7 +29,7 @@ pub fn FixedArray(comptime T: type) type {
 
         pub fn set(self: *Self, index: usize, value: T) !void {
             while (index >= self._store.items.len) {
-                try self._store.append(self._default);
+                try self._store.append(self.allocator, self._default);
             }
             self._store.items[index] = value;
         }
@@ -52,7 +52,7 @@ pub fn FixedArray(comptime T: type) type {
             // materialized part only removes the remaining entries.
             const materializedOldLength = @min(oldLength, self._store.items.len - index);
             if (materializedOldLength < newLength) {
-                _ = try self._store.addManyAt(index + materializedOldLength, newLength - materializedOldLength);
+                _ = try self._store.addManyAt(self.allocator, index + materializedOldLength, newLength - materializedOldLength);
             } else if (materializedOldLength > newLength) {
                 try self.delete(index + newLength, materializedOldLength - newLength);
             }
@@ -67,7 +67,7 @@ pub fn FixedArray(comptime T: type) type {
                 return;
             }
             const cnt = @min(deleteCount, self._store.items.len - deleteIndex);
-            try self._store.replaceRange(deleteIndex, cnt, &[_]T{});
+            try self._store.replaceRange(self.allocator, deleteIndex, cnt, &[_]T{});
         }
 
         pub fn insert(self: *Self, insertIndex: usize, insertCount: usize) !void {
@@ -75,7 +75,7 @@ pub fn FixedArray(comptime T: type) type {
                 return;
             }
 
-            _ = try self._store.addManyAt(insertIndex, insertCount);
+            _ = try self._store.addManyAt(self.allocator, insertIndex, insertCount);
             for (0..insertCount) |i| {
                 self._store.items[insertIndex + i] = self._default;
             }
