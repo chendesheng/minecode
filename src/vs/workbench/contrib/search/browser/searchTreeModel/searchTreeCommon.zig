@@ -288,7 +288,7 @@ pub const FolderMatch = struct {
     heading: *TextSearchHeading,
     query: *const TextQuery,
     folders: std.array_list.Managed(*FolderMatch),
-    files: std.array_list.Managed(*FileMatch),
+    files: std.ArrayList(*FileMatch),
     folder_map: std.StringHashMap(*FolderMatch),
     file_map: std.StringHashMap(*FileMatch),
     is_workspace_root: bool,
@@ -324,7 +324,7 @@ pub const FolderMatch = struct {
             .heading = heading,
             .query = query,
             .folders = std.array_list.Managed(*FolderMatch).init(allocator),
-            .files = std.array_list.Managed(*FileMatch).init(allocator),
+            .files = .empty,
             .folder_map = std.StringHashMap(*FolderMatch).init(allocator),
             .file_map = std.StringHashMap(*FileMatch).init(allocator),
             .is_workspace_root = is_workspace_root,
@@ -340,7 +340,7 @@ pub const FolderMatch = struct {
         var owned_files = self.file_map.valueIterator();
         while (owned_files.next()) |file| file.*.deinit();
         for (self.folders.items) |folder| folder.deinit();
-        self.files.deinit();
+        self.files.deinit(self.allocator);
         self.folders.deinit();
         self.file_map.deinit();
         self.folder_map.deinit();
@@ -437,7 +437,7 @@ pub const FolderMatch = struct {
     }
 
     pub fn addFile(self: *FolderMatch, file: *FileMatch) !void {
-        try self.files.ensureUnusedCapacity(1);
+        try self.files.ensureUnusedCapacity(self.allocator, 1);
         try self.file_map.put(file.path, file);
         if (file.count() != 0) self.files.appendAssumeCapacity(file);
     }
@@ -492,7 +492,7 @@ pub const FolderMatch = struct {
         if (empty) {
             if (visible) |index| _ = self.files.orderedRemove(index);
         } else if (visible == null) {
-            try self.files.append(file);
+            try self.files.append(self.allocator, file);
         }
         return .{ .elements = &.{}, .added = !empty and visible == null, .removed = empty and visible != null };
     }
@@ -524,15 +524,15 @@ pub const FolderMatch = struct {
     }
 
     pub fn allDownstreamFiles(self: *FolderMatch, allocator: Allocator) ![]*FileMatch {
-        var result = std.array_list.Managed(*FileMatch).init(allocator);
-        errdefer result.deinit();
-        try result.appendSlice(self.files.items);
+        var result: std.ArrayList(*FileMatch) = .empty;
+        errdefer result.deinit(allocator);
+        try result.appendSlice(allocator, self.files.items);
         for (self.folders.items) |folder| {
             const children = try folder.allDownstreamFiles(allocator);
             defer allocator.free(children);
-            try result.appendSlice(children);
+            try result.appendSlice(allocator, children);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn recursiveFileCount(self: *FolderMatch) usize {
@@ -671,19 +671,19 @@ pub const TextSearchHeading = struct {
     }
 
     pub fn matches(self: *TextSearchHeading, allocator: Allocator) ![]*FileMatch {
-        var result = std.array_list.Managed(*FileMatch).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*FileMatch) = .empty;
+        errdefer result.deinit(allocator);
         for (self.folders.items) |folder| {
             const files = try folder.allDownstreamFiles(allocator);
             defer allocator.free(files);
-            try result.appendSlice(files);
+            try result.appendSlice(allocator, files);
         }
         if (self.other) |folder| {
             const files = try folder.allDownstreamFiles(allocator);
             defer allocator.free(files);
-            try result.appendSlice(files);
+            try result.appendSlice(allocator, files);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn count(self: *TextSearchHeading) usize {
