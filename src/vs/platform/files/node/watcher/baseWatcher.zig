@@ -30,8 +30,8 @@ pub const BaseWatcher = struct {
     emit_changes: EmitChangesFn,
 
     requests: ?*common.OwnedRequests = null,
-    active: std.array_list.Managed(*const WatchRequest),
-    suspended: std.array_list.Managed(Suspended),
+    active: std.ArrayList(*const WatchRequest),
+    suspended: std.ArrayList(Suspended),
 
     suspended_polling_interval_ms: i64 = 5007,
     verbose_logging: bool = false,
@@ -57,8 +57,8 @@ pub const BaseWatcher = struct {
             .start_request = start_request,
             .stop_request = stop_request,
             .emit_changes = emit_changes,
-            .active = std.array_list.Managed(*const WatchRequest).init(allocator),
-            .suspended = std.array_list.Managed(Suspended).init(allocator),
+            .active = .empty,
+            .suspended = .empty,
         };
     }
 
@@ -68,8 +68,8 @@ pub const BaseWatcher = struct {
             owned.deinit();
             self.requests = null;
         }
-        self.active.deinit();
-        self.suspended.deinit();
+        self.active.deinit(self.allocator);
+        self.suspended.deinit(self.allocator);
     }
 
     pub fn watch(self: *BaseWatcher, requests: []const WatchRequest, now_ms: i64) !void {
@@ -90,13 +90,13 @@ pub const BaseWatcher = struct {
 
     fn startOrSuspend(self: *BaseWatcher, request: *const WatchRequest, now_ms: i64) void {
         self.start_request(self.context, request) catch {
-            self.suspended.append(.{
+            self.suspended.append(self.allocator, .{
                 .request = request,
                 .next_retry_ms = now_ms + self.suspended_polling_interval_ms,
             }) catch {};
             return;
         };
-        self.active.append(@constCast(request)) catch {};
+        self.active.append(self.allocator, @constCast(request)) catch {};
     }
 
     /// Called by a concrete watcher when an active request fails.
@@ -109,7 +109,7 @@ pub const BaseWatcher = struct {
                 break;
             }
         }
-        self.suspended.append(.{
+        self.suspended.append(self.allocator, .{
             .request = request,
             .next_retry_ms = now_ms + self.suspended_polling_interval_ms,
         }) catch {};
@@ -129,7 +129,7 @@ pub const BaseWatcher = struct {
                 index += 1;
                 continue;
             };
-            self.active.append(@constCast(suspended.request)) catch {};
+            self.active.append(self.allocator, @constCast(suspended.request)) catch {};
             const change = [_]FileChange{.{
                 .type = .ADDED,
                 .resource = suspended.request.path,
