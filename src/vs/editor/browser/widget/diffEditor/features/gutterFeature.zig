@@ -87,6 +87,8 @@ const context_menu = @import("../../../../../platform/contextview/browser/contex
 const CommandArgument = @import("../../../../../platform/commands/common/commands.zig").CommandArgument;
 const IAction = @import("../../../../../base/common/actions.zig").IAction;
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
+const ObservableCodeEditor = @import("../../codeEditor/observableCodeEditor.zig").ObservableCodeEditor;
+const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 const SelectionEvent = @import("../../../../common/cursorEvents.zig").ICursorSelectionChangedEvent;
 const URI = @import("../../../../../base/common/uri.zig").URI;
 
@@ -115,7 +117,8 @@ pub const DiffGutterToolbar = struct {
     host: ?Host = null,
     hunk_menu: ?*menu_api.Menu = null,
     selection_menu: ?*menu_api.Menu = null,
-    selection_listener: ?SignalSubscription = null,
+    observable_editor: ?*ObservableCodeEditor = null,
+    selections_reaction: ?*runOnChangeModule.RunOnChange([]Selection, void) = null,
     original_uri: []const u8 = "",
     modified_uri: []const u8 = "",
     selected_mapping: ?view_model.DetailedLineRangeMapping = null,
@@ -155,7 +158,8 @@ pub const DiffGutterToolbar = struct {
         self.selection_menu = try host.menus.createMenu(self.allocator, menu_ids.DiffEditorSelectionToolbar, self.context());
         _ = try self.hunk_menu.?.onDidChange.listenSignal(self, onMenuChanged);
         _ = try self.selection_menu.?.onDidChange.listenSignal(self, onMenuChanged);
-        self.selection_listener = try self.modified.on_did_change_cursor_selection.listenDisposable(self, onSelection);
+        self.observable_editor = try ObservableCodeEditor.init(self.allocator, self.modified);
+        self.selections_reaction = try runOnChangeModule.runOnChange([]Selection, void, self.allocator, self.observable_editor.?.selectionsObservable(), self, onSelectionsChanged);
         try self.updateSelection();
         host.changed(host.context, true);
     }
@@ -163,8 +167,10 @@ pub const DiffGutterToolbar = struct {
     pub fn deinit(self: *DiffGutterToolbar) void {
         if (self.open) if (self.host) |host| host.context_menu.hideContextMenu();
         self.open = false;
-        if (self.selection_listener) |listener| listener.dispose();
-        self.selection_listener = null;
+        if (self.selections_reaction) |reaction| reaction.destroy();
+        self.selections_reaction = null;
+        if (self.observable_editor) |observable_editor| observable_editor.deinit();
+        self.observable_editor = null;
         for ([_]?*menu_api.Menu{ self.hunk_menu, self.selection_menu }) |menu| if (menu) |value| {
             value.deinit();
             self.allocator.destroy(value);
@@ -222,7 +228,7 @@ pub const DiffGutterToolbar = struct {
         if (self.host) |host| host.changed(host.context, true);
     }
 
-    fn onSelection(_: SelectionEvent, self: *DiffGutterToolbar) !void {
+    fn onSelectionsChanged(self: *DiffGutterToolbar, _: []Selection, _: []Selection, _: []const void) !void {
         try self.updateSelection();
         if (self.host) |host| host.changed(host.context, false);
     }
@@ -245,8 +251,8 @@ pub const DiffGutterToolbar = struct {
         self.current_diff = null;
         const state = self.model.stateRef() orelse return;
         self.current_diff = mappingIndexAtModelLine(state.mappings, false, self.modified.modelCursorPosition().lineNumber);
-        const selections = try self.modified.getSelections();
-        defer self.modified.allocator.free(selections);
+        const selections = if (self.observable_editor) |observable_editor| observable_editor.selections() else try self.modified.getSelections();
+        defer if (self.observable_editor == null) self.modified.allocator.free(selections);
         var selected = try selectedDiffs(self.allocator, state.mappings, selections);
         defer selected.deinit(self.allocator);
         if (selected.range_mappings.len > 0) self.selected_mapping = try view_model.DetailedLineRangeMapping.fromRangeMappings(self.allocator, selected.range_mappings);
