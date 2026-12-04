@@ -198,6 +198,12 @@ pub const RestoredEditorPanes = struct {
     }
 };
 
+/// Type-erased handle for the preferences contribution's JSON renderer.
+pub const SettingsJsonRendererHandle = struct {
+    context: *anyopaque,
+    deinit: *const fn (*anyopaque) void,
+};
+
 pub const Tab = struct {
     allocator: Allocator,
     /// Modified/first editor. For a diff tab this is the modified pane.
@@ -250,7 +256,8 @@ pub const Tab = struct {
     extension_editor: ?*ExtensionEditor = null,
     extension_input: ?*ExtensionsInput = null,
     settings_editor: ?*SettingsEditorPane = null,
-    settings_json_renderer: ?*@import("../../../contrib/preferences/browser/settingsJsonRenderer.zig").Renderer = null,
+    /// Contribution-owned JSON settings renderer attached to the editor.
+    settings_json_renderer: ?SettingsJsonRendererHandle = null,
     settings_input: ?*SettingsEditorInput = null,
     terminal_input: ?*TerminalEditorInput = null,
     search_editor_input: ?*SearchEditorInput = null,
@@ -1511,7 +1518,7 @@ pub const Tab = struct {
     }
 
     pub fn deinit(self: *Tab) void {
-        if (self.settings_json_renderer) |renderer| renderer.deinit();
+        if (self.settings_json_renderer) |renderer| renderer.deinit(renderer.context);
         self.settings_json_renderer = null;
         self.detachCodeLensServices();
         // Disposable.onWillDispose: detach consumers while the code editor's

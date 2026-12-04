@@ -1168,6 +1168,12 @@ pub const TerminalWorkbench = struct {
                     }
                 }.configure,
                 .configure_tab = struct {
+                    fn rendererDeinit(context: *anyopaque) void {
+                        const Renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer;
+                        const renderer: *Renderer = @ptrCast(@alignCast(context));
+                        renderer.deinit();
+                    }
+
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
@@ -1177,7 +1183,10 @@ pub const TerminalWorkbench = struct {
                         host.attachLanguageContributionServices(tab);
                         if (tab.settings_json_renderer == null) {
                             if (host.configuration) |service| {
-                                tab.settings_json_renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer.attach(host.allocator, tab.editor, service.registry) catch null;
+                                const Renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer;
+                                if (Renderer.attach(host.allocator, tab.editor, service.registry) catch null) |renderer| {
+                                    tab.settings_json_renderer = .{ .context = renderer, .deinit = rendererDeinit };
+                                }
                             }
                         }
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
