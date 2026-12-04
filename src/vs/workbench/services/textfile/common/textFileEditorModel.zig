@@ -125,9 +125,11 @@ pub const TextFileEditorModel = struct {
         if (self.saving) return error.SaveInProgress;
         self.saving = true;
         defer self.saving = false;
-        self.saving_participants = true;
-        defer self.saving_participants = false;
-        try self.text_files.participateInDocumentSave(self.document.model, executor);
+        {
+            self.saving_participants = true;
+            defer self.saving_participants = false;
+            try self.text_files.participateInDocumentSave(self.document.model, executor);
+        }
         try executor.checkCancel();
         // A save participant is allowed to modify the live model before the
         // snapshot. Edits made while the detached write is running stay dirty.

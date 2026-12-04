@@ -328,6 +328,67 @@ test "TextFileEditorModel cancellation of a suspended save does not write the sn
     try testing.expectEqualStrings("Xhello", try tmp.dir.readFile(io, "save.txt", &buffer));
 }
 
+test "TextFileEditorModel queues a follow-up save requested while a disk write is in flight" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "queued.txt", .data = "hello" });
+    const path = try tempPath(allocator, &tmp, "queued.txt");
+    defer allocator.free(path);
+
+    var runtime = try @import("ui").WorkerIo.init(allocator, io, .{});
+    defer runtime.deinit();
+    var queue = dispatch.Queue.initWithWorkerIo(&runtime);
+    var disk = DiskFileService.init(allocator, io);
+    defer disk.deinit();
+    var text_files = TextFileService.init(allocator, &disk);
+    defer text_files.deinit();
+
+    const editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const model = try TextFileEditorModel.attach(allocator, &text_files, editor.document, &queue);
+
+    const Listener = struct {
+        results: usize = 0,
+        last: ?anyerror!bool = null,
+        fn complete(context: *anyopaque, result: anyerror!bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.results += 1;
+            self.last = result;
+        }
+    };
+    var first: Listener = .{};
+    var second: Listener = .{};
+
+    try editor.insertText("X");
+    try model.requestSave(.{ .context = &first, .complete = Listener.complete });
+    // Advance the save fiber past participants into the detached disk write.
+    _ = queue.dispatch(time_compat.milliTimestamp(io));
+    try testing.expect(model.pending_save != null);
+    try testing.expect(!model.saving_participants);
+
+    // Edit and save again while the first write is still pending.
+    try editor.insertText("Y");
+    try model.requestSave(.{ .context = &second, .complete = Listener.complete });
+    try testing.expect(model.queued_save != null);
+
+    const deadline = time_compat.milliTimestamp(io) + 5_000;
+    while ((first.results == 0 or second.results == 0) and time_compat.milliTimestamp(io) < deadline) {
+        _ = queue.dispatch(time_compat.milliTimestamp(io));
+        io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try testing.expectEqual(@as(usize, 1), first.results);
+    try testing.expectEqual(@as(usize, 1), second.results);
+    try testing.expect(try second.last.?);
+    try testing.expect(!editor.isDirty());
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("XYhello", try tmp.dir.readFile(io, "queued.txt", &buffer));
+}
+
 test "TextFileEditorModel supports soft and hard revert" {
     const allocator = testing.allocator;
     const io = testing.io;
