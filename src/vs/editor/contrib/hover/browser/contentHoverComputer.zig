@@ -175,26 +175,26 @@ pub const ContentHoverComputer = struct {
         token: CancellationToken,
     ) ![]const IHoverPart {
         const line_decorations = try self.getLineDecorations(&options.anchor);
-        var result = ArrayList(IHoverPart).init(self.scratch.allocator());
+        var result: std.ArrayList(IHoverPart) = .empty;
         for (self.participants) |participant| {
             const compute = participant.compute_async orelse continue;
             const parts = compute(participant.context, &options.anchor, line_decorations, options.source, token);
-            try result.appendSlice(parts);
+            try result.appendSlice(self.scratch.allocator(), parts);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.scratch.allocator());
     }
 
     /// Upstream `computeSync`: concatenates the synchronous results. Providers
     /// are coalesced; the terminal path has no nullable slots.
     pub fn computeSync(self: *ContentHoverComputer, options: ContentHoverComputerOptions) ![]const IHoverPart {
         const line_decorations = try self.getLineDecorations(&options.anchor);
-        var result = ArrayList(IHoverPart).init(self.scratch.allocator());
+        var result: std.ArrayList(IHoverPart) = .empty;
         for (self.participants) |participant| {
             const compute = participant.compute_sync orelse continue;
             const parts = compute(participant.context, &options.anchor, line_decorations, options.source);
-            try result.appendSlice(parts);
+            try result.appendSlice(self.scratch.allocator(), parts);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.scratch.allocator());
     }
 };
 

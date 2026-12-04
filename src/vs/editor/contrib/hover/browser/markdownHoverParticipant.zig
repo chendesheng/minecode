@@ -151,7 +151,7 @@ pub const MarkdownHoverParticipant = struct {
         if (anchor.getType() != .range) return &.{};
 
         const allocator = self.parts_arena.allocator();
-        var result = ArrayList(IHoverPart).init(allocator);
+        var result: std.ArrayList(IHoverPart) = .empty;
 
         const anchor_range = anchor.getRange();
         const line_number = anchor_range.startLineNumber;
@@ -164,7 +164,7 @@ pub const MarkdownHoverParticipant = struct {
         if (line_length > stop_rendering_line_after and anchor_range.startColumn >= stop_rendering_line_after) {
             stop_rendering_message = true;
             if (self.show_long_line_warning) {
-                try result.append(try self.createMarkdownHover(
+                try result.append(allocator, try self.createMarkdownHover(
                     allocator,
                     anchor_range,
                     &.{long_line_warning},
@@ -176,7 +176,7 @@ pub const MarkdownHoverParticipant = struct {
         }
         if (!stop_rendering_message and line_length >= max_tokenization_line_length) {
             if (self.show_long_line_warning) {
-                try result.append(try self.createMarkdownHover(
+                try result.append(allocator, try self.createMarkdownHover(
                     allocator,
                     anchor_range,
                     &.{long_tokenization_warning},
@@ -200,7 +200,7 @@ pub const MarkdownHoverParticipant = struct {
             }
 
             const range = Range.init(anchor_range.startLineNumber, start_column, anchor_range.startLineNumber, end_column);
-            try result.append(try self.createMarkdownHover(
+            try result.append(allocator, try self.createMarkdownHover(
                 allocator,
                 range,
                 &.{hover_message},
@@ -210,7 +210,7 @@ pub const MarkdownHoverParticipant = struct {
             index += 1;
         }
 
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.parts_arena.allocator());
     }
 
     fn requestAsync(context: *anyopaque, anchor: *const HoverAnchor, _: []const ModelDecoration, _: HoverStartSource, token: CancellationToken, sink: @import("hoverOperation.zig").AsyncResultSink(IHoverPart)) !?@import("../../../../base/common/lifecycle.zig").IDisposable {
@@ -279,11 +279,11 @@ pub const MarkdownHoverParticipant = struct {
             null,
         );
 
-        var result = ArrayList(IHoverPart).init(self.parts_arena.allocator());
+        var result: std.ArrayList(IHoverPart) = .empty;
         for (results) |item| {
             if (isEmptyHover(item.hover)) continue;
             const range = item.hover.range orelse anchor_range;
-            try result.append(try self.createMarkdownHoverFromHover(
+            try result.append(self.parts_arena.allocator(), try self.createMarkdownHoverFromHover(
                 self.parts_arena.allocator(),
                 range,
                 item,
@@ -291,7 +291,7 @@ pub const MarkdownHoverParticipant = struct {
                 false,
             ));
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.parts_arena.allocator());
     }
 
     fn createMarkdownHover(

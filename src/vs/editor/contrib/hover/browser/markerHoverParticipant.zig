@@ -149,7 +149,7 @@ pub const MarkerHoverParticipant = struct {
         const max_column = self.model.getLineMaxColumn(line_number);
 
         const allocator = self.parts_arena.allocator();
-        var result = ArrayList(IHoverPart).init(allocator);
+        var result: std.ArrayList(IHoverPart) = .empty;
         for (line_decorations) |decoration| {
             const start_column = if (decoration.range.startLineNumber == line_number) decoration.range.startColumn else 1;
             const end_column = if (decoration.range.endLineNumber == line_number) decoration.range.endColumn else max_column;
@@ -166,14 +166,14 @@ pub const MarkerHoverParticipant = struct {
                 .related_information = try markers.RelatedInformation.cloneAll(allocator, marker.related_information),
                 .marker_range = Range.init(marker.start_line_number, marker.start_column, marker.end_line_number, marker.end_column),
             };
-            try result.append(.{
+            try result.append(allocator, .{
                 .owner = self,
                 .range = hover.range,
                 .data = hover,
                 .is_valid_for_hover_anchor = isValidForHoverAnchor,
             });
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     fn isValidForHoverAnchor(part: *const IHoverPart, anchor: *const HoverAnchor) bool {

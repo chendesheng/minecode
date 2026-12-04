@@ -125,11 +125,11 @@ pub const RenderedContentHover = struct {
         };
 
         for (participants) |participant| {
-            var owned = ArrayList(IHoverPart).init(allocator);
-            defer owned.deinit();
+            var owned: std.ArrayList(IHoverPart) = .empty;
+            defer owned.deinit(allocator);
             for (result.hover_parts) |part| {
                 if (part.owner != participant.context) continue;
-                try owned.append(part);
+                try owned.append(allocator, part);
             }
             if (owned.items.len == 0) continue;
             const render = participant.render_hover_parts orelse continue;
