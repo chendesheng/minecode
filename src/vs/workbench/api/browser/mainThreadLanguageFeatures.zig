@@ -2614,17 +2614,17 @@ fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: 
             }
         }
     }
-    var tags = std.array_list.Managed(u32).init(allocator);
+    var tags: std.ArrayList(u32) = .empty;
     if (object.get("tags")) |value| {
         if (value == .array) {
-            for (value.array.items) |tag| if (tag == .integer) try tags.append(@intCast(tag.integer));
+            for (value.array.items) |tag| if (tag == .integer) try tags.append(allocator, @intCast(tag.integer));
         }
     }
     return .{
         .name = try dupJsonString(allocator, object.get("name")),
         .detail = try dupJsonString(allocator, object.get("detail")),
         .kind = if (object.get("kind")) |value| if (value == .integer) @intCast(value.integer) else 0 else 0,
-        .tags = try tags.toOwnedSlice(),
+        .tags = try tags.toOwnedSlice(allocator),
         .container_name = try optionalJsonString(allocator, object.get("containerName")),
         .range = if (object.get("range")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
         .selection_range = if (object.get("selectionRange")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),

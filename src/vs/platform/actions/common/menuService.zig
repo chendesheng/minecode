@@ -1382,13 +1382,13 @@ test "one-shot and persistent menus use the same group and item ordering" {
 
     const Snapshot = struct {
         fn groups(alloc: Allocator, menu_groups: []const MenuGroup) ![]const []const []const u8 {
-            var result = std.array_list.Managed([]const []const u8).init(alloc);
+            var result: std.ArrayList([]const []const u8) = .empty;
             for (menu_groups) |group| {
                 var ids = std.array_list.Managed([]const u8).init(alloc);
                 for (group.actions) |action| try ids.append(try alloc.dupe(u8, action.id()));
-                try result.append(try ids.toOwnedSlice());
+                try result.append(alloc, try ids.toOwnedSlice());
             }
-            return result.toOwnedSlice();
+            return result.toOwnedSlice(alloc);
         }
         fn freeGroups(alloc: Allocator, groups_value: []const []const []const u8) void {
             for (groups_value) |ids| {

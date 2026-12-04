@@ -27,14 +27,14 @@ const TestTiming = struct {
     value: i32,
 };
 
-const ValueLog = std.array_list.Managed(i32);
+const ValueLog = std.ArrayList(i32);
 
 const Recorder = struct {
     throttled: *Throttled,
     log: *ValueLog,
 
     fn run(self: *@This(), reader: *observable.AutorunReader) anyerror!void {
-        try self.log.append(reader.read(i32, self.throttled.observable()));
+        try self.log.append(std.testing.allocator, reader.read(i32, self.throttled.observable()));
     }
 };
 
@@ -55,8 +55,8 @@ test "throttledObservable emits initial value immediately without delay" {
     );
     defer throttled.destroy();
 
-    var log = ValueLog.init(allocator);
-    defer log.deinit();
+    var log: ValueLog = .empty;
+    defer log.deinit(allocator);
     var recorder = Recorder{ .throttled = throttled, .log = &log };
     const observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer observer.destroy();
@@ -81,8 +81,8 @@ test "throttledObservable delays first change by throttleMs" {
     );
     defer throttled.destroy();
 
-    var log = ValueLog.init(allocator);
-    defer log.deinit();
+    var log: ValueLog = .empty;
+    defer log.deinit(allocator);
     var recorder = Recorder{ .throttled = throttled, .log = &log };
     const observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer observer.destroy();
@@ -117,8 +117,8 @@ test "throttledObservable does not reset timer on subsequent changes (no starvat
     );
     defer throttled.destroy();
 
-    var log = ValueLog.init(allocator);
-    defer log.deinit();
+    var log: ValueLog = .empty;
+    defer log.deinit(allocator);
     var recorder = Recorder{ .throttled = throttled, .log = &log };
     const observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer observer.destroy();
@@ -161,8 +161,8 @@ test "throttledObservable emits again after previous throttle window completes" 
     );
     defer throttled.destroy();
 
-    var log = ValueLog.init(allocator);
-    defer log.deinit();
+    var log: ValueLog = .empty;
+    defer log.deinit(allocator);
     var recorder = Recorder{ .throttled = throttled, .log = &log };
     const observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer observer.destroy();
@@ -272,8 +272,8 @@ test "throttledObservable cleanup on dispose stops pending timer" {
     );
     defer throttled.destroy();
 
-    var log = ValueLog.init(allocator);
-    defer log.deinit();
+    var log: ValueLog = .empty;
+    defer log.deinit(allocator);
     var recorder = Recorder{ .throttled = throttled, .log = &log };
     const observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer observer.destroy();

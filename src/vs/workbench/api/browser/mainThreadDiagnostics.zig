@@ -290,9 +290,9 @@ fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id:
     }
     if (object.get("tags")) |tags| {
         if (tags == .array) {
-            var values = std.array_list.Managed(u32).init(arena);
-            for (tags.array.items) |tag| if (tag == .integer) try values.append(@intCast(tag.integer));
-            result.tags = try values.toOwnedSlice();
+            var values: std.ArrayList(u32) = .empty;
+            for (tags.array.items) |tag| if (tag == .integer) try values.append(arena, @intCast(tag.integer));
+            result.tags = try values.toOwnedSlice(arena);
         }
     }
     if (object.get("relatedInformation")) |related| {

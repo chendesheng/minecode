@@ -294,18 +294,18 @@ test "hoverOperation: delayed operation fires after both waits" {
     };
 
     const State = struct {
-        events: ArrayList(u32),
+        events: std.ArrayList(u32),
 
         fn result(context: *anyopaque, event: @import("./hoverOperation.zig").HoverResult(u32, u32)) void {
             const self: *@This() = @ptrCast(@alignCast(context));
-            self.events.append(@intCast(event.value.len)) catch {};
+            self.events.append(std.testing.allocator, @intCast(event.value.len)) catch {};
         }
     };
 
     const allocator = testing.allocator;
     var fake_timer = FakeTimer{};
-    var state = State{ .events = ArrayList(u32).init(allocator) };
-    defer state.events.deinit();
+    var state = State{ .events = .empty };
+    defer state.events.deinit(allocator);
 
     const computer = @import("./hoverOperation.zig").HoverComputer(u32, u32){
         .context = &state,

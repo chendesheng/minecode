@@ -9,10 +9,10 @@ const testing = std.testing;
 const encoding = @import("../../../common/encoding.zig");
 
 fn utf16Bytes(allocator: std.mem.Allocator, text: []const u8, endian: std.builtin.Endian, bom: bool) ![]u8 {
-    var units = std.array_list.Managed(u16).init(allocator);
-    defer units.deinit();
-    if (bom) try units.append(0xFEFF);
-    for (text) |byte| try units.append(byte);
+    var units: std.ArrayList(u16) = .empty;
+    defer units.deinit(allocator);
+    if (bom) try units.append(allocator, 0xFEFF);
+    for (text) |byte| try units.append(allocator, byte);
     const result = try allocator.alloc(u8, units.items.len * 2);
     for (units.items, 0..) |unit, index| {
         std.mem.writeInt(u16, result[index * 2 ..][0..2], unit, endian);

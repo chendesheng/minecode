@@ -27,8 +27,8 @@ fn metadata() u32 {
 fn parseTokensState(allocator: std.mem.Allocator, state: []const []const u8) !struct { text: ArrayList(u8), tokens: SparseMultilineTokens } {
     var text = ArrayList(u8).init(allocator);
     errdefer text.deinit();
-    var values = ArrayList(u32).init(allocator);
-    defer values.deinit();
+    var values: std.ArrayList(u32) = .empty;
+    defer values.deinit(allocator);
     var baseLine: usize = 1;
 
     for (state, 0..) |line, lineIndex| {
@@ -49,7 +49,7 @@ fn parseTokensState(allocator: std.mem.Allocator, state: []const []const u8) !st
             try lineText.appendSlice(line[firstPipe + 1 .. secondPipe]);
             const tokenLength = secondPipe - firstPipe - 1;
             if (values.items.len == 0) baseLine = lineIndex + 1;
-            try values.appendSlice(&.{ @intCast(lineIndex + 1 - baseLine), @intCast(tokenStart), @intCast(tokenStart + tokenLength), metadata() });
+            try values.appendSlice(allocator, &.{ @intCast(lineIndex + 1 - baseLine), @intCast(tokenStart), @intCast(tokenStart + tokenLength), metadata() });
             startOffset = secondPipe + 1;
         }
         try lineText.appendSlice(line[startOffset..]);
@@ -612,8 +612,8 @@ test "tokensStore: encompassing deletion drops a piece starting at line 5" {
 
 fn createTokensFromState(allocator: std.mem.Allocator, str: []const u8) !SparseMultilineTokens {
     const inner = str[2 .. str.len - 2];
-    var values = ArrayList(u32).init(allocator);
-    defer values.deinit();
+    var values: std.ArrayList(u32) = .empty;
+    defer values.deinit(allocator);
     var firstLine: usize = 0;
     var it = std.mem.splitSequence(u8, inner, "),(");
     while (it.next()) |piece| {
@@ -623,7 +623,7 @@ fn createTokensFromState(allocator: std.mem.Allocator, str: []const u8) !SparseM
         const startChar = try std.fmt.parseInt(u32, piece[comma + 1 .. dash], 10);
         const endChar = try std.fmt.parseInt(u32, piece[dash + 1 ..], 10);
         if (firstLine == 0) firstLine = lineNumber;
-        try values.appendSlice(&.{ @intCast(lineNumber - firstLine), startChar, endChar, @intCast((lineNumber + startChar) % 13) });
+        try values.appendSlice(allocator, &.{ @intCast(lineNumber - firstLine), startChar, endChar, @intCast((lineNumber + startChar) % 13) });
     }
     return createSparseTokens(allocator, firstLine, values.items);
 }

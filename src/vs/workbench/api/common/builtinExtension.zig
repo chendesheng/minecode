@@ -114,7 +114,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
 
     const State = struct {
         active: bool = false,
-        registered: *std.array_list.Managed(u32),
+        registered: *std.ArrayList(u32),
 
         fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
             const self: *@This() = @ptrCast(@alignCast(context));
@@ -130,7 +130,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
                 .context = self,
                 .handle = keyHandler,
             }));
-            try self.registered.append(1);
+            try self.registered.append(std.testing.allocator, 1);
         }
 
         fn keyHandler(_: *anyopaque, _: *const extension_api.KeyInputEvent) anyerror!bool {
@@ -143,8 +143,8 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         }
     };
 
-    var calls = ArrayList(u32).init(allocator);
-    defer calls.deinit();
+    var calls: std.ArrayList(u32) = .empty;
+    defer calls.deinit(allocator);
     var state = State{ .registered = &calls };
     try registry.register(.{
         .context = &state,

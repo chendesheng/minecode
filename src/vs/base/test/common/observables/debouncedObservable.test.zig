@@ -51,17 +51,18 @@ test "debouncedObservable cancels pending delivery when the last observer is rem
 
     // const values: number[] = [];
     // store.add(autorun(reader => values.push(debounced.read(reader))));
-    var values = std.array_list.Managed(i32).init(allocator);
-    defer values.deinit();
+    var values: std.ArrayList(i32) = .empty;
+    defer values.deinit(allocator);
     const Recorder = struct {
         debounced: *Debounced,
-        values: *std.array_list.Managed(i32),
+        values: *std.ArrayList(i32),
+        allocator: std.mem.Allocator,
 
         fn run(self: *@This(), reader: *observable.AutorunReader) anyerror!void {
-            try self.values.append(reader.read(i32, self.debounced.observable()));
+            try self.values.append(self.allocator, reader.read(i32, self.debounced.observable()));
         }
     };
-    var recorder = Recorder{ .debounced = debounced, .values = &values };
+    var recorder = Recorder{ .debounced = debounced, .values = &values, .allocator = allocator };
     const recorder_observer = try observable.autorun(allocator, &recorder, Recorder.run, null);
     defer recorder_observer.destroy();
 

@@ -166,9 +166,9 @@ pub fn encode(allocator: Allocator, text: []const u8, encoding: Encoding) ![]u8 
 }
 
 fn encodeUTF16(allocator: Allocator, text: []const u8, endian: std.builtin.Endian, with_bom: bool) ![]u8 {
-    var units = std.array_list.Managed(u16).init(allocator);
-    defer units.deinit();
-    if (with_bom) try units.append(0xFEFF);
+    var units: std.ArrayList(u16) = .empty;
+    defer units.deinit(allocator);
+    if (with_bom) try units.append(allocator, 0xFEFF);
 
     var index: usize = 0;
     while (index < text.len) {
@@ -176,11 +176,11 @@ fn encodeUTF16(allocator: Allocator, text: []const u8, endian: std.builtin.Endia
         const code_point = std.unicode.utf8Decode(text[index .. index + length]) catch 0xFFFD;
         index += length;
         if (code_point < 0x10000) {
-            try units.append(@intCast(code_point));
+            try units.append(allocator, @intCast(code_point));
         } else {
             const value = code_point - 0x10000;
-            try units.append(@intCast(0xD800 + (value >> 10)));
-            try units.append(@intCast(0xDC00 + (value & 0x3FF)));
+            try units.append(allocator, @intCast(0xD800 + (value >> 10)));
+            try units.append(allocator, @intCast(0xDC00 + (value & 0x3FF)));
         }
     }
 
