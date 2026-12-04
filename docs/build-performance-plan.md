@@ -478,12 +478,18 @@ Landed:
   `scripts/workbench-sub-layer-imports.txt`; stale exception lines fail the
   check. Test-path imports are reported separately.
 
-Remaining production edges (83 exception lines at the last measurement) are
+The diff editor's language-service bundle is now defined in
+`editor/contrib/editorLanguageServices.zig` and passed through
+`NativeInputServices.attach_language` as an opaque pointer, removing the
+widget's eight contribution-type imports. The editor group also reuses the
+shared cell-geometry helper, carries the active pane id in the window context,
+and no longer names the terminal instance type in its copy callback.
+
+Remaining production edges (69 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
-`diffEditorWidget.zig` (8 contribution service bundles),
-`editorService.zig` (8 input/media/multi-diff types plus `positionConverter`),
+`editorService.zig` (7 input/media/multi-diff types),
 `codeEditorWidgetTerminalInput.zig` (6), and the folding/sticky-scroll/ghost
 text adapters. Fully breaking them is the multi-PR ownership change the plan
 anticipated; each hub needs its factories moved to the owning contribution and
