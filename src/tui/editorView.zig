@@ -1038,18 +1038,27 @@ pub const View = struct {
 
     fn onWheel(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *View = @ptrCast(@alignCast(context orelse return));
-        if (event.default_prevented or event.delta_y == 0) return;
-        const top = if (self.mount) |mount| mount.y else 0;
-        // The status row is outside the editor's scrollable element.
-        if (event.y -| top >= self.editor.textHeight()) return;
+        if (event.default_prevented or (event.delta_x == 0 and event.delta_y == 0)) return;
+        const top = (if (self.mount) |mount| mount.y else 0) + self.top_inset_rows;
+        // The editor scrollbar and gutter are inside the scrollable element;
+        // the native header and status row are not.
+        if (event.y < top or event.y - top >= self.editor.scrollableAreaHeight()) return;
         const host = self.terminal_view_host;
-        _ = host.viewRef().scrollbarPart().delegateScrollFromMouseWheelEvent(
+        const scrollbar_options = host.options.get(.scrollbar);
+        if (!scrollbar_options.handle_mouse_wheel) return;
+        const changed = host.viewRef().scrollbarPart().delegateScrollFromMouseWheelEvent(
             self.editor,
+            event.delta_x,
             event.delta_y,
             event.mods,
             host.options.get(.mouseWheelScrollSensitivity),
             host.options.get(.fastScrollSensitivity),
+            host.options.get(.scrollPredominantAxis),
         );
+        if (changed or scrollbar_options.always_consume_mouse_wheel) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     }
 
     fn mouseIsScrollbarHit(context: *anyopaque, x: usize, y: usize) bool {
@@ -2257,11 +2266,13 @@ pub const View = struct {
                 }
                 const created = try doc.createElement(.div);
                 errdefer doc.destroy(created);
+                try created.addEventListener(.{ .context = self, .wheel = onWheel });
                 _ = try mount.parent.appendChild(created);
                 break :root created;
             } else root: {
                 doc.clear();
                 const created = try doc.createElement(.div);
+                try created.addEventListener(.{ .context = self, .wheel = onWheel });
                 doc.setRoot(created);
                 break :root created;
             };
@@ -2283,7 +2294,6 @@ pub const View = struct {
             });
             const overflow_guard = try doc.createElement(.div);
             try overflow_guard.addClass(editor_css.code_editor.Class.overflow_guard);
-            try overflow_guard.addEventListener(.{ .context = self, .wheel = onWheel });
             overflow_guard.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             _ = try root.appendChild(overflow_guard);
             const zone_content_root = try doc.createElement(.div);
@@ -2320,7 +2330,7 @@ pub const View = struct {
                 .content_height = 1,
                 .scrollbar = false,
                 .horizontal_scrollbar = false,
-                .on_scroll = .{ .context = self, .callback = lineScrollCallback },
+                .handle_mouse_wheel = false,
             });
             self.line_scroll_ready = true;
             try self.line_scroll.contentNode().addClass(editor_css.view_lines.Class.view_lines);
@@ -2708,13 +2718,6 @@ pub const View = struct {
 /// text instead.
 fn overviewRulerWidth(editor: *const Editor) usize {
     return Editor.overviewRulerWidthFor(editor.screen_width, editor.gutterWidth());
-}
-
-fn lineScrollCallback(context: ?*anyopaque, left: usize, top: usize) void {
-    _ = top;
-    const self: *View = @ptrCast(@alignCast(context orelse return));
-    _ = self.editor.setScrollLeft(left);
-    self.invalidate();
 }
 
 fn viewLineDisposed(context: *anyopaque, line: *ViewLine) void {
@@ -3488,8 +3491,8 @@ test "View: wordWrap off scrolls long lines through the UI scroll view" {
     const reset = view.surface.grid();
     try std.testing.expectEqual(@as(u32, '0'), reset.cluster[reset.index(gutter, 0)]);
 
-    // The UI scroll view consumes the horizontal wheel and mirrors its offset
-    // back into the editor's ViewLayout through the callback.
+    // The editor scrollbar consumes the horizontal wheel; the UI scroll
+    // viewport mirrors ViewLayout's position during rendering.
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = gutter + 1, .y = 0, .delta_x = 4 };
     _ = try view.dispatchMouse(&wheel);
     try std.testing.expectEqual(@as(usize, 4), editor.scrollLeft());
@@ -7925,4 +7928,59 @@ test "View: horizontal scrollbar paints and scrolls the edit area without moving
     try std.testing.expectEqual(@as(usize, 0), editor.horizontalScrollbarHeight());
     try std.testing.expect(bar.horizontal_track == null);
     try std.testing.expectEqual(@as(usize, 5), editor.textHeight());
+}
+
+test "View: horizontal wheel reaches the editor scrollable from all edit area targets" {
+    const allocator = std.testing.allocator;
+    const editor = try Editor.createFromText(allocator, std.testing.io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five\nline six", "trackpad.txt", 30, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .Same, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try view.refresh();
+    const gutter = editor.gutterWidth();
+    const caret = editor.modelCursorPosition();
+    const scroll_row = editor.textHeight();
+
+    // Feed the same SGR wheel reports sent by a terminal for trackpad
+    // horizontal motion and Shift+wheel. The entire editor view listens,
+    // not only the translated text subtree.
+    const cases = [_]struct { code: usize, x: usize, y: usize, expected: usize }{
+        .{ .code = 67, .x = gutter + 1, .y = 0, .expected = 3 },
+        .{ .code = 67, .x = gutter - 1, .y = 0, .expected = 6 },
+        .{ .code = 67, .x = gutter + 1, .y = scroll_row, .expected = 9 },
+        .{ .code = 66, .x = gutter + 1, .y = 1, .expected = 6 },
+        .{ .code = 69, .x = gutter + 1, .y = 1, .expected = 9 },
+        .{ .code = 67, .x = gutter + 1, .y = scroll_row + 1, .expected = 9 },
+    };
+    for (cases) |sample| {
+        const sequence = try std.fmt.allocPrint(allocator, "\x1b[<{d};{d};{d}M", .{ sample.code, sample.x + 1, sample.y + 1 });
+        defer allocator.free(sequence);
+        var decoded = try ui.input.decode(allocator, sequence);
+        defer decoded.deinit(allocator);
+        try std.testing.expectEqual(@as(usize, 1), decoded.items.len);
+        var event = decoded.items[0].mouse;
+        _ = try view.dispatchMouse(&event);
+        try std.testing.expectEqual(sample.expected, editor.scrollLeft());
+        try std.testing.expectEqual(@as(usize, 0), editor.scrollTop());
+        try std.testing.expectEqual(caret, editor.modelCursorPosition());
+    }
+
+    // Predominant-axis filtering and fast scrolling apply to both axes,
+    // and never double-scroll through the passive UI viewport.
+    view.terminal_view_host.options.set(.mouseWheelScrollSensitivity, 0.5);
+    view.terminal_view_host.options.set(.fastScrollSensitivity, 4);
+    var mixed = ui.MouseEvent{ .kind = .wheel, .x = gutter + 1, .y = 0, .delta_x = 4, .delta_y = 2, .mods = .{ .alt = true } };
+    _ = try view.dispatchMouse(&mixed);
+    try std.testing.expectEqual(@as(usize, 17), editor.scrollLeft());
+    try std.testing.expectEqual(@as(usize, 0), editor.scrollTop());
+    view.terminal_view_host.options.set(.scrollPredominantAxis, false);
+    mixed = .{ .kind = .wheel, .x = gutter + 1, .y = 0, .delta_x = -4, .delta_y = 4 };
+    _ = try view.dispatchMouse(&mixed);
+    try std.testing.expectEqual(@as(usize, 15), editor.scrollLeft());
+    try std.testing.expectEqual(@as(usize, 2), editor.scrollTop());
+    try std.testing.expectEqual(caret, editor.modelCursorPosition());
 }

@@ -68,6 +68,9 @@ pub const Options = struct {
     scrollbar_width: usize = bar_width,
     horizontal_scrollbar: bool = false,
     horizontal_scrollbar_height: usize = bar_width,
+    /// A view whose owner handles wheel input can use just the retained
+    /// clipped viewport and translation without a second wheel listener.
+    handle_mouse_wheel: bool = true,
     background: ?Color = null,
     track_color: ?Color = default_track_color,
     thumb_color: Color = default_thumb_color,
@@ -264,7 +267,7 @@ pub const ScrollView = struct {
             .scroll_x = scroll_x,
             .on_scroll = options.on_scroll,
         };
-        try root.addEventListener(.{ .context = self, .wheel = onWheel });
+        if (options.handle_mouse_wheel) try root.addEventListener(.{ .context = self, .wheel = onWheel });
         self.apply();
     }
 

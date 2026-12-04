@@ -2109,8 +2109,10 @@ template and shared helpers.
   Tabs, activity overflow, sidebar views, terminal and status-bar entries use
   owner context-menu actions. Tab and sash double-click behavior follows the
   corresponding parts. Horizontal wheel/Shift+wheel
-  scroll the line content when it overflows; the bottom horizontal scrollbar
-  accepts track clicks and thumb drags without moving the caret.
+  scroll the line content when it overflows; both wheel axes are consumed by
+  the editor's scrollable element, including over its gutter and scrollbars.
+  The bottom horizontal scrollbar accepts track clicks and thumb drags
+  without moving the caret.
 
 ### Keyboard and focus
 

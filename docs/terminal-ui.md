@@ -1766,9 +1766,15 @@ Library constraints:
 - Text soft-wraps at the terminal width by default. `editor.wordWrap` is
   honored (`off`, `on`, `wordWrapColumn`, `bounded`, plus `wordWrapColumn` and
   `wrappingIndent`); `off` removes soft wrapping and the line content becomes a
-  horizontal `ui.ScrollView` viewport. Wheel/Shift+wheel and the `scrollLeft`/
-  `scrollRight` commands scroll it, the caret and reveal paths keep the cursor
-  visible, and cursor/mouse/content-widget coordinates subtract the offset.
+  horizontal `ui.ScrollView` viewport. The editor's scrollable element listens
+  for wheel events across the whole editor (including the gutter and
+  scrollbars); the line viewport only mirrors `ViewLayout`'s offset. Horizontal
+  SGR wheel reports (66/67) and Shift+wheel scroll the text. Both axes follow
+  the same sensitivity, fast-scroll and predominant-axis rules; the terminal
+  protocol supplies discrete notches rather than browser trackpad pixel deltas.
+  The `scrollLeft`/`scrollRight` commands scroll it, the caret and reveal paths
+  keep the cursor visible, and cursor/mouse/content-widget coordinates subtract
+  the offset.
   An overflowing text viewport now reserves one bottom row for the horizontal
   scrollbar, following VS Code's `HorizontalScrollbar` with a proportional
   one-column-minimum thumb and the same `ScrollbarState` pointer math.

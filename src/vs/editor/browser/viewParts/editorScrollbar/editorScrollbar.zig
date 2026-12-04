@@ -10,10 +10,11 @@
 // and both edges are quantized to half cells. The thumb's mouse hit box covers
 // every row the painted thumb touches, so its painted edges remain draggable.
 // A terminal row shares one foreground color, so the thumb still owns every
-// cell it touches. The wheel path ports `ScrollableElement._onMouseWheel`: scale by
-// `mouseWheelScrollSensitivity`, apply `fastScrollSensitivity` for Alt,
-// accumulate sub-line remainders and move whole view lines through the
-// editor's `ViewLayout`. The scroll-state contract comes from the ported
+// cell it touches. The wheel path ports `ScrollableElement._onMouseWheel`:
+// scale both axes by `mouseWheelScrollSensitivity`, honor predominant-axis
+// scrolling and apply `fastScrollSensitivity` for Alt. Accumulate fractional
+// cell remainders and write both offsets through the editor's `ViewLayout`.
+// The scroll-state contract comes from the ported
 // `scrollbarState` and `decorationsOverviewRuler`.
 
 const std = @import("std");
@@ -45,6 +46,7 @@ pub const TerminalScrollbar = struct {
     /// lines, so a fractional `mouseWheelScrollSensitivity` accumulates here
     /// instead of being dropped, like upstream's smooth-scroll accumulator.
     wheel_remainder_lines: f64 = 0,
+    wheel_remainder_columns: f64 = 0,
     /// Terminal retention: the ruler column and one cell per screen row are
     /// kept across frames; a repaint only rewrites the cells whose thumb or
     /// marker paint changed.
@@ -236,33 +238,51 @@ pub const TerminalScrollbar = struct {
         self.drag = .{ .start_row = row, .initial_state = scroll_state };
     }
 
-    /// Port of the wheel delta pipeline in
-    /// `src/vs/base/browser/ui/scrollbar/scrollableElement.ts`: scale by
-    /// `mouseWheelScrollSensitivity`, apply `fastScrollSensitivity` when Alt is
-    /// held, accumulate the fractional line remainder and move whole view
-    /// lines. The terminal input decoder already reports deltas in lines (±3
-    /// per notch), so no pixel-to-line conversion is needed.
+    /// Port of ScrollableElement._onMouseWheel: normalize both axes,
+    /// optionally keep the predominant axis, apply fast scrolling, and
+    /// update the shared scrollable atomically. The terminal decoder already
+    /// maps Shift+wheel to horizontal notches and reports cell distances.
     pub fn delegateScrollFromMouseWheelEvent(
         self: *TerminalScrollbar,
         editor: *Editor,
-        delta_lines: i32,
+        delta_x: i32,
+        delta_y: i32,
         mods: ui.Modifiers,
         mouse_wheel_scroll_sensitivity: f64,
         fast_scroll_sensitivity: f64,
+        scroll_predominant_axis: bool,
     ) bool {
-        if (delta_lines == 0) return false;
-        var delta = @as(f64, @floatFromInt(delta_lines)) * mouse_wheel_scroll_sensitivity;
-        if (mods.alt) delta *= fast_scroll_sensitivity;
-        self.wheel_remainder_lines += delta;
-        const whole = if (self.wheel_remainder_lines < 0)
-            @ceil(self.wheel_remainder_lines)
-        else
-            @floor(self.wheel_remainder_lines);
-        if (whole == 0) return false;
-        self.wheel_remainder_lines -= whole;
-        const limit: f64 = 1_000_000;
-        const clamped = @max(@min(whole, limit), -limit);
-        return editor.scrollViewLines(@intFromFloat(clamped));
+        var x = @as(f64, @floatFromInt(delta_x)) * mouse_wheel_scroll_sensitivity;
+        var y = @as(f64, @floatFromInt(delta_y)) * mouse_wheel_scroll_sensitivity;
+        if (scroll_predominant_axis) {
+            if (@abs(y) >= @abs(x)) x = 0 else y = 0;
+        }
+        if (mods.alt) {
+            x *= fast_scroll_sensitivity;
+            y *= fast_scroll_sensitivity;
+        }
+        const dx = wholeWheelDelta(&self.wheel_remainder_columns, x);
+        const dy = wholeWheelDelta(&self.wheel_remainder_lines, y);
+        if (dx == 0 and dy == 0) return false;
+
+        const layout = editor.viewLayout();
+        const old_left = layout.getCurrentScrollLeft();
+        const old_top = layout.getCurrentScrollTop();
+        const desired = layout.validateScrollPosition(.{
+            .scrollLeft = old_left + dx,
+            .scrollTop = old_top + dy,
+        });
+        if (desired.scrollLeft == old_left and desired.scrollTop == old_top) return false;
+        layout.setScrollPositionNow(.{ .scrollLeft = desired.scrollLeft, .scrollTop = desired.scrollTop });
+        return true;
+    }
+
+    fn wholeWheelDelta(remainder: *f64, delta: f64) f64 {
+        if (delta == 0) return 0;
+        remainder.* += delta;
+        const whole = @trunc(remainder.*);
+        remainder.* -= whole;
+        return std.math.clamp(whole, -1_000_000, 1_000_000);
     }
 
     pub fn dragTo(self: *TerminalScrollbar, editor: *Editor, y: usize, height: usize) bool {
@@ -620,28 +640,30 @@ test "editorScrollbar: wheel sensitivity, fast scroll and remainder" {
     defer scrollbar.deinit();
 
     // A quarter sensitivity leaves a sub-line remainder.
-    try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor, 3, .{}, 0.25, 1.0));
+    try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
     try testing.expectEqual(@as(usize, 1), editor.topViewLine());
-    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 3, .{}, 0.25, 1.0));
+    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
     try testing.expectEqual(@as(usize, 2), editor.topViewLine());
 
     // Default sensitivity moves one input line per reported line.
-    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 3, .{}, 1.0, 1.0));
+    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 1.0, 1.0, true));
     try testing.expectEqual(@as(usize, 5), editor.topViewLine());
 
     // Alt applies fastScrollSensitivity.
     try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(
         editor,
+        0,
         2,
         .{ .alt = true },
         1.0,
         5.0,
+        true,
     ));
     try testing.expectEqual(@as(usize, 15), editor.topViewLine());
 
     // Clamps at the end of the scroll-beyond range: the last line can reach
     // the top of the viewport.
-    _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 1000, .{}, 1.0, 1.0);
+    _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 1000, .{}, 1.0, 1.0, true);
     try testing.expectEqual(editor.viewLineCount(), editor.topViewLine());
 }
 
