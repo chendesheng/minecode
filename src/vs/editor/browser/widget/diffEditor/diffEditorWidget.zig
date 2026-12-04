@@ -178,6 +178,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
         accessibility_help_keybinding: ?[]u8 = null,
         inline_mode_observable: *observableModule.ObservableValue(bool, void),
         side_by_side_observable: *derivedModule.Derived(bool, void, void),
+        show_moves_observable: *derivedModule.Derived(bool, void, void),
+        use_true_inline_view_observable: *derivedModule.Derived(bool, void, void),
         width_based_layout: *diff_editor_options.WidthBasedLayout,
         smooth_resize: SmoothResize = .{},
 
@@ -529,6 +531,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer width_based_layout.deinit();
             const side_by_side_observable = try derivedModule.derivedOpts(bool, allocator, .{ .debug_name = "DiffEditorWidget.sideBySide" }, inline_mode_observable, computeSideBySide, null);
             errdefer side_by_side_observable.destroy();
+            const show_moves_observable = try derivedModule.derivedOpts(bool, allocator, .{ .debug_name = "DiffEditorWidget.showMoves" }, self, computeShowMoves, null);
+            errdefer show_moves_observable.destroy();
+            const use_true_inline_view_observable = try derivedModule.derivedOpts(bool, allocator, .{ .debug_name = "DiffEditorWidget.useTrueInlineView" }, self, computeUseTrueInlineView, null);
+            errdefer use_true_inline_view_observable.destroy();
             self.* = .{
                 .allocator = allocator,
                 .io = io,
@@ -557,6 +563,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .inline_mode_observable = inline_mode_observable,
                 .width_based_layout = width_based_layout,
                 .side_by_side_observable = side_by_side_observable,
+                .show_moves_observable = show_moves_observable,
+                .use_true_inline_view_observable = use_true_inline_view_observable,
             };
             return self;
         }
@@ -793,6 +801,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.height_observable.destroy();
             self.inline_mode_observable.destroy();
             self.side_by_side_observable.destroy();
+            self.show_moves_observable.destroy();
+            self.use_true_inline_view_observable.destroy();
             self.width_based_layout.deinit();
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
@@ -961,8 +971,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             var config = self.decorations.currentConfig();
             config.render_indicators = self.currentOptions().render_indicators;
             config.show_empty_decorations = self.currentOptions().show_empty_decorations;
-            config.use_true_inline_view = self.currentOptions().use_true_inline_view and self.inlineMode();
-            const show_moves = self.currentOptions().show_moves and self.sideBySide();
+            config.use_true_inline_view = self.useTrueInlineView();
+            const show_moves = self.showMoves();
             const compare = if (show_moves) self.view_model.movedTextToCompare() else null;
             self.zones.setCompareMove(if (compare) |index| &self.state().?.moved_texts[index] else null, self.focused == .original);
             try self.decorations.setConfigWithMoveState(config, self.state().?, show_moves, self.view_model.activeMovedText(), compare);
@@ -987,8 +997,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             try self.moved_blocks.setEnabled(false);
             try self.updateUnchangedRegions();
             try self.updateDiffDecorations();
-            try self.moved_blocks.setEnabled(self.currentOptions().show_moves and self.sideBySide());
-            if (self.currentOptions().show_moves and self.sideBySide()) self.view_model.setMovedTextToCompare(compare);
+            try self.moved_blocks.setEnabled(self.showMoves());
+            if (self.showMoves()) self.view_model.setMovedTextToCompare(compare);
             if (self.current_change) |index| {
                 if (index >= self.changeCount()) self.current_change = if (self.changeCount() > 0) self.changeCount() - 1 else null;
             }
@@ -1049,6 +1059,32 @@ pub fn DiffEditorWidget(comptime View: type) type {
             return !reader.read(bool, inline_mode.observable());
         }
 
+        pub fn showMoves(self: *const Self) bool {
+            return self.show_moves_observable.get();
+        }
+
+        pub fn showMovesObservable(self: *const Self) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+            return self.show_moves_observable.observable();
+        }
+
+        fn computeShowMoves(self: *Self, reader: *derivedModule.DerivedReader(void)) anyerror!bool {
+            const options = reader.read(Options, self.options_observable.observable());
+            return options.show_moves and reader.read(bool, self.side_by_side_observable.observable());
+        }
+
+        pub fn useTrueInlineView(self: *const Self) bool {
+            return self.use_true_inline_view_observable.get();
+        }
+
+        pub fn useTrueInlineViewObservable(self: *const Self) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+            return self.use_true_inline_view_observable.observable();
+        }
+
+        fn computeUseTrueInlineView(self: *Self, reader: *derivedModule.DerivedReader(void)) anyerror!bool {
+            const options = reader.read(Options, self.options_observable.observable());
+            return options.use_true_inline_view and reader.read(bool, self.inline_mode_observable.observable());
+        }
+
         fn setInlineMode(self: *Self, inline_mode: bool) !void {
             if (self.inlineMode() == inline_mode) return;
             self.inline_mode_observable.set(inline_mode, null, null);
@@ -1064,8 +1100,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 self.original_editor.setWordWrapOverride2(.inherit);
             }
             var config = self.decorations.currentConfig();
-            config.use_true_inline_view = self.currentOptions().use_true_inline_view and inline_mode;
-            try self.decorations.setConfig(config, self.state().?, self.currentOptions().show_moves and !inline_mode);
+            config.use_true_inline_view = self.useTrueInlineView();
+            try self.decorations.setConfig(config, self.state().?, self.showMoves());
         }
 
         pub fn attachWindow(self: *Self, window: *window_dispatch.Queue) void {
@@ -1142,7 +1178,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.hide_unchanged.setSideBySide(self.sideBySide());
             self.width_observable.set(@max(width, 1), null, null);
             self.height_observable.set(@max(height, 1), null, null);
-            self.moved_blocks.setEnabled(self.currentOptions().show_moves and self.sideBySide()) catch {};
+            self.moved_blocks.setEnabled(self.showMoves()) catch {};
             self.revert_buttons.setEnabled(self.currentOptions().render_margin_revert_icon and self.sideBySide() and !self.currentOptions().read_only and !self.currentOptions().render_gutter_menu) catch {};
             self.moved_blocks.recomputeGeometry() catch {};
             diff_editor_editors.applyWordWrap(self.original_editor, self.modified_editor, self.currentOptions().diff_word_wrap, self.sideBySide());
@@ -1886,7 +1922,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         fn onMoveStateChanged(_: void, self: *Self) anyerror!void {
-            const enabled = self.currentOptions().show_moves and self.sideBySide();
+            const enabled = self.showMoves();
             const compare = if (enabled) self.view_model.movedTextToCompare() else null;
             self.zones.setCompareMove(if (compare) |index| &self.state().?.moved_texts[index] else null, self.focused == .original);
             try self.decorations.updateWithMoveState(self.state().?, enabled, self.view_model.activeMovedText(), compare);
