@@ -263,7 +263,7 @@ pub const ObjectEditor = struct {
 
     allocator: Allocator,
     key: []const u8,
-    entries: std.array_list.Managed(Entry),
+    entries: std.ArrayList(Entry),
     selected: usize = 0,
     field: Field = .none,
     input: ui.InputBox,
@@ -276,7 +276,7 @@ pub const ObjectEditor = struct {
         self.* = .{
             .allocator = allocator,
             .key = key,
-            .entries = std.array_list.Managed(Entry).init(allocator),
+            .entries = .empty,
             .input = ui.InputBox.init(allocator),
             .patterns = patterns,
         };
@@ -286,7 +286,7 @@ pub const ObjectEditor = struct {
                 while (iterator.next()) |entry| {
                     const text = try scalarText(allocator, entry.value_ptr.*) orelse return error.UnsupportedObject;
                     errdefer allocator.free(text);
-                    try self.entries.append(.{ .key = try allocator.dupe(u8, entry.key_ptr.*), .value = text });
+                    try self.entries.append(self.allocator, .{ .key = try allocator.dupe(u8, entry.key_ptr.*), .value = text });
                 }
             }
         }
@@ -299,7 +299,7 @@ pub const ObjectEditor = struct {
             self.allocator.free(entry.key);
             self.allocator.free(entry.value);
         }
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
         self.input.deinit();
         self.allocator.destroy(self);
     }
@@ -359,7 +359,7 @@ pub const ObjectEditor = struct {
             },
             .enter => {
                 if (self.selected >= self.entries.items.len) {
-                    try self.entries.append(.{
+                    try self.entries.append(self.allocator, .{
                         .key = try self.allocator.dupe(u8, ""),
                         .value = try self.allocator.dupe(u8, ""),
                     });
