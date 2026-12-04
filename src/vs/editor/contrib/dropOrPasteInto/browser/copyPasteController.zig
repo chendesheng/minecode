@@ -174,14 +174,14 @@ const CopyOperation = struct {
     done: bool = false,
     canceled: bool = false,
     pending: ?IDisposable = null,
-    waiters: std.array_list.Managed(CopyWaiter),
+    waiters: std.ArrayList(CopyWaiter),
 
     fn create(allocator: Allocator, provider_mime_types: []const []const u8) !*CopyOperation {
         const self = try allocator.create(CopyOperation);
         self.* = .{
             .allocator = allocator,
             .provider_mime_types = provider_mime_types,
-            .waiters = std.array_list.Managed(CopyWaiter).init(allocator),
+            .waiters = .empty,
         };
         return self;
     }
@@ -191,7 +191,7 @@ const CopyOperation = struct {
         if (self.pending) |pending| pending.dispose();
         self.pending = null;
         if (self.result) |*result| result.deinit();
-        self.waiters.deinit();
+        self.waiters.deinit(self.allocator);
         const allocator = self.allocator;
         allocator.destroy(self);
     }
@@ -213,13 +213,13 @@ const CopyOperation = struct {
 
     fn notifyWaiters(self: *CopyOperation) void {
         var waiters = self.waiters;
-        self.waiters = std.array_list.Managed(CopyWaiter).init(self.allocator);
-        defer waiters.deinit();
+        self.waiters = .empty;
+        defer waiters.deinit(self.allocator);
         for (waiters.items) |waiter| waiter.notify(waiter.context);
     }
 
     fn addWaiter(self: *CopyOperation, waiter: CopyWaiter) !void {
-        try self.waiters.append(waiter);
+        try self.waiters.append(self.allocator, waiter);
     }
 
     fn removeWaiter(self: *CopyOperation, waiter: CopyWaiter) void {
