@@ -10,8 +10,11 @@ const TerminalViewHost = @import("../../codeEditor/terminalViewHost.zig").Termin
 const vm = @import("../diffEditorViewModel.zig");
 const gutter = @import("gutterFeature.zig");
 const Range = @import("../../../../common/core/range.zig").Range;
+const Selection = @import("../../../../common/core/selection.zig").Selection;
 const SelectionEvent = @import("../../../../common/cursorEvents.zig").ICursorSelectionChangedEvent;
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
+const ObservableCodeEditor = @import("../../codeEditor/observableCodeEditor.zig").ObservableCodeEditor;
+const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 pub const RevertChange = union(enum) {
     hunk: vm.DetailedLineRangeMapping,
@@ -30,19 +33,25 @@ pub const RevertButtonsFeature = struct {
     host: *TerminalViewHost,
     target: Target,
     buttons: std.ArrayList(*RevertButton) = .empty,
-    selection_listener: ?SignalSubscription = null,
+    observable_editor: ?*ObservableCodeEditor = null,
+    selections_reaction: ?*runOnChangeModule.RunOnChange([]Selection, void) = null,
     enabled: bool = false,
     selected_active: bool = false,
     next_id: usize = 0,
 
     pub fn init(self: *RevertButtonsFeature, allocator: std.mem.Allocator, model: *vm.DiffEditorViewModel, modified: *Editor, host: *TerminalViewHost, target: Target) !void {
         self.* = .{ .allocator = allocator, .model = model, .modified = modified, .host = host, .target = target };
-        self.selection_listener = try modified.on_did_change_cursor_selection.listenDisposable(self, onSelectionChanged);
+        const observable_editor = try ObservableCodeEditor.init(allocator, modified);
+        errdefer observable_editor.deinit();
+        self.observable_editor = observable_editor;
+        self.selections_reaction = try runOnChangeModule.runOnChange([]Selection, void, allocator, observable_editor.selectionsObservable(), self, onSelectionsChanged);
     }
 
     pub fn deinit(self: *RevertButtonsFeature) void {
-        if (self.selection_listener) |listener| listener.dispose();
-        self.selection_listener = null;
+        if (self.selections_reaction) |reaction| reaction.destroy();
+        self.selections_reaction = null;
+        if (self.observable_editor) |observable_editor| observable_editor.deinit();
+        self.observable_editor = null;
         self.clear();
         self.buttons.deinit(self.allocator);
     }
@@ -62,10 +71,10 @@ pub const RevertButtonsFeature = struct {
         try self.update();
     }
 
-    fn onSelectionChanged(event: SelectionEvent, self: *RevertButtonsFeature) !void {
+    fn onSelectionsChanged(self: *RevertButtonsFeature, selections: []Selection, _: []Selection, _: []const void) !void {
         if (!self.enabled) return;
-        var all_empty = event.selection.isEmpty();
-        for (event.secondarySelections) |selection| all_empty = all_empty and selection.isEmpty();
+        var all_empty = true;
+        for (selections) |selection| all_empty = all_empty and selection.isEmpty();
         if (!self.selected_active and all_empty) return;
         try self.update();
     }
@@ -75,8 +84,8 @@ pub const RevertButtonsFeature = struct {
         if (!self.enabled) return;
         const state = self.model.stateRef() orelse return;
         if (self.model.movedTextToCompare() != null) return;
-        const selections = try self.modified.getSelections();
-        defer self.modified.allocator.free(selections);
+        const selections = if (self.observable_editor) |observable_editor| observable_editor.selections() else try self.modified.getSelections();
+        defer if (self.observable_editor == null) self.modified.allocator.free(selections);
         var selected = try gutter.selectedDiffs(self.allocator, state.mappings, selections);
         defer selected.deinit(self.allocator);
         if (selected.range_mappings.len > 0) {
