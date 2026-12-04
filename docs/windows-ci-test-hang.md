@@ -1,14 +1,22 @@
 # Windows CI full-test-suite hang
 
-**Status:** fixed, restored and validated (2026-12-03). A Git child
-handle-inheritance leak was reproduced locally and fixed in
-`src/vs/base/node/processes.zig`; the Windows matrix entry is restored in
+**Status:** a Git child handle-inheritance leak was reproduced and mitigated
+on 2026-12-03. The Windows matrix entry is restored in
 `.github/workflows/ci.yml` together with a 30-minute `Test` step timeout, so a
 hang fails the job instead of occupying a runner. The restored Windows native
 job passed in
 [run 47005501135](https://github.com/chendesheng/minecode/actions/runs/47005501135).
 The same tree passed Windows CI twice before the previous rebase; one run hung
 for 63 minutes and a rerun hung for 30 minutes, both without test output.
+
+On 2026-12-04, both attempts of revision `cecf2684` in
+[run 47240749185](https://github.com/chendesheng/minecode/actions/runs/47240749185)
+timed out at the native test step. A newer revision passed all Windows tests,
+so the recurrence is intermittent and its exact blocked test is not known.
+The Windows build now applies a build-local Zig 0.17.1 process-spawn backport
+to prevent unrestricted handle inheritance for every application/test spawn.
+The per-test timeout and preserved test logs help diagnose any remaining stall.
+Native CI validation is required before declaring the recurrence resolved.
 
 ## Affected revision
 
@@ -165,11 +173,19 @@ finished. This was reproduced with a minimal test that spawns a long-lived
 child with `stdin = .ignore`, `stdout = .file`, and `stderr = .file`: the test
 finished in 144 ms but `zig build test` waited for the child to exit.
 
-`src/vs/base/node/processes.zig` now clears the inheritance flag on every
-existing inheritable handle around the spawn, then restores the flags. New
-stdio handles created for the child are still inheritable and are delivered
-normally. `Git` routes every command, including status reads that previously
-used `std.process.run`, through the guarded spawn path.
+The earlier Git-specific workaround temporarily changed unrelated handle
+flags and scanned a bounded range of handle numbers. It did not cover
+extension-host, search, or other standard-library spawn calls and was unsafe
+under concurrent process creation. It is replaced by
+`scripts/patch-zig-windows.zig`, which backports the Windows
+`STARTUPINFOEXW` / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` mechanism into the
+pinned SDK's `std.Io.Threaded` implementation. Only requested standard
+streams, progress handles and explicitly inherited files/directories appear
+in the list. With an empty list, no handles are inherited. The build caches an
+isolated copy of the SDK for Windows targets and leaves the installed toolchain
+and POSIX targets unchanged. Git and other callers use `std.process.spawn`
+normally. `zig build test-processes` exercises the regression on Windows,
+including a suspended child that cannot retain an unrelated pipe writer.
 
 If a future hang still shows a live `tests.exe` (rather than only orphaned
 children), the teardown-wait hypotheses below remain open; the capture steps

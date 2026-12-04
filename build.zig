@@ -12,6 +12,7 @@ const CodegenOptions = struct {
     error_tracing: ?bool = null,
     unwind_tables: ?std.builtin.UnwindTables = null,
     use_llvm: ?bool = null,
+    zig_lib_dir: ?std.Build.LazyPath = null,
 };
 
 fn applyCodegen(module: *std.Build.Module, options: CodegenOptions) void {
@@ -42,6 +43,32 @@ fn applyCodegenDeep(b: *std.Build, module: *std.Build.Module, options: CodegenOp
 
 fn applyCompileOptions(compile: *std.Build.Step.Compile, options: CodegenOptions) void {
     if (options.use_llvm) |value| compile.use_llvm = value;
+    if (options.zig_lib_dir) |lib| {
+        compile.zig_lib_dir = lib;
+        lib.addStepDependencies(&compile.step);
+    }
+}
+
+/// Use the pinned SDK's implementation with a narrow Windows spawn backport.
+/// The generated library lives in the build cache, never in the installed SDK.
+fn windowsZigLib(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
+    if (target.result.os.tag != .windows) return null;
+    const sdk: std.Build.LazyPath = .zig_lib;
+    const patcher = b.addExecutable(.{
+        .name = "patch-zig-windows",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("scripts/patch-zig-windows.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const patch = b.addRunArtifact(patcher);
+    patch.addFileArg(sdk.path(b, "std/Io/Threaded.zig"));
+    const patched = patch.addOutputFileArg("Threaded.zig");
+    const lib = b.addWriteFiles();
+    _ = lib.addCopyDirectory(sdk, "", .{ .exclude_extensions = &.{"Threaded.zig"} });
+    _ = lib.addCopyFile(patched, "std/Io/Threaded.zig");
+    return lib.getDirectory();
 }
 
 /// Dependency build options shared by local path packages (`ui`, `vscode_textmate`
@@ -89,6 +116,7 @@ pub fn build(b: *std.Build) void {
         .error_tracing = if (fast_dev) false else null,
         .unwind_tables = if (fast_dev) .none else null,
         .use_llvm = use_llvm,
+        .zig_lib_dir = windowsZigLib(b, target),
     };
 
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
@@ -105,7 +133,20 @@ pub fn build(b: *std.Build) void {
     const onig_static = b.option(bool, "onig-static", "Compile and statically link the vendored Oniguruma sources") orelse
         (onig_paths.include_dir == null and onig_paths.lib_dir == null);
 
-    const gallery_test_step = setupGalleryQualification(b, target, optimize);
+    const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen);
+
+    // The Windows spawn regression needs no editor or workbench dependencies.
+    const process_tests = b.addTest(.{
+        .name = "process_tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/vs/base/test/node/processes/processes.test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    applyCompileOptions(process_tests, codegen);
+    b.step("test-processes", "Run the Windows process inheritance regression tests").dependOn(&b.addRunArtifact(process_tests).step);
+    b.step("check-processes", "Compile the process inheritance regression tests").dependOn(&process_tests.step);
 
     if (!watcher_only) {
         const onig = onigModule(b, target, optimize, onig_paths, onig_static);
@@ -229,7 +270,7 @@ pub fn build(b: *std.Build) void {
 }
 
 // Keep public-registry downloads out of the deterministic local suites.
-fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Step {
+fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Step {
     const capture = b.addExecutable(.{
         .name = "gallery-qualification-lock",
         .root_module = b.createModule(.{
@@ -257,6 +298,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
         }),
         .filters = &.{filter},
     });
+    applyCompileOptions(tests, codegen);
     tests.root_module.addImport("ui", b.dependency("ui", .{ .target = target, .optimize = optimize }).module("ui"));
     const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
     run_tests.addArtifactArg(tests);
@@ -1488,6 +1530,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             "propagates errors for built-in algorithms",
         },
     });
+    applyCompileOptions(diff_tests, codegen);
     const run_diff_tests = b.addRunArtifact(diff_tests);
     const diff_test_step = b.step("test-diff", "Run editor/common/diff unit tests");
     diff_test_step.dependOn(&run_diff_tests.step);

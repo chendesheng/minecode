@@ -38,7 +38,6 @@ const Allocator = std.mem.Allocator;
 
 const git_common = @import("../../../vs/workbench/contrib/git/common/gitService.zig");
 const git_browser = @import("../../../vs/workbench/contrib/git/browser/gitService.zig");
-const processes = @import("../../../vs/base/node/processes.zig");
 
 pub const GitRepositoryState = git_common.GitRepositoryState;
 pub const GitSubmodule = git_common.GitSubmodule;
@@ -462,7 +461,7 @@ pub const Git = struct {
         cwd: []const u8,
         stdout_limit: usize,
     ) !std.process.RunResult {
-        var child = try processes.spawn(self.io, .{
+        var child = try std.process.spawn(self.io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
             .progress_node = std.Progress.Node.none,
@@ -1586,7 +1585,7 @@ pub const Git = struct {
     /// a full pipe. Only argv arrays are passed to the child.
     fn runWithInput(self: *Git, argv: []const []const u8, cwd: []const u8, data: []const u8) !std.process.RunResult {
         if (self.disabled) return error.NoGit;
-        var child = try processes.spawn(self.io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        var child = try std.process.spawn(self.io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
         defer child.kill(self.io);
         var writer = try self.io.concurrent(writeChildInput, .{ self.io, child.stdin.?, data });
         child.stdin = null; // writer owns and closes its end

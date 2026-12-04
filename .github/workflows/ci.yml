@@ -203,7 +203,9 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           Remove-Item test.out, test.err -ErrorAction SilentlyContinue
-          & zig build test --summary all > test.out 2> test.err
+          $testArgs = @('build', 'test', '--summary', 'all')
+          if ($env:RUNNER_OS -eq 'Windows') { $testArgs += @('--test-timeout', '2m') }
+          & zig @testArgs > test.out 2> test.err
           $code = $LASTEXITCODE
           if (Test-Path test.out) { Get-Content test.out | Write-Output }
           if (Test-Path test.err) { Get-Content test.err | Write-Output }
@@ -218,7 +220,7 @@ jobs:
             $errLines = @()
             if (Test-Path test.err) { $errLines = @(Get-Content test.err | ForEach-Object { [string]$_ }) }
             for ($i = 0; $i -lt $errLines.Count -and $annotated -lt 10; $i++) {
-              if ($errLines[$i] -match 'terminated with signal|Segmentation fault|panic:|reached unreachable') {
+              if ($errLines[$i] -match 'terminated with signal|Segmentation fault|panic:|reached unreachable|timed out after|test runner failed to respond') {
                 for ($j = 0; $j -le 9 -and ($i + $j) -lt $errLines.Count -and $annotated -lt 10; $j++) {
                   $msg = $errLines[$i + $j] -replace "`r", '' -replace '%', '%25' -replace "`n", ' '
                   if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
@@ -247,6 +249,16 @@ jobs:
           name: extension-host-logs-${{ matrix.name }}
           path: .cache-ext/**/logs/extension-host*.log
           include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Preserve native test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-test-logs-${{ matrix.name }}
+          path: |
+            test.out
+            test.err
           if-no-files-found: ignore
 
       # The installed application driver currently uses POSIX PTY APIs.
