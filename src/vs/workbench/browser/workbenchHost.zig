@@ -8,6 +8,7 @@ const Tab = @import("parts/editor/editorPane.zig").Tab;
 const GroupView = @import("parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("parts/editor/editorPart.zig").EditorPart(GroupView);
 const CommandRegistry = @import("commands.zig").CommandRegistry;
+const MenuRegistry = @import("../../platform/actions/common/actions.zig").MenuRegistry;
 const WorkbenchContributions = @import("../common/contributions.zig").WorkbenchContributions;
 const NotificationService = @import("../services/notification/common/notificationService.zig").NotificationService;
 const StatusbarService = @import("parts/statusbar/statusbarPart.zig").StatusbarService;
@@ -31,6 +32,9 @@ pub const IWorkbenchHost = struct {
     notification_host: Notifications.NotificationsController.Host,
     register_services: *const fn (*anyopaque) anyerror!void,
     register_commands: *const fn (*anyopaque) anyerror!void,
+    /// Portable menu contributions are registered by the composition root
+    /// (`workbench.common.main`), not imported by the Workbench itself.
+    register_menus: *const fn (*anyopaque, *MenuRegistry) anyerror!void,
     context_keys: *const fn (*anyopaque) anyerror!IContextKeyService,
     register_listeners: *const fn (*anyopaque) anyerror!void,
     restore_editors: *const fn (*anyopaque) anyerror!void,

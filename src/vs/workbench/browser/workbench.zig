@@ -91,7 +91,7 @@ pub const Workbench = struct {
         try self.layout.initLayout(host.part, try accessor.get(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id));
         // Registries
         try host.register_commands(host.context);
-        try @import("../workbench.common.main.zig").registerMenus(&host.commands.menus);
+        try host.register_menus(host.context, &host.commands.menus);
         try host.contributions.start(accessor);
         try (host.editor_factory_registry orelse &self.editor_factory_registry).start(accessor);
         // Context Keys

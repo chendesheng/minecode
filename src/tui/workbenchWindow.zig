@@ -1425,6 +1425,11 @@ pub const TerminalWorkbench = struct {
                     try host.registerActions();
                 }
             }.run,
+            .register_menus = struct {
+                fn run(_: *anyopaque, menus: *@import("../vs/platform/actions/common/actions.zig").MenuRegistry) !void {
+                    try @import("../vs/workbench/workbench.common.main.zig").registerMenus(menus);
+                }
+            }.run,
             .context_keys = struct {
                 fn run(context: *anyopaque) !@import("../vs/platform/contextkey/common/contextkey.zig").IContextKeyService {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
