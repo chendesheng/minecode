@@ -336,6 +336,31 @@ pub const EnterOperation = struct {
         };
     }
 
+    /// Upstream lineInsertBefore/lineInsertAfter: operate on the active end
+    /// of each selection, using the preceding line's Enter rules for Above.
+    pub fn lineInsert(allocator: Allocator, config: *const CursorConfiguration, model: *TextModel, selections: []const Selection, before: bool) !EditOperationResult {
+        const commands = try allocator.alloc(?ReplaceCommand, selections.len);
+        errdefer allocator.free(commands);
+        var initialized: usize = 0;
+        errdefer for (commands[0..initialized]) |*command| {
+            if (command.*) |*value| value.deinit(allocator);
+        };
+        for (selections, 0..) |selection, index| {
+            const line = selection.positionLineNumber;
+            if (before and line == 1) {
+                var command = ReplaceCommand.init(Range.init(1, 1, 1, 1), eol_counter.eolToString(model.getEOL()));
+                command.cursor_line_offset = -1;
+                commands[index] = command;
+            } else {
+                const target = if (before) line - 1 else line;
+                const column = model.getLineMaxColumn(target);
+                commands[index] = try enter(allocator, config, model, false, Range.init(target, column, target, column));
+            }
+            initialized += 1;
+        }
+        return .{ .type = .TypingOther, .commands = commands, .shouldPushStackElementBefore = true, .shouldPushStackElementAfter = false };
+    }
+
     fn enter(
         allocator: Allocator,
         config: *const CursorConfiguration,

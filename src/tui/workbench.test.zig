@@ -3535,12 +3535,16 @@ test "Workbench: Settings row context menu resets a setting" {
     try workbench.commands.execute("workbench.action.openSettings");
     const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
 
-    // Search focus -> tree, then move to editor.tabSize (row 9: group,
-    // codeActionWidget x2, detectIndentation, indentSize, insertSpaces,
-    // largeFileOptimizations, renderWhitespace, tabFocusMode, tabSize).
+    // Keep exercising keyboard navigation, but locate the row by its stable
+    // setting ID rather than assuming a fixed number of registered settings.
+    const target = for (pane.rows.items, 0..) |row, index| {
+        if (row.element.setting) |setting| {
+            if (std.mem.eql(u8, setting.key, "editor.tabSize")) break index;
+        }
+    } else return error.TestUnexpectedResult;
     var key = ui.KeyEvent{ .key = .tab };
     _ = try pane.handleKey(&key);
-    for (0..9) |_| {
+    for (0..target) |_| {
         key = .{ .key = .down };
         _ = try pane.handleKey(&key);
     }
@@ -16809,4 +16813,225 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     defer allocator.free(placeholder);
     try std.testing.expect(std.mem.indexOf(u8, placeholder, "Nothing to show here") != null);
     try std.testing.expect(wb.placeholder_surface != null);
+}
+
+test "Missing commands: core editing, comment and folding dispatch through the registry" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "commands.zig", "fn first() {\n    const a = 1;\n}\nfn second() {\n    const b = 2;\n}\n");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try wb.commands.execute("editor.action.selectAll");
+    try std.testing.expect(!editor.getSelection().isEmpty());
+    try wb.commands.execute("cancelSelection");
+    try std.testing.expect(editor.getSelection().isEmpty());
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 5 });
+    try wb.commands.execute("editor.action.addCommentLine");
+    const commented = try editor.model.getLineContent(2);
+    defer commented.deinit();
+    try std.testing.expectEqualStrings("    // const a = 1;", commented.items);
+    try wb.commands.execute("editor.action.removeCommentLine");
+    const original = try editor.model.getLineContent(2);
+    defer original.deinit();
+    try std.testing.expectEqualStrings("    const a = 1;", original.items);
+    try wb.commands.execute("undo");
+    const undone = try editor.model.getLineContent(2);
+    defer undone.deinit();
+    try std.testing.expectEqualStrings(commented.items, undone.items);
+    try wb.commands.execute("redo");
+    try wb.commands.execute("cursorEnd");
+    try std.testing.expectEqual(editor.model.getLineMaxColumn(2), editor.modelCursorPosition().column);
+
+    try wb.commands.execute("editor.gotoParentFold");
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("editor.foldLevel1");
+    try std.testing.expect(editor.isModelLineVisible(2));
+    try std.testing.expect(!editor.isModelLineVisible(5));
+    try wb.commands.execute("editor.unfoldAll");
+    try wb.commands.execute("editor.gotoNextFold");
+    try std.testing.expectEqual(@as(usize, 4), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("editor.toggleFoldRecursively");
+    try std.testing.expect(!editor.isModelLineVisible(5));
+    try wb.commands.execute("editor.toggleFoldRecursively");
+    try std.testing.expect(editor.isModelLineVisible(5));
+}
+
+test "Missing commands: tab navigation uses the group actions and layout settings" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(allocator, io, &tmp, "first.txt", "first");
+    defer allocator.free(first);
+    const second = try seedFile(allocator, io, &tmp, "second.txt", "second");
+    defer allocator.free(second);
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{ first, second }, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    try wb.commands.execute("workbench.action.firstEditorInGroup");
+    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+    try wb.commands.execute("workbench.action.nextEditor");
+    try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
+    try wb.commands.execute("workbench.action.nextEditorInGroup");
+    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+    try wb.commands.execute("workbench.action.openEditorAtIndex2");
+    try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
+    try wb.commands.execute("workbench.action.previousEditorInGroup");
+    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+    const keys = try wb.ensureContextKeys();
+    try wb.commands.execute("workbench.action.hideEditorTabs");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("none", keys.getValue("config.workbench.editor.showTabs").string);
+    try wb.commands.execute("workbench.action.showEditorTab");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("single", keys.getValue("config.workbench.editor.showTabs").string);
+    try wb.commands.execute("workbench.action.showMultipleEditorTabs");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("multiple", keys.getValue("config.workbench.editor.showTabs").string);
+    try wb.commands.execute("workbench.action.moveSideBarRight");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("right", keys.getValue("config.workbench.sideBar.location").string);
+    try wb.commands.execute("workbench.action.toggleSidebarPosition");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("left", keys.getValue("config.workbench.sideBar.location").string);
+    try wb.commands.execute("workbench.action.toggleStatusbarVisibility");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(!keys.getValue("config.workbench.statusBar.visible").boolean);
+}
+
+test "Missing commands: render whitespace and control characters update the editor options" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "whitespace.txt", "a  b  \n");
+    defer allocator.free(path);
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const options = &wb.activeTab().?.view.terminal_view_host.options;
+    const Mode = @import("../vs/editor/common/config/editorOptions.zig").RenderWhitespace;
+    for ([_]Mode{ .none, .boundary, .selection, .trailing, .all }) |mode| {
+        const id = try std.fmt.allocPrint(allocator, "editor.action.renderWhitespace.{s}", .{@tagName(mode)});
+        defer allocator.free(id);
+        try wb.commands.execute(id);
+        try finishConfigurationUpdates(wb);
+        try std.testing.expectEqual(mode, options.get(.renderWhitespace));
+    }
+    try wb.commands.execute("editor.action.toggleRenderWhitespace");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqual(Mode.none, options.get(.renderWhitespace));
+    try wb.commands.execute("editor.action.toggleRenderWhitespace");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqual(Mode.all, options.get(.renderWhitespace));
+    try std.testing.expect(options.get(.renderControlCharacters));
+    try wb.commands.execute("editor.action.toggleRenderControlCharacter");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expect(!options.get(.renderControlCharacters));
+}
+
+test "Missing commands: line insert above and below and delete line are undoable" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "line.txt", "first\nsecond\nthird");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 3 });
+    try wb.commands.execute("editor.action.insertLineBefore");
+    try std.testing.expectEqual(@as(usize, 4), editor.model.getLineCount());
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("undo");
+    try std.testing.expectEqual(@as(usize, 3), editor.model.getLineCount());
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
+    try wb.commands.execute("editor.action.insertLineAfter");
+    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("undo");
+    try editor.setCursorPosition(.{ .lineNumber = 3, .column = 2 });
+    try wb.commands.execute("editor.action.deleteLines");
+    try std.testing.expectEqual(@as(usize, 2), editor.model.getLineCount());
+    try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("undo");
+    try std.testing.expectEqual(@as(usize, 3), editor.model.getLineCount());
+}
+
+test "Missing commands: multi cursor selection and focus use the active editor" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "cursors.txt", "one\none\none");
+    defer allocator.free(path);
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 2 });
+    try wb.commands.execute("editor.action.addCursorsToBottom");
+    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+    try wb.commands.execute("editor.action.focusNextCursor");
+    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("editor.action.focusPreviousCursor");
+    try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+    try wb.commands.execute("removeSecondaryCursors");
+    try wb.commands.execute("editor.action.addCursorsToTop");
+    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
+    try wb.commands.execute("removeSecondaryCursors");
+    try editor.setSelection(.{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 3, .endColumn = 4 });
+    try wb.commands.execute("editor.action.insertCursorAtEndOfEachLineSelected");
+    try std.testing.expectEqual(@as(usize, 3), editor.cursorCount());
+    try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
+    try finishConfigurationUpdates(wb);
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expectEqualStrings("ctrlCmd", keys.getValue("config.editor.multiCursorModifier").string);
+    try wb.commands.execute("workbench.action.toggleMultiCursorModifier");
+    try finishConfigurationUpdates(wb);
+    try std.testing.expectEqualStrings("alt", keys.getValue("config.editor.multiCursorModifier").string);
+}
+
+test "Missing commands: word and word part edits use model commands" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "words.txt", "alpha beta\ncamelCase");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 11 });
+    try wb.commands.execute("deleteWordLeft");
+    const remaining = try editor.model.getLineContent(1);
+    defer remaining.deinit();
+    try std.testing.expectEqualStrings("alpha ", remaining.items);
+    try wb.commands.execute("undo");
+    try editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+    try wb.commands.execute("cursorWordEndRight");
+    try std.testing.expectEqual(@as(usize, 6), editor.modelCursorPosition().column);
+    try editor.setCursorPosition(.{ .lineNumber = 2, .column = 1 });
+    try wb.commands.execute("cursorWordPartRight");
+    try std.testing.expectEqual(@as(usize, 6), editor.modelCursorPosition().column);
+    try wb.commands.execute("deleteWordPartRight");
+    const part = try editor.model.getLineContent(2);
+    defer part.deinit();
+    try std.testing.expectEqualStrings("camel", part.items);
 }

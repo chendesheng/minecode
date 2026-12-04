@@ -2,8 +2,8 @@
 // `src/vs/editor/contrib/stickyScroll/browser/stickyScrollActions.ts`.
 //
 // Portable actions resolve the registered editor contribution. The metadata
-// for the remaining commands stays available until their view behavior is ported. The toggle and
-// focus command ids; the focused-widget keys are handled by the sticky widget
+// for the focused-widget commands is registered alongside toggle and focus;
+// focused-widget keys are handled by the sticky widget
 // itself (Up/Down/Enter/Escape), matching the upstream keybindings.
 
 const editorExtensions = @import("../../../browser/editorExtensions.zig");
@@ -32,28 +32,28 @@ pub const select_next_sticky_scroll_line = Metadata{
     .id = "editor.action.selectNextStickyScrollLine",
     .label = "Select the next editor sticky scroll line",
     .description = "Select the next editor sticky scroll line",
-    .precondition = "editorStickyScrollFocused",
+    .precondition = "stickyScrollFocused",
 };
 
 pub const select_previous_sticky_scroll_line = Metadata{
     .id = "editor.action.selectPreviousStickyScrollLine",
     .label = "Select the previous editor sticky scroll line",
     .description = "Select the previous editor sticky scroll line",
-    .precondition = "editorStickyScrollFocused",
+    .precondition = "stickyScrollFocused",
 };
 
 pub const go_to_sticky_scroll_line = Metadata{
     .id = "editor.action.goToFocusedStickyScrollLine",
     .label = "Go to the focused sticky scroll line",
     .description = "Go to the focused sticky scroll line",
-    .precondition = "editorStickyScrollFocused",
+    .precondition = "stickyScrollFocused",
 };
 
 pub const select_editor = Metadata{
     .id = "editor.action.selectEditor",
     .label = "Select Editor",
     .description = "Return focus to the editor",
-    .precondition = "editorStickyScrollFocused",
+    .precondition = "stickyScrollFocused",
 };
 
 /// Terminal-facing action records for a future `EditorActionRegistry` wiring.
@@ -92,6 +92,10 @@ const StickyScrollController = @import("stickyScrollController.zig").StickyScrol
 pub const editor_actions = [_]platform_actions.Action2{
     EditorCommand.action(.{ .id = toggle_sticky_scroll.id, .title = toggle_sticky_scroll.label, .category = "View" }, false, toggleAction),
     EditorCommand.action(.{ .id = focus_sticky_scroll.id, .title = focus_sticky_scroll.label, .category = "View" }, false, focusAction),
+    focusedAction(select_next_sticky_scroll_line, StickyScrollController.focusNext),
+    focusedAction(select_previous_sticky_scroll_line, StickyScrollController.focusPrevious),
+    focusedAction(go_to_sticky_scroll_line, StickyScrollController.goToFocused),
+    focusedAction(select_editor, StickyScrollController.selectEditor),
 };
 
 fn toggleAction(editor: *Editor) !void {
@@ -100,4 +104,16 @@ fn toggleAction(editor: *Editor) !void {
 
 fn focusAction(editor: *Editor) !void {
     if (editor.getContribution(StickyScrollController)) |controller| controller.focus();
+}
+
+fn focusedAction(comptime metadata: Metadata, comptime operation: fn (*StickyScrollController) void) platform_actions.Action2 {
+    var descriptor = EditorCommand.action(.{ .id = metadata.id, .title = metadata.label }, false, struct {
+        fn run(editor: *Editor) !void {
+            if (editor.getContribution(StickyScrollController)) |controller| {
+                if (controller.isFocused()) operation(controller);
+            }
+        }
+    }.run);
+    descriptor.f1 = false;
+    return descriptor;
 }

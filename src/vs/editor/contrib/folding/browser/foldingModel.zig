@@ -402,10 +402,16 @@ pub const FoldingModel = struct {
 
     pub fn toggleCollapseState(self: *FoldingModel, indexes: []const usize) void {
         const regions = if (self.regions) |*r| r else return;
+        var processed = std.DynamicBitSet.initEmpty(self.allocator, regions.length()) catch return;
+        defer processed.deinit();
+        var changed = false;
         for (indexes) |index| {
-            if (index < regions.length()) regions.setCollapsed(index, !regions.isCollapsed(index));
+            if (index >= regions.length() or processed.isSet(index)) continue;
+            processed.set(index);
+            regions.setCollapsed(index, !regions.isCollapsed(index));
+            changed = true;
         }
-        self.fireChange();
+        if (changed) self.fireChange();
     }
 
     pub fn setCollapsed(self: *FoldingModel, indexes: []const usize, collapsed: bool) void {
@@ -416,6 +422,108 @@ pub const FoldingModel = struct {
             }
         }
         self.fireChange();
+    }
+
+    /// Fold exactly the requested depth, excluding regions containing selected lines.
+    pub fn setCollapseStateAtLevel(self: *FoldingModel, level: usize, collapse: bool, blocked_lines: []const usize) !void {
+        var indexes = ArrayList(usize).init(self.allocator);
+        defer indexes.deinit();
+        region_loop: for (0..self.length()) |index| {
+            const region = self.getRegion(index) orelse continue;
+            if (region.isCollapsed == collapse) continue;
+            for (blocked_lines) |line| if (region.containsLine(line)) continue :region_loop;
+            var depth: usize = 1;
+            var parent = region.parentIndex;
+            while (parent) |p| {
+                depth += 1;
+                parent = (self.getRegion(p) orelse break).parentIndex;
+            }
+            if (depth == level) try indexes.append(index);
+        }
+        self.setCollapsed(indexes.items, collapse);
+    }
+
+    /// Exclude the innermost region at each selected line, its ancestors and descendants.
+    pub fn setCollapseStateForRest(self: *FoldingModel, collapse: bool, blocked_lines: []const usize) !void {
+        var blocked = ArrayList(FoldingRegion).init(self.allocator);
+        defer blocked.deinit();
+        for (blocked_lines) |line| if (self.getRegionAtLine(line)) |region| try blocked.append(region);
+        var indexes = ArrayList(usize).init(self.allocator);
+        defer indexes.deinit();
+        region_loop: for (0..self.length()) |index| {
+            const region = self.getRegion(index) orelse continue;
+            if (region.isCollapsed == collapse) continue;
+            for (blocked.items) |other| {
+                if (region.containedBy(other) or other.containedBy(region)) continue :region_loop;
+            }
+            try indexes.append(index);
+        }
+        self.setCollapsed(indexes.items, collapse);
+    }
+
+    pub fn getParentFoldLine(self: *FoldingModel, line: usize) ?usize {
+        const region = self.getRegionAtLine(line) orelse return null;
+        if (region.startLineNumber != line) return region.startLineNumber;
+        const parent = self.getRegion(region.parentIndex orelse return null) orelse return null;
+        return parent.startLineNumber;
+    }
+
+    /// When starting from a fold header, stay among its siblings; otherwise
+    /// navigate to the nearest fold start in the requested direction.
+    pub fn getAdjacentFoldLine(self: *FoldingModel, line: usize, previous: bool) ?usize {
+        const inside = self.getRegionAtLine(line);
+        const header = if (inside) |r| if (r.startLineNumber == line) r else null else null;
+        if (previous) {
+            var index = if (header) |r| r.regionIndex else self.length();
+            while (index > 0) {
+                index -= 1;
+                const region = self.getRegion(index) orelse continue;
+                if (region.startLineNumber >= line) continue;
+                if (header) |h| {
+                    if (h.parentIndex) |parent_index| {
+                        const parent = self.getRegion(parent_index) orelse return null;
+                        if (region.startLineNumber <= parent.startLineNumber) return null;
+                    }
+                    if (region.parentIndex != h.parentIndex) continue;
+                }
+                return region.startLineNumber;
+            }
+        } else {
+            const start = if (header) |r| r.regionIndex + 1 else 0;
+            for (start..self.length()) |index| {
+                const region = self.getRegion(index) orelse continue;
+                if (region.startLineNumber <= line) continue;
+                if (header) |h| {
+                    if (h.parentIndex) |parent_index| {
+                        const parent = self.getRegion(parent_index) orelse return null;
+                        if (region.startLineNumber >= parent.endLineNumber) return null;
+                    }
+                    if (region.parentIndex != h.parentIndex) continue;
+                }
+                return region.startLineNumber;
+            }
+        }
+        return null;
+    }
+
+    pub fn setCollapseStateForType(self: *FoldingModel, kind: []const u8, collapse: bool) !void {
+        var indexes = ArrayList(usize).init(self.allocator);
+        defer indexes.deinit();
+        for (0..self.length()) |index| {
+            const region = self.getRegion(index) orelse continue;
+            if (region.isCollapsed != collapse and std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(index);
+        }
+        self.setCollapsed(indexes.items, collapse);
+    }
+
+    pub fn toggleCollapseStateForType(self: *FoldingModel, kind: []const u8) !void {
+        var indexes = ArrayList(usize).init(self.allocator);
+        defer indexes.deinit();
+        for (0..self.length()) |index| {
+            const region = self.getRegion(index) orelse continue;
+            if (std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(index);
+        }
+        self.toggleCollapseState(indexes.items);
     }
 
     pub fn collapseAll(self: *FoldingModel) void {

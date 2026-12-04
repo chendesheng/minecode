@@ -401,4 +401,53 @@ pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.insertCursorBelow", .title = "Add Cursor Below", .category = "Editor" }, false, ActionEditor.addCursorBelow),
     ActionCommand.action(.{ .id = "editor.action.addSelectionToNextFindMatch", .title = "Add Selection To Next Find Match", .category = "Selection" }, false, ActionEditor.selectNextOccurrence),
     ActionCommand.action(.{ .id = "editor.action.selectHighlights", .title = "Select All Occurrences of Find Match", .category = "Selection" }, false, ActionEditor.selectAllOccurrences),
+    ActionCommand.action(.{ .id = "editor.action.insertCursorAtEndOfEachLineSelected", .title = "Add Cursors to Line Ends", .category = "Selection" }, false, selectionAction(addCursorsAtLineEnds)),
+    ActionCommand.action(.{ .id = "editor.action.addCursorsToTop", .title = "Add Cursors to Top", .category = "Selection" }, false, selectionAction(addCursorsToTop)),
+    ActionCommand.action(.{ .id = "editor.action.addCursorsToBottom", .title = "Add Cursors to Bottom", .category = "Selection" }, false, selectionAction(addCursorsToBottom)),
+    ActionCommand.action(.{ .id = "editor.action.focusNextCursor", .title = "Focus Next Cursor", .category = "Selection" }, true, focusAction(false)),
+    ActionCommand.action(.{ .id = "editor.action.focusPreviousCursor", .title = "Focus Previous Cursor", .category = "Selection" }, true, focusAction(true)),
+    ActionCommand.action(.{ .id = "editor.action.addSelectionToPreviousFindMatch", .title = "Add Selection to Previous Find Match", .category = "Selection" }, false, searchAction(.add_previous)),
+    ActionCommand.action(.{ .id = "editor.action.moveSelectionToNextFindMatch", .title = "Move Last Selection to Next Find Match", .category = "Selection" }, false, searchAction(.move_next)),
+    ActionCommand.action(.{ .id = "editor.action.moveSelectionToPreviousFindMatch", .title = "Move Last Selection to Previous Find Match", .category = "Selection" }, false, searchAction(.move_previous)),
+    ActionCommand.action(.{ .id = "editor.action.changeAll", .title = "Change All Occurrences", .category = "Selection", .precondition = &ActionCommand.writable }, true, ActionEditor.selectAllOccurrences),
 };
+
+fn selectionAction(comptime operation: fn (Allocator, *TextModel, []const Selection) anyerror!?[]Selection) fn (*ActionEditor) anyerror!void {
+    return struct {
+        fn run(editor: *ActionEditor) !void {
+            const model = editor.getModel() orelse return;
+            const before = try editor.getSelections();
+            defer editor.allocator.free(before);
+            const result = try operation(editor.allocator, model, before) orelse return;
+            defer editor.allocator.free(result);
+            try editor.setSelections(result);
+        }
+    }.run;
+}
+
+fn focusAction(comptime previous: bool) fn (*ActionEditor) anyerror!void {
+    return struct {
+        fn run(editor: *ActionEditor) !void {
+            const states = try editor.getCursorStates(editor.allocator);
+            defer editor.allocator.free(states);
+            if (states.len < 2) return;
+            const result = try editor.allocator.alloc(PartialCursorState, states.len);
+            defer editor.allocator.free(result);
+            const offset = if (previous) states.len - 1 else 1;
+            for (result, 0..) |*state, index| {
+                const chosen = states[(offset + index) % states.len];
+                state.* = .{ .modelState = chosen.modelState, .viewState = chosen.viewState };
+            }
+            editor.pushUndoStop();
+            try editor.setMouseCursorStates(result, true, true);
+        }
+    }.run;
+}
+
+fn searchAction(comptime operation: ActionEditor.OccurrenceOperation) fn (*ActionEditor) anyerror!void {
+    return struct {
+        fn run(editor: *ActionEditor) !void {
+            try editor.selectOccurrence(operation);
+        }
+    }.run;
+}

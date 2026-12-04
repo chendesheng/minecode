@@ -91,7 +91,8 @@ const command_runner = @import("../../../common/commands/commandRunner.zig");
 const ReplaceCommandCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
 const lines_ops = @import("../../../contrib/linesOperations/browser/linesOperations.zig");
 const line_selection = @import("../../../contrib/lineSelection/browser/lineSelection.zig");
-const LineCommentCommand = @import("../../../contrib/comment/browser/lineCommentCommand.zig").LineCommentCommand;
+const line_comment = @import("../../../contrib/comment/browser/lineCommentCommand.zig");
+const LineCommentCommand = line_comment.LineCommentCommand;
 const CommentType = @import("../../../contrib/comment/browser/lineCommentCommand.zig").Type;
 const BlockCommentCommand = @import("../../../contrib/comment/browser/blockCommentCommand.zig").BlockCommentCommand;
 const InsertFinalNewLineCommand = @import("../../../contrib/insertFinalNewLine/browser/insertFinalNewLineCommand.zig").InsertFinalNewLineCommand;
@@ -2776,6 +2777,12 @@ pub const Editor = struct {
         const selections = try self.getSelectionsCopy();
         defer self.allocator.free(selections);
         try self.folding.createManualRanges(selections);
+        // FoldRangeFromSelectionAction selects each valid range's start; the
+        // final valid selection is the one retained by ICodeEditor.setSelection.
+        for (selections) |selection| {
+            const end_line = selection.endLineNumber -| @as(usize, @intFromBool(selection.endColumn == 1));
+            if (end_line > selection.startLineNumber) try self.setPosition(Position.init(selection.startLineNumber, 1));
+        }
         try self.applyFoldingVisibility();
     }
 
@@ -2787,6 +2794,108 @@ pub const Editor = struct {
         // ranges; recompute provider ranges so a manual range that shadowed a
         // provider range does not leave the region absent.
         try self.refreshFolding();
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn toggleFoldRecursively(self: *Editor) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.allocator.free(lines);
+        try self.foldingModel().toggleCollapseStateLevels(std.math.maxInt(usize), lines);
+        try self.applyFoldingVisibility();
+    }
+
+    fn selectedFoldLines(self: *Editor) ![]usize {
+        const selections = try self.getSelectionsCopy();
+        defer self.allocator.free(selections);
+        const lines = try self.allocator.alloc(usize, selections.len);
+        for (selections, lines) |selection, *line| line.* = selection.startLineNumber;
+        return lines;
+    }
+
+    pub fn foldAtLevel(self: *Editor, level: usize) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.allocator.free(lines);
+        try self.foldingModel().setCollapseStateAtLevel(level, true, lines);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldAllExcept(self: *Editor, collapse: bool) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.allocator.free(lines);
+        try self.foldingModel().setCollapseStateForRest(collapse, lines);
+        try self.applyFoldingVisibility();
+    }
+
+    pub const FoldNavigation = enum { parent, previous, next };
+
+    pub fn gotoFold(self: *Editor, direction: FoldNavigation) !void {
+        self.refreshFoldingIfDirty();
+        const line = self.getSelection().startLineNumber;
+        const model = self.foldingModel();
+        const target = switch (direction) {
+            .parent => model.getParentFoldLine(line),
+            .previous => model.getAdjacentFoldLine(line, true),
+            .next => model.getAdjacentFoldLine(line, false),
+        } orelse return;
+        try self.setCursorPosition(Position.init(target, 1));
+    }
+
+    pub fn toggleImportFold(self: *Editor) !void {
+        self.refreshFoldingIfDirty();
+        try self.foldingModel().toggleCollapseStateForType("imports");
+        try self.applyFoldingVisibility();
+        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
+    }
+
+    pub fn foldAllMarkerRegions(self: *Editor, collapse: bool) !void {
+        self.refreshFoldingIfDirty();
+        const model = self.foldingModel();
+        if (model.regions) |*regions| {
+            if (regions.hasTypes()) {
+                try model.setCollapseStateForType("region", collapse);
+            } else if (self.foldingRules().markers) |markers| {
+                var indexes = std.array_list.Managed(usize).init(self.allocator);
+                defer indexes.deinit();
+                for (0..model.length()) |index| {
+                    const region = model.getRegion(index) orelse continue;
+                    if (region.isCollapsed == collapse) continue;
+                    const content = try self.model.getLineContent(region.startLineNumber);
+                    defer content.deinit();
+                    if (markers.start.search(content.items)) |matched| {
+                        matched.deinit();
+                        try indexes.append(index);
+                    }
+                }
+                model.setCollapsed(indexes.items, collapse);
+            }
+        }
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldAllBlockComments(self: *Editor) !void {
+        self.refreshFoldingIfDirty();
+        const model = self.foldingModel();
+        if (model.regions) |*regions| {
+            if (regions.hasTypes()) {
+                try model.setCollapseStateForType("comment", true);
+            } else if (self.commentRule()) |rule| {
+                if (rule.blockComment) |pair| {
+                    var indexes = std.array_list.Managed(usize).init(self.allocator);
+                    defer indexes.deinit();
+                    for (0..model.length()) |index| {
+                        const region = model.getRegion(index) orelse continue;
+                        if (region.isCollapsed) continue;
+                        const content = try self.model.getLineContent(region.startLineNumber);
+                        defer content.deinit();
+                        if (std.mem.startsWith(u8, std.mem.trimStart(u8, content.items, " \t"), pair[0])) try indexes.append(index);
+                    }
+                    model.setCollapsed(indexes.items, true);
+                }
+            }
+        }
         try self.applyFoldingVisibility();
     }
 
@@ -3811,10 +3920,21 @@ pub const Editor = struct {
     }
 
     pub fn selectNextOccurrence(self: *Editor) !void {
+        try self.selectOccurrence(.add_next);
+    }
+
+    pub const OccurrenceOperation = enum { add_next, add_previous, move_next, move_previous };
+
+    pub fn selectOccurrence(self: *Editor, operation: OccurrenceOperation) !void {
         var session = (try self.ensureMultiCursorSession()) orelse return;
         const selections = try self.getSelectionsCopy();
         defer self.allocator.free(selections);
-        const result = try session.addSelectionToNext(self.model, selections) orelse return;
+        const result = (try switch (operation) {
+            .add_next => session.addSelectionToNext(self.model, selections),
+            .add_previous => session.addSelectionToPrevious(self.model, selections),
+            .move_next => session.moveSelectionToNext(self.model, selections),
+            .move_previous => session.moveSelectionToPrevious(self.model, selections),
+        }) orelse return;
         defer self.allocator.free(result);
         try self.updateSelectionsWithReason(result, .Explicit);
         self.ensureCursorVisible();
@@ -4273,7 +4393,7 @@ pub const Editor = struct {
         return self.insertLineAtEdge(false);
     }
 
-    /// `editor.action.insertLineBefore`: run Enter at each cursor's line start.
+    /// `editor.action.insertLineBefore`: run Enter at the preceding line end.
     pub fn insertLineBefore(self: *Editor) !void {
         if (self.read_only) return error.ReadOnly;
         return self.insertLineAtEdge(true);
@@ -4286,22 +4406,7 @@ pub const Editor = struct {
         const selections = try self.getSelectionsCopy();
         defer self.allocator.free(selections);
         self.ensureLinesTokenized(selections);
-        const targets = try self.allocator.alloc(Selection, selections.len);
-        defer self.allocator.free(targets);
-        for (selections, 0..) |selection, index| {
-            const line = if (before) selection.startLineNumber else selection.endLineNumber;
-            const column = if (before) 1 else self.model.getLineMaxColumn(line);
-            targets[index] = Selection.init(line, column, line, column);
-        }
-
-        var result = (try EnterOperation.getEdits(
-            self.allocator,
-            &self.cursor_config,
-            self.model,
-            targets,
-            "\n",
-            false,
-        )) orelse return;
+        var result = try EnterOperation.lineInsert(self.allocator, &self.cursor_config, self.model, selections, before);
         defer result.deinit(self.allocator);
         try self.executeTypeResultFor(result, selections);
         self.pushUndoStop();
@@ -4511,7 +4616,6 @@ pub const Editor = struct {
     }
 
     pub fn detectIndentation(self: *Editor) void {
-        if (self.read_only) return;
         indentation_commands.detectIndentation(self.model);
         self.refreshCursorOptions();
         self.ensureCursorVisible();
@@ -4828,6 +4932,15 @@ pub const Editor = struct {
         try self.updateSelections(selections);
         self.ensureCursorVisible();
         self.pushUndoStop();
+    }
+
+    /// EditorCommand execution boundary: a contribution supplies the upstream
+    /// ICommand objects, and the editor owns cursor updates and undo stops.
+    pub fn executeEditorCommands(self: *Editor, commands: []const ?ICommand) !void {
+        if (self.read_only) return error.ReadOnly;
+        self.closeTypingGroup();
+        self.pushUndoStop();
+        try self.executeCommands(commands);
     }
 
     fn executeCommands(self: *Editor, commands: []const ?ICommand) !void {
@@ -5268,6 +5381,10 @@ pub const Editor = struct {
     }
 
     pub fn toggleLineComment(self: *Editor) !void {
+        try self.lineComment(.Toggle);
+    }
+
+    pub fn lineComment(self: *Editor, comment_type: line_comment.Type) !void {
         if (self.read_only) return error.ReadOnly;
         const rule = self.commentRule() orelse {
             self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
@@ -5293,7 +5410,7 @@ pub const Editor = struct {
                 self.language_service,
                 selection,
                 self.cursor_config.indentSize,
-                .Toggle,
+                comment_type,
                 true,
                 true,
                 false,
@@ -6560,10 +6677,10 @@ pub const shortcut_actions = [_]struct {
     .{ .id = "cursorPageUpSelect", .run = cmd_cursorPageUpSelect },
     .{ .id = "cursorPageDown", .run = cmd_cursorPageDown },
     .{ .id = "cursorPageDownSelect", .run = cmd_cursorPageDownSelect },
-    .{ .id = "cursorLineStart", .run = cmd_cursorLineStart },
-    .{ .id = "cursorLineStartSelect", .run = cmd_cursorLineStartSelect },
-    .{ .id = "cursorLineEnd", .run = cmd_cursorLineEnd },
-    .{ .id = "cursorLineEndSelect", .run = cmd_cursorLineEndSelect },
+    .{ .id = "cursorHome", .run = cmd_cursorLineStart },
+    .{ .id = "cursorHomeSelect", .run = cmd_cursorLineStartSelect },
+    .{ .id = "cursorEnd", .run = cmd_cursorLineEnd },
+    .{ .id = "cursorEndSelect", .run = cmd_cursorLineEndSelect },
     .{ .id = "cursorTop", .run = cmd_cursorTop },
     .{ .id = "cursorTopSelect", .run = cmd_cursorTopSelect },
     .{ .id = "cursorBottom", .run = cmd_cursorBottom },
@@ -6855,10 +6972,10 @@ pub const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "cursorPageUpSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.PageUp) } },
     .{ .id = "cursorPageDown", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageDown) } },
     .{ .id = "cursorPageDownSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.PageDown) } },
-    .{ .id = "cursorLineStart", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorLineStartSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
-    .{ .id = "cursorLineEnd", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.End) } },
-    .{ .id = "cursorLineEndSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
+    .{ .id = "cursorHome", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Home) } },
+    .{ .id = "cursorHomeSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
+    .{ .id = "cursorEnd", .weight = 100, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.End) } },
+    .{ .id = "cursorEndSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.End) } },
     .{ .id = "cursorTop", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Home) } },
     .{ .id = "cursorTopSelect", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Home) } },
     .{ .id = "cursorBottom", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.End) } },

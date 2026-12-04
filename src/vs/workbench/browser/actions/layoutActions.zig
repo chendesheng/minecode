@@ -79,3 +79,61 @@ fn toggleSidebarVisibility(_: *anyopaque, accessor: ServicesAccessor) !void {
     const service = try accessor.get(layout.layout_service_id);
     try service.setPartHidden(service.isVisible(.sidebar), .sidebar);
 }
+
+const normal_mode = Expr{ .Not = "inZenMode" };
+
+fn tabsAction(comptime id: []const u8, comptime title: []const u8, comptime description: []const u8, comptime mode: layout.EditorTabsMode) actions.Action2 {
+    const Condition = struct {
+        const differs = Expr{ .NotEquals = .{ .key = "config." ++ layout.LayoutSettings.editor_tabs_mode, .value = .{ .string = zen.showTabsValue(mode) } } };
+        const expr = Expr{ .And = @constCast(&[_]*const Expr{ &normal_mode, &differs }) };
+    };
+    return .{
+        .command = .{ .id = id, .title = title, .category = "View", .tooltip = description, .precondition = &Condition.expr },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                const service = try accessor.get(configuration.configuration_service_id);
+                try service.requestUpdateValue(layout.LayoutSettings.editor_tabs_mode, .{ .string = zen.showTabsValue(mode) }, .USER);
+            }
+        }.run,
+    };
+}
+
+fn sidebarPositionAction(comptime id: []const u8, comptime title: []const u8, comptime position: ?layout.Position) actions.Action2 {
+    return .{
+        .command = .{ .id = id, .title = title, .category = if (position == null) "View" else null },
+        .f1 = position == null,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: ServicesAccessor) !void {
+                const service = try accessor.get(layout.layout_service_id);
+                const config = try accessor.get(configuration.configuration_service_id);
+                const old = service.getSideBarPosition();
+                const target = position orelse if (old == .left) layout.Position.right else layout.Position.left;
+                if (old != target) try config.requestUpdateValue(layout.LayoutSettings.sidebar_position, .{ .string = @tagName(target) }, .USER);
+            }
+        }.run,
+    };
+}
+
+fn toggleStatusbar(_: *anyopaque, accessor: ServicesAccessor) !void {
+    const service = try accessor.get(layout.layout_service_id);
+    const config = try accessor.get(configuration.configuration_service_id);
+    try config.requestUpdateValue(layout.LayoutSettings.status_bar_visible, .{ .bool = !service.isVisible(.statusbar) }, .USER);
+}
+
+pub const appearance_actions = [_]actions.Action2{
+    .{
+        .command = .{ .id = "workbench.action.toggleStatusbarVisibility", .title = "Toggle Status Bar Visibility", .category = "View" },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = toggleStatusbar,
+    },
+    sidebarPositionAction("workbench.action.toggleSidebarPosition", "Toggle Primary Side Bar Position", null),
+    sidebarPositionAction("workbench.action.moveSideBarLeft", "Move Primary Side Bar Left", .left),
+    sidebarPositionAction("workbench.action.moveSideBarRight", "Move Primary Side Bar Right", .right),
+    tabsAction("workbench.action.hideEditorTabs", "Hide Editor Tabs", "Hide Tab Bar", .none),
+    tabsAction("workbench.action.showMultipleEditorTabs", "Show Multiple Editor Tabs", "Show Tab Bar with multiple tabs", .multiple),
+    tabsAction("workbench.action.showEditorTab", "Show Single Editor Tab", "Show Tab Bar with one Tab", .single),
+};

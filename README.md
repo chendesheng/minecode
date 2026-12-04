@@ -64,7 +64,8 @@ JSON/JSONC intelligence and syntax highlighting are built in with vendored
 Oniguruma; other language services install via [Open VSX](docs/extension-gallery-plan.md)
 into `~/.minecode/extensions`. Build the optional Node extension host with
 `zig build host`. See [docs/usage.md](docs/usage.md) for keybindings, CLI flags
-and extension setup.
+and extension setup, and [the command audit](docs/missing-commands.md) for
+implemented and remaining user-facing commands.
 
 ## Architecture
 

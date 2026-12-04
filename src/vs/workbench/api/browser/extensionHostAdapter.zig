@@ -76,7 +76,6 @@ const markers_mod = @import("../../../platform/markers/common/markers.zig");
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const position_converter = @import("../common/positionConverter.zig");
 const go_to_commands = @import("../../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
-const cursor_move = @import("../../../editor/common/cursor/cursorMoveCommands.zig");
 const folding = @import("../../../editor/contrib/folding/browser/folding.zig");
 const RevealSpec = @import("./mainThreadTextEditors.zig").RevealSpec;
 const TextEditorRevealType = @import("./mainThreadTextEditors.zig").TextEditorRevealType;
@@ -2852,30 +2851,10 @@ fn isFoldCommand(command: []const u8) bool {
         std.mem.eql(u8, command, "editor.removeManualFoldingRanges");
 }
 
-fn commandObject(args: []const std.json.Value) ?std.json.ObjectMap {
-    if (args.len == 0 or args[0] != .object) return null;
-    return args[0].object;
-}
-
-fn objectString(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
-    const value = object.get(name) orelse return null;
-    if (value != .string) return null;
-    return value.string;
-}
-
-fn objectBool(object: std.json.ObjectMap, name: []const u8) bool {
-    const value = object.get(name) orelse return false;
-    return value == .bool and value.bool;
-}
-
-fn objectUsize(object: std.json.ObjectMap, name: []const u8) ?usize {
-    const value = object.get(name) orelse return null;
-    return switch (value) {
-        .integer => |number| if (number >= 0) @intCast(number) else null,
-        .float => |number| if (number >= 0) @intFromFloat(@floor(number)) else null,
-        else => null,
-    };
-}
+const core_commands = @import("../../../editor/browser/coreCommands.zig");
+const commandObject = core_commands.commandObject;
+const objectString = core_commands.objectString;
+const objectUsize = core_commands.objectUsize;
 
 fn objectI64(object: std.json.ObjectMap, name: []const u8) ?i64 {
     const value = object.get(name) orelse return null;
@@ -2908,69 +2887,6 @@ fn selectionLines(editor: *Editor, object: ?std.json.ObjectMap) ![]usize {
         result[index] = selection.startLineNumber;
     }
     return result;
-}
-
-fn applyEditorScroll(editor: *Editor, args: []const std.json.Value) bool {
-    const object = commandObject(args) orelse return false;
-    const to = objectString(object, "to") orelse return false;
-    const direction: Editor.ScrollDirection = if (std.mem.eql(u8, to, "up"))
-        .up
-    else if (std.mem.eql(u8, to, "down"))
-        .down
-    else
-        return false;
-    const by = objectString(object, "by") orelse "wrappedLine";
-    const unit: Editor.ScrollUnit = if (std.mem.eql(u8, by, "line"))
-        .line
-    else if (std.mem.eql(u8, by, "page"))
-        .page
-    else if (std.mem.eql(u8, by, "halfPage"))
-        .half_page
-    else if (std.mem.eql(u8, by, "editor"))
-        .editor
-    else
-        .wrapped_line;
-    const value = objectUsize(object, "value") orelse 1;
-    return editor.scrollEditor(
-        direction,
-        unit,
-        value,
-        objectBool(object, "revealCursor"),
-        objectBool(object, "select"),
-    );
-}
-
-fn applyRevealLine(editor: *Editor, args: []const std.json.Value) bool {
-    const object = commandObject(args) orelse return false;
-    const line_value = object.get("lineNumber") orelse return false;
-    const zero_based: i64 = switch (line_value) {
-        .integer => |value| value,
-        .float => |value| @intFromFloat(@floor(value)),
-        .string => |value| std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch return false,
-        else => return false,
-    };
-    const line = @min(@max(@as(usize, @intCast(@max(zero_based, 0))) + 1, 1), editor.model.getLineCount());
-    const at = objectString(object, "at") orelse "";
-    const reveal_type: view_events.VerticalRevealType = if (std.mem.eql(u8, at, "top"))
-        .Top
-    else if (std.mem.eql(u8, at, "center"))
-        .Center
-    else if (std.mem.eql(u8, at, "bottom"))
-        .Bottom
-    else
-        .Simple;
-    return editor.revealLine(line, reveal_type);
-}
-
-fn applyCursorMove(editor: *Editor, args: []const std.json.Value) !bool {
-    const object = commandObject(args) orelse return false;
-    const to = objectString(object, "to") orelse return false;
-    const by = objectString(object, "by");
-    const select = objectBool(object, "select");
-    const value = objectUsize(object, "value");
-    const no_history = objectBool(object, "noHistory");
-    const parsed = cursor_move.CursorMoveCommands.parse(to, by, select, value, no_history) orelse return false;
-    return editor.cursorMove(parsed);
 }
 
 fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json.Value) !bool {
@@ -3076,21 +2992,21 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
     }
     if (std.mem.eql(u8, command, "editorScroll")) {
         if (self.active) |active| {
-            _ = applyEditorScroll(active.editor, args);
+            _ = core_commands.applyEditorScroll(active.editor, args);
             try self.syncAfterEditorCommand(arena, active.editor);
         }
         return null;
     }
     if (std.mem.eql(u8, command, "revealLine")) {
         if (self.active) |active| {
-            _ = applyRevealLine(active.editor, args);
+            _ = core_commands.applyRevealLine(active.editor, args);
             self.requestRender();
         }
         return null;
     }
     if (std.mem.eql(u8, command, "cursorMove")) {
         if (self.active) |active| {
-            _ = try applyCursorMove(active.editor, args);
+            _ = try core_commands.applyCursorMove(active.editor, args);
             try self.syncAfterEditorCommand(arena, active.editor);
         }
         return null;
@@ -9431,7 +9347,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"value\":2}]",
                 .{},
             );
-            try std.testing.expect(applyEditorScroll(editor, scroll_args.array.items));
+            try std.testing.expect(core_commands.applyEditorScroll(editor, scroll_args.array.items));
             try std.testing.expectEqual(@as(usize, 3), editor.topViewLine());
 
             const reveal_args = try std.json.parseFromSliceLeaky(
@@ -9440,7 +9356,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"lineNumber\":0,\"at\":\"top\"}]",
                 .{},
             );
-            try std.testing.expect(applyRevealLine(editor, reveal_args.array.items));
+            try std.testing.expect(core_commands.applyRevealLine(editor, reveal_args.array.items));
             try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
 
             try editor.setCursorPosition(Position.init(1, 1));
@@ -9450,7 +9366,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"select\":false,\"value\":1}]",
                 .{},
             );
-            try std.testing.expect(try applyCursorMove(editor, move_args.array.items));
+            try std.testing.expect(try core_commands.applyCursorMove(editor, move_args.array.items));
             try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
         }
 

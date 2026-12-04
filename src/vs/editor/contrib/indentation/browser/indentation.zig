@@ -234,3 +234,9 @@ pub const reindent_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.reindentlines", .title = "Reindent Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.reindentLines),
     ActionCommand.action(.{ .id = "editor.action.reindentselectedlines", .title = "Reindent Selected Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.reindentSelectedLines),
 };
+
+pub const detect_action = ActionCommand.action(.{ .id = "editor.action.detectIndentation", .title = "Detect Indentation from Content", .category = "Editor" }, false, runDetectIndentation);
+
+fn runDetectIndentation(editor: *ActionEditor) !void {
+    editor.detectIndentation();
+}

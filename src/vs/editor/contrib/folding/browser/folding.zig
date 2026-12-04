@@ -87,6 +87,7 @@ pub const Controller = struct {
         errdefer allocator.destroy(hidden_model);
         hidden_model.* = HiddenRangeModel.init(allocator, folding_model);
         errdefer hidden_model.deinit();
+        hidden_model.listen();
 
         self.* = .{
             .allocator = allocator,
@@ -190,7 +191,6 @@ pub const Controller = struct {
         var incoming = regions;
         if (self.fold_imports_by_default and !self.folded_imports) self.folded_imports = incoming.setCollapsedAllOfType("imports", true);
         try self.folding_model.updateWithSelection(incoming, selections);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn saveViewState(self: *Controller, allocator: Allocator) !FoldingStateMemento {
@@ -201,7 +201,6 @@ pub const Controller = struct {
         self.folded_imports = state.foldedImports;
         if (state.collapsedRegions.len != 0) {
             try self.folding_model.applyMemento(state.collapsedRegions);
-            self.hidden_model.updateHiddenRanges();
         }
     }
 
@@ -222,7 +221,6 @@ pub const Controller = struct {
             &reporter,
         );
         try self.folding_model.updateWithSelection(ranges, selections);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn foldStateAtLine(self: *Controller, line: usize) FoldState {
@@ -252,7 +250,6 @@ pub const Controller = struct {
     pub fn toggleAtLine(self: *Controller, line: usize) bool {
         const region = self.regionStartingAt(line) orelse return false;
         self.folding_model.toggleCollapseState(&[_]usize{region.regionIndex});
-        self.hidden_model.updateHiddenRanges();
         return true;
     }
 
@@ -271,7 +268,6 @@ pub const Controller = struct {
             }
         }
         self.folding_model.toggleCollapseState(indexes.items);
-        self.hidden_model.updateHiddenRanges();
     }
 
     /// Port of `setCollapseStateUp`: folds the innermost region at the line,
@@ -282,7 +278,6 @@ pub const Controller = struct {
         for (regions) |region| {
             if (!region.isCollapsed) {
                 self.folding_model.setCollapsed(&[_]usize{region.regionIndex}, true);
-                self.hidden_model.updateHiddenRanges();
                 return;
             }
         }
@@ -293,7 +288,6 @@ pub const Controller = struct {
         const region = self.folding_model.getRegionAtLine(line) orelse return;
         if (!region.isCollapsed) return;
         self.folding_model.setCollapsed(&[_]usize{region.regionIndex}, false);
-        self.hidden_model.updateHiddenRanges();
     }
 
     /// Port of the `editor.fold` command with optional `levels`/`direction`.
@@ -306,7 +300,6 @@ pub const Controller = struct {
         } else {
             try self.folding_model.setCollapseStateLevelsDown(true, levels orelse 1, &[_]usize{line});
         }
-        self.hidden_model.updateHiddenRanges();
     }
 
     /// Port of the `editor.unfold` command with optional `levels`/`direction`.
@@ -316,12 +309,10 @@ pub const Controller = struct {
         } else {
             try self.folding_model.setCollapseStateLevelsDown(false, levels orelse 1, &[_]usize{line});
         }
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn toggleLevels(self: *Controller, line: usize, levels: usize) !void {
         try self.folding_model.toggleCollapseStateLevels(levels, &[_]usize{line});
-        self.hidden_model.updateHiddenRanges();
     }
 
     /// Port of `FoldRangeFromSelectionAction`: create collapsed user-defined
@@ -347,12 +338,10 @@ pub const Controller = struct {
             }
         }.lessThan);
         try self.folding_model.addManualRanges(ranges.items);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn removeManualRanges(self: *Controller, selections: []const Selection) !void {
         try self.folding_model.removeManualRanges(selections);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn foldRecursively(self: *Controller, line: usize) !void {
@@ -364,7 +353,6 @@ pub const Controller = struct {
         defer self.allocator.free(inside);
         for (inside) |child| try indexes.append(child.regionIndex);
         self.folding_model.setCollapsed(indexes.items, true);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn unfoldRecursively(self: *Controller, line: usize) !void {
@@ -376,17 +364,14 @@ pub const Controller = struct {
         defer self.allocator.free(inside);
         for (inside) |child| try indexes.append(child.regionIndex);
         self.folding_model.setCollapsed(indexes.items, false);
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn foldAll(self: *Controller) void {
         self.folding_model.collapseAll();
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn unfoldAll(self: *Controller) void {
         self.folding_model.expandAll();
-        self.hidden_model.updateHiddenRanges();
     }
 
     pub fn toggleAll(self: *Controller) void {
@@ -395,7 +380,6 @@ pub const Controller = struct {
         defer indexes.deinit();
         for (0..length) |index| indexes.append(index) catch return;
         self.folding_model.toggleCollapseState(indexes.items);
-        self.hidden_model.updateHiddenRanges();
     }
 };
 
@@ -411,4 +395,47 @@ pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.unfoldRecursively", .title = "Unfold Recursively", .category = "Editor" }, false, ActionEditor.unfoldRecursivelyAtCursor),
     ActionCommand.action(.{ .id = "editor.foldAll", .title = "Fold All", .category = "Editor" }, false, ActionEditor.foldAll),
     ActionCommand.action(.{ .id = "editor.unfoldAll", .title = "Unfold All", .category = "Editor" }, false, ActionEditor.unfoldAll),
+    foldAction("editor.toggleFoldRecursively", "Toggle Fold Recursively", ActionEditor.toggleFoldRecursively, .KeyL, true),
+    foldAction("editor.foldAllBlockComments", "Fold All Block Comments", ActionEditor.foldAllBlockComments, .Slash, false),
+    foldAction("editor.foldAllMarkerRegions", "Fold All Regions", foldOperation(ActionEditor.foldAllMarkerRegions, true), .Digit8, false),
+    foldAction("editor.unfoldAllMarkerRegions", "Unfold All Regions", foldOperation(ActionEditor.foldAllMarkerRegions, false), .Digit9, false),
+    foldAction("editor.foldAllExcept", "Fold All Except Selected", foldOperation(ActionEditor.foldAllExcept, true), .Minus, false),
+    foldAction("editor.unfoldAllExcept", "Unfold All Except Selected", foldOperation(ActionEditor.foldAllExcept, false), .Equal, false),
+    foldAction("editor.gotoParentFold", "Go to Parent Fold", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.parent), null, false),
+    foldAction("editor.gotoPreviousFold", "Go to Previous Folding Range", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.previous), null, false),
+    foldAction("editor.gotoNextFold", "Go to Next Folding Range", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.next), null, false),
+    foldAction("editor.createFoldingRangeFromSelection", "Create Folding Range from Selection", ActionEditor.createFoldingRangeFromSelection, .Comma, false),
+    foldAction("editor.removeManualFoldingRanges", "Remove Manual Folding Ranges", ActionEditor.removeManualFoldingRanges, .Period, false),
+    foldAction("editor.toggleImportFold", "Toggle Import Fold", ActionEditor.toggleImportFold, null, false),
+    foldAction("editor.foldLevel1", "Fold Level 1", foldOperation(ActionEditor.foldAtLevel, @as(usize, 1)), .Digit1, false),
+    foldAction("editor.foldLevel2", "Fold Level 2", foldOperation(ActionEditor.foldAtLevel, @as(usize, 2)), .Digit2, false),
+    foldAction("editor.foldLevel3", "Fold Level 3", foldOperation(ActionEditor.foldAtLevel, @as(usize, 3)), .Digit3, false),
+    foldAction("editor.foldLevel4", "Fold Level 4", foldOperation(ActionEditor.foldAtLevel, @as(usize, 4)), .Digit4, false),
+    foldAction("editor.foldLevel5", "Fold Level 5", foldOperation(ActionEditor.foldAtLevel, @as(usize, 5)), .Digit5, false),
+    foldAction("editor.foldLevel6", "Fold Level 6", foldOperation(ActionEditor.foldAtLevel, @as(usize, 6)), .Digit6, false),
+    foldAction("editor.foldLevel7", "Fold Level 7", foldOperation(ActionEditor.foldAtLevel, @as(usize, 7)), .Digit7, false),
 };
+
+const codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+
+fn foldOperation(comptime operation: anytype, comptime argument: anytype) fn (*ActionEditor) anyerror!void {
+    return struct {
+        fn run(editor: *ActionEditor) !void {
+            try operation(editor, argument);
+        }
+    }.run;
+}
+
+fn foldAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (*ActionEditor) anyerror!void, comptime key: ?codes.KeyCode, comptime shift: bool) action_registry.Action2 {
+    var action = ActionCommand.action(.{ .id = id, .title = title, .category = "Editor" }, false, operation);
+    action.keybindings = if (key) |value| &.{.{
+        .id = id,
+        .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+        .when = &text_focus,
+        .bindings = .{ .primary = codes.KeyChord(codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.KeyK), codes.KeyMod.CtrlCmd | (if (shift) codes.KeyMod.Shift else 0) | @backingInt(value)) },
+    }} else &.{};
+    return action;
+}

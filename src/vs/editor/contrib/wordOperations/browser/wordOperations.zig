@@ -117,3 +117,110 @@ test "wordOperations: word move metadata" {
     try std.testing.expectEqualStrings("cursorWordLeft", cursor_word_left.id);
     try std.testing.expect(cursor_word_left_select.in_selection_mode);
 }
+
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const ReplaceCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
+const ICommand = @import("../../../common/editorCommon.zig").ICommand;
+const codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const text_focus = keys.Expr{ .Defined = "textInputFocus" };
+
+fn moveAction(comptime command: WordMoveCommand) actions.Action2 {
+    var action = EditorCommand.action(.{ .id = command.id, .title = command.label }, false, struct {
+        fn run(editor: *Editor) !void {
+            const selections = try editor.getSelections();
+            defer editor.allocator.free(selections);
+            const result = try command.applyAll(editor.allocator, &editor.word_separators, editor.model_adapter.interface(), selections);
+            defer editor.allocator.free(result);
+            editor.pushUndoStop();
+            try editor.setSelections(result);
+        }
+    }.run);
+    action.f1 = false;
+    return action;
+}
+
+/// Both word and word-part deletion build one ReplaceCommand per selection.
+pub fn executeDelete(editor: *Editor, comptime rangeFor: fn (DeleteWordContext) ?Range, whitespace_heuristics: bool) !void {
+    const selections = try editor.getSelections();
+    defer editor.allocator.free(selections);
+    const commands = try editor.allocator.alloc(ReplaceCommand, selections.len);
+    defer editor.allocator.free(commands);
+    const interfaces = try editor.allocator.alloc(?ICommand, selections.len);
+    defer editor.allocator.free(interfaces);
+    for (selections, commands, interfaces) |selection, *command, *iface| {
+        const range = rangeFor(.{
+            .wordSeparators = &editor.word_separators,
+            .model = editor.model_adapter.interface(),
+            .selection = selection,
+            .whitespaceHeuristics = whitespace_heuristics,
+            .autoClosingDelete = editor.cursor_config.autoClosingDelete,
+            .autoClosingPairs = editor.cursor_config.auto_closing_pairs,
+        }) orelse {
+            iface.* = null;
+            continue;
+        };
+        command.* = ReplaceCommand.init(range, "", false);
+        iface.* = command.interface();
+    }
+    try editor.executeEditorCommands(interfaces);
+}
+
+fn deleteAction(comptime command: DeleteWordCommand) actions.Action2 {
+    const Delegate = struct {
+        fn range(context: DeleteWordContext) ?Range {
+            return command.apply(context);
+        }
+        fn run(editor: *Editor) !void {
+            try executeDelete(editor, range, command.whitespace_heuristics);
+        }
+    };
+    var action = EditorCommand.action(.{ .id = command.id, .title = command.label, .precondition = &EditorCommand.writable }, true, Delegate.run);
+    action.f1 = false;
+    if (command.whitespace_heuristics) {
+        const key = if (command.direction == .left) codes.KeyCode.Backspace else codes.KeyCode.Delete;
+        action.keybindings = &.{.{
+            .id = command.id,
+            .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+            .when = &text_focus,
+            .bindings = .{
+                .primary = codes.KeyMod.CtrlCmd | @backingInt(key),
+                .mac = .{ .primary = codes.KeyMod.Alt | @backingInt(key) },
+            },
+        }};
+    }
+    return action;
+}
+
+fn insideWordRange(context: DeleteWordContext) ?Range {
+    return deleteInsideWord(context.wordSeparators, context.model, context.selection, false);
+}
+
+fn runDeleteInsideWord(editor: *Editor) !void {
+    try executeDelete(editor, insideWordRange, false);
+}
+
+pub const editor_actions = [_]actions.Action2{
+    moveAction(cursor_word_start_left),
+    moveAction(cursor_word_end_left),
+    moveAction(cursor_word_left),
+    moveAction(cursor_word_start_left_select),
+    moveAction(cursor_word_end_left_select),
+    moveAction(cursor_word_left_select),
+    moveAction(cursor_word_start_right),
+    moveAction(cursor_word_end_right),
+    moveAction(cursor_word_right),
+    moveAction(cursor_word_start_right_select),
+    moveAction(cursor_word_end_right_select),
+    moveAction(cursor_word_right_select),
+    deleteAction(delete_word_start_left),
+    deleteAction(delete_word_end_left),
+    deleteAction(delete_word_left),
+    deleteAction(delete_word_start_right),
+    deleteAction(delete_word_end_right),
+    deleteAction(delete_word_right),
+    EditorCommand.action(.{ .id = "deleteInsideWord", .title = "Delete Word", .precondition = &EditorCommand.writable }, true, runDeleteInsideWord),
+};

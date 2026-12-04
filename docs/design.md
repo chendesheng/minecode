@@ -2493,6 +2493,21 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 
 ## Editor contributions
 
+The missing-command audit is tracked in [missing-commands.md](missing-commands.md).
+The registered core commands share the editor service target resolution with
+contributions. Argument-bearing cursor/scroll/reveal handlers are owned by
+`editor/browser/coreCommands.zig` and reused by the extension-host adapter.
+The word and word-part contributions execute model `ICommand` batches through
+the editor command boundary rather than adding a separate edit pipeline.
+Folding changes update the hidden-range model through the FoldingModel change
+listener before the editor applies its view mapping. The configuration-backed
+rendering and layout actions update existing configuration keys and rely on
+the existing change event to update the view; they do not directly mutate DOM
+or terminal cells. Palette visibility follows upstream F1 registrations:
+navigation helpers and menu-only settings remain registered commands without
+a palette item.
+
+
 - `src/vs/editor/contrib/linesOperations` ports `CopyLinesCommand`,
   `MoveLinesCommand`, and `SortLinesCommand`, plus command-producing helpers for
   duplicate selection and trailing-whitespace trimming.

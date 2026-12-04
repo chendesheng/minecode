@@ -8,6 +8,8 @@ const defaults = @import("../core/misc/textModelDefaults.zig").EDITOR_MODEL_DEFA
 // model's detected indentation. Language overrides are resolved by the
 // configuration service before exposing them to an extension.
 pub const editor_model_properties = [_]registry.PropertySchema{
+    .{ .key = "editor.multiCursorModifier", .value_type = "string", .enum_values = &.{ "ctrlCmd", "alt" }, .default = .{ .string = "alt" }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{ .key = "editor.renderControlCharacters", .value_type = "boolean", .default = .{ .bool = true }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.tabSize", .value_type = "number", .default = .{ .integer = @intCast(defaults.tabSize) }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.indentSize", .value_type = "string", .value_types = &.{ "string", "number" }, .default = .{ .string = "tabSize" }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.insertSpaces", .value_type = "boolean", .default = .{ .bool = defaults.insertSpaces }, .scope = .LANGUAGE_OVERRIDABLE },

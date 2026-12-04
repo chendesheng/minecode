@@ -2,7 +2,8 @@ const std = @import("std");
 const WordCharacterClassifier = @import("../core/wordCharacterClassifier.zig").WordCharacterClassifier;
 const WordCharacterClass = @import("../core/wordCharacterClassifier.zig").WordCharacterClass;
 const Position = @import("../core/position.zig").Position;
-const Range = @import("../core/range.zig").Range;
+const range_mod = @import("../core/range.zig");
+const Range = range_mod.Range;
 const Selection = @import("../core/selection.zig").Selection;
 const cursorCommon = @import("../cursorCommon.zig");
 const ICursorSimpleModel = cursorCommon.ICursorSimpleModel;
@@ -551,7 +552,7 @@ pub const WordPartOperations = struct {
             fn lessThan(_: void, a: ?Range, b: ?Range) bool {
                 if (a == null) return false;
                 if (b == null) return true;
-                return Range.compareRangesUsingEnds(&a.?, &b.?) < 0;
+                return range_mod.compareRangesUsingEnds(&a.?, &b.?) < 0;
             }
         }.lessThan);
     }
@@ -561,7 +562,7 @@ pub const WordPartOperations = struct {
             fn lessThan(_: void, a: ?Range, b: ?Range) bool {
                 if (a == null) return false;
                 if (b == null) return true;
-                return Range.compareRangesUsingStarts(&a.?, &b.?) < 0;
+                return range_mod.compareRangesUsingStarts(&a.?, &b.?) < 0;
             }
         }.lessThan);
     }

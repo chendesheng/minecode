@@ -115,6 +115,23 @@ or migrated. Explicit overrides can still select a different directory.
 `--logsPath` overrides the log directory. `--extensions-dir` also controls
 which declarative extensions and themes are scanned at startup.
 
+## Editor and appearance commands
+
+Open the Command Palette to run Undo, Redo, Select All, Format Document,
+Delete Line, Insert Line Above/Below, Add/Remove Line Comment, Detect
+Indentation from Content, Fold Level 1–7, Go to Parent Fold, Add Cursors to
+Line Ends/Top/Bottom, and Developer: Force Retokenize.
+
+View commands include Toggle Render Whitespace, Toggle Control Characters,
+Toggle Status Bar Visibility, Toggle Primary Side Bar Position, Hide Editor
+Tabs, Show Multiple Editor Tabs and Show Single Editor Tab. These update the
+existing user configuration as in upstream VS Code. The five explicit render
+whitespace modes are also available under their upstream command IDs for
+custom keybindings (they are menu commands, not separate palette entries).
+Open Next Editor and Open Next/Previous Editor in Group navigate tabs in
+the same group order as the editor service. The indexed editor commands are
+available to keybindings.
+
 ## Editor mouse navigation
 
 Click text to place the caret; Shift-click or drag extends the selection.

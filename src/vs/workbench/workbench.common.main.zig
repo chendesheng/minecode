@@ -196,6 +196,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, zen_mode_contribution.toggle_action);
     try commands.registerAction(instantiation, zen_mode_contribution.exit_action);
     try commands.registerAction(instantiation, @import("browser/actions/layoutActions.zig").toggle_centered_layout_action);
+    for (@import("browser/actions/layoutActions.zig").appearance_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("browser/actions/layoutActions.zig").zen_tabs_actions) |action| try commands.registerAction(instantiation, action);
     for (panel_actions.focus_and_switch_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.git_refresh) |action| try commands.registerAction(instantiation, action);
@@ -222,6 +223,13 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try diff_contribution.registerAliases(&commands.platform);
     try commands.registerAction(instantiation, @import("../editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.zig").ToggleTabFocusModeAction.action);
     try commands.registerEditorAction(instantiation, @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapAction.action);
+    const whitespace = @import("contrib/codeEditor/browser/toggleRenderWhitespace.zig");
+    for (whitespace.render_actions) |action| try commands.registerAction(instantiation, action);
+    try whitespace.registerMenus(&commands.menus);
+    try commands.registerAction(instantiation, @import("contrib/codeEditor/browser/toggleRenderControlCharacter.zig").action);
+    const cursor_modifier = @import("contrib/codeEditor/browser/toggleMultiCursorModifier.zig");
+    try commands.registerAction(instantiation, cursor_modifier.action);
+    try cursor_modifier.registerMenus(&commands.menus);
     for (@import("contrib/accessibility/browser/accessibleViewActions.zig").accessible_view_actions) |action| try commands.registerAction(instantiation, action);
     try @import("browser/parts/editor/editor.contribution.zig").registerDiffEditorTitle(&commands.menus);
     try commands.registerAction(instantiation, @import("browser/actions/layoutActions.zig").toggle_sidebar_visibility_action);
@@ -238,6 +246,9 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (search_contribution.search_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.search_editor.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (search_contribution.result_actions) |action| try commands.registerAction(instantiation, action);
+    for (@import("../editor/browser/coreCommands.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/wordOperations/browser/wordOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    for (@import("../editor/contrib/wordPartOperations/browser/wordPartOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/find/browser/findController.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/comment/browser/comment.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/linesOperations/browser/linesOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
@@ -245,9 +256,11 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("../editor/contrib/insertFinalNewLine/browser/insertFinalNewLine.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/lineSelection/browser/lineSelection.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/multicursor/browser/multicursor.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    try commands.registerEditorAction(instantiation, @import("../editor/contrib/tokenization/browser/tokenization.zig").force_retokenize_action);
     for (@import("../editor/contrib/bracketMatching/browser/bracketMatching.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/smartSelect/browser/smartSelect.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (@import("../editor/contrib/format/browser/formatActions.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    try commands.registerEditorAction(instantiation, @import("../editor/contrib/indentation/browser/indentation.zig").detect_action);
     for (@import("../editor/contrib/indentation/browser/indentation.zig").conversion_actions) |action| try commands.registerEditorAction(instantiation, action);
     try commands.registerEditorAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").trigger_action);
     for (@import("../editor/contrib/inPlaceReplace/browser/inPlaceReplace.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);

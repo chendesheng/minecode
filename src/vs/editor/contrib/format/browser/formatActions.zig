@@ -5,6 +5,7 @@ const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
+    format_document_action,
     ActionCommand.action(.{ .id = "editor.action.formatSelection", .title = "Format Selection", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.formatSelection),
 };
 
@@ -257,4 +258,22 @@ pub const FormatOnType = struct {
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
         self.editor.allocator.destroy(self);
     }
+};
+
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const keys = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+const format_document_action = blk: {
+    var action = ActionCommand.action(.{ .id = "editor.action.formatDocument", .title = "Format Document", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.formatDocument);
+    action.keybindings = &.{.{
+        .id = "editor.action.formatDocument",
+        .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+        .when = &text_focus,
+        .bindings = .{
+            .primary = keys.KeyMod.Shift | keys.KeyMod.Alt | @backingInt(keys.KeyCode.KeyF),
+            .linux = .{ .primary = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | @backingInt(keys.KeyCode.KeyI) },
+        },
+    }};
+    break :blk action;
 };

@@ -185,3 +185,189 @@ pub const NavigationCommands = struct {
         };
     }
 };
+
+// Non-pointer core commands use the same focused code-editor service as
+// contributions. Core navigation commands have no Command Palette entry.
+const EditorCommand = @import("editorExtensions.zig").EditorCommand;
+const actions = @import("../../platform/actions/common/actions.zig");
+const keys = @import("../../base/common/keyCodes.zig");
+const bindings = @import("../../platform/keybinding/common/keybindingsRegistry.zig");
+const contextkey = @import("../../platform/contextkey/common/contextkey.zig");
+const text_input_focus = contextkey.Expr{ .Defined = "textInputFocus" };
+
+fn movement(comptime operation: fn (*Editor, bool) anyerror!void, comptime select: bool) fn (*Editor) anyerror!void {
+    return struct {
+        fn run(editor: *Editor) !void {
+            try operation(editor, select);
+        }
+    }.run;
+}
+
+fn scroll(comptime direction: Editor.ScrollDirection, comptime unit: Editor.ScrollUnit) fn (*Editor) anyerror!void {
+    return struct {
+        fn run(editor: *Editor) !void {
+            _ = editor.scrollEditor(direction, unit, 1, false, false);
+        }
+    }.run;
+}
+
+fn coreAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (*Editor) anyerror!void, comptime key: ?bindings.IKeybindings) actions.Action2 {
+    var action = EditorCommand.action(.{ .id = id, .title = title }, false, operation);
+    action.f1 = false;
+    action.keybindings = if (key) |value| &.{.{
+        .id = id,
+        .weight = @backingInt(bindings.KeybindingWeight.EditorCore),
+        .when = &text_input_focus,
+        .bindings = value,
+    }} else &.{};
+    return action;
+}
+
+pub const editor_actions = [_]actions.Action2{
+    EditorCommand.action(.{ .id = "undo", .title = "Undo" }, true, Editor.undo),
+    EditorCommand.action(.{ .id = "redo", .title = "Redo" }, true, Editor.redo),
+    EditorCommand.action(.{ .id = "editor.action.selectAll", .title = "Select All" }, false, Editor.selectAll),
+    coreAction("cursorHome", "Go to Home", movement(Editor.moveLineStart, false), null),
+    coreAction("cursorHomeSelect", "Select to Home", movement(Editor.moveLineStart, true), null),
+    coreAction("cursorEnd", "Go to End", movement(Editor.moveLineEnd, false), null),
+    coreAction("cursorEndSelect", "Select to End", movement(Editor.moveLineEnd, true), null),
+    coreAction("cancelSelection", "Cancel Selection", Editor.cancelSelection, null),
+    coreAction("removeSecondaryCursors", "Remove Secondary Cursors", Editor.removeSecondaryCursors, null),
+    coreAction("scrollLineUp", "Scroll Line Up", scroll(.up, .wrapped_line), .{
+        .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.UpArrow),
+        .mac = .{ .primary = keys.KeyMod.WinCtrl | @backingInt(keys.KeyCode.PageUp) },
+    }),
+    coreAction("scrollLineDown", "Scroll Line Down", scroll(.down, .wrapped_line), .{
+        .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.DownArrow),
+        .mac = .{ .primary = keys.KeyMod.WinCtrl | @backingInt(keys.KeyCode.PageDown) },
+    }),
+    coreAction("scrollPageUp", "Scroll Page Up", scroll(.up, .page), .{
+        .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.PageUp),
+        .win = .{ .primary = keys.KeyMod.Alt | @backingInt(keys.KeyCode.PageUp) },
+        .linux = .{ .primary = keys.KeyMod.Alt | @backingInt(keys.KeyCode.PageUp) },
+    }),
+    coreAction("scrollPageDown", "Scroll Page Down", scroll(.down, .page), .{
+        .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.PageDown),
+        .win = .{ .primary = keys.KeyMod.Alt | @backingInt(keys.KeyCode.PageDown) },
+        .linux = .{ .primary = keys.KeyMod.Alt | @backingInt(keys.KeyCode.PageDown) },
+    }),
+    coreAction("scrollEditorTop", "Scroll Editor Top", scroll(.up, .editor), null),
+    coreAction("scrollEditorBottom", "Scroll Editor Bottom", scroll(.down, .editor), null),
+    argumentAction("editorScroll", "Scroll Editor", applyEditorScroll),
+    argumentAction("revealLine", "Reveal Line", applyRevealLine),
+    argumentAction("cursorMove", "Move Cursor", applyCursorMove),
+};
+
+pub fn commandObject(args: []const std.json.Value) ?std.json.ObjectMap {
+    if (args.len == 0 or args[0] != .object) return null;
+    return args[0].object;
+}
+
+pub fn objectString(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
+    const value = object.get(name) orelse return null;
+    if (value != .string) return null;
+    return value.string;
+}
+
+fn objectBool(object: std.json.ObjectMap, name: []const u8) bool {
+    const value = object.get(name) orelse return false;
+    return value == .bool and value.bool;
+}
+
+pub fn objectUsize(object: std.json.ObjectMap, name: []const u8) ?usize {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .integer => |number| if (number >= 0) @intCast(number) else null,
+        .float => |number| if (number >= 0 and number < @as(f64, @floatFromInt(std.math.maxInt(usize)))) @intFromFloat(@floor(number)) else null,
+        else => null,
+    };
+}
+
+pub fn applyEditorScroll(editor: *Editor, args: []const std.json.Value) bool {
+    const object = commandObject(args) orelse return false;
+    const to = objectString(object, "to") orelse return false;
+    const direction: Editor.ScrollDirection = if (std.mem.eql(u8, to, "up"))
+        .up
+    else if (std.mem.eql(u8, to, "down"))
+        .down
+    else
+        return false;
+    const by = objectString(object, "by") orelse "wrappedLine";
+    const unit: Editor.ScrollUnit = if (std.mem.eql(u8, by, "line"))
+        .line
+    else if (std.mem.eql(u8, by, "page"))
+        .page
+    else if (std.mem.eql(u8, by, "halfPage"))
+        .half_page
+    else if (std.mem.eql(u8, by, "editor"))
+        .editor
+    else
+        .wrapped_line;
+    const value = objectUsize(object, "value") orelse 1;
+    return editor.scrollEditor(
+        direction,
+        unit,
+        value,
+        objectBool(object, "revealCursor"),
+        objectBool(object, "select"),
+    );
+}
+
+pub fn applyRevealLine(editor: *Editor, args: []const std.json.Value) bool {
+    const object = commandObject(args) orelse return false;
+    const line_value = object.get("lineNumber") orelse return false;
+    const zero_based: i64 = switch (line_value) {
+        .integer => |value| value,
+        .float => |value| if (value >= @as(f64, @floatFromInt(std.math.minInt(i64))) and value < @as(f64, @floatFromInt(std.math.maxInt(i64)))) @intFromFloat(@floor(value)) else return false,
+        .string => |value| std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch return false,
+        else => return false,
+    };
+    const line = @min(@max(@as(usize, @intCast(@max(zero_based, 0))) + 1, 1), editor.model.getLineCount());
+    const at = objectString(object, "at") orelse "";
+    const reveal_type: view_events.VerticalRevealType = if (std.mem.eql(u8, at, "top"))
+        .Top
+    else if (std.mem.eql(u8, at, "center"))
+        .Center
+    else if (std.mem.eql(u8, at, "bottom"))
+        .Bottom
+    else
+        .Simple;
+    return editor.revealLine(line, reveal_type);
+}
+
+pub fn applyCursorMove(editor: *Editor, args: []const std.json.Value) !bool {
+    const object = commandObject(args) orelse return false;
+    const to = objectString(object, "to") orelse return false;
+    const by = objectString(object, "by");
+    const select = objectBool(object, "select");
+    const value = objectUsize(object, "value");
+    const no_history = objectBool(object, "noHistory");
+    const parsed = CursorMoveCommands.parse(to, by, select, value, no_history) orelse return false;
+    return editor.cursorMove(parsed);
+}
+
+const view_events = @import("../common/viewEvents.zig");
+const Accessor = @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const CommandArgument = @import("../../platform/commands/common/commands.zig").CommandArgument;
+
+fn argumentAction(comptime id: []const u8, comptime title: []const u8, comptime operation: anytype) actions.Action2 {
+    return .{
+        .command = .{ .id = id, .title = title },
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, _: Accessor) !void {}
+        }.run,
+        .run_with_argument_fn = struct {
+            fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
+                const args = argument.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+                const service = try accessor.get(@import("services/codeEditorService.zig").code_editor_service_id);
+                const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
+                if (@typeInfo(@typeInfo(@TypeOf(operation)).@"fn".return_type.?) == .error_union) {
+                    _ = try operation(editor, args.*);
+                } else {
+                    _ = operation(editor, args.*);
+                }
+            }
+        }.run,
+    };
+}

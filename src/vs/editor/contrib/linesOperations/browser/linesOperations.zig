@@ -71,6 +71,9 @@ pub const editor_actions = [_]actions.Action2{
     lineAction("editor.action.duplicateSelection", "Duplicate Selection", Editor.duplicateSelection, 5, null),
     lineAction("editor.action.sortLinesAscending", "Sort Lines Ascending", directional(Editor.sortLines, false), null, null),
     lineAction("editor.action.sortLinesDescending", "Sort Lines Descending", directional(Editor.sortLines, true), null, null),
+    lineAction("editor.action.insertLineBefore", "Insert Line Above", Editor.insertLineBefore, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.Enter) }),
+    lineAction("editor.action.insertLineAfter", "Insert Line Below", Editor.insertLineAfter, null, .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Enter) }),
+    lineAction("editor.action.deleteLines", "Delete Line", deleteLines, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.KeyK) }),
 };
 
 fn runConcrete(
@@ -282,3 +285,66 @@ pub const indent_actions = [_]actions.Action2{
     EditorCommand.action(.{ .id = "editor.action.indentLines", .title = "Indent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, Editor.indentLines),
     EditorCommand.action(.{ .id = "editor.action.outdentLines", .title = "Outdent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, Editor.outdentLines),
 };
+
+const DeleteLinesOperation = struct {
+    startLineNumber: usize,
+    endLineNumber: usize,
+    positionColumn: usize,
+
+    fn lessThan(_: void, a: DeleteLinesOperation, b: DeleteLinesOperation) bool {
+        return a.startLineNumber < b.startLineNumber or (a.startLineNumber == b.startLineNumber and a.endLineNumber < b.endLineNumber);
+    }
+};
+
+/// Port of DeleteLinesAction._getLinesToRemove and run. Merge the adjacent
+/// selected line ranges before producing edits in original model coordinates.
+fn deleteLines(editor: *Editor) !void {
+    const allocator = editor.allocator;
+    const model = editor.getModel() orelse return;
+    if (model.getLineCount() == 1 and model.getLineMaxColumn(1) == 1) return;
+    const selections = try editor.getSelections();
+    defer allocator.free(selections);
+    if (selections.len == 0) return;
+    const operations = try allocator.alloc(DeleteLinesOperation, selections.len);
+    defer allocator.free(operations);
+    for (selections, operations) |s, *op| op.* = .{
+        .startLineNumber = s.startLineNumber,
+        .endLineNumber = if (s.startLineNumber < s.endLineNumber and s.endColumn == 1) s.endLineNumber - 1 else s.endLineNumber,
+        .positionColumn = s.positionColumn,
+    };
+    std.mem.sort(DeleteLinesOperation, operations, {}, DeleteLinesOperation.lessThan);
+    var count: usize = 1;
+    for (operations[1..]) |op| {
+        const previous = &operations[count - 1];
+        if (previous.endLineNumber + 1 >= op.startLineNumber) {
+            previous.endLineNumber = @max(previous.endLineNumber, op.endLineNumber);
+        } else {
+            operations[count] = op;
+            count += 1;
+        }
+    }
+    const edits = try allocator.alloc(@import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit, count);
+    defer allocator.free(edits);
+    const cursors = try allocator.alloc(Position, count);
+    defer allocator.free(cursors);
+    var lines_deleted: usize = 0;
+    for (operations[0..count], edits, cursors) |op, *edit, *cursor| {
+        var start = op.startLineNumber;
+        var end = op.endLineNumber;
+        var start_column: usize = 1;
+        var end_column = model.getLineMaxColumn(end);
+        if (end < model.getLineCount()) {
+            end += 1;
+            end_column = 1;
+        } else if (start > 1) {
+            start -= 1;
+            start_column = model.getLineMaxColumn(start);
+        }
+        edit.* = .{ .range = Range.init(start, start_column, end, end_column), .text = "" };
+        cursor.* = Position.init(@max(1, start -| lines_deleted), op.positionColumn);
+        lines_deleted += op.endLineNumber - op.startLineNumber + 1;
+    }
+    editor.pushUndoStop();
+    try editor.applyTextEdits(edits, cursors);
+    editor.pushUndoStop();
+}

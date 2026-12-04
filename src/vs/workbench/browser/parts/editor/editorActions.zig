@@ -598,11 +598,23 @@ pub const GroupActions = struct {
         };
     }
 
-    pub fn navigationActions(self: *GroupActions) [4]actions.Action2 {
+    pub fn navigationActions(self: *GroupActions) [16]actions.Action2 {
         return .{
             self.action("workbench.action.lastEditorInGroup", "Last Editor in Group", lastEditorInGroup, .{}),
-            self.action("workbench.action.previousEditor", "Previous Editor", previousEditor, .{}),
+            self.action("workbench.action.previousEditor", "Open Previous Editor", previousEditor, .{}),
+            self.action("workbench.action.nextEditor", "Open Next Editor", navigateEditor, .{false}),
+            self.action("workbench.action.nextEditorInGroup", "Open Next Editor in Group", switchTab, .{1}),
+            self.action("workbench.action.previousEditorInGroup", "Open Previous Editor in Group", switchTab, .{-1}),
+            self.action("workbench.action.firstEditorInGroup", "Open First Editor in Group", activateIndex, .{0}),
             self.action("workbench.action.openEditorAtIndex1", "Open Editor 1", activateIndex, .{0}),
+            self.hiddenAction("workbench.action.openEditorAtIndex2", "Open Editor 2", activateIndex, .{1}),
+            self.hiddenAction("workbench.action.openEditorAtIndex3", "Open Editor 3", activateIndex, .{2}),
+            self.hiddenAction("workbench.action.openEditorAtIndex4", "Open Editor 4", activateIndex, .{3}),
+            self.hiddenAction("workbench.action.openEditorAtIndex5", "Open Editor 5", activateIndex, .{4}),
+            self.hiddenAction("workbench.action.openEditorAtIndex6", "Open Editor 6", activateIndex, .{5}),
+            self.hiddenAction("workbench.action.openEditorAtIndex7", "Open Editor 7", activateIndex, .{6}),
+            self.hiddenAction("workbench.action.openEditorAtIndex8", "Open Editor 8", activateIndex, .{7}),
+            self.hiddenAction("workbench.action.openEditorAtIndex9", "Open Editor 9", activateIndex, .{8}),
             self.action("workbench.action.revertAndCloseActiveEditor", "Revert and Close Editor", revertAndCloseActiveEditor, .{}),
         };
     }

@@ -60,3 +60,67 @@ pub const DeleteWordPartRight = struct {
         return WordPartOperations.deleteWordPartRight(ctx);
     }
 };
+
+const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const codes = @import("../../../../base/common/keyCodes.zig");
+const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
+const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const text_focus = keys.Expr{ .Defined = "textInputFocus" };
+
+fn macBinding(comptime id: []const u8, comptime key: codes.KeyCode, comptime select: bool) []const bindings.IKeybindingRule {
+    return &.{.{
+        .id = id,
+        .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+        .when = &text_focus,
+        .bindings = .{ .mac = .{ .primary = codes.KeyMod.WinCtrl | codes.KeyMod.Alt | (if (select) codes.KeyMod.Shift else 0) | @backingInt(key) } },
+    }};
+}
+
+fn moveAction(comptime id: []const u8, comptime title: []const u8, comptime left: bool, comptime select: bool) actions.Action2 {
+    var action = EditorCommand.action(.{ .id = id, .title = title }, false, struct {
+        fn run(editor: *Editor) !void {
+            const selections = try editor.getSelections();
+            defer editor.allocator.free(selections);
+            for (selections) |*selection| {
+                if (left) {
+                    const command = WordPartLeftCommand{ .in_selection_mode = select };
+                    selection.* = command.apply(&editor.word_separators, editor.model_adapter.interface(), selection.*, selections.len > 1);
+                } else {
+                    const command = WordPartRightCommand{ .in_selection_mode = select };
+                    selection.* = command.apply(&editor.word_separators, editor.model_adapter.interface(), selection.*);
+                }
+            }
+            editor.pushUndoStop();
+            try editor.setSelections(selections);
+        }
+    }.run);
+    action.f1 = false;
+    action.keybindings = macBinding(id, if (left) .LeftArrow else .RightArrow, select);
+    return action;
+}
+
+fn deleteAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (DeleteWordContext) Range) actions.Action2 {
+    const Delegate = struct {
+        fn range(context: DeleteWordContext) ?Range {
+            return operation(context);
+        }
+        fn run(editor: *Editor) !void {
+            try word_operations_contrib.executeDelete(editor, range, true);
+        }
+    };
+    var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = &EditorCommand.writable }, true, Delegate.run);
+    action.f1 = false;
+    action.keybindings = macBinding(id, if (std.mem.eql(u8, id, "deleteWordPartLeft")) .Backspace else .Delete, false);
+    return action;
+}
+
+pub const editor_actions = [_]actions.Action2{
+    moveAction("cursorWordPartLeft", "Move Word Part Left", true, false),
+    moveAction("cursorWordPartRight", "Move Word Part Right", false, false),
+    moveAction("cursorWordPartLeftSelect", "Move Word Part Left Select", true, true),
+    moveAction("cursorWordPartRightSelect", "Move Word Part Right Select", false, true),
+    deleteAction("deleteWordPartLeft", "Delete Word Part Left", DeleteWordPartLeft.range),
+    deleteAction("deleteWordPartRight", "Delete Word Part Right", DeleteWordPartRight.range),
+};
