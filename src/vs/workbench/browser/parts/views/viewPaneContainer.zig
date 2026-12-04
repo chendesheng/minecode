@@ -100,9 +100,9 @@ pub const ViewPaneContainer = struct {
     io: std.Io,
     location: views.ViewContainerLocation = .sidebar,
     model: *model_mod.ViewContainerModel,
-    panes: std.array_list.Managed(Pane),
-    headers: std.array_list.Managed(view_pane.Header),
-    sections: std.array_list.Managed(Section),
+    panes: std.ArrayList(Pane),
+    headers: std.ArrayList(view_pane.Header),
+    sections: std.ArrayList(Section),
     active_id: ?[]const u8 = null,
     fixed_header: ?Pane = null,
     fixed_header_rect: ui.Rect = .{},
@@ -143,25 +143,25 @@ pub const ViewPaneContainer = struct {
             .allocator = allocator,
             .io = io,
             .model = model,
-            .panes = .init(allocator),
+            .panes = .empty,
             .visibility = .init(allocator),
             .on_title_area_update = .init(allocator),
-            .headers = std.array_list.Managed(view_pane.Header).init(allocator),
-            .sections = std.array_list.Managed(Section).init(allocator),
+            .headers = .empty,
+            .sections = .empty,
         };
         errdefer {
-            self.panes.deinit();
+            self.panes.deinit(self.allocator);
             self.visibility.deinit();
             for (self.headers.items) |*header| header.deinit();
-            self.headers.deinit();
-            self.sections.deinit();
+            self.headers.deinit(self.allocator);
+            self.sections.deinit(self.allocator);
             self.on_title_area_update.deinit();
             for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         }
-        try self.panes.appendSlice(panes);
+        try self.panes.appendSlice(self.allocator, panes);
         try self.visibility.resize(panes.len);
         @memset(self.visibility.items, .{});
-        for (panes) |pane| try self.headers.append(view_pane.Header.init(allocator, pane.title));
+        for (panes) |pane| try self.headers.append(allocator, view_pane.Header.init(allocator, pane.title));
         self.active_id = model.activeView();
         self.model_listeners[0] = try model.on_did_add_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
         self.model_listeners[1] = try model.on_did_remove_visible_view_descriptors.listenSignal(self, onModelVisibilityChanged);
@@ -178,10 +178,10 @@ pub const ViewPaneContainer = struct {
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
         self.on_title_area_update.deinit();
         self.visibility.deinit();
-        self.panes.deinit();
+        self.panes.deinit(self.allocator);
         for (self.headers.items) |*header| header.deinit();
-        self.headers.deinit();
-        self.sections.deinit();
+        self.headers.deinit(self.allocator);
+        self.sections.deinit(self.allocator);
         self.sashes.deinit(self.allocator);
         self.body_rows.deinit(self.allocator);
         if (self.sash_surface) |*surface| surface.deinit();
@@ -194,9 +194,9 @@ pub const ViewPaneContainer = struct {
     /// The descriptor must already be registered with the container model.
     pub fn addPane(self: *ViewPaneContainer, pane: Pane) !void {
         if (self.paneIndex(pane.id) != null) return error.AlreadyRegistered;
-        try self.panes.ensureUnusedCapacity(1);
+        try self.panes.ensureUnusedCapacity(self.allocator, 1);
         try self.visibility.ensureUnusedCapacity(1);
-        try self.headers.ensureUnusedCapacity(1);
+        try self.headers.ensureUnusedCapacity(self.allocator, 1);
         self.panes.appendAssumeCapacity(pane);
         self.visibility.appendAssumeCapacity(.{});
         self.headers.appendAssumeCapacity(view_pane.Header.init(self.allocator, pane.title));
@@ -374,7 +374,7 @@ pub const ViewPaneContainer = struct {
         const height = ui.cell.snap(content.h);
         if (ui.cell.snap(content.w) == 0 or height == 0) return;
         if (visible.len == 1 and self.merge_view_with_container_when_single_view) {
-            try self.sections.append(.{
+            try self.sections.append(self.allocator, .{
                 .id = visible[0].id,
                 .header_rect = .{ .x = content.x, .y = content.y, .w = content.w, .h = 0 },
                 .body_rect = content,
@@ -441,7 +441,7 @@ pub const ViewPaneContainer = struct {
             const body_rect: ui.Rect = .{ .x = content.x, .y = @floatFromInt(cursor), .w = content.w, .h = @floatFromInt(body_h) };
             cursor += body_h;
             if (body_h > 0) preceding_body = index;
-            try self.sections.append(.{
+            try self.sections.append(self.allocator, .{
                 .id = descriptor.id,
                 .header_rect = header_rect,
                 .body_rect = body_rect,

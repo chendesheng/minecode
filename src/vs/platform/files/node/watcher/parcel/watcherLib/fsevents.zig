@@ -191,10 +191,10 @@ pub const Backend = struct {
     }
 
     pub fn deinit(self: *Backend) void {
-        var keys = std.array_list.Managed(*Watcher).init(self.allocator);
-        defer keys.deinit();
+        var keys: std.ArrayList(*Watcher) = .empty;
+        defer keys.deinit(self.allocator);
         var iterator = self.streams.keyIterator();
-        while (iterator.next()) |watcher| keys.append(watcher.*) catch {};
+        while (iterator.next()) |watcher| keys.append(self.allocator, watcher.*) catch {};
         for (keys.items) |watcher| self.unsubscribe(watcher);
 
         self.stopRunLoop();

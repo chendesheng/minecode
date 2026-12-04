@@ -142,8 +142,8 @@ pub const Backend = struct {
     }
 
     pub fn poll(self: *Backend, now_ms: i64) !bool {
-        var touched = std.array_list.Managed(*Watcher).init(self.allocator);
-        defer touched.deinit();
+        var touched: std.ArrayList(*Watcher) = .empty;
+        defer touched.deinit(self.allocator);
 
         while (true) {
             const bytes = posix.read(self.fd, &self.buffer) catch |err| switch (err) {
@@ -160,7 +160,7 @@ pub const Backend = struct {
                 if ((event.mask & IN_Q_OVERFLOW) != 0) {
                     for (self.bindings.items) |binding| {
                         try binding.watcher.recordError("Event queue overflowed");
-                        markTouched(&touched, binding.watcher, now_ms);
+                        markTouched(self.allocator, &touched, binding.watcher, now_ms);
                     }
                     continue;
                 }
@@ -181,7 +181,7 @@ pub const Backend = struct {
                     defer self.allocator.free(path);
 
                     try self.handleEvent(binding.watcher, binding.path, path, event.mask, now_ms);
-                    markTouched(&touched, binding.watcher, now_ms);
+                    markTouched(self.allocator, &touched, binding.watcher, now_ms);
                 }
             }
         }
@@ -252,10 +252,10 @@ fn mtimeNs(timestamp: Io.Timestamp) i64 {
     return @intCast(timestamp.toNanoseconds());
 }
 
-fn markTouched(list: *std.array_list.Managed(*Watcher), watcher: *Watcher, now_ms: i64) void {
+fn markTouched(allocator: Allocator, list: *std.ArrayList(*Watcher), watcher: *Watcher, now_ms: i64) void {
     for (list.items) |existing| {
         if (existing == watcher) return;
     }
     watcher.markDirty(now_ms);
-    list.append(watcher) catch {};
+    list.append(allocator, watcher) catch {};
 }

@@ -330,7 +330,7 @@ pub const Lib = struct {
     allocator: Allocator,
     io: Io,
     backend: Backend,
-    watchers: std.array_list.Managed(*Watcher),
+    watchers: std.ArrayList(*Watcher),
     cancel_flag: ?*std.atomic.Value(bool) = null,
     disposed: bool = false,
 
@@ -348,7 +348,7 @@ pub const Lib = struct {
             .allocator = allocator,
             .io = io,
             .backend = try makeBackend(allocator, io, force_kqueue),
-            .watchers = std.array_list.Managed(*Watcher).init(allocator),
+            .watchers = .empty,
         };
         return self;
     }
@@ -358,7 +358,7 @@ pub const Lib = struct {
             if (!watcher.removed) self.backend.unsubscribe(watcher);
             watcher.deinit();
         }
-        self.watchers.deinit();
+        self.watchers.deinit(self.allocator);
         self.backend.deinit();
         self.disposed = true;
         self.allocator.destroy(self);
@@ -376,7 +376,7 @@ pub const Lib = struct {
         _ = try watcher.addSubscriber(callback);
         try self.backend.subscribe(watcher);
         errdefer self.backend.unsubscribe(watcher);
-        try self.watchers.append(watcher);
+        try self.watchers.append(self.allocator, watcher);
 
         const subscription = try self.allocator.create(Subscription);
         subscription.* = .{ .lib = self, .watcher = watcher };
@@ -411,9 +411,9 @@ pub const Lib = struct {
     pub fn poll(self: *Lib, now_ms: i64) !bool {
         _ = try self.backend.poll(now_ms);
 
-        var snapshot = std.array_list.Managed(*Watcher).init(self.allocator);
-        defer snapshot.deinit();
-        snapshot.appendSlice(self.watchers.items) catch {};
+        var snapshot: std.ArrayList(*Watcher) = .empty;
+        defer snapshot.deinit(self.allocator);
+        snapshot.appendSlice(self.allocator, self.watchers.items) catch {};
 
         var emitted = false;
         for (snapshot.items) |watcher| {
