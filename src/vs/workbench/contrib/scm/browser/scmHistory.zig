@@ -273,7 +273,7 @@ pub fn toISCMHistoryItemViewModelArray(
     const map = color_map orelse &fallback_map;
 
     var next_color_index: usize = 0;
-    var view_models = std.array_list.Managed(history.ISCMHistoryItemViewModel).init(allocator);
+    var view_models: std.ArrayList(history.ISCMHistoryItemViewModel) = .empty;
     errdefer freeViewModels(allocator, view_models.items);
 
     for (history_items) |history_item| {
@@ -391,7 +391,7 @@ pub fn toISCMHistoryItemViewModelArray(
         var output_transferred = false;
         errdefer if (!output_transferred) freeGraphNodes(allocator, output_slice);
 
-        try view_models.append(.{
+        try view_models.append(allocator, .{
             .history_item = cloned_item,
             .input_swimlanes = input_swimlanes,
             .output_swimlanes = output_slice,
@@ -412,12 +412,12 @@ pub fn toISCMHistoryItemViewModelArray(
         merge_base,
     );
 
-    return try view_models.toOwnedSlice();
+    return try view_models.toOwnedSlice(allocator);
 }
 
 fn addIncomingOutgoingChangesHistoryItems(
     allocator: Allocator,
-    view_models: *std.array_list.Managed(history.ISCMHistoryItemViewModel),
+    view_models: *std.ArrayList(history.ISCMHistoryItemViewModel),
     current_history_item_ref: ?history.ISCMHistoryItemRef,
     current_history_item_remote_ref: ?history.ISCMHistoryItemRef,
     add_incoming_changes: bool,
@@ -486,7 +486,7 @@ fn addIncomingOutgoingChangesHistoryItems(
                 var item_owned = true;
                 errdefer if (item_owned) incoming_item.deinit(allocator);
 
-                try view_models.insert(after, .{
+                try view_models.insert(allocator, after, .{
                     .history_item = incoming_item,
                     .input_swimlanes = input_swimlanes,
                     .output_swimlanes = output_swimlanes,
@@ -540,7 +540,7 @@ fn addIncomingOutgoingChangesHistoryItems(
             var item_owned = true;
             errdefer if (item_owned) outgoing_item.deinit(allocator);
 
-            try view_models.insert(index, .{
+            try view_models.insert(allocator, index, .{
                 .history_item = outgoing_item,
                 .input_swimlanes = input_swimlanes,
                 .output_swimlanes = output_swimlanes,
