@@ -278,8 +278,8 @@ pub fn matchesContiguousSubString(word: []const u8, target: []const u8) ?Match {
 /// consecutive positions coalesced into ranges. The caller owns the result.
 pub fn matchesSubString(allocator: std.mem.Allocator, word: []const u8, target: []const u8) !?[]Match {
     var cursor: usize = 0;
-    var result = std.array_list.Managed(Match).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Match) = .empty;
+    errdefer result.deinit(allocator);
     for (word) |query_char| {
         const wanted = std.ascii.toLower(query_char);
         var found: ?usize = null;
@@ -291,16 +291,16 @@ pub fn matchesSubString(allocator: std.mem.Allocator, word: []const u8, target: 
             }
         }
         const position = found orelse {
-            result.deinit();
+            result.deinit(allocator);
             return null;
         };
         if (result.items.len > 0 and result.items[result.items.len - 1].end == position) {
             result.items[result.items.len - 1].end = position + 1;
         } else {
-            try result.append(.{ .start = position, .end = position + 1 });
+            try result.append(allocator, .{ .start = position, .end = position + 1 });
         }
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 /// Port of `matchesBaseContiguousSubString`: a case-insensitive contiguous
@@ -989,16 +989,16 @@ pub fn anyScore(
 /// Port of upstream `createMatches`: converts the backtracked columns into
 /// ascending single-character ranges.
 pub fn createScorerMatches(allocator: std.mem.Allocator, value: FuzzyScoreValue) ![]Match {
-    var result = std.array_list.Managed(Match).init(allocator);
-    defer result.deinit();
+    var result: std.ArrayList(Match) = .empty;
+    defer result.deinit(allocator);
     var index = value.matches.len;
     while (index > 0) : (index -= 1) {
         const pos = value.matches[index - 1] + value.word_start;
         if (result.items.len > 0 and result.items[result.items.len - 1].end == pos) {
             result.items[result.items.len - 1].end = pos + 1;
         } else {
-            try result.append(.{ .start = pos, .end = pos + 1 });
+            try result.append(allocator, .{ .start = pos, .end = pos + 1 });
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
