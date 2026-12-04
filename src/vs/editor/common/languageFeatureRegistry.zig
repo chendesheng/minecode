@@ -37,8 +37,8 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
         };
 
         allocator: Allocator,
-        entries: std.array_list.Managed(*Entry),
-        registrations: std.array_list.Managed(*Registration),
+        entries: std.ArrayList(*Entry),
+        registrations: std.ArrayList(*Registration),
         clock: u64 = 0,
         on_did_change: Emitter(usize),
         last_key: ?[]u8 = null,
@@ -48,8 +48,8 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
         pub fn init(allocator: Allocator) Self {
             return .{
                 .allocator = allocator,
-                .entries = std.array_list.Managed(*Entry).init(allocator),
-                .registrations = std.array_list.Managed(*Registration).init(allocator),
+                .entries = .empty,
+                .registrations = .empty,
                 .on_did_change = Emitter(usize).init(allocator),
             };
         }
@@ -59,9 +59,9 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
                 entry.arena.deinit();
                 self.allocator.destroy(entry);
             }
-            self.entries.deinit();
+            self.entries.deinit(self.allocator);
             for (self.registrations.items) |registration| self.allocator.destroy(registration);
-            self.registrations.deinit();
+            self.registrations.deinit(self.allocator);
             if (self.last_key) |key| self.allocator.free(key);
             if (self.last_language) |language| self.allocator.free(language);
             self.on_did_change.deinit();
@@ -76,13 +76,13 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
             entry.provider = provider;
             entry.time = self.clock;
             self.clock += 1;
-            try self.entries.append(entry);
+            try self.entries.append(self.allocator, entry);
             self.invalidateCandidate();
 
             const registration = try self.allocator.create(Registration);
             errdefer self.allocator.destroy(registration);
             registration.* = .{ .registry = self, .entry = entry };
-            try self.registrations.append(registration);
+            try self.registrations.append(self.allocator, registration);
             self.on_did_change.fire(self.entries.items.len) catch {};
             return .{ .context = registration, .disposeFn = disposeRegistration };
         }
@@ -217,12 +217,12 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
 
         fn collect(self: *Self, allocator: Allocator, model: *TextModel, recursive: bool) ![]T {
             try self.updateScores(model, recursive);
-            var result = std.array_list.Managed(T).init(allocator);
-            errdefer result.deinit();
+            var result: std.ArrayList(T) = .empty;
+            errdefer result.deinit(allocator);
             for (self.entries.items) |entry| {
-                if (entry.score > 0) try result.append(entry.provider);
+                if (entry.score > 0) try result.append(allocator, entry.provider);
             }
-            return try result.toOwnedSlice();
+            return try result.toOwnedSlice(allocator);
         }
 
         pub fn allNoModel(self: *const Self, allocator: Allocator) ![]T {
@@ -233,25 +233,25 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
 
         pub fn orderedGroups(self: *Self, allocator: Allocator, model: *TextModel) ![][]T {
             try self.updateScores(model, false);
-            var groups = std.array_list.Managed([]T).init(allocator);
+            var groups: std.ArrayList([]T) = .empty;
             errdefer {
                 for (groups.items) |group| allocator.free(group);
-                groups.deinit();
+                groups.deinit(allocator);
             }
-            var current = std.array_list.Managed(T).init(allocator);
-            defer current.deinit();
+            var current: std.ArrayList(T) = .empty;
+            defer current.deinit(allocator);
             var last_score: ?i32 = null;
             for (self.entries.items) |entry| {
                 if (entry.score <= 0) continue;
                 if (last_score != null and last_score.? != entry.score) {
-                    try groups.append(try current.toOwnedSlice());
-                    current = std.array_list.Managed(T).init(allocator);
+                    try groups.append(allocator, try current.toOwnedSlice(allocator));
+                    current = .empty;
                 }
                 last_score = entry.score;
-                try current.append(entry.provider);
+                try current.append(allocator, entry.provider);
             }
-            if (current.items.len > 0) try groups.append(try current.toOwnedSlice());
-            return try groups.toOwnedSlice();
+            if (current.items.len > 0) try groups.append(allocator, try current.toOwnedSlice(allocator));
+            return try groups.toOwnedSlice(allocator);
         }
 
         pub fn registeredLanguageIds(self: *const Self, allocator: Allocator) !std.StringHashMap(void) {
