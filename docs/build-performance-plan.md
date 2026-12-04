@@ -520,7 +520,18 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (**40 exception lines** at the last measurement)
+### Branch integration status
+
+`build-performance` is currently 113 commits ahead of `origin/main`, while
+`origin/main` advanced 127 commits (observable-driven diff/multi-diff and
+worker-runtime refactors, 303 files). Merging main into the branch conflicts
+in 11 files (69 hunks), concentrated in the diff/multi-diff widgets where this
+branch made the panes concrete over `IEditorView` and main reworked the same
+widgets around observables. Landing therefore needs a dedicated integration
+change that keeps both refactors; the branch is pushed separately so the work
+is preserved.
+
+Remaining production edges (**39 exception lines** at the last measurement)
 are concentrated in three hubs that need the upstream pane/contribution
 registries: `editorPane.zig` (17 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
