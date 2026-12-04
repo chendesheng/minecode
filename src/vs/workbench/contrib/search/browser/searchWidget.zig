@@ -38,7 +38,7 @@ fn iconText(colors: Colors, value: icon_presentation.Icon) []const u8 {
 
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
-const search_editor_css = @import("../../../browser/workbenchCss.zig").search_editor;
+const search_editor_css = @import("../../searchEditor/browser/media/searchEditor_css.zig");
 
 pub const Callbacks = struct {
     context: *anyopaque,
@@ -259,7 +259,8 @@ pub const SearchWidget = struct {
         if (self.surface == null) {
             var surface = try ui.Surface.init(self.allocator, .{ .cols = width, .rows = layout.height });
             errdefer surface.deinit();
-            try @import("../../../browser/workbenchCss.zig").registerSearchView(surface.document());
+            _ = try surface.document().registerSheet(css.sheet);
+            _ = try surface.document().registerSheet(search_editor_css.sheet);
             self.surface = surface;
         }
         const surface = &self.surface.?;

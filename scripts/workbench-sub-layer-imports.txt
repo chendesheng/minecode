@@ -12,6 +12,7 @@
 #
 # Test-path files are checked separately: integration tests may import the
 # view host they exercise.
+#
 # Core margin view parts paint folding decorations, so this sheet stays in the
 # core editor registry.
 src/vs/editor/browser/editorCss.zig -> src/vs/editor/contrib/folding/browser/folding_css.zig
@@ -85,9 +86,6 @@ src/vs/workbench/browser/parts/editor/textDiffEditor.zig -> src/vs/workbench/con
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/quickaccess/browser/commandsQuickAccess.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/search/browser/anythingQuickAccess.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/search/browser/symbolsQuickAccess.zig
-src/vs/workbench/browser/workbenchCss.zig -> src/vs/workbench/contrib/scm/browser/media/scm_css.zig
-src/vs/workbench/browser/workbenchCss.zig -> src/vs/workbench/contrib/search/browser/media/searchview_css.zig
-src/vs/workbench/browser/workbenchCss.zig -> src/vs/workbench/contrib/searchEditor/browser/media/searchEditor_css.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/api/common/positionConverter.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
