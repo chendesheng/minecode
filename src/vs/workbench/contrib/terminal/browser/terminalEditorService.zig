@@ -8,16 +8,17 @@ const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").E
 const TerminalInstance = @import("./terminalInstance.zig").TerminalInstance;
 
 pub const TerminalEditorService = struct {
-    instances: std.array_list.Managed(*TerminalInstance),
+    allocator: std.mem.Allocator,
+    instances: std.ArrayList(*TerminalInstance),
     on_did_change_instances: @import("../../../../base/common/event.zig").Emitter(void),
 
     pub fn init(allocator: std.mem.Allocator) TerminalEditorService {
-        return .{ .instances = .init(allocator), .on_did_change_instances = .init(allocator) };
+        return .{ .allocator = allocator, .instances = .empty, .on_did_change_instances = .init(allocator) };
     }
 
     pub fn deinit(self: *TerminalEditorService) void {
         for (self.instances.items) |instance| instance.deinit();
-        self.instances.deinit();
+        self.instances.deinit(self.allocator);
         self.on_did_change_instances.deinit();
     }
 
@@ -27,7 +28,7 @@ pub const TerminalEditorService = struct {
         const tab = try Tab.initTerminal(factory, allocator, io, instance);
         errdefer tab.deinit();
         try pane.tabs.ensureUnusedCapacity(1);
-        try self.instances.ensureUnusedCapacity(1);
+        try self.instances.ensureUnusedCapacity(self.allocator, 1);
         _ = try pane.group.model.openEditor(tab.input, .{ .pinned = true, .active = true });
         try pane.addTab(tab);
         tab.terminal_input.?.registerInstance(self);

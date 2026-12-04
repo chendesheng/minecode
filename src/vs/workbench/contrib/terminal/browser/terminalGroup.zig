@@ -9,7 +9,7 @@ const TerminalInstance = @import("./terminalInstance.zig").TerminalInstance;
 
 pub const TerminalGroup = struct {
     allocator: Allocator,
-    instances: std.array_list.Managed(*TerminalInstance),
+    instances: std.ArrayList(*TerminalInstance),
     active: usize = 0,
     on_did_change_active_instance: @import("../../../../base/common/event.zig").Emitter(?*TerminalInstance),
     on_did_change_instances: @import("../../../../base/common/event.zig").Emitter(void),
@@ -17,7 +17,7 @@ pub const TerminalGroup = struct {
     pub fn init(allocator: Allocator) TerminalGroup {
         return .{
             .allocator = allocator,
-            .instances = std.array_list.Managed(*TerminalInstance).init(allocator),
+            .instances = .empty,
             .on_did_change_active_instance = .init(allocator),
             .on_did_change_instances = .init(allocator),
         };
@@ -25,14 +25,14 @@ pub const TerminalGroup = struct {
 
     pub fn deinit(self: *TerminalGroup) void {
         for (self.instances.items) |instance| instance.deinit();
-        self.instances.deinit();
+        self.instances.deinit(self.allocator);
         self.on_did_change_active_instance.deinit();
         self.on_did_change_instances.deinit();
     }
 
     pub fn add(self: *TerminalGroup, instance: *TerminalInstance) !void {
         const previous_instance = self.activeInstance();
-        try self.instances.append(instance);
+        try self.instances.append(self.allocator, instance);
         instance.panel_group_id = instance.id;
         instance.panel_group_active = true;
         instance.split_weight = 1;
@@ -42,7 +42,7 @@ pub const TerminalGroup = struct {
 
     pub fn split(self: *TerminalGroup, parent: usize, instance: *TerminalInstance) !void {
         const previous_instance = self.activeInstance();
-        try self.instances.insert(parent + 1, instance);
+        try self.instances.insert(self.allocator, parent + 1, instance);
         instance.panel_group_id = self.instances.items[parent].panel_group_id;
         self.resetPaneSizes(parent);
         _ = self.setActiveFrom(parent + 1, previous_instance);

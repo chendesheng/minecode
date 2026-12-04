@@ -21,7 +21,7 @@ test "terminal editor input follows the terminal label and can detach its live i
     const input = try TerminalEditorInput.init(allocator, instance);
     defer input.deinit();
 
-    try service.instances.ensureUnusedCapacity(1);
+    try service.instances.ensureUnusedCapacity(service.allocator, 1);
     input.registerInstance(&service);
     defer if (input.host != null) {
         _ = input.detachInstance();

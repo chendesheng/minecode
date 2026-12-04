@@ -69,7 +69,7 @@ pub const TerminalService = struct {
     profiles: profiles_mod.Profiles,
     group: TerminalGroup,
     editor: TerminalEditorService,
-    background: std.array_list.Managed(*TerminalInstance),
+    background: std.ArrayList(*TerminalInstance),
     environment_collections: EnvironmentVariableService,
     profile_service: @import("terminalProfileService.zig").TerminalProfileService,
     on_did_create_instance: Emitter(*TerminalInstance),
@@ -96,7 +96,7 @@ pub const TerminalService = struct {
             .profiles = profiles,
             .group = TerminalGroup.init(allocator),
             .editor = TerminalEditorService.init(allocator),
-            .background = .init(allocator),
+            .background = .empty,
             .environment_collections = .init(allocator),
             .profile_service = .init(allocator, options.window),
             .on_did_create_instance = .init(allocator),
@@ -110,7 +110,7 @@ pub const TerminalService = struct {
             if (instance.exit_reason == .unknown) instance.exit_reason = .shutdown;
         }
         for (self.background.items) |instance| instance.deinit();
-        self.background.deinit();
+        self.background.deinit(self.allocator);
         self.profile_service.deinit();
         self.environment_collections.deinit();
         self.on_did_create_instance.deinit();
@@ -207,8 +207,8 @@ pub const TerminalService = struct {
 
     pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: GroupView.CloseHost) !void {
         const input = tab.terminal_input orelse return;
-        try self.group.instances.ensureUnusedCapacity(1);
-        try self.editor.instances.ensureUnusedCapacity(1);
+        try self.group.instances.ensureUnusedCapacity(self.group.allocator, 1);
+        try self.editor.instances.ensureUnusedCapacity(self.editor.allocator, 1);
         const instance = input.detachInstance();
         host.close_tab(host.context, pane, tab) catch |err| {
             // A close can report an allocation failure after removing the tab.
@@ -263,7 +263,7 @@ pub const TerminalService = struct {
         const instance = try self.launchInstance(parent, self.defaultProfile(), config.cwd, config);
         errdefer instance.deinit();
         if (config.hidden_from_user) {
-            try self.background.append(instance);
+            try self.background.append(self.allocator, instance);
         } else if (parent) |value| {
             for (self.group.instances.items, 0..) |candidate, index| {
                 if (candidate == value) {
@@ -285,7 +285,7 @@ pub const TerminalService = struct {
         }
         for (self.background.items, 0..) |instance, index| {
             if (instance.id != id) continue;
-            try self.group.instances.ensureUnusedCapacity(1);
+            try self.group.instances.ensureUnusedCapacity(self.group.allocator, 1);
             _ = self.background.orderedRemove(index);
             try self.group.add(instance);
             return true;
