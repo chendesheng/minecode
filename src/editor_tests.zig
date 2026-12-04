@@ -373,3 +373,7 @@ comptime {
     _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/dropIntoEditorController.test.zig");
     _ = @import("./vs/editor/contrib/dropOrPasteInto/test/browser/editSort.test.zig");
 }
+
+comptime {
+    _ = @import("./vs/editor/test/browser/viewModel/viewModelImpl.test.zig");
+}
