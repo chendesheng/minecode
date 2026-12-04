@@ -57,8 +57,8 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 |---|---|---|---|
 | Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
-| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **29 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
-| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **16 prod edges** | **Major divergence** (`editorPane` [16]) |
+| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **23 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
+| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **17 prod edges** | **Major divergence** (`editorPane` [17]) |
 | `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **5 prod edges** | **Major divergence** (all in `editorService.zig`) |
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
 | `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
@@ -515,7 +515,9 @@ and editor service share a common input contract. The folding decoration
 projection moved to the margin view (with a re-export at the contrib path),
 removing the view-side `contrib/folding` imports. The Markdown preview now
 owns its panel input creation and tab lifecycle, and the JSON settings
-renderer attaches through a type-erased tab handle. The editor group also reuses the
+renderer attaches through a type-erased tab handle. Controller-aware input
+handling moved to `editor/contrib/editorInputActions.zig`, leaving the browser
+dispatcher with generic key/paste/text routing. The editor group also reuses the
 shared cell-geometry helper, carries the active pane id in the window context,
 and no longer names the terminal instance type in its copy callback.
 `api/common/extHostProxy.zig` now owns every generated protocol lookup, and
@@ -523,7 +525,7 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-Remaining production edges (50 exception lines at the last measurement) are
+Remaining production edges (44 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
