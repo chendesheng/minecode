@@ -163,10 +163,10 @@ pub const EditorGroupModel = struct {
     id: GroupIdentifier,
     config: Configuration,
 
-    editors: std.array_list.Managed(*EditorInput),
-    mru: std.array_list.Managed(*EditorInput),
-    selection: std.array_list.Managed(*EditorInput),
-    transient: std.array_list.Managed(*EditorInput),
+    editors: std.ArrayList(*EditorInput),
+    mru: std.ArrayList(*EditorInput),
+    selection: std.ArrayList(*EditorInput),
+    transient: std.ArrayList(*EditorInput),
     editor_listeners: std.array_list.Managed(*EditorListeners),
 
     preview: ?*EditorInput = null,
@@ -182,10 +182,10 @@ pub const EditorGroupModel = struct {
             .allocator = allocator,
             .id = allocateGroupId(),
             .config = config,
-            .editors = std.array_list.Managed(*EditorInput).init(allocator),
-            .mru = std.array_list.Managed(*EditorInput).init(allocator),
-            .selection = std.array_list.Managed(*EditorInput).init(allocator),
-            .transient = std.array_list.Managed(*EditorInput).init(allocator),
+            .editors = .empty,
+            .mru = .empty,
+            .selection = .empty,
+            .transient = .empty,
             .editor_listeners = std.array_list.Managed(*EditorListeners).init(allocator),
             .on_did_model_change = Emitter(GroupModelChangeEvent).init(allocator),
         };
@@ -195,10 +195,10 @@ pub const EditorGroupModel = struct {
         self.dispose();
 
         self.editor_listeners.deinit();
-        self.transient.deinit();
-        self.selection.deinit();
-        self.mru.deinit();
-        self.editors.deinit();
+        self.transient.deinit(self.allocator);
+        self.selection.deinit(self.allocator);
+        self.mru.deinit(self.allocator);
+        self.editors.deinit(self.allocator);
         self.on_did_model_change.deinit();
     }
 
@@ -263,13 +263,13 @@ pub const EditorGroupModel = struct {
             return allocator.dupe(*EditorInput, source);
         }
 
-        var result = std.array_list.Managed(*EditorInput).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*EditorInput) = .empty;
+        errdefer result.deinit(allocator);
 
         switch (order) {
             .MOST_RECENTLY_ACTIVE => {
                 for (source) |input| {
-                    if (!self.isSticky(.{ .editor = input })) try result.append(input);
+                    if (!self.isSticky(.{ .editor = input })) try result.append(allocator, input);
                 }
             },
             .SEQUENTIAL => {
@@ -277,11 +277,11 @@ pub const EditorGroupModel = struct {
                     @min(@as(usize, @intCast(self.sticky + 1)), source.len)
                 else
                     0;
-                for (source[start..]) |input| try result.append(input);
+                for (source[start..]) |input| try result.append(allocator, input);
             },
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getEditorByIndex(self: *const EditorGroupModel, index: usize) ?*EditorInput {
@@ -291,12 +291,12 @@ pub const EditorGroupModel = struct {
 
     /// Selected editors in sequential order, like upstream.
     pub fn selectedEditors(self: *const EditorGroupModel, allocator: Allocator) ![]*EditorInput {
-        var result = std.array_list.Managed(*EditorInput).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*EditorInput) = .empty;
+        errdefer result.deinit(allocator);
         for (self.editors.items) |input| {
-            if (self.doIsSelected(input)) try result.append(input);
+            if (self.doIsSelected(input)) try result.append(allocator, input);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn isActive(self: *const EditorGroupModel, candidate: Candidate) bool {
@@ -563,7 +563,7 @@ pub const EditorGroupModel = struct {
         }
 
         _ = self.editors.orderedRemove(index);
-        try self.editors.insert(self.clampIndex(target_index), input);
+        try self.editors.insert(self.allocator, self.clampIndex(target_index), input);
 
         try self.fire(.{ .EDITOR_MOVE = .{
             .editor = input,
@@ -599,8 +599,8 @@ pub const EditorGroupModel = struct {
     ) !void {
         const result = self.findEditor(active_selected_editor, .{}) orelse return;
 
-        var inactive = std.array_list.Managed(*EditorInput).init(self.allocator);
-        defer inactive.deinit();
+        var inactive: std.ArrayList(*EditorInput) = .empty;
+        defer inactive.deinit(self.allocator);
 
         for (inactive_selected_editors) |candidate| {
             const found = self.findEditor(candidate, .{}) orelse return;
@@ -612,7 +612,7 @@ pub const EditorGroupModel = struct {
                     break;
                 }
             }
-            if (!duplicate) try inactive.append(found.editor);
+            if (!duplicate) try inactive.append(self.allocator, found.editor);
         }
 
         try self.doSetSelection(result.editor, result.index, inactive.items);
@@ -677,8 +677,8 @@ pub const EditorGroupModel = struct {
             serialized_editors.deinit();
         }
 
-        var serializable_editors = std.array_list.Managed(*EditorInput).init(allocator);
-        defer serializable_editors.deinit();
+        var serializable_editors: std.ArrayList(*EditorInput) = .empty;
+        defer serializable_editors.deinit(allocator);
 
         var serializable_preview: ?usize = null;
         var serializable_sticky = self.sticky;
@@ -694,7 +694,7 @@ pub const EditorGroupModel = struct {
                             .id = try allocator.dupe(u8, input.type_id),
                             .value = @constCast(value),
                         });
-                        try serializable_editors.append(input);
+                        try serializable_editors.append(allocator, input);
                         if (self.preview == input) {
                             serializable_preview = serializable_editors.items.len - 1;
                         }
@@ -755,7 +755,7 @@ pub const EditorGroupModel = struct {
 
             if (restored) |input| {
                 try self.registerEditorListeners(input);
-                try self.editors.append(input);
+                try self.editors.append(self.allocator, input);
             } else if (sticky != null and @as(isize, @intCast(index)) <= sticky.?) {
                 sticky = sticky.? - 1;
             }
@@ -763,12 +763,12 @@ pub const EditorGroupModel = struct {
 
         for (data.mru) |index| {
             if (index < self.editors.items.len) {
-                try self.mru.append(self.editors.items[index]);
+                try self.mru.append(self.allocator, self.editors.items[index]);
             }
         }
 
         if (self.mru.items.len > 0) {
-            try self.selection.append(self.mru.items[0]);
+            try self.selection.append(self.allocator, self.mru.items[0]);
         }
 
         if (data.preview) |index| {
@@ -806,9 +806,9 @@ pub const EditorGroupModel = struct {
         copy.* = try EditorGroupModel.init(self.allocator, self.config);
         errdefer copy.deinit();
 
-        try copy.editors.appendSlice(self.editors.items);
-        try copy.mru.appendSlice(self.mru.items);
-        try copy.selection.appendSlice(self.selection.items);
+        try copy.editors.appendSlice(copy.allocator, self.editors.items);
+        try copy.mru.appendSlice(copy.allocator, self.mru.items);
+        try copy.selection.appendSlice(copy.allocator, self.selection.items);
         copy.preview = self.preview;
         copy.sticky = self.sticky;
 
@@ -991,11 +991,11 @@ pub const EditorGroupModel = struct {
                     new_active = self.editors.items[index + 1];
                 }
 
-                var new_inactive = std.array_list.Managed(*EditorInput).init(self.allocator);
-                defer new_inactive.deinit();
+                var new_inactive: std.ArrayList(*EditorInput) = .empty;
+                defer new_inactive.deinit(self.allocator);
                 for (self.selection.items) |selected| {
                     if (selected != input and selected != new_active) {
-                        try new_inactive.append(selected);
+                        try new_inactive.append(self.allocator, selected);
                     }
                 }
                 const new_active_index = self.indexOf(.{ .input = new_active }).?;
@@ -1005,12 +1005,12 @@ pub const EditorGroupModel = struct {
             }
         } else if (!is_active) {
             if (self.doIsSelected(input)) {
-                var new_inactive = std.array_list.Managed(*EditorInput).init(self.allocator);
-                defer new_inactive.deinit();
+                var new_inactive: std.ArrayList(*EditorInput) = .empty;
+                defer new_inactive.deinit(self.allocator);
                 const active = self.activeEditor();
                 for (self.selection.items) |selected| {
                     if (selected != input and selected != active) {
-                        try new_inactive.append(selected);
+                        try new_inactive.append(self.allocator, selected);
                     }
                 }
                 try self.doSetSelection(active, if (active) |value| self.indexOf(.{ .input = value }) else null, new_inactive.items);
@@ -1046,13 +1046,13 @@ pub const EditorGroupModel = struct {
     ) !void {
         const previous_active = self.activeEditor();
 
-        var new_selection = std.array_list.Managed(*EditorInput).init(self.allocator);
-        defer new_selection.deinit();
+        var new_selection: std.ArrayList(*EditorInput) = .empty;
+        defer new_selection.deinit(self.allocator);
 
         if (active_selected_editor) |active| {
-            try new_selection.append(active);
+            try new_selection.append(self.allocator, active);
             for (inactive_selected_editors) |inactive| {
-                if (inactive != active) try new_selection.append(inactive);
+                if (inactive != active) try new_selection.append(self.allocator, inactive);
             }
         }
 
@@ -1063,13 +1063,13 @@ pub const EditorGroupModel = struct {
         const selection_changed = !samePointers(self.selection.items, new_selection.items);
 
         self.selection.clearRetainingCapacity();
-        try self.selection.appendSlice(new_selection.items);
+        try self.selection.appendSlice(self.allocator, new_selection.items);
 
         if (active_editor_changed) {
             const active = active_selected_editor.?;
             const mru_index = self.indexOfIn(.{ .input = active }, self.mru.items, .{}) orelse 0;
             _ = self.mru.orderedRemove(mru_index);
-            try self.mru.insert(0, active);
+            try self.mru.insert(self.allocator, 0, active);
 
             try self.fire(.{ .EDITOR_ACTIVE = .{
                 .editor = active,
@@ -1146,7 +1146,7 @@ pub const EditorGroupModel = struct {
             for (self.transient.items) |existing| {
                 if (existing == input) return;
             }
-            try self.transient.append(input);
+            try self.transient.append(self.allocator, input);
         } else {
             var found: ?usize = null;
             for (self.transient.items, 0..) |existing, index| {
@@ -1182,14 +1182,14 @@ pub const EditorGroupModel = struct {
                 _ = self.editors.orderedRemove(index);
             }
         } else {
-            try self.editors.insert(index, input.?);
+            try self.editors.insert(self.allocator, index, input.?);
         }
 
         if (!del and input != null) {
             if (self.mru.items.len == 0) {
-                try self.mru.append(input.?);
+                try self.mru.append(self.allocator, input.?);
             } else {
-                try self.mru.insert(1, input.?);
+                try self.mru.insert(self.allocator, 1, input.?);
             }
         } else if (editor_to_delete_or_replace) |to_remove| {
             const index_in_mru = self.indexOfIn(.{ .input = to_remove }, self.mru.items, .{}) orelse return;
