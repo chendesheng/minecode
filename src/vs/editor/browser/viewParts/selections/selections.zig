@@ -74,7 +74,7 @@ pub const SelectionsOverlay = struct {
     selections: std.ArrayList(Selection),
     render_result: ?[]LineSelectionRender,
     render_start_line_number: usize,
-    previous_frame_visible_ranges_with_style: std.array_list.Managed(?[]LineVisibleRangesWithStyle),
+    previous_frame_visible_ranges_with_style: std.ArrayList(?[]LineVisibleRangesWithStyle),
 
     pub fn init(self: *SelectionsOverlay, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
@@ -86,7 +86,7 @@ pub const SelectionsOverlay = struct {
             .selections = .empty,
             .render_result = null,
             .render_start_line_number = 1,
-            .previous_frame_visible_ranges_with_style = std.array_list.Managed(?[]LineVisibleRangesWithStyle).init(allocator),
+            .previous_frame_visible_ranges_with_style = .empty,
         };
         self.readConfig();
         self.base.initWithHandlerContext(context, self, callbacks(), prepareRenderCallback, renderCallback);
@@ -97,7 +97,7 @@ pub const SelectionsOverlay = struct {
         self.clearRenderResult();
         self.clearPreviousFrames();
         self.selections.deinit(self.allocator);
-        self.previous_frame_visible_ranges_with_style.deinit();
+        self.previous_frame_visible_ranges_with_style.deinit(self.allocator);
     }
 
     fn readConfig(self: *SelectionsOverlay) void {
@@ -420,8 +420,8 @@ pub const SelectionsOverlay = struct {
             initialized += 1;
         }
 
-        var this_frame = std.array_list.Managed(?[]LineVisibleRangesWithStyle).init(self.allocator);
-        defer this_frame.deinit();
+        var this_frame: std.ArrayList(?[]LineVisibleRangesWithStyle) = .empty;
+        defer this_frame.deinit(self.allocator);
         errdefer {
             for (this_frame.items) |maybe_frame| {
                 if (maybe_frame) |frame| self.freeFrame(frame);
@@ -430,7 +430,7 @@ pub const SelectionsOverlay = struct {
 
         for (self.selections.items) |selection| {
             if (selection.isEmpty()) {
-                try this_frame.append(null);
+                try this_frame.append(self.allocator, null);
                 continue;
             }
             const previous = if (self.previous_frame_visible_ranges_with_style.items.len > this_frame.items.len)
@@ -438,7 +438,7 @@ pub const SelectionsOverlay = struct {
             else
                 null;
             const visible_ranges_with_style = try self.getVisibleRangesWithStyle(selection, context, previous);
-            try this_frame.append(visible_ranges_with_style);
+            try this_frame.append(self.allocator, visible_ranges_with_style);
             self.actualRenderOneSelection(
                 line_ranges,
                 visible_start_line_number,
@@ -449,7 +449,7 @@ pub const SelectionsOverlay = struct {
 
         // Replace the previous frame with this one.
         self.clearPreviousFrames();
-        try self.previous_frame_visible_ranges_with_style.appendSlice(this_frame.items);
+        try self.previous_frame_visible_ranges_with_style.appendSlice(self.allocator, this_frame.items);
 
         const result = try self.allocator.alloc(LineSelectionRender, line_count);
         var filled: usize = 0;
