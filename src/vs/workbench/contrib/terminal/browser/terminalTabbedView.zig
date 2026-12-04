@@ -661,11 +661,7 @@ fn show(setting: Config.Show, count: usize, narrow: bool) bool {
     };
 }
 
-pub fn contains(rect: ui.Rect, x: usize, y: usize) bool {
-    const left = ui.cell.snap(rect.x);
-    const top = ui.cell.snap(rect.y);
-    return x >= left and x - left < ui.cell.snap(rect.w) and y >= top and y - top < ui.cell.snap(rect.h);
-}
+pub const contains = @import("../../../../base/browser/ui/geometry.zig").contains;
 
 /// Vertical split divider as DOM: a one-cell column with the panel/terminal
 /// background and one `│` glyph per row, matching the former per-cell paint.

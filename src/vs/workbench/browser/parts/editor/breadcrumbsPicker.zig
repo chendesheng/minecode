@@ -149,7 +149,7 @@ const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeDat
 
 const async_tree_mod = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
-const goto_symbol = @import("../../../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
+const SymbolKinds = @import("../../../../editor/common/languages.zig").SymbolKinds;
 const markerSeverity = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity;
 
 pub const FileNode = struct {
@@ -808,7 +808,7 @@ pub const OutlinePicker = struct {
             if (col < inner_width) col += 1;
         }
         if (col < inner_width) {
-            const glyph = goto_symbol.glyph(item.symbol_kind orelse 0);
+            const glyph = SymbolKinds.terminalGlyph(item.symbol_kind orelse 0);
             if (glyph.len > 0) {
                 const allocator = doc.arena.allocator();
                 const visible = try clippedText(allocator, glyph, inner_width -| col);

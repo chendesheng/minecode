@@ -55,8 +55,6 @@ src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/co
 src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/inlayHints/browser/inlayHintsController.zig
 src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/rename/browser/rename.zig
 src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig
-src/vs/workbench/browser/parts/editor/breadcrumbsPicker.zig -> src/vs/workbench/contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig
-src/vs/workbench/browser/parts/editor/editorDropTarget.zig -> src/vs/workbench/contrib/terminal/browser/terminalTabbedView.zig
 src/vs/workbench/browser/parts/editor/editorGroupView.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorGroupView.zig -> src/vs/workbench/contrib/terminal/browser/terminalInstance.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig

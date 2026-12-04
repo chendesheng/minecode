@@ -269,7 +269,7 @@ const editor_groups = @import("../../../services/editor/common/editorGroupsServi
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const window = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
-const terminal_panel = @import("../../../contrib/terminal/browser/terminalTabbedView.zig");
+const geometry = @import("../../../../base/browser/ui/geometry.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const builtin = @import("builtin");
 
@@ -406,7 +406,7 @@ pub const EditorDropTarget = struct {
 
     pub fn dragTarget(self: *EditorDropTarget, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
         if (source.tab) |tab| {
-            if (tab.terminal_input != null and (if (self.host.terminal_panel_rect(self.host.context)) |rect| terminal_panel.contains(rect, mouse.x, mouse.y) else false))
+            if (tab.terminal_input != null and (if (self.host.terminal_panel_rect(self.host.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
                 return .terminal_panel;
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;
