@@ -57,7 +57,7 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 |---|---|---|---|
 | Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
-| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **18 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
+| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **17 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
 | `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **17 prod edges** | **Major divergence** (`editorPane` [17]) |
 | `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **4 prod edges** | **Major divergence** (all in `editorService.zig`) |
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
@@ -531,7 +531,7 @@ widgets around observables. Landing therefore needs a dedicated integration
 change that keeps both refactors; the branch is pushed separately so the work
 is preserved.
 
-Remaining production edges (**39 exception lines** at the last measurement)
+Remaining production edges (**38 exception lines** at the last measurement)
 are concentrated in three hubs that need the upstream pane/contribution
 registries: `editorPane.zig` (17 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
