@@ -24,6 +24,7 @@ const terminal_input = @import("../codeEditor/codeEditorWidgetTerminalInput.zig"
 const diff_view_model = @import("./diffEditorViewModel.zig");
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const derivedModule = @import("../../../../base/common/observableInternal/observables/derived.zig");
 const diff_editor_options = @import("./diffEditorOptions.zig");
 const diff_editor_editors = @import("./components/diffEditorEditors.zig");
 const accessible_module = @import("./components/accessibleDiffViewer.zig");
@@ -176,6 +177,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         options_observable: *observableModule.ObservableValue(Options, void),
         accessibility_help_keybinding: ?[]u8 = null,
         inline_mode_observable: *observableModule.ObservableValue(bool, void),
+        side_by_side_observable: *derivedModule.Derived(bool, void, void),
         width_based_layout: diff_editor_options.WidthBasedLayout = .{},
         smooth_resize: SmoothResize = .{},
 
@@ -523,6 +525,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer height_observable.destroy();
             const inline_mode_observable = try observableModule.observableValue(bool, void, allocator, "DiffEditorWidget.inlineMode", false, null);
             errdefer inline_mode_observable.destroy();
+            const side_by_side_observable = try derivedModule.derivedOpts(bool, allocator, .{ .debug_name = "DiffEditorWidget.sideBySide" }, inline_mode_observable, computeSideBySide, null);
+            errdefer side_by_side_observable.destroy();
             self.* = .{
                 .allocator = allocator,
                 .io = io,
@@ -549,6 +553,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .width_observable = width_observable,
                 .height_observable = height_observable,
                 .inline_mode_observable = inline_mode_observable,
+                .side_by_side_observable = side_by_side_observable,
             };
             return self;
         }
@@ -784,6 +789,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.width_observable.destroy();
             self.height_observable.destroy();
             self.inline_mode_observable.destroy();
+            self.side_by_side_observable.destroy();
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
             self.chrome.deinit();
@@ -1019,6 +1025,10 @@ pub fn DiffEditorWidget(comptime View: type) type {
             return self.inline_mode_observable.observable();
         }
 
+        pub fn sideBySideObservable(self: *Self) @import("../../../../base/common/observableInternal/base.zig").Observable(bool) {
+            return self.side_by_side_observable.observable();
+        }
+
         pub fn state(self: *const Self) ?*const DiffState {
             return if (self.hasModel()) self.view_model.stateRef() else null;
         }
@@ -1028,7 +1038,11 @@ pub fn DiffEditorWidget(comptime View: type) type {
         }
 
         pub fn sideBySide(self: *const Self) bool {
-            return !self.inlineMode();
+            return self.side_by_side_observable.get();
+        }
+
+        fn computeSideBySide(inline_mode: *observableModule.ObservableValue(bool, void), reader: *derivedModule.DerivedReader(void)) anyerror!bool {
+            return !reader.read(bool, inline_mode.observable());
         }
 
         fn setInlineMode(self: *Self, inline_mode: bool) !void {
