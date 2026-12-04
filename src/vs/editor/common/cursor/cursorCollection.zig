@@ -177,10 +177,10 @@ pub const CursorCollection = struct {
         if (self.cursors.items.len == 1) return;
         if (!self.context.cursorConfig.multiCursorMergeOverlapping) return;
 
-        var sorted = ArrayList(SortedCursor).init(self.allocator);
-        defer sorted.deinit();
+        var sorted: std.ArrayList(SortedCursor) = .empty;
+        defer sorted.deinit(self.allocator);
         for (self.cursors.items, 0..) |*cursor, i| {
-            try sorted.append(.{ .index = i, .selection = cursor.modelState.selection });
+            try sorted.append(self.allocator, .{ .index = i, .selection = cursor.modelState.selection });
         }
         std.sort.heap(SortedCursor, sorted.items, {}, compareSortedCursors);
 
