@@ -939,7 +939,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     var arena = std.heap.ArenaAllocator.init(pane.allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
-    var ordered = std.array_list.Managed(*Tab).init(scratch);
+    var ordered: std.ArrayList(*Tab) = .empty;
     try pane.orderedTabs(scratch, &ordered);
     const close_button = stringSetting(options.configuration, "workbench.editor.tabCloseButton", "right");
     const infos = try computeTabLabels(scratch, pane, ordered.items, options, tabCloseButtonVisible(close_button));

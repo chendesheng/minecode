@@ -525,8 +525,8 @@ pub fn EditorPart(comptime GroupView: type) type {
 
         pub fn mergeGroup(self: *Self, source: *GroupView, target: *GroupView, host: TransferHost) !void {
             if (source == target) return;
-            var ordered = std.array_list.Managed(*@import("editorPane.zig").Tab).init(self.allocator);
-            defer ordered.deinit();
+            var ordered: std.ArrayList(*@import("editorPane.zig").Tab) = .empty;
+            defer ordered.deinit(self.allocator);
             try source.orderedTabs(self.allocator, &ordered);
             for (ordered.items) |tab| {
                 _ = try source.moveEditor(target, tab, .{ .pinned = true, .active = true }, host.move);
@@ -604,14 +604,14 @@ pub fn EditorPart(comptime GroupView: type) type {
             const target = try self.splitGroup(source, orientation, direction == .LEFT or direction == .UP);
             errdefer self.destroyGroup(target, host);
 
-            var ordered = std.array_list.Managed(*@import("editorPane.zig").Tab).init(self.allocator);
-            defer ordered.deinit();
+            var ordered: std.ArrayList(*@import("editorPane.zig").Tab) = .empty;
+            defer ordered.deinit(self.allocator);
             try source.orderedTabs(self.allocator, &ordered);
             const active_index = source.activeIndex(ordered.items);
-            var copies = std.array_list.Managed(*@import("editorPane.zig").Tab).init(self.allocator);
-            defer copies.deinit();
+            var copies: std.ArrayList(*@import("editorPane.zig").Tab) = .empty;
+            defer copies.deinit(self.allocator);
             for (ordered.items) |tab| {
-                try copies.append(try target.copyEditor(tab, .{ .pinned = true, .active = true }, host.copy));
+                try copies.append(self.allocator, try target.copyEditor(tab, .{ .pinned = true, .active = true }, host.copy));
             }
             if (copies.items.len > 0) {
                 try target.activateTab(copies.items[@min(active_index, copies.items.len - 1)]);

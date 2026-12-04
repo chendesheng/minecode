@@ -151,7 +151,7 @@ pub const MarkdownPreviewManager = struct {
         const preview = try Tab.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
         {
             errdefer preview.deinit();
-            try target.tabs.ensureUnusedCapacity(1);
+            try target.tabs.ensureUnusedCapacity(target.allocator, 1);
             _ = try target.group.model.openEditor(preview.input, .{ .pinned = true, .active = true });
             try target.addTab(preview);
         }
@@ -179,7 +179,7 @@ pub const MarkdownPreviewManager = struct {
                 return err;
             };
             errdefer source.deinit();
-            try target.tabs.ensureUnusedCapacity(1);
+            try target.tabs.ensureUnusedCapacity(target.allocator, 1);
             _ = try target.group.model.openEditor(&input.base, .{ .active = true, .pinned = true });
             errdefer _ = target.group.model.closeEditor(&input.base, .UNKNOWN, true) catch {};
             try target.finishCopiedEditor(source, self.copy_host);

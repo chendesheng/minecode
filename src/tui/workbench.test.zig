@@ -1604,8 +1604,8 @@ test "Workbench: dragging over a tab strip previews the insertion and reorders o
 
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
-    var ordered = std.array_list.Managed(*Tab).init(allocator);
-    defer ordered.deinit();
+    var ordered: std.ArrayList(*Tab) = .empty;
+    defer ordered.deinit(allocator);
     try pane.orderedTabs(allocator, &ordered);
     try std.testing.expectEqual(@as(usize, 2), ordered.items.len);
     try std.testing.expect(std.mem.endsWith(u8, ordered.items[0].editor.path, "strip_b.txt"));
@@ -1668,8 +1668,8 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     const remaining = workbench.part.group_views.items[0];
-    var ordered = std.array_list.Managed(*Tab).init(allocator);
-    defer ordered.deinit();
+    var ordered: std.ArrayList(*Tab) = .empty;
+    defer ordered.deinit(allocator);
     try remaining.orderedTabs(allocator, &ordered);
     try std.testing.expectEqual(@as(usize, 2), ordered.items.len);
     try std.testing.expect(std.mem.endsWith(u8, ordered.items[0].editor.path, "strip_insert_b.txt"));

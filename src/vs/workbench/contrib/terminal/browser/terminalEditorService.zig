@@ -27,7 +27,7 @@ pub const TerminalEditorService = struct {
     pub fn openEditor(self: *TerminalEditorService, allocator: std.mem.Allocator, io: std.Io, factory: EditorViewFactory, pane: *GroupView, instance: *TerminalInstance) !*Tab {
         const tab = try Tab.initTerminal(factory, allocator, io, instance);
         errdefer tab.deinit();
-        try pane.tabs.ensureUnusedCapacity(1);
+        try pane.tabs.ensureUnusedCapacity(pane.allocator, 1);
         try self.instances.ensureUnusedCapacity(self.allocator, 1);
         _ = try pane.group.model.openEditor(tab.input, .{ .pinned = true, .active = true });
         try pane.addTab(tab);

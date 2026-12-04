@@ -341,7 +341,7 @@ pub const EditorService = struct {
         defer if (!registered) tab.deinit();
         if (self.opening) |opening| try opening.configureSingleDiff(tab.diff.?.widget);
 
-        try pane.tabs.ensureUnusedCapacity(1);
+        try pane.tabs.ensureUnusedCapacity(pane.allocator, 1);
         errdefer if (pane.group.model.indexOfExact(tab.input) != null) {
             _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
             pane.syncActivePane();
@@ -887,7 +887,7 @@ pub const EditorOpening = struct {
         const tab = try self.createMultiDiffTab(input, dims.width, dims.height, preserve_focus);
         var tab_owned = true;
         errdefer if (tab_owned) tab.deinit();
-        try pane.tabs.ensureUnusedCapacity(1);
+        try pane.tabs.ensureUnusedCapacity(pane.allocator, 1);
         var added_model = false;
         errdefer if (added_model) {
             _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};

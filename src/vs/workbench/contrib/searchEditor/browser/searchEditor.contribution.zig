@@ -104,7 +104,7 @@ pub const SearchEditorFactory = struct {
         try input.setMatchRanges(snapshot.match_ranges);
         try query.setLocations(snapshot.files);
         input.attach(self.window, .{ .context = self, .environment = searchEditorEnvironment, .extra_files = searchExtraFiles, .free_paths = searchFreePaths });
-        try pane.tabs.ensureUnusedCapacity(1);
+        try pane.tabs.ensureUnusedCapacity(pane.allocator, 1);
         _ = try pane.group.model.openEditor(tab.input, .{ .pinned = true, .active = true });
         errdefer _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
         try pane.addTab(tab);

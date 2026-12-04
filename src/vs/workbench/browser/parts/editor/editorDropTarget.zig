@@ -452,8 +452,8 @@ pub const EditorDropTarget = struct {
     fn onEditorDragStart(self: *EditorDropTarget, event: *EditorDrag.Event) !void {
         const source = event.source;
         self.host.clear_hover(self.host.context);
-        var tabs = std.array_list.Managed(*Tab).init(self.allocator);
-        defer tabs.deinit();
+        var tabs: std.ArrayList(*Tab) = .empty;
+        defer tabs.deinit(self.allocator);
         try source.pane.orderedTabs(self.allocator, &tabs);
         if (source.tab != null) {
             var index = tabs.items.len;
@@ -463,10 +463,10 @@ pub const EditorDropTarget = struct {
                     _ = tabs.orderedRemove(index);
                 }
             }
-            if (tabs.items.len == 0) try tabs.append(source.tab.?);
+            if (tabs.items.len == 0) try tabs.append(self.allocator, source.tab.?);
         }
         if (tabs.items.len == 0) return error.EmptyDrag;
-        event.data_transfer.payload = try tabs.toOwnedSlice();
+        event.data_transfer.payload = try tabs.toOwnedSlice(self.allocator);
 
         const close = tab_bar.closeButton(self.configuration.*);
         if (source.tab) |dragged| {

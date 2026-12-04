@@ -180,8 +180,8 @@ pub const EditorTabsControl = struct {
     /// The single-cell leading ellipsis is a terminal replacement for the
     /// browser's horizontally scrollable tab bar.
     pub fn showOverflowMenu(self: *EditorTabsControl, pane: *GroupView, anchor: context_menus.Anchor) !bool {
-        var ordered = std.array_list.Managed(*Tab).init(self.allocator);
-        defer ordered.deinit();
+        var ordered: std.ArrayList(*Tab) = .empty;
+        defer ordered.deinit(self.allocator);
         try pane.orderedTabs(self.allocator, &ordered);
         if (pane.hits.items.len >= ordered.items.len) return false;
         const menu = try context_menus.Menu.init(self.allocator, Context{ .owner = self, .group_id = pane.group.id }, Context.run);

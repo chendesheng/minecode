@@ -76,7 +76,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         allocator: Allocator,
         group: *editor_groups.EditorGroup,
-        tabs: std.array_list.Managed(View),
+        tabs: std.ArrayList(View),
         hits: std.array_list.Managed(TabHit),
         title_action_hit: ?tab_bar.TitleActionHit = null,
         title_control: title_mod.EditorTitleControl,
@@ -106,7 +106,7 @@ pub fn EditorGroupView(comptime View: type) type {
             return .{
                 .allocator = allocator,
                 .group = group,
-                .tabs = std.array_list.Managed(View).init(allocator),
+                .tabs = .empty,
                 .hits = std.array_list.Managed(TabHit).init(allocator),
                 .title_control = .{ .allocator = allocator },
                 .toolbar_hits = .init(allocator),
@@ -173,7 +173,7 @@ pub fn EditorGroupView(comptime View: type) type {
             self.on_did_focus.deinit();
             self.on_did_change_active_editor_pane.deinit();
             self.hits.deinit();
-            self.tabs.deinit();
+            self.tabs.deinit(self.allocator);
         }
 
         fn layoutDom(self: *Self, grid: *ui.Node, part_bounds: ui.Rect, visible: bool) !void {
@@ -288,12 +288,12 @@ pub fn EditorGroupView(comptime View: type) type {
         pub fn orderedTabs(
             self: *const Self,
             allocator: Allocator,
-            out: *std.array_list.Managed(View),
+            out: *std.ArrayList(View),
         ) !void {
             const editors = try self.group.model.getEditors(allocator, .SEQUENTIAL, false);
             defer allocator.free(editors);
             for (editors) |input| {
-                if (self.tabForInput(input)) |tab| try out.append(tab);
+                if (self.tabForInput(input)) |tab| try out.append(allocator, tab);
             }
         }
 
@@ -308,8 +308,8 @@ pub fn EditorGroupView(comptime View: type) type {
 
         /// The tab at model order `index`.
         pub fn tabAtIndex(self: *const Self, allocator: Allocator, index: usize) ?View {
-            var ordered = std.array_list.Managed(View).init(allocator);
-            defer ordered.deinit();
+            var ordered: std.ArrayList(View) = .empty;
+            defer ordered.deinit(allocator);
             self.orderedTabs(allocator, &ordered) catch return null;
             if (index >= ordered.items.len) return null;
             return ordered.items[index];
@@ -320,7 +320,7 @@ pub fn EditorGroupView(comptime View: type) type {
         pub fn restoreEditors(self: *Self, panes: anytype) !void {
             const editors = try self.group.model.getEditors(self.allocator, .SEQUENTIAL, false);
             defer self.allocator.free(editors);
-            try self.tabs.ensureUnusedCapacity(editors.len);
+            try self.tabs.ensureUnusedCapacity(self.allocator, editors.len);
             for (editors) |input| {
                 const tab = try panes.createPane(self.allocator, input) orelse continue;
                 try self.addTab(tab);
@@ -462,7 +462,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (options.sticky) _ = try self.group.model.stick(tab.input);
                 return tab;
             }
-            try dest.tabs.ensureUnusedCapacity(1);
+            try dest.tabs.ensureUnusedCapacity(dest.allocator, 1);
             try tab.ensureControllers();
             host.will_move(host.context, self, tab);
             // Open first, like upstream `doMoveOrCopyEditorAcrossGroups`: when the
@@ -817,7 +817,7 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn addTab(self: *Self, tab: View) !void {
-            try self.tabs.append(tab);
+            try self.tabs.append(self.allocator, tab);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(self.group.service);
             if (@hasDecl(@typeInfo(View).pointer.child, "attachWindow")) if (self.window) |window| tab.attachWindow(window);
             if (self.group.model.isActive(.{ .input = tab.editorInput() })) {
@@ -1093,8 +1093,8 @@ test "EditorGroupView: registers tabs in model order and tracks the active tab" 
     try std.testing.expectEqual(@as(usize, 2), view.count());
     try std.testing.expectEqual(&first_tab, view.activeTab().?);
 
-    var ordered = std.array_list.Managed(*TestTab).init(allocator);
-    defer ordered.deinit();
+    var ordered: std.ArrayList(*TestTab) = .empty;
+    defer ordered.deinit(allocator);
     try view.orderedTabs(allocator, &ordered);
     try std.testing.expectEqual(@as(usize, 2), ordered.items.len);
     try std.testing.expectEqual(&first_tab, ordered.items[0]);
