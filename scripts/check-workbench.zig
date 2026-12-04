@@ -14,6 +14,11 @@
 //  * every `*.test.zig` under `src/vs` is registered in the layer test root
 //    that owns its upstream path, so splitting test binaries cannot silently
 //    drop a suite.
+//  * sub-layer boundaries from the build-performance plan hold:
+//    `editor/common` does not import `editor/browser`, `editor/browser` does
+//    not import `editor/contrib`, and `workbench/{browser,services}` do not
+//    import `workbench/contrib` or `workbench/workbench.common.main.zig`.
+//    A shrinking exception file lists the remaining production edges.
 //
 // Named module imports cannot expose Workbench code: no build module maps to
 // `src/vs/workbench`, and the matrix is computed only from resolved paths.
@@ -24,6 +29,7 @@ const std = @import("std");
 const shell = "src/vs/workbench/browser/workbench.zig";
 const native_window = "src/tui/workbenchWindow.zig";
 const exceptions = @embedFile("workbench-imports.txt");
+const sub_layer_exceptions = @embedFile("workbench-sub-layer-imports.txt");
 
 /// Roots that register test files: the six layer roots that `zig build test`
 /// runs, plus the specialized opt-in suites (cassettes, gallery qualification,
@@ -84,6 +90,54 @@ fn folderOf(path: []const u8) ?Folder {
     return null;
 }
 
+const SubLayer = enum {
+    editor_common,
+    editor_browser,
+    editor_contrib,
+    workbench_browser,
+    workbench_services,
+    workbench_contrib,
+    workbench_api,
+    workbench_common_main,
+};
+
+fn subLayerOf(path: []const u8) ?SubLayer {
+    const prefix = "src/vs/";
+    if (!std.mem.startsWith(u8, path, prefix)) return null;
+    const rest = path[prefix.len..];
+    if (std.mem.startsWith(u8, rest, "editor/")) {
+        const tail = rest["editor/".len..];
+        const end = std.mem.indexOfScalar(u8, tail, '/') orelse return null;
+        const name = tail[0..end];
+        if (std.mem.eql(u8, name, "common")) return .editor_common;
+        if (std.mem.eql(u8, name, "browser")) return .editor_browser;
+        if (std.mem.eql(u8, name, "contrib")) return .editor_contrib;
+        return null;
+    }
+    if (std.mem.startsWith(u8, rest, "workbench/")) {
+        const tail = rest["workbench/".len..];
+        if (std.mem.eql(u8, tail, "workbench.common.main.zig")) return .workbench_common_main;
+        const end = std.mem.indexOfScalar(u8, tail, '/') orelse return null;
+        const name = tail[0..end];
+        if (std.mem.eql(u8, name, "browser")) return .workbench_browser;
+        if (std.mem.eql(u8, name, "services")) return .workbench_services;
+        if (std.mem.eql(u8, name, "contrib")) return .workbench_contrib;
+        if (std.mem.eql(u8, name, "api")) return .workbench_api;
+        return null;
+    }
+    return null;
+}
+
+fn subLayerViolation(from: SubLayer, to: SubLayer) bool {
+    return switch (from) {
+        .editor_common => to == .editor_browser,
+        .editor_browser => to == .editor_contrib,
+        .workbench_browser => to == .workbench_contrib or to == .workbench_common_main,
+        .workbench_services => to == .workbench_contrib or to == .workbench_api,
+        else => false,
+    };
+}
+
 fn isTestPath(path: []const u8) bool {
     if (std.mem.endsWith(u8, path, ".test.zig")) return true;
     return std.mem.indexOf(u8, path, "/test/") != null;
@@ -103,6 +157,17 @@ pub fn main(init: std.process.Init) !void {
             const trimmed = std.mem.trim(u8, line, " \t");
             if (trimmed.len == 0 or trimmed[0] == '#') continue;
             try allowed.put(allocator, trimmed, false);
+        }
+    }
+
+    var sub_allowed: std.StringHashMapUnmanaged(bool) = .empty;
+    defer sub_allowed.deinit(allocator);
+    {
+        var lines = std.mem.tokenizeAny(u8, sub_layer_exceptions, "\r\n");
+        while (lines.next()) |line| {
+            const trimmed = std.mem.trim(u8, line, " \t");
+            if (trimmed.len == 0 or trimmed[0] == '#') continue;
+            try sub_allowed.put(allocator, trimmed, false);
         }
     }
 
@@ -166,6 +231,21 @@ pub fn main(init: std.process.Init) !void {
             std.mem.replaceScalar(u8, imported, '\\', '/');
             const target = try std.fs.path.resolveAllocPosix(temp, &.{ std.fs.path.dirnamePosix(path) orelse ".", imported });
             const to = folderOf(target);
+            if (!test_edge) {
+                if (subLayerOf(path)) |from_layer| {
+                    if (subLayerOf(target)) |to_layer| {
+                        if (subLayerViolation(from_layer, to_layer)) {
+                            const sub_edge = try std.fmt.allocPrint(temp, "{s} -> {s}", .{ path, target });
+                            if (sub_allowed.getPtr(sub_edge)) |found| {
+                                found.* = true;
+                            } else {
+                                std.log.err("sub-layer import: {s}:{d}: {s}", .{ path, lineOf(source, token.loc.start), sub_edge });
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+            }
             if (from != null and to != null and from.? != to.?) {
                 const counts = &matrix[@backingInt(from.?)][@backingInt(to.?)];
                 if (test_edge) {
@@ -236,6 +316,17 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
+    var sub_it = sub_allowed.iterator();
+    var sub_remaining: usize = 0;
+    while (sub_it.next()) |entry| {
+        if (entry.value_ptr.*) {
+            sub_remaining += 1;
+            continue;
+        }
+        std.log.err("remove obsolete sub-layer exception: {s}", .{entry.key_ptr.*});
+        ok = false;
+    }
+
     var it = allowed.iterator();
     while (it.next()) |entry| {
         if (entry.value_ptr.*) continue;
@@ -258,6 +349,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("\n", .{});
     }
 
+    std.debug.print("sub-layer production exceptions: {d}\n", .{sub_remaining});
     if (!ok or !saw_shell or !saw_native) return error.WorkbenchBoundary;
 }
 
