@@ -115,7 +115,7 @@ pub const GhostText = struct {
         self.replacement_end = range.endColumn;
         self.version = self.editor.model.getVersionId();
         self.anchor = pos;
-        self.installDecorations(pos, replacement, after, common);
+        self.installDecorations(pos, text, after, common);
         return true;
     }
 
@@ -399,3 +399,27 @@ pub const GhostText = struct {
         return .{ .context = self, .get_id = id, .get_position = position, .width = width, .height = height, .build = build, .focus_node = focus, .is_focused = isFocused };
     }
 };
+
+test "GhostText: injected decoration retains owned text after caller proposal is freed" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "foo", "ghost.ts", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    try editor.setCursorPosition(Position.init(1, 4));
+
+    var ghost: GhostText = .{ .editor = editor };
+    defer ghost.clear();
+
+    const proposed = try allocator.dupe(u8, "foobar");
+    try std.testing.expect(try ghost.show(Range.init(1, 1, 1, 4), proposed));
+    @memset(proposed, 'X');
+    allocator.free(proposed);
+
+    const injected = try editor.model.getInjectedTextInLine(1);
+    defer editor.model.getAllocator().free(injected);
+    try std.testing.expectEqual(@as(usize, 1), injected.len);
+    try std.testing.expectEqualStrings("bar", injected[0].options.content);
+}

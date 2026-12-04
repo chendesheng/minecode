@@ -881,7 +881,9 @@ comptime {
     _ = @import("./vs/editor/common/languageFeatureRegistry.zig");
     _ = @import("./vs/editor/common/services/languageFeaturesService.zig");
     _ = @import("./vs/editor/common/languages/inlineCompletions.zig");
+    _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig");
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/model/singleTextEditHelpers.zig");
+    _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig");
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/model/inlineCompletionIsVisible.zig");
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/model/computeGhostText.zig");
     _ = @import("./vs/editor/contrib/inlineCompletions/browser/model/textModelValueReference.zig");

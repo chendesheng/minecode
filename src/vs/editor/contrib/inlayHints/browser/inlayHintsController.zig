@@ -270,11 +270,15 @@ pub const InlayHintsController = struct {
         self.active_item = null;
         self.active_part_index = null;
         if (self.active != null) self.on_will_change_hints.fire({}) catch {};
-        if (self.model) |model| if (self.decorations.len > 0) {
-            const empty = model.deltaDecorations(self.decorations, &.{}, 0) catch &.{};
-            self.editor.allocator.free(empty);
-        };
-        self.editor.allocator.free(self.decorations);
+        if (self.model) |model| {
+            if (self.decorations.len > 0) {
+                const empty = model.deltaDecorations(self.decorations, &.{}, 0) catch &.{};
+                model.getAllocator().free(empty);
+            }
+            model.getAllocator().free(self.decorations);
+        } else {
+            self.editor.allocator.free(self.decorations);
+        }
         self.decorations = &.{};
         self.parts = &.{};
         if (self.active) |request| request.deinit();
@@ -369,7 +373,9 @@ pub const InlayHintsController = struct {
             self.typing_line = null;
         }
         self.parts = parts.items;
-        self.decorations = try request.model.deltaDecorations(&.{}, decorations.items, 0);
+        const next = try request.model.deltaDecorations(self.decorations, decorations.items, 0);
+        request.model.getAllocator().free(self.decorations);
+        self.decorations = next;
     }
 
     pub fn partAt(self: *InlayHintsController, event: EditorMouseEvent) ?*Part {
@@ -487,3 +493,65 @@ pub const InlayHintsController = struct {
         } else if (part.index < part.item.hint.label.len) locations.openPart(self.editor.allocator, part.item.hint.label[part.index], services.opener, services.commands) catch {};
     }
 };
+
+test "InlayHintsController: re-rendering active hints replaces old decorations instead of orphaning them" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var registry = Registry.init(allocator);
+    defer registry.deinit();
+    var queue: dispatch.Queue = .{ .io = io };
+    defer queue.deinitWindowEvents();
+    const editor = try Editor.createFromText(allocator, io, "const x = 1;", "inlay-rerender.ts", 40, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    const Provider = struct {
+        fn request(_: *anyopaque, a: std.mem.Allocator, _: *TextModel, _: Range, callback: languages.InlayHintsCallback) anyerror!IDisposable {
+            const labels = try a.alloc(languages.InlayHintLabelPart, 1);
+            labels[0] = .{ .label = ": number" };
+            const hints = try a.alloc(languages.InlayHint, 1);
+            hints[0] = .{
+                .position = .{ .lineNumber = 1, .column = 8 },
+                .label = labels,
+                .kind = .Type,
+            };
+            callback.complete(callback.context, .{ .hints = hints });
+            return .none;
+        }
+    };
+    const registration = try registry.register(.{ .language = "*" }, .{
+        .context = @ptrFromInt(@alignOf(usize)),
+        .request_inlay_hints = Provider.request,
+    });
+    defer registration.dispose();
+
+    const NoopHost = struct {
+        fn open(_: *anyopaque, _: @import("../../../../base/common/stdUri.zig").Components, _: ?@import("../../../../platform/editor/common/editor.zig").ITextEditorSelection) void {}
+        fn execute(_: *anyopaque, _: languages.Command) anyerror!void {}
+    };
+    const controller = try InlayHintsController.getOrCreate(editor, .{
+        .registry = &registry,
+        .window = &queue,
+        .opener = .{ .context = @ptrFromInt(@alignOf(usize)), .open_resource = NoopHost.open },
+        .commands = .{ .context = @ptrFromInt(@alignOf(usize)), .execute = NoopHost.execute },
+    }, .{});
+    try controller.begin();
+    try std.testing.expectEqual(@as(usize, 1), controller.parts.len);
+
+    // Re-rendering (as happens on Ctrl/Alt hover) must replace the existing
+    // model decorations rather than leaving the first batch orphaned.
+    try controller.renderHints();
+    const injected = try editor.model.getInjectedTextInLine(1);
+    defer editor.model.getAllocator().free(injected);
+    try std.testing.expectEqual(@as(usize, 1), injected.len);
+    try std.testing.expectEqualStrings(": number", injected[0].options.content);
+
+    // Clearing the active fragments destroys their arena; no orphaned
+    // decorations may remain on the model.
+    controller.clearActive();
+    const after_clear = try editor.model.getInjectedTextInLine(1);
+    defer editor.model.getAllocator().free(after_clear);
+    try std.testing.expectEqual(@as(usize, 0), after_clear.len);
+}
