@@ -846,9 +846,14 @@ stress and strict reference-conformance reports run separately.
 
 `.github/workflows/release.yml` builds the release archives for Linux x86_64,
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using
-`-Donig-static=true` so the binary has no runtime `libonig` dependency. A
-pushed `v*` tag creates a GitHub release with the archives and SHA-256
-checksums; `workflow_dispatch` builds the same artifacts without publishing.
+`-Donig-static=true` so the binary has no runtime `libonig` dependency. Every
+push to `main` produces downloadable, commit-versioned archives and SHA-256
+checksums in the workflow's artifacts (for example, `0.4.0-g0123456789ab`).
+A pushed `v*` tag additionally publishes the archives to GitHub Releases;
+tagged archives retain their tag-based names for installer compatibility,
+while the embedded version includes build metadata (`0.4.0+g0123456789ab`).
+Both builds report the full commit on the second line of `minecode --version`.
+`workflow_dispatch` builds snapshot artifacts without publishing.
 
 Release packaging installs the runtime-only Node manifest in
 `host/runtime/package.json` beside `lib/minecode`. Build-only packages such as

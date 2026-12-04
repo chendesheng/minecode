@@ -48,6 +48,10 @@ Installs to `~/.local/opt/minecode/` with a launcher at `~/.local/bin/minecode`
 ZIP from [Releases](https://github.com/chendesheng/minecode/releases) and run
 `.\bin\minecode.exe .` (see [install layout](docs/usage.md#install-layout)).
 
+For the latest development build, download a commit-versioned archive from
+the [Release workflow](https://github.com/chendesheng/minecode/actions/workflows/release.yml)
+run for a push to `main`. Tagged releases remain the default for the installer.
+
 **Build from source** (requires Zig 0.17+):
 
 ```sh

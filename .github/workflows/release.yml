@@ -2,12 +2,14 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to package (without the leading v; defaults to 0.0.0-dev)'
+        description: 'Base version (without the leading v; defaults to build.zig.zon)'
         required: false
         type: string
 
@@ -15,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -90,25 +92,41 @@ jobs:
       - name: Resolve release version
         id: version
         shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            version="${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          short_commit=${commit:0:12}
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            # Keep the published archive names compatible with install.sh.
+            package_version=${GITHUB_REF_NAME#v}
+            version="$package_version+g$short_commit"
           else
-            version="${{ inputs.version }}"
-            version="${version#v}"
+            base=${REQUESTED_VERSION#v}
+            if [ -z "$base" ]; then
+              base=$(sed -n 's/^[[:space:]]*\.version = "\([^"]*\)",/\1/p' build.zig.zon)
+            fi
+            test -n "$base"
+            version="$base-g$short_commit"
+            package_version=$version
           fi
-          if [ -z "$version" ]; then
-            version="0.0.0-dev"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$package_version" in
+            ""|*[!A-Za-z0-9._-]*) echo "Invalid package version: $package_version" >&2; exit 1 ;;
+          esac
+          {
+            echo "version=$version"
+            echo "package_version=$package_version"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
       - name: Build minecode
         shell: bash
         run: |
-          zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }}
+          zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
       - name: Install the Node host runtime
         shell: bash
         run: |
-          zig build host -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }}
+          zig build host -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
       - name: Verify the binary and runtime assets
         shell: bash
         run: |
@@ -116,6 +134,13 @@ jobs:
           bin=zig-out/bin/minecode
           if [ -f "$bin.exe" ]; then bin="$bin.exe"; fi
           test -f "$bin"
+          # The aarch64 musl build is cross-compiled on an x86_64 runner.
+          if [ "${{ matrix.package_target }}" != linux-aarch64-musl ]; then
+            actual=$("$bin" --version | tr -d '\r')
+            printf '%s\n' "$actual"
+            test "$(printf '%s\n' "$actual" | sed -n '1p')" = "${{ steps.version.outputs.version }}"
+            test "$(printf '%s\n' "$actual" | sed -n '2p')" = "${{ steps.version.outputs.commit }}"
+          fi
           test -d zig-out/share/minecode/extensions
           test -f zig-out/lib/minecode/extensionHost.mjs
           while IFS= read -r name; do
@@ -133,18 +158,21 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          bash scripts/package-release.sh "${{ steps.version.outputs.version }}" "${{ matrix.package_target }}" dist
+          bash scripts/package-release.sh "${{ steps.version.outputs.package_version }}" "${{ matrix.package_target }}" dist "${{ steps.version.outputs.version }}"
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
-          name: minecode-${{ matrix.name }}
-          path: dist/*
+          name: minecode-${{ steps.version.outputs.version }}-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
           if-no-files-found: error
           retention-days: 14
 
   publish:
     name: Publish GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Package an installed minecode tree for a release.
 #
-# Usage: scripts/package-release.sh <version> <target> [output-dir]
+# Usage: scripts/package-release.sh <version> <target> [output-dir] [product-version]
 # MINECODE_INSTALL_ROOT can select a separate Zig install prefix.
 #
 # The executable resolves its runtime assets relative to its own directory:
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
-    echo "usage: $0 <version> <target> [output-dir]" >&2
+    echo "usage: $0 <version> <target> [output-dir] [product-version]" >&2
     exit 2
 fi
 
@@ -20,6 +20,7 @@ version=${1#v}
 target=$2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${3:-"$root/dist"}
+product_version=${4:-"$version"}
 install_root=${MINECODE_INSTALL_ROOT:-"$root/zig-out"}
 
 case "$version" in
@@ -128,7 +129,7 @@ cp "$root/README.md" "$stage/README.md"
 if [ -f "$root/THIRD_PARTY_NOTICES.md" ]; then
     cp "$root/THIRD_PARTY_NOTICES.md" "$stage/THIRD_PARTY_NOTICES.md"
 fi
-printf '%s\n' "$version" > "$stage/VERSION"
+printf '%s\n' "$product_version" > "$stage/VERSION"
 
 copy_license() {
     source=$1
