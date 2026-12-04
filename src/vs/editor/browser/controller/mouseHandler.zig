@@ -29,7 +29,7 @@ pub const TerminalMouseHost = struct {
     begin_scrollbar_drag: *const fn (context: *anyopaque, x: usize, y: usize) void,
     end_scrollbar_drag: *const fn (context: *anyopaque) void,
     scrollbar_dragging: *const fn (context: *anyopaque) bool,
-    drag_scrollbar: *const fn (context: *anyopaque, y: usize) void,
+    drag_scrollbar: *const fn (context: *anyopaque, x: usize, y: usize) void,
     toggle_fold: *const fn (context: *anyopaque, x: usize, y: usize) anyerror!bool,
     dispatch_navigation: *const fn (context: *anyopaque, data: @import("../view/viewController.zig").IMouseDispatchData) void,
     select_on_line_numbers: *const fn (context: *anyopaque) bool,
@@ -144,7 +144,7 @@ pub const TerminalMouseHandler = struct {
             },
             .move => {
                 if (host.scrollbar_dragging(host.context)) {
-                    host.drag_scrollbar(host.context, event.y);
+                    host.drag_scrollbar(host.context, event.x, event.y);
                     return false;
                 }
                 if (self.active and (event.button == .left or event.button == .middle)) {
@@ -201,7 +201,7 @@ test "terminal mouse handler tracks a press, drag and release" {
         fn notDragging(_: *anyopaque) bool {
             return false;
         }
-        fn noWheel(_: *anyopaque, _: usize) void {}
+        fn noWheel(_: *anyopaque, _: usize, _: usize) void {}
         fn noFold(_: *anyopaque, _: usize, _: usize) anyerror!bool {
             return false;
         }

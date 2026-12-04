@@ -1759,8 +1759,8 @@ Library constraints:
   rounded offset/delta math at row resolution. A row shares one
   foreground color, so markers are hidden on the cells the thumb covers.
   Cells have no alpha, so the marker colors are composited over the dark
-  editor background. There is no minimap, horizontal scrollbar, pixel-lane
-  width, border or smooth scrolling.
+  editor background. There is no minimap, pixel-lane width, border or smooth
+  scrolling.
 - Gutter width follows the existing `gutterWidthFor` logic; line numbers are
   right-aligned with `text_align = .right`.
 - Text soft-wraps at the terminal width by default. `editor.wordWrap` is
@@ -1769,7 +1769,15 @@ Library constraints:
   horizontal `ui.ScrollView` viewport. Wheel/Shift+wheel and the `scrollLeft`/
   `scrollRight` commands scroll it, the caret and reveal paths keep the cursor
   visible, and cursor/mouse/content-widget coordinates subtract the offset.
-  There is still no horizontal scrollbar.
+  An overflowing text viewport now reserves one bottom row for the horizontal
+  scrollbar, following VS Code's `HorizontalScrollbar` with a proportional
+  one-column-minimum thumb and the same `ScrollbarState` pointer math.
+  The retained track and slider consume the existing `ViewLayout` dimensions
+  and position; clicks jump (or page) and dragging changes scroll-left without
+  moving the caret. The row hides when the content fits or when there is no
+  spare text row. Unlike the browser's translucent overlay, reserving a row
+  keeps text and the caret legible. The vertical ruler and fixed gutter
+  remain independent; scrollbar arrows and pixel-based fades are omitted.
   The line-break computer reads the model's last-visited line. The terminal
   dispatches each decoded sidebar mouse move to the sash in input order.
 - The old `src/tui/screen.zig`/`render.zig` path is gone.
@@ -2744,7 +2752,7 @@ replacing them with `ui` DOM nodes is in the
   focused element keeps it focused, matching Chrome's dynamic behavior; only
   removing the node clears focus (silently).
 - The one-line input has no system clipboard (host hooks only), no
-  double-click word selection, no horizontal scrollbar and no validation
+  double-click word selection and no validation
   message/context view; history (`HistoryInputBox`) stays host-owned. Its
   selection and editing are codepoint based, so combining marks/graphemes are
   not grouped. For a box built into a `Document`, focus/blur listeners keep
@@ -2756,8 +2764,9 @@ replacing them with `ui` DOM nodes is in the
 - The editor scrollbar/overview ruler is a right-aligned 1.5-cell strip with
   three half-cell marker lanes projected to half rows; the 1.5-cell thumb
   covers markers on its rows and resolves its top/bottom edges to half-cell
-  half blocks and quadrants. It has no pixel lanes, minimap, horizontal
-  scrollbar, rounded/smooth slider, translucent marker alpha or diagnostics
+  half blocks and quadrants. The horizontal scrollbar uses a one-cell-high
+  track with a proportional thumb when text overflows. It has no pixel lanes,
+  minimap, rounded/smooth slider, translucent marker alpha or diagnostics
   markers; a marker row can represent many document lines. There is no
   generic scrollable
   viewport (the editor scrolls its top view line; the preview rebuilds), glyph

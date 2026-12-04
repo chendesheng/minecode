@@ -26,7 +26,7 @@ libghostty-vt. Upstream files are never modified; ported code mirrors
 
 | | |
 | --- | --- |
-| **Editor** | TextMate highlighting and VS Code themes, soft wrap, folding, sticky scroll, bracket colorization/guides, multi-cursor, find/replace, suggest/snippets, hover, comments and mouse selection. |
+| **Editor** | TextMate highlighting and VS Code themes, soft wrap, folding, sticky scroll, horizontal scrollbar, bracket colorization/guides, multi-cursor, find/replace, suggest/snippets, hover, comments and mouse selection. |
 | **Workbench** | Activity bar, side bar, panel, status bar, tabs, split groups with drag and drop, quick open, command palette, breadcrumbs, outline, Problems, settings, keybindings, session restore and zen mode. |
 | **CLI** | `--help`/`--version`, `--goto`, file diff, three-way merge result editing, and headless Open VSX list/install/uninstall/update with VSIX support. See [usage](docs/usage.md#command-line). |
 | **Navigation** | File explorer with sticky folders, ripgrep search and Search Editor, symbol navigation with side-by-side targets and inline peek lists, Git Source Control (Changes, commit Graph, quick diff, branch checkout and sync/publish from the status bar) and side-by-side/inline diff editor., and native Markdown outline/breadcrumbs/folding/sticky sections/links/definitions/rename/diagnostics. |

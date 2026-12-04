@@ -1285,6 +1285,7 @@ pub const Editor = struct {
         }
         self.view_layout = try ViewLayout.init(allocator, self.view_lines.getViewLineCount(), text_width, self.textHeight());
         errdefer self.view_layout.deinit();
+        self.view_layout.setViewportWrapping(self.getWrappingInfo().is_viewport_wrapping);
         _ = try self.view_layout.onDidScroll().listen(self, onViewLayoutScroll);
         _ = try self.view_layout.onDidContentSizeChange().listen(self, onContentSizeChanged);
         const context = try allocator.create(CursorContext);
@@ -2106,7 +2107,15 @@ pub const Editor = struct {
         if (self.cursors) |*cursors| cursors.stopTrackingSelections();
     }
 
+    pub fn horizontalScrollbarHeight(self: *const Editor) usize {
+        return if (self.hasModel()) self.view_layout.horizontal_scrollbar_height else 0;
+    }
+
     pub fn textHeight(self: *const Editor) usize {
+        return @max(1, self.scrollableAreaHeight() -| self.horizontalScrollbarHeight());
+    }
+
+    pub fn scrollableAreaHeight(self: *const Editor) usize {
         const reserved: usize = if (self.status_row) 1 else 0;
         return @max(@as(usize, 1), self.screen_height -| reserved -| self.top_inset_rows);
     }
@@ -2702,6 +2711,7 @@ pub const Editor = struct {
     }
 
     fn onViewLayoutScroll(event: scrollable_mod.ScrollEvent, editor: *Editor) anyerror!void {
+        editor.cursor_config.pageSize = editor.textHeight();
         editor.emitViewEvent(.{ .ViewScrollChanged = view_events.ViewScrollChangedEvent.init(event) });
         for (editor.scroll_listeners.items) |listener| listener.callback(listener.context);
     }
@@ -3353,6 +3363,7 @@ pub const Editor = struct {
             self.effectiveWrappingColumn(text_width),
             self.wrapping_indent,
         )) {
+            self.view_layout.setMaxLineWidth(0);
             self.view_layout.onFlushed(self.view_lines.getViewLineCount());
             self.emitViewEvent(.{ .ViewFlushed = .{} });
             self.emitViewEvent(.{ .ViewLineMappingChanged = .{} });
@@ -3365,7 +3376,8 @@ pub const Editor = struct {
     /// the terminal size, status row and scrollbar reservation.
     fn syncViewportDimensions(self: *Editor) void {
         self.view_layout.onFlushed(self.view_lines.getViewLineCount());
-        self.view_layout.setViewport(self.textAreaWidth(), self.textHeight());
+        self.view_layout.setViewportWrapping(self.getWrappingInfo().is_viewport_wrapping);
+        self.view_layout.setViewport(self.textAreaWidth(), self.scrollableAreaHeight());
     }
 
     fn resetCursorViewState(self: *Editor) !void {

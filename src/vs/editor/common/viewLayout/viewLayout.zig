@@ -35,6 +35,9 @@ pub const ViewLayout = struct {
     viewport_height: f64 = 0,
     max_line_width: f64 = 0,
     overlay_min_width: f64 = 0,
+    viewport_wrapping: bool = false,
+    horizontal_scrollbar_enabled: bool = false,
+    horizontal_scrollbar_height: usize = 0,
     content_width: f64 = 0,
     content_height: f64 = 0,
     /// Port of the upstream `ViewLayout` configuration read by
@@ -108,24 +111,46 @@ pub const ViewLayout = struct {
         self.applyDimensions(true);
     }
 
+    /// The browser overlays its horizontal scrollbar. A terminal cannot
+    /// layer a translucent slider on text, so reserve one row when needed.
+    pub fn configureHorizontalScrollbar(self: *ViewLayout, enabled: bool) void {
+        if (self.horizontal_scrollbar_enabled == enabled) return;
+        self.horizontal_scrollbar_enabled = enabled;
+        self.applyDimensions(true);
+    }
+
+    pub fn setViewportWrapping(self: *ViewLayout, enabled: bool) void {
+        if (self.viewport_wrapping == enabled) return;
+        self.viewport_wrapping = enabled;
+        self.applyDimensions(true);
+    }
+
     fn applyDimensions(self: *ViewLayout, use_raw_scroll_positions: bool) void {
         const lines_total = self.lines_layout.getLinesTotalHeight() catch @as(f64, @floatFromInt(self.lines_layout.getLineCount()));
+        // Upstream _computeContentWidth: viewport wrapping does not add
+        // scrollBeyondLastColumn (nor the terminal's already-reserved ruler).
+        const extra_horizontal: f64 = @floatFromInt(self.scroll_beyond_last_column);
+        const content_width = if (self.viewport_wrapping)
+            self.max_line_width
+        else
+            @max(@max(self.max_line_width + extra_horizontal, self.lines_layout.getWhitespaceMinWidth()), self.overlay_min_width);
+        self.horizontal_scrollbar_height = @intFromBool(self.horizontal_scrollbar_enabled and
+            self.viewport_width >= 2 and self.viewport_height >= 2 and content_width > self.viewport_width);
+        const viewport_height = self.viewport_height - @as(f64, @floatFromInt(self.horizontal_scrollbar_height));
         // Upstream `_getContentHeight`: the viewport remainder below the last
         // line is scrollable so the last line can reach the top.
         const content_height = if (self.scroll_beyond_last_line)
-            lines_total + @max(0, self.viewport_height - self.line_height - self.padding_bottom)
+            lines_total + @max(0, viewport_height - self.line_height - self.padding_bottom)
         else
             lines_total;
-        const extra_horizontal: f64 = @floatFromInt(self.scroll_beyond_last_column);
-        const content_width = @max(@max(self.max_line_width, self.lines_layout.getWhitespaceMinWidth()), self.overlay_min_width) + extra_horizontal;
         const change = ContentSizeChangedEvent.init(self.content_width, self.content_height, content_width, content_height);
         self.content_width = content_width;
         self.content_height = content_height;
         self.scrollable.setScrollDimensions(.{
             .width = self.viewport_width,
-            .height = self.viewport_height,
+            .height = viewport_height,
             .scrollWidth = @max(self.viewport_width, content_width),
-            .scrollHeight = @max(self.viewport_height, content_height),
+            .scrollHeight = @max(viewport_height, content_height),
         }, use_raw_scroll_positions);
         if (!change.isNoOp()) self.on_did_content_size_change.fire(change) catch {};
     }
@@ -487,4 +512,28 @@ test "view layout: content size event is independent of viewport-clamped scroll 
     try testing.expectEqual(ContentSizeChangedEvent.init(0, 6, 12, 6), observer.last.?);
     try testing.expectEqual(@as(f64, 12), layout.getContentWidth());
     try testing.expectEqual(@as(f64, 80), layout.getScrollWidth());
+}
+
+test "view layout: horizontal scrollbar reserves a row only while content overflows" {
+    var layout = try ViewLayout.init(testing.allocator, 5, 10, 5);
+    defer layout.deinit();
+    layout.configure(false, 0, 0, 0);
+    layout.configureHorizontalScrollbar(true);
+    try testing.expectEqual(@as(usize, 0), layout.horizontal_scrollbar_height);
+    layout.setMaxLineWidth(25);
+    try testing.expectEqual(@as(usize, 1), layout.horizontal_scrollbar_height);
+    try testing.expectEqual(@as(i32, 4), layout.getCurrentViewport().height);
+    layout.setScrollPositionNow(.{ .scrollTop = 100, .scrollLeft = 100 });
+    try testing.expectEqual(@as(f64, 1), layout.getCurrentScrollTop());
+    try testing.expectEqual(@as(f64, 15), layout.getCurrentScrollLeft());
+    layout.setViewport(30, 5);
+    try testing.expectEqual(@as(usize, 0), layout.horizontal_scrollbar_height);
+    try testing.expectEqual(@as(i32, 5), layout.getCurrentViewport().height);
+    try testing.expectEqual(@as(f64, 0), layout.getCurrentScrollTop());
+    try testing.expectEqual(@as(f64, 0), layout.getCurrentScrollLeft());
+    layout.setViewport(10, 1);
+    try testing.expectEqual(@as(usize, 0), layout.horizontal_scrollbar_height);
+    layout.setViewport(10, 5);
+    layout.configureHorizontalScrollbar(false);
+    try testing.expectEqual(@as(usize, 0), layout.horizontal_scrollbar_height);
 }

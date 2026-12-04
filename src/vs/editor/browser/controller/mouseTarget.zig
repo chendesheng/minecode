@@ -27,6 +27,7 @@ pub const Geometry = struct {
     scroll_top: usize = 0,
     view_line_count: usize,
     scrollbar_width: usize,
+    horizontal_scrollbar_height: usize = 0,
     /// Horizontal scroll offset in cells.
     scroll_left: usize = 0,
 };
@@ -69,6 +70,11 @@ pub fn createMouseTarget(host: TerminalMouseHost, x: usize, y: usize) !MouseTarg
         return .{ .element = element, .type = .content_empty, .mouse_column = mouse_column };
     }
     const content_y = y - geometry.top_inset;
+    if (content_y == geometry.text_height and geometry.horizontal_scrollbar_height > 0 and
+        x >= geometry.gutter_width and x < geometry.cols -| geometry.scrollbar_width)
+    {
+        return .{ .element = element, .type = .scrollbar, .mouse_column = mouse_column };
+    }
     if (content_y >= geometry.text_height) {
         return .{ .element = element, .type = .status, .mouse_column = mouse_column };
     }

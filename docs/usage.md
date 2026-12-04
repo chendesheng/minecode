@@ -166,7 +166,13 @@ default multicursor modifier; `editor.multiCursorModifier` changes that
 modifier where the terminal reports it (the mouse protocol does not report
 the macOS Command key). Clicking below the last line places the caret at the end of the
 document. Sticky scope rows navigate to the scope, and Shift-click navigates
-to its end.
+to its end. When an editor line exceeds the available width, a horizontal
+scrollbar appears below the text. Click its track or drag the thumb to scroll
+without moving the caret. Horizontal wheel/Shift-wheel also scrolls the text;
+use **View: Toggle Word Wrap** to switch between wrapping and horizontal scrolling.
+Set `editor.scrollbar.horizontal` to `hidden` to hide the bar without disabling
+horizontal scrolling; `editor.scrollbar.scrollByPage` makes track clicks page
+instead of jump.
 
 ## Extension tests
 

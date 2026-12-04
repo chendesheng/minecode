@@ -68,6 +68,7 @@ comptime {
     _ = @import("./vs/base/common/deadlineTimer.zig");
     _ = @import("./vs/base/common/scrollable.zig");
     _ = @import("./vs/base/browser/ui/scrollbar/scrollbarState.zig");
+    _ = @import("./vs/base/browser/ui/scrollbar/horizontalScrollbar.zig");
     _ = @import("./vs/base/test/browser/ui/scrollbar/scrollbarState.test.zig");
     _ = @import("./vs/base/test/browser/ui/list/rangeMap.test.zig");
     _ = @import("./vs/base/test/browser/ui/list/listView.test.zig");

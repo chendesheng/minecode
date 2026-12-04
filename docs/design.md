@@ -2109,8 +2109,8 @@ template and shared helpers.
   Tabs, activity overflow, sidebar views, terminal and status-bar entries use
   owner context-menu actions. Tab and sash double-click behavior follows the
   corresponding parts. Horizontal wheel/Shift+wheel
-  scroll the line content when wrapping is off; the editor still has no
-  horizontal scrollbar.
+  scroll the line content when it overflows; the bottom horizontal scrollbar
+  accepts track clicks and thumb drags without moving the caret.
 
 ### Keyboard and focus
 
@@ -2509,8 +2509,13 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   thumb hit box covers every row its painted half-cell edge touches, and the
   caret does not move. Cells have no alpha, so the upstream translucent colors
   are composited over the dark background. The read-only `--preview` mode does
-  not reserve this column. No minimap, pixel lanes, horizontal scrollbar or
-  smooth scrolling.
+  not reserve this column. The horizontal scrollbar follows VS Code's
+  `HorizontalScrollbar` and `ScrollbarState`, using the editor's measured
+  scroll width and scroll-left offset. The terminal reserves one bottom row
+  when content overflows (rather than overlaying a translucent slider on
+  text); its track spans the text viewport, excluding gutter and ruler. Track
+  clicks, page scrolling and thumb drags change `ViewLayout` without moving
+  the caret. No minimap, pixel lanes, scrollbar arrows or smooth scrolling.
 - Editing: `Enter`, `Tab`/`Shift-Tab`, `Backspace`, `Delete`, bracketed paste.
 - `Ctrl-A` selects all; `Escape` clears the selection.
 - Smart select: `Shift-Alt-Right` expands and `Shift-Alt-Left` shrinks every
@@ -2894,8 +2899,7 @@ a palette item.
 - Known limitations: `MoveLinesCommand` does not yet implement VS Code's
   `Full` auto-indent branch (plain line moves only); line sorting is bytewise
   rather than locale-aware; the overview-ruler/scrollbar column is
-  row-quantized (no pixel lanes, translucent alpha, minimap or horizontal
-  scrollbar); guides are not drawn on wrapped continuation lines, horizontal
+  row-quantized (no pixel lanes, translucent alpha or minimap); guides are not drawn on wrapped continuation lines, horizontal
   bracket guide segments are not painted, and a bracket guide is suppressed
   where text occupies the same cell; advanced snippet variable services,
   asynchronous resolve, markdown details rendering, Unicode case mapping for

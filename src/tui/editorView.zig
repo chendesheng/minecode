@@ -985,8 +985,10 @@ pub const View = struct {
     pub fn dispatchMouse(self: *View, event: *ui.MouseEvent) !bool {
         try self.ensureRendered();
         if (event.kind != .wheel) {
-            const hovered = mouseIsScrollbarHit(self, event.x, event.y);
-            if (self.terminal_view_host.viewRef().scrollbarPart().setHovered(hovered)) self.invalidate();
+            const horizontal_hovered = self.isHorizontalScrollbarHit(event.x, event.y);
+            const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
+            if (scrollbar.setHorizontalHovered(horizontal_hovered)) self.invalidate();
+            if (scrollbar.setHovered(!horizontal_hovered and mouseIsScrollbarHit(self, event.x, event.y))) self.invalidate();
         }
         const mouse_target_data = try self.mouseTargetAt(event.x, event.y);
         if (self.editor.on_did_mouse_event.hasListeners()) {
@@ -1052,17 +1054,23 @@ pub const View = struct {
 
     fn mouseIsScrollbarHit(context: *anyopaque, x: usize, y: usize) bool {
         const self: *View = @ptrCast(@alignCast(context));
-        return self.isScrollbarCell(x) and
-            y < self.editor.textHeight() and
-            !self.pointInWidget(x, y);
+        return !self.pointInWidget(x, y) and (self.isHorizontalScrollbarHit(x, y) or
+            (self.isScrollbarCell(x) and y >= self.top_inset_rows and y - self.top_inset_rows < self.editor.textHeight()));
     }
 
     fn mouseBeginScrollbarDrag(context: *anyopaque, x: usize, y: usize) void {
         const self: *View = @ptrCast(@alignCast(context));
-        self.terminal_view_host.viewRef().scrollbarPart().beginDrag(
+        const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
+        if (self.isHorizontalScrollbarHit(x, y)) {
+            scrollbar.beginHorizontalDrag(self.editor, x - self.editor.gutterWidth(), self.terminal_view_host.options.get(.scrollbar).scroll_by_page);
+            self.invalidate();
+            return;
+        }
+        scrollbar.endDrag();
+        scrollbar.beginDrag(
             self.editor,
             x,
-            y,
+            y -| self.top_inset_rows,
             self.editor.screen_width,
             self.scrollbar_width,
             self.editor.textHeight(),
@@ -1071,7 +1079,9 @@ pub const View = struct {
 
     fn mouseEndScrollbarDrag(context: *anyopaque) void {
         const self: *View = @ptrCast(@alignCast(context));
-        self.terminal_view_host.viewRef().scrollbarPart().endDrag();
+        const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
+        if (scrollbar.isDragging()) self.invalidate();
+        scrollbar.endDrag();
     }
 
     fn mouseScrollbarDragging(context: *anyopaque) bool {
@@ -1079,11 +1089,16 @@ pub const View = struct {
         return self.terminal_view_host.viewRef().scrollbarPart().isDragging();
     }
 
-    fn mouseDragScrollbar(context: *anyopaque, y: usize) void {
+    fn mouseDragScrollbar(context: *anyopaque, x: usize, y: usize) void {
         const self: *View = @ptrCast(@alignCast(context));
-        _ = self.terminal_view_host.viewRef().scrollbarPart().dragTo(
+        const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
+        if (scrollbar.horizontal.drag != null) {
+            scrollbar.dragHorizontalTo(self.editor, x -| self.editor.gutterWidth());
+            return;
+        }
+        _ = scrollbar.dragTo(
             self.editor,
-            y,
+            y -| self.top_inset_rows,
             self.editor.textHeight(),
         );
     }
@@ -1136,6 +1151,12 @@ pub const View = struct {
             .mods = mods,
         };
         self.dispatchAt(click_target, &click);
+    }
+
+    fn isHorizontalScrollbarHit(self: *View, x: usize, y: usize) bool {
+        return self.editor.horizontalScrollbarHeight() > 0 and
+            y == self.top_inset_rows + self.editor.textHeight() and
+            x >= self.editor.gutterWidth() and x < self.editor.textAreaRight() and !self.pointInWidget(x, y);
     }
 
     fn isScrollbarCell(self: *View, x: usize) bool {
@@ -1221,6 +1242,7 @@ pub const View = struct {
             .scroll_top = self.editor.scrollTop(),
             .view_line_count = self.editor.viewLineCount(),
             .scrollbar_width = self.scrollbar_width,
+            .horizontal_scrollbar_height = self.editor.horizontalScrollbarHeight(),
             .top_inset = self.top_inset_rows,
             .scroll_left = self.editor.scrollLeft(),
         };
@@ -1404,6 +1426,7 @@ pub const View = struct {
         }
         self.terminal_view_host.setWordWrapIndicatorColor(themedColor(palette, "editorWordWrapIndicator.foreground", .{ 150, 150, 150 }));
         self.terminal_view_host.viewRef().scrollbarPart().setTheme(.{
+            .track = themedColor(palette, "editor.background", .{ 30, 30, 30 }),
             .thumb = themedColor(palette, "scrollbarSlider.background", .{ 108, 108, 108 }),
             .thumb_hover = themedColor(palette, "scrollbarSlider.hoverBackground", .{ 160, 160, 160 }),
             .thumb_active = themedColor(palette, "scrollbarSlider.activeBackground", .{ 200, 200, 200 }),
@@ -2369,7 +2392,6 @@ pub const View = struct {
         const gutter = @min(editor.gutterWidth(), cols -| scrollbar_width);
         const text_width = @max(@as(usize, 1), cols -| gutter -| scrollbar_width);
         const text_right = @min(cols, gutter + text_width);
-        const text_height = editor.textHeight();
         const total = editor.viewLineCount();
         const top = editor.topViewLine();
         const tab_size = editor.tabSize();
@@ -2377,6 +2399,9 @@ pub const View = struct {
         if (top <= total) {
             try self.terminal_view_host.renderViewport();
         }
+        // ViewLines measures content width during renderText, which can
+        // reserve or release the horizontal scrollbar row in ViewLayout.
+        const text_height = editor.textHeight();
         const scroll_left = try self.syncLineScroll(gutter, text_width, text_height);
         const content_scroll_width = @max(
             text_width,
@@ -7845,4 +7870,59 @@ test "View: embedded editor releases its mounted document before view-zone clipp
     try std.testing.expect(!child.isMounted());
     try std.testing.expectEqual(@as(usize, 3), state.removed);
     try parent.paint();
+}
+
+test "View: horizontal scrollbar paints and scrolls the edit area without moving the caret" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try Editor.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five", "horizontal.txt", 30, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .Same, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(@as(usize, 1), editor.horizontalScrollbarHeight());
+    try std.testing.expectEqual(@as(usize, 4), editor.textHeight());
+    const gutter = editor.gutterWidth();
+    const right = editor.textAreaRight();
+    const row = editor.textHeight();
+    const cursor = editor.modelCursorPosition();
+    const bar = view.terminal_view_host.viewRef().scrollbarPart();
+    const track = bar.horizontal_track.?;
+    const thumb_color = ui.cell.packColor(color(scrollbar_thumb_color));
+    const grid = view.surface.grid();
+    try std.testing.expectEqual(thumb_color, grid.bg[grid.index(gutter, row)]);
+    try std.testing.expect(grid.bg[grid.index(right - 1, row)] != thumb_color);
+    try std.testing.expectEqual(editorBrowser.MouseTargetType.scrollbar, (try view.mouseTargetAt(gutter, row)).type);
+
+    var press = testMouse(.down, gutter, row);
+    _ = try view.dispatchMouse(&press);
+    var drag = testMouse(.move, right - 1, row);
+    _ = try view.dispatchMouse(&drag);
+    var release = testMouse(.up, right - 1, row);
+    _ = try view.dispatchMouse(&release);
+    try std.testing.expectEqual(editor.maxScrollLeft(), editor.scrollLeft());
+    try std.testing.expectEqual(cursor, editor.modelCursorPosition());
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expect(bar.horizontal_track.? == track);
+    const scrolled = view.surface.grid();
+    try std.testing.expectEqual(ui.cell.packColor(bar.theme.track), scrolled.bg[scrolled.index(gutter, row)]);
+    try std.testing.expectEqual(ui.cell.packColor(bar.theme.thumb_hover), scrolled.bg[scrolled.index(right - 1, row)]);
+
+    var jump = testMouse(.down, gutter, row);
+    _ = try view.dispatchMouse(&jump);
+    try std.testing.expectEqual(@as(usize, 0), editor.scrollLeft());
+    var up = testMouse(.up, gutter, row);
+    _ = try view.dispatchMouse(&up);
+    editor.setViewport(100, 6);
+    try view.refresh();
+    try std.testing.expectEqual(@as(usize, 0), editor.horizontalScrollbarHeight());
+    try std.testing.expect(bar.horizontal_track == null);
+    try std.testing.expectEqual(@as(usize, 5), editor.textHeight());
 }

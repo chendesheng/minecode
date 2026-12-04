@@ -24,11 +24,13 @@ const editorBrowser = @import("../../editorBrowser.zig");
 const RetainedViewPartHost = editorBrowser.RetainedViewPartHost;
 const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const decorationsOverviewRuler = @import("../overviewRuler/decorationsOverviewRuler.zig");
+const HorizontalScrollbar = @import("../../../../base/browser/ui/scrollbar/horizontalScrollbar.zig").HorizontalScrollbar;
 const scrollbar_state = @import("../../../../base/browser/ui/scrollbar/scrollbarState.zig");
 
 /// Host-resolved scrollbar colors. The terminal does not track hover per cell;
 /// the active drag state uses the upstream active thumb color.
 pub const Theme = struct {
+    track: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
     thumb: ui.Color = .{ .r = 108, .g = 108, .b = 108 },
     thumb_hover: ui.Color = .{ .r = 160, .g = 160, .b = 160 },
     thumb_active: ui.Color = .{ .r = 200, .g = 200, .b = 200 },
@@ -48,6 +50,9 @@ pub const TerminalScrollbar = struct {
     /// marker paint changed.
     overview: decorationsOverviewRuler.DecorationsOverviewRuler = .{},
     theme: Theme = .{},
+    horizontal: HorizontalScrollbar = .{},
+    horizontal_track: ?*ui.Node = null,
+    horizontal_thumb: ?*ui.Node = null,
     column: ?*ui.Node = null,
     cells: std.array_list.Managed(Cell),
     column_left: usize = 0,
@@ -81,6 +86,8 @@ pub const TerminalScrollbar = struct {
     /// Drops the retained node pointers when the document that owns them is
     /// being cleared or replaced. The nodes are not touched.
     pub fn resetNodes(self: *TerminalScrollbar) void {
+        self.horizontal_track = null;
+        self.horizontal_thumb = null;
         self.cells.clearRetainingCapacity();
         self.column = null;
         self.column_left = 0;
@@ -102,7 +109,7 @@ pub const TerminalScrollbar = struct {
     }
 
     pub fn isDragging(self: *const TerminalScrollbar) bool {
-        return self.drag != null;
+        return self.drag != null or self.horizontal.drag != null;
     }
 
     pub fn setTheme(self: *TerminalScrollbar, theme: Theme) void {
@@ -111,6 +118,93 @@ pub const TerminalScrollbar = struct {
 
     pub fn endDrag(self: *TerminalScrollbar) void {
         self.drag = null;
+        self.horizontal.drag = null;
+    }
+
+    pub fn setHorizontalHovered(self: *TerminalScrollbar, hovered: bool) bool {
+        if (self.horizontal.hovered == hovered) return false;
+        self.horizontal.hovered = hovered;
+        return true;
+    }
+
+    pub fn horizontalState(editor: *const Editor) scrollbar_state.ScrollbarState {
+        const width = editor.textAreaWidth();
+        return HorizontalScrollbar.state(width, width + editor.maxScrollLeft(), editor.scrollLeft());
+    }
+
+    pub fn beginHorizontalDrag(self: *TerminalScrollbar, editor: *Editor, column: usize, scroll_by_page: bool) void {
+        self.endDrag();
+        if (self.horizontal.beginDrag(horizontalState(editor), column, scroll_by_page)) |desired| {
+            applyHorizontalScrollPosition(editor, desired);
+        }
+    }
+
+    pub fn dragHorizontalTo(self: *TerminalScrollbar, editor: *Editor, column: usize) void {
+        if (self.horizontal.dragTo(column)) |desired| applyHorizontalScrollPosition(editor, desired);
+    }
+
+    fn applyHorizontalScrollPosition(editor: *Editor, desired: f64) void {
+        const max = editor.maxScrollLeft();
+        const clamped = @min(@as(f64, @floatFromInt(max)), @max(0, desired));
+        _ = editor.setScrollLeft(@intFromFloat(@round(clamped)));
+    }
+
+    /// The horizontal track is a sibling of the overview ruler, anchored
+    /// below the text viewport and excluding the gutter and ruler columns.
+    pub fn renderHorizontal(
+        self: *TerminalScrollbar,
+        doc: *ui.Document,
+        root: *ui.Node,
+        editor: *Editor,
+        gutter: usize,
+        host: ?*RetainedViewPartHost,
+    ) !void {
+        const state_x = horizontalState(editor);
+        if (editor.horizontalScrollbarHeight() == 0 or !state_x.isNeeded()) {
+            if (self.horizontal_track) |track| {
+                if (host) |retained| retained.removeSubtree(track);
+                doc.destroy(track);
+                self.horizontal_track = null;
+                self.horizontal_thumb = null;
+                self.horizontal.drag = null;
+            }
+            return;
+        }
+        const track_style: ui.Style = .{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(gutter) },
+            .top = .{ .cells = @floatFromInt(editor.textHeight()) },
+            .width = .{ .cells = state_x.getRectangleLargeSize() },
+            .height = .{ .cells = 1 },
+            .background = self.theme.track,
+        };
+        const thumb_style: ui.Style = .{
+            .position = .absolute,
+            .left = .{ .cells = state_x.getSliderPosition() },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = state_x.getSliderSize() },
+            .height = .{ .cells = 1 },
+            .background = if (self.horizontal.drag != null) self.theme.thumb_active else if (self.horizontal.hovered) self.theme.thumb_hover else self.theme.thumb,
+        };
+        if (self.horizontal_track == null) {
+            const track = try doc.createElement(.div);
+            track.setStyle(track_style);
+            const thumb = try doc.createElement(.div);
+            thumb.setStyle(thumb_style);
+            _ = try track.appendChild(thumb);
+            _ = try root.appendChild(track);
+            self.horizontal_track = track;
+            self.horizontal_thumb = thumb;
+            if (host) |retained| try retained.addSubtree(track);
+        } else {
+            const track = self.horizontal_track.?;
+            const thumb = self.horizontal_thumb.?;
+            if (!std.meta.eql(track.style().*, track_style) or !std.meta.eql(thumb.style().*, thumb_style)) {
+                track.setStyle(track_style);
+                thumb.setStyle(thumb_style);
+                if (host) |retained| try retained.rebuildSubtree(track);
+            }
+        }
     }
 
     /// Port of the scrollbar slider's pointer-down behavior. Starts a drag,
@@ -310,7 +404,11 @@ pub const TerminalScrollbar = struct {
                 doc.destroy(cell.node);
             }
         }
-        self.resetNodes();
+        self.cells.clearRetainingCapacity();
+        self.column = null;
+        self.column_left = 0;
+        self.column_width = 0;
+        self.column_height = 0;
     }
 };
 

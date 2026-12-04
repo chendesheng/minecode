@@ -232,6 +232,8 @@ pub const View = struct {
             host,
         );
 
+        try self.scrollbar.renderHorizontal(options.doc, options.scrollbar_root, options.editor, options.gutter, host);
+
         try self.overlay_widgets.renderRetainedWithOverflow(
             options.doc,
             options.overlay_widgets_root,

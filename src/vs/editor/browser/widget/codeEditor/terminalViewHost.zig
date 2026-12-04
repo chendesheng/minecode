@@ -512,6 +512,8 @@ pub const TerminalViewHost = struct {
     /// gutter. One terminal row is one line height.
     fn syncScrollLayoutOptions(self: *TerminalViewHost) void {
         const padding = self.options.get(.padding);
+        const scrollbar = self.options.get(.scrollbar);
+        self.editor.viewLayout().configureHorizontalScrollbar(scrollbar.horizontal != .Hidden and scrollbar.horizontal_scrollbar_size > 0);
         self.editor.viewLayout().configure(
             self.options.get(.scrollBeyondLastLine),
             self.options.get(.scrollBeyondLastColumn),

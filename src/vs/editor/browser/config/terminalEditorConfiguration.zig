@@ -467,6 +467,38 @@ pub fn applyViewSettings(
             }
         }
     }
+    if (readString(reader, "editor.scrollbar.horizontal", language_id, resource)) |text| {
+        const visibility: ?scrollable.ScrollbarVisibility =
+            if (std.mem.eql(u8, text, "visible")) .Visible else if (std.mem.eql(u8, text, "hidden")) .Hidden else if (std.mem.eql(u8, text, "auto")) .Auto else null;
+        if (visibility) |value| {
+            var scrollbar = options.get(.scrollbar);
+            if (scrollbar.horizontal != value) {
+                scrollbar.horizontal = value;
+                mark(changed, .scrollbar, true);
+                any = true;
+                options.set(.scrollbar, scrollbar);
+            }
+        }
+    }
+    if (readInt(reader, "editor.scrollbar.horizontalScrollbarSize", language_id, resource)) |value| {
+        const size: f64 = @floatFromInt(std.math.clamp(value, 0, 1000));
+        var scrollbar = options.get(.scrollbar);
+        if (scrollbar.horizontal_scrollbar_size != size) {
+            scrollbar.horizontal_scrollbar_size = size;
+            mark(changed, .scrollbar, true);
+            any = true;
+            options.set(.scrollbar, scrollbar);
+        }
+    }
+    if (readBool(reader, "editor.scrollbar.scrollByPage", language_id, resource)) |value| {
+        var scrollbar = options.get(.scrollbar);
+        if (scrollbar.scroll_by_page != value) {
+            scrollbar.scroll_by_page = value;
+            mark(changed, .scrollbar, true);
+            any = true;
+            options.set(.scrollbar, scrollbar);
+        }
+    }
     if (readInt(reader, "editor.lineDecorationsWidth", language_id, resource)) |value| {
         const width: f64 = @floatFromInt(std.math.clamp(value, 0, 200));
         const previous = options.get(.lineDecorationsWidth);
@@ -997,6 +1029,9 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try settings.set("editor.allowVariableLineHeights", .{ .bool = false });
     try settings.set("editor.scrollBeyondLastLine", .{ .bool = false });
     try settings.set("editor.scrollBeyondLastColumn", .{ .integer = 3 });
+    try settings.set("editor.scrollbar.horizontal", .{ .string = "hidden" });
+    try settings.set("editor.scrollbar.horizontalScrollbarSize", .{ .integer = 0 });
+    try settings.set("editor.scrollbar.scrollByPage", .{ .bool = true });
     try settings.set("editor.quickSuggestions", .{ .bool = false });
     try settings.set("editor.inlayHints.maximumLength", .{ .integer = 30 });
     try settings.set("editor.quickSuggestionsDelay", .{ .integer = 250 });
@@ -1037,6 +1072,10 @@ test "terminalEditorConfiguration: view settings map onto computed options" {
     try std.testing.expect(!options.get(.allowVariableLineHeights));
     try std.testing.expect(!options.get(.scrollBeyondLastLine));
     try std.testing.expectEqual(@as(i32, 3), options.get(.scrollBeyondLastColumn));
+    try std.testing.expectEqual(scrollable.ScrollbarVisibility.Hidden, options.get(.scrollbar).horizontal);
+    try std.testing.expectEqual(@as(f64, 0), options.get(.scrollbar).horizontal_scrollbar_size);
+    try std.testing.expect(options.get(.scrollbar).scroll_by_page);
+    try std.testing.expect(changed[@backingInt(EditorOption.scrollbar)]);
     try std.testing.expect(changed[@backingInt(EditorOption.allowVariableLineHeights)]);
     try std.testing.expect(changed[@backingInt(EditorOption.scrollBeyondLastLine)]);
     try std.testing.expect(changed[@backingInt(EditorOption.scrollBeyondLastColumn)]);
