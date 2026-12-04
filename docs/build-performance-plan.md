@@ -57,11 +57,11 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 |---|---|---|---|
 | Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
-| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **49 prod edges → 49-file SCC** | **Major divergence** (`codeEditorWidgetTerminal` [17], `editorCss` [10], `diffEditorWidget` [8], `codeEditorWidgetTerminalInput` [6], …) |
-| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **34 prod edges** | **Major divergence** (`editorPane` [20], `quickaccess` [3], `workbenchCss` [3], `editorGroupView` [2], `editorTitleControl` [2], …) |
+| `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **32 prod edges** | **Major divergence** (`codeEditorWidgetTerminal` [17], `codeEditorWidgetTerminalInput` [6], `editorCss` [1], …) |
+| `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **27 prod edges** | **Major divergence** (`editorPane` [20], `quickaccess` [3], `editorTitleControl` [2], `editorGroupView` [1], `textDiffEditor` [1]) |
 | `workbench/services → workbench/contrib` | **0 edges (acyclic!)** | **7 prod edges** | **Major divergence** (all in `editorService.zig`) |
-| `workbench/browser → workbench.common.main` | **0 edges** | **1 prod edge** | **Divergence** (`workbench.zig:94` imports `workbench.common.main.zig`) |
-| `workbench/services → workbench/api` | **0 edges** | **5 prod edges** | **Divergence** (`extHost.protocol.zig` [3], `positionConverter.zig` [2]) |
+| `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
+| `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
 | `workbench/common → workbench/services` | Present (part of upstream core workbench SCC) | 3 prod edges | Matches upstream |
 | `editor/common` internal (`languages` ↔ `model`) | 35-file SCC | 38-file SCC | Matches upstream |
 
@@ -278,10 +278,10 @@ Execute in 4 small, independently reviewable PRs (matching the pattern of `docs/
 3. **Break `editor/browser → editor/contrib` (49 edges → 0)**:
    - Split [editorCss.zig](file:///Users/roy/Sources/vscode-textbuffer/src/vs/editor/browser/editorCss.zig) (10 edges): keep core `editor/browser` sheets in `editorCss.zig`; move contrib sheet registration to `editor/contrib/editorContribCss.zig` (or register each sheet when its contribution initializes).
    - Decouple `codeEditorWidgetTerminal.zig` (17), `codeEditorWidgetTerminalInput.zig` (6), `diffEditorWidget.zig` (8), `view.zig`/`margin.zig`/`terminalViewHost.zig`/`terminalEditorView.zig` (8) via `IEditorContribution` registry / service interfaces (matching upstream `codeEditorWidget.ts` where `editor/browser` never imports `editor/contrib`).
-4. **Break `workbench/{browser,services} → workbench/contrib` (41 edges) & `services → api` (5 edges)**:
+4. **Break `workbench/{browser,services} → workbench/contrib` (34 edges)**:
    - Decouple `editorPane.zig` (20 edges) and `editorService.zig` (7 edges) via `editorPaneRegistry.zig` and `EditorInput` factories/descriptors registered by each contrib (`files`, `mediaPreview`, `multiDiffEditor`, `extensions`, `preferences`, `terminal`, `markdown`, `searchEditor`, `webviewPanel`).
-   - Register contrib CSS sheets (`workbenchCss.zig`, 3 edges) and quick-access providers (`quickaccess.zig`, 3 edges) from `workbench.common.main.zig`.
-   - Move shared protocol/converter types (`positionConverter.zig`, `extHost.protocol.zig` identifiers) or decouple `services/extensions` ↔ `workbench/api` per upstream boundaries.
+   - Register quick-access providers (`quickaccess.zig`, 3 edges) from `workbench.common.main.zig`.
+   - The `services → api` boundary is now clean: the generated protocol identifiers and unsupported-actor fallback live in `api/common/extHostProxy.zig` and are injected into the extension host manager and RPC protocol.
 5. **Enforce in [scripts/check-workbench.zig](file:///Users/roy/Sources/vscode-textbuffer/scripts/check-workbench.zig)**:
    - Add sub-layer boundary checks (`editor/common ↛ editor/browser`, `editor/browser ↛ editor/contrib`, `workbench/{browser,services} ↛ workbench/contrib`, `workbench/browser ↛ workbench.common.main.zig`) with a shrinking exception file so regressions cannot creep back in.
 
@@ -495,8 +495,12 @@ The diff editor's language-service bundle is now defined in
 widget's eight contribution-type imports. The editor group also reuses the
 shared cell-geometry helper, carries the active pane id in the window context,
 and no longer names the terminal instance type in its copy callback.
+`api/common/extHostProxy.zig` now owns every generated protocol lookup, and
+the extension host manager receives its two concrete proxy identifiers and
+RPC fallback through options, so `workbench/services` no longer imports
+`workbench/api`.
 
-Remaining production edges (69 exception lines at the last measurement) are
+Remaining production edges (66 exception lines at the last measurement) are
 concentrated in a few hubs that need registries or type-erased contracts:
 `editorPane.zig` (20 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
