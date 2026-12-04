@@ -23,7 +23,7 @@ pub const FileMatch = struct {
     name: []u8,
     id: []u8,
     parent_folder: *FolderMatch,
-    matches_list: std.array_list.Managed(*Match),
+    matches_list: std.ArrayList(*Match),
     match_map: std.StringHashMap(*Match),
     contexts: std.AutoHashMap(usize, []u8),
     selected: ?*Match = null,
@@ -50,7 +50,7 @@ pub const FileMatch = struct {
             .name = name,
             .id = id,
             .parent_folder = parent_folder,
-            .matches_list = std.array_list.Managed(*Match).init(allocator),
+            .matches_list = .empty,
             .removed_matches = std.StringHashMap(void).init(allocator),
             .match_map = std.StringHashMap(*Match).init(allocator),
             .contexts = std.AutoHashMap(usize, []u8).init(allocator),
@@ -67,7 +67,7 @@ pub const FileMatch = struct {
         self.removed_matches.deinit();
         self.on_dispose.fire({}) catch {};
         for (self.matches_list.items) |match| match.deinit();
-        self.matches_list.deinit();
+        self.matches_list.deinit(self.allocator);
         self.match_map.deinit();
         var context_iterator = self.contexts.valueIterator();
         while (context_iterator.next()) |value| self.allocator.free(value.*);
@@ -133,12 +133,12 @@ pub const FileMatch = struct {
         }
 
         // Keep the old nodes alive until the replacement set is complete.
-        var matches_list = std.array_list.Managed(*Match).init(self.allocator);
+        var matches_list: std.ArrayList(*Match) = .empty;
         var match_map = std.StringHashMap(*Match).init(self.allocator);
         var selected: ?*Match = null;
         defer {
             for (matches_list.items) |match| match.deinit();
-            matches_list.deinit();
+            matches_list.deinit(self.allocator);
             match_map.deinit();
         }
         for (raw) |result| {
@@ -149,7 +149,7 @@ pub const FileMatch = struct {
                     continue;
                 }
                 errdefer match.deinit();
-                try matches_list.ensureUnusedCapacity(1);
+                try matches_list.ensureUnusedCapacity(self.allocator, 1);
                 try match_map.put(match.id, match);
                 matches_list.appendAssumeCapacity(match);
                 if (self.selected) |old| {
@@ -227,7 +227,7 @@ pub const FileMatch = struct {
             return;
         }
         errdefer match.deinit();
-        try self.matches_list.ensureUnusedCapacity(1);
+        try self.matches_list.ensureUnusedCapacity(self.allocator, 1);
         try self.match_map.put(match.id, match);
         self.matches_list.appendAssumeCapacity(match);
         if (trigger) self.notify(true, false);
