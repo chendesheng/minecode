@@ -307,9 +307,9 @@ pub const EditorDocument = struct {
     /// document, not any particular editor view that happens to be mounted;
     /// the workbench working copy forwards them to its service. The editor
     /// owns the lists so it never references the workbench working-copy types.
-    dirty_listeners: std.array_list.Managed(ChangeListener),
-    content_listeners: std.array_list.Managed(ChangeListener),
-    save_listeners: std.array_list.Managed(ChangeListener),
+    dirty_listeners: std.ArrayList(ChangeListener),
+    content_listeners: std.ArrayList(ChangeListener),
+    save_listeners: std.ArrayList(ChangeListener),
     /// Save/reload owner for a file-backed document, supplied by the
     /// workbench. Null for editor-only and generated documents.
     file_lifecycle: ?FileLifecycle = null,
@@ -409,9 +409,9 @@ pub const EditorDocument = struct {
             .encoding_name = encoding_name,
             .on_did_change_encoding = Emitter(void).init(allocator),
             .on_will_dispose = .init(allocator),
-            .dirty_listeners = .init(allocator),
-            .content_listeners = .init(allocator),
-            .save_listeners = .init(allocator),
+            .dirty_listeners = .empty,
+            .content_listeners = .empty,
+            .save_listeners = .empty,
             .saved_version = model.getAlternativeVersionId(),
             .refs = 1,
             .editors = std.array_list.Managed(*Editor).init(allocator),
@@ -473,9 +473,9 @@ pub const EditorDocument = struct {
         self.on_will_dispose.deinit();
         self.editors.deinit();
         self.on_did_change_encoding.deinit();
-        self.dirty_listeners.deinit();
-        self.content_listeners.deinit();
-        self.save_listeners.deinit();
+        self.dirty_listeners.deinit(self.allocator);
+        self.content_listeners.deinit(self.allocator);
+        self.save_listeners.deinit(self.allocator);
         // Mirror the old single-owner teardown order: registry/arena data
         // before the model, then undo, then the language service and codec.
         self.language_config_service.deinit();
@@ -810,10 +810,10 @@ pub const Editor = struct {
     /// `on_did_change_dirty` only when this flips, so tab labels can follow
     /// the editor without polling.
     dirty_state: bool,
-    working_copy_dirty_listeners: std.array_list.Managed(ChangeListener),
-    working_copy_content_listeners: std.array_list.Managed(ChangeListener),
-    scroll_listeners: std.array_list.Managed(ChangeListener),
-    working_copy_save_listeners: std.array_list.Managed(ChangeListener),
+    working_copy_dirty_listeners: std.ArrayList(ChangeListener),
+    working_copy_content_listeners: std.ArrayList(ChangeListener),
+    scroll_listeners: std.ArrayList(ChangeListener),
+    working_copy_save_listeners: std.ArrayList(ChangeListener),
     on_did_change_dirty: Emitter(void),
     on_will_dispose: Emitter(void),
     on_did_layout_change: Emitter(void),
@@ -1129,10 +1129,10 @@ pub const Editor = struct {
             .multicursor_session = null,
             .after_edit = undefined,
             .dirty_state = false,
-            .working_copy_dirty_listeners = .init(allocator),
-            .working_copy_content_listeners = .init(allocator),
-            .scroll_listeners = .init(allocator),
-            .working_copy_save_listeners = .init(allocator),
+            .working_copy_dirty_listeners = .empty,
+            .working_copy_content_listeners = .empty,
+            .scroll_listeners = .empty,
+            .working_copy_save_listeners = .empty,
             .on_will_change_model = .init(allocator),
             .on_did_change_model = .init(allocator),
             .on_did_change_dirty = .init(allocator),
@@ -1828,10 +1828,10 @@ pub const Editor = struct {
         self.on_did_type.deinit();
         self.on_did_change_read_only.deinit();
         self.on_did_change_configuration.deinit();
-        self.working_copy_dirty_listeners.deinit();
-        self.working_copy_content_listeners.deinit();
-        self.scroll_listeners.deinit();
-        self.working_copy_save_listeners.deinit();
+        self.working_copy_dirty_listeners.deinit(self.allocator);
+        self.working_copy_content_listeners.deinit(self.allocator);
+        self.scroll_listeners.deinit(self.allocator);
+        self.working_copy_save_listeners.deinit(self.allocator);
         self.shortcut_commands.deinit();
         self.on_did_change_dirty.deinit();
         self.on_did_layout_change.deinit();
@@ -3410,7 +3410,7 @@ pub const Editor = struct {
     }
 
     pub fn addScrollListener(self: *Editor, listener: ChangeListener) void {
-        self.scroll_listeners.append(listener) catch {};
+        self.scroll_listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeScrollListener(self: *Editor, listener: ChangeListener) void {
@@ -5745,7 +5745,7 @@ pub const Editor = struct {
 
     /// Marks an external-change conflict (the file changed while dirty).
     pub fn addWorkingCopyDirtyListener(self: *Editor, listener: ChangeListener) void {
-        self.working_copy_dirty_listeners.append(listener) catch {};
+        self.working_copy_dirty_listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeWorkingCopyDirtyListener(self: *Editor, listener: ChangeListener) void {
@@ -5753,7 +5753,7 @@ pub const Editor = struct {
     }
 
     pub fn addWorkingCopyContentListener(self: *Editor, listener: ChangeListener) void {
-        self.working_copy_content_listeners.append(listener) catch {};
+        self.working_copy_content_listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeWorkingCopyContentListener(self: *Editor, listener: ChangeListener) void {
@@ -5761,14 +5761,14 @@ pub const Editor = struct {
     }
 
     pub fn addWorkingCopySaveListener(self: *Editor, listener: ChangeListener) void {
-        self.working_copy_save_listeners.append(listener) catch {};
+        self.working_copy_save_listeners.append(self.allocator, listener) catch {};
     }
 
     pub fn removeWorkingCopySaveListener(self: *Editor, listener: ChangeListener) void {
         removeChangeListener(&self.working_copy_save_listeners, listener);
     }
 
-    fn removeChangeListener(list: *std.array_list.Managed(ChangeListener), listener: ChangeListener) void {
+    fn removeChangeListener(list: *std.ArrayList(ChangeListener), listener: ChangeListener) void {
         var index: usize = 0;
         while (index < list.items.len) : (index += 1) {
             const current = list.items[index];

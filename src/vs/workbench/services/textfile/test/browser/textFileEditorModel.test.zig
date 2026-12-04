@@ -57,7 +57,7 @@ test "TextFileEditorModel tracks loaded content, dirty state and saves" {
     try testing.expect(!editor.isDirty());
 
     var dirty_events: usize = 0;
-    editor.document.dirty_listeners.append(.{
+    editor.document.dirty_listeners.append(editor.allocator, .{
         .context = &dirty_events,
         .callback = struct {
             fn changed(context: *anyopaque) void {

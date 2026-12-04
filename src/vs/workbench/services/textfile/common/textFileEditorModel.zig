@@ -440,7 +440,7 @@ fn wcRevert(context: *anyopaque, soft: bool) !void {
     return error.RevertUnsupported;
 }
 fn wcAddDirty(context: *anyopaque, listener: WorkingCopyListener) void {
-    documentOf(context).dirty_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    documentOf(context).dirty_listeners.append(documentOf(context).allocator, .{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveDirty(context: *anyopaque, listener: WorkingCopyListener) void {
     const document = documentOf(context);
@@ -454,7 +454,7 @@ fn wcRemoveDirty(context: *anyopaque, listener: WorkingCopyListener) void {
     }
 }
 fn wcAddContent(context: *anyopaque, listener: WorkingCopyListener) void {
-    documentOf(context).content_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    documentOf(context).content_listeners.append(documentOf(context).allocator, .{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveContent(context: *anyopaque, listener: WorkingCopyListener) void {
     const document = documentOf(context);
@@ -468,7 +468,7 @@ fn wcRemoveContent(context: *anyopaque, listener: WorkingCopyListener) void {
     }
 }
 fn wcAddSave(context: *anyopaque, listener: WorkingCopyListener) void {
-    documentOf(context).save_listeners.append(.{ .context = listener.context, .callback = listener.callback }) catch {};
+    documentOf(context).save_listeners.append(documentOf(context).allocator, .{ .context = listener.context, .callback = listener.callback }) catch {};
 }
 fn wcRemoveSave(context: *anyopaque, listener: WorkingCopyListener) void {
     const document = documentOf(context);
