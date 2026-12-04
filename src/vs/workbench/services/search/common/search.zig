@@ -468,23 +468,23 @@ pub fn getExcludes(
     file_excludes: ?*const configuration.Value,
     search_excludes: ?*const configuration.Value,
 ) ![]glob.ExcludeEntry {
-    var entries = std.array_list.Managed(glob.ExcludeEntry).init(allocator);
+    var entries: std.ArrayList(glob.ExcludeEntry) = .empty;
     errdefer {
         for (entries.items) |entry| {
             allocator.free(entry.pattern);
             if (entry.when) |when| allocator.free(when);
         }
-        entries.deinit();
+        entries.deinit(allocator);
     }
 
     if (file_excludes) |value| try appendExcludeEntries(allocator, &entries, value);
     if (search_excludes) |value| try appendExcludeEntries(allocator, &entries, value);
-    return try entries.toOwnedSlice();
+    return try entries.toOwnedSlice(allocator);
 }
 
 fn appendExcludeEntries(
     allocator: Allocator,
-    entries: *std.array_list.Managed(glob.ExcludeEntry),
+    entries: *std.ArrayList(glob.ExcludeEntry),
     value: *const configuration.Value,
 ) !void {
     if (value.* != .object) return;
@@ -523,7 +523,7 @@ fn appendExcludeEntries(
         }
         if (replaced) continue;
 
-        try entries.append(.{
+        try entries.append(allocator, .{
             .pattern = pattern,
             .enabled = enabled,
             .when = clause,
@@ -834,9 +834,9 @@ pub fn isFilePatternMatch(
 /// Merges global and folder exclude entries; later folder entries override
 /// entries with the same pattern (upstream object spread).
 pub fn mergeExcludeEntries(allocator: Allocator, global: []const glob.ExcludeEntry, folder: []const glob.ExcludeEntry) ![]glob.ExcludeEntry {
-    var result = std.array_list.Managed(glob.ExcludeEntry).init(allocator);
-    errdefer result.deinit();
-    try result.appendSlice(global);
+    var result: std.ArrayList(glob.ExcludeEntry) = .empty;
+    errdefer result.deinit(allocator);
+    try result.appendSlice(allocator, global);
     for (folder) |entry| {
         var replaced = false;
         for (result.items) |*existing| {
@@ -846,9 +846,9 @@ pub fn mergeExcludeEntries(allocator: Allocator, global: []const glob.ExcludeEnt
                 break;
             }
         }
-        if (!replaced) try result.append(entry);
+        if (!replaced) try result.append(allocator, entry);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Enabled non-exception exclude patterns for a search provider (global then

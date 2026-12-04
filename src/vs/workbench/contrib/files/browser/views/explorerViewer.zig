@@ -372,8 +372,8 @@ fn buildExcludeEntries(
     const value = configuration.getValue("files.exclude", .{ .resource = resource }) orelse
         return allocator.alloc(glob.ExcludeEntry, 0);
 
-    var entries = std.array_list.Managed(glob.ExcludeEntry).init(allocator);
-    errdefer entries.deinit();
+    var entries: std.ArrayList(glob.ExcludeEntry) = .empty;
+    errdefer entries.deinit(allocator);
     if (value.* == .object) {
         var iterator = value.object.iterator();
         while (iterator.next()) |entry| {
@@ -383,12 +383,12 @@ fn buildExcludeEntries(
                         .string => |text| text,
                         else => null,
                     } else null;
-                    try entries.append(.{
+                    try entries.append(allocator, .{
                         .pattern = entry.key_ptr.*,
                         .when = when,
                     });
                 },
-                .bool => |enabled| try entries.append(.{
+                .bool => |enabled| try entries.append(allocator, .{
                     .pattern = entry.key_ptr.*,
                     .enabled = enabled,
                 }),
@@ -396,7 +396,7 @@ fn buildExcludeEntries(
             }
         }
     }
-    return entries.toOwnedSlice();
+    return entries.toOwnedSlice(allocator);
 }
 
 fn relativePath(item: *ExplorerItem) []const u8 {

@@ -705,11 +705,11 @@ const TreeEntry = struct {
 /// Upstream's `IDirectoryTree`: entries keyed by their relative directory.
 const DirectoryTree = struct {
     allocator: Allocator,
-    map: std.StringHashMap(std.array_list.Managed(TreeEntry)),
+    map: std.StringHashMap(std.ArrayList(TreeEntry)),
 
     fn init(allocator: Allocator) !DirectoryTree {
-        var map = std.StringHashMap(std.array_list.Managed(TreeEntry)).init(allocator);
-        try map.put(".", std.array_list.Managed(TreeEntry).init(allocator));
+        var map = std.StringHashMap(std.ArrayList(TreeEntry)).init(allocator);
+        try map.put(".", .empty);
         return .{ .allocator = allocator, .map = map };
     }
 
@@ -733,23 +733,24 @@ const DirectoryTree = struct {
         const directory = dirName(relative_path);
         try self.ensureDirectory(directory);
         const entries = self.map.getPtr(directory) orelse return error.OutOfMemory;
-        try entries.append(.{ .relative_path = relative_path, .basename = basename });
+        try entries.append(self.allocator, .{ .relative_path = relative_path, .basename = basename });
     }
 
     fn ensureDirectory(self: *DirectoryTree, directory: []const u8) Allocator.Error!void {
         if (self.map.contains(directory)) return;
-        try self.map.put(directory, std.array_list.Managed(TreeEntry).init(self.allocator));
+        try self.map.put(directory, .empty);
         if (std.mem.eql(u8, directory, ".")) return;
         try self.addOwned(directory);
     }
 };
 
 const FolderExcludes = struct {
+    allocator: Allocator,
     relative: glob.ParsedExcludeExpression,
     ignore_case: bool,
     nested_roots: []const []const u8,
     exceptions: []const []const u8,
-    merged_entries: std.array_list.Managed(glob.ExcludeEntry),
+    merged_entries: std.ArrayList(glob.ExcludeEntry),
 
     fn init(
         allocator: Allocator,
@@ -759,9 +760,9 @@ const FolderExcludes = struct {
         root: []const u8,
         ignore_case: bool,
     ) !FolderExcludes {
-        var merged = std.array_list.Managed(glob.ExcludeEntry).init(allocator);
-        errdefer merged.deinit();
-        try merged.appendSlice(entries);
+        var merged: std.ArrayList(glob.ExcludeEntry) = .empty;
+        errdefer merged.deinit(allocator);
+        try merged.appendSlice(allocator, entries);
 
         var nested_roots = std.array_list.Managed([]const u8).init(arena);
         for (folder_queries) |other| {
@@ -772,7 +773,7 @@ const FolderExcludes = struct {
             if (trimmed.len == 0) continue;
             const owned = try arena.dupe(u8, trimmed);
             try nested_roots.append(owned);
-            try merged.append(.{ .pattern = owned, .enabled = true });
+            try merged.append(allocator, .{ .pattern = owned, .enabled = true });
         }
 
         // Absolute excludes are passed to ripgrep as-is. The sibling-clause
@@ -784,6 +785,7 @@ const FolderExcludes = struct {
         errdefer relative.deinit();
 
         return .{
+            .allocator = allocator,
             .relative = relative,
             .ignore_case = ignore_case,
             .nested_roots = nested_roots.items,
@@ -794,7 +796,7 @@ const FolderExcludes = struct {
 
     fn deinit(self: *FolderExcludes) void {
         self.relative.deinit();
-        self.merged_entries.deinit();
+        self.merged_entries.deinit(self.allocator);
     }
 
     fn mergedEntries(self: *FolderExcludes) []const glob.ExcludeEntry {
