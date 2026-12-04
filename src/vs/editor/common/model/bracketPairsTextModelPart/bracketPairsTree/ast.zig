@@ -472,14 +472,14 @@ pub const AstNode = struct {
     pub fn flattenLists(self: *AstNode, allocator: Allocator) !*AstNode {
         switch (self.data) {
             .list => |*list| {
-                var flattened = ArrayList(*AstNode).init(allocator);
-                defer flattened.deinit();
+                var flattened: std.ArrayList(*AstNode) = .empty;
+                defer flattened.deinit(allocator);
                 for (list.items()) |c| {
                     const normalized = try c.flattenLists(allocator);
                     if (normalized.data == .list) {
-                        try flattened.appendSlice(normalized.data.list.items());
+                        try flattened.appendSlice(allocator, normalized.data.list.items());
                     } else {
-                        try flattened.append(normalized);
+                        try flattened.append(allocator, normalized);
                     }
                 }
                 return try makeList(allocator, flattened.items, if (flattened.items.len > 0) flattened.items[0].list_height else 0);
