@@ -86,7 +86,7 @@ pub const FileWalker = struct {
     child_mutex: Io.Mutex = .init,
     active_child: ?*RunningChild = null,
 
-    matches: std.array_list.Managed(search.RawFileMatch),
+    matches: std.ArrayList(search.RawFileMatch),
     errors: std.array_list.Managed([]u8),
     result_count: usize = 0,
     is_limit_hit: bool = false,
@@ -117,7 +117,7 @@ pub const FileWalker = struct {
             .query = query,
             .rg_path = rg_path,
             .normalized_file_pattern = normalized_file_pattern,
-            .matches = std.array_list.Managed(search.RawFileMatch).init(allocator),
+            .matches = .empty,
             .errors = std.array_list.Managed([]u8).init(allocator),
         };
     }
@@ -125,7 +125,7 @@ pub const FileWalker = struct {
     pub fn deinit(self: *FileWalker) void {
         if (self.normalized_file_pattern) |pattern| self.allocator.free(pattern);
         for (self.matches.items) |*match| match.deinit(self.allocator);
-        self.matches.deinit();
+        self.matches.deinit(self.allocator);
         for (self.errors.items) |error_message| self.allocator.free(error_message);
         self.errors.deinit();
     }
@@ -164,7 +164,7 @@ pub const FileWalker = struct {
         }
 
         self.file_walk_time_ms = time_compat.milliTimestamp(self.io) - started;
-        const matches = try self.matches.toOwnedSlice();
+        const matches = try self.matches.toOwnedSlice(self.allocator);
         errdefer {
             for (matches) |*match| match.deinit(self.allocator);
             self.allocator.free(matches);
@@ -590,7 +590,7 @@ pub const FileWalker = struct {
         errdefer self.allocator.free(owned_relative);
         const owned_search_path = try self.allocator.dupe(u8, search_path);
         errdefer self.allocator.free(owned_search_path);
-        try self.matches.append(.{
+        try self.matches.append(self.allocator, .{
             .base = owned_base,
             .relative_path = owned_relative,
             .search_path = owned_search_path,
