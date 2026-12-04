@@ -30,25 +30,25 @@ pub const WidgetRect = struct {
 /// Port of `ViewOverlayWidgets` (terminal paint boundary).
 pub const ViewOverlayWidgets = struct {
     allocator: Allocator,
-    widgets: std.array_list.Managed(IOverlayWidget),
-    entries: std.array_list.Managed(WidgetRect),
+    widgets: std.ArrayList(IOverlayWidget),
+    entries: std.ArrayList(WidgetRect),
 
     pub fn init(allocator: Allocator) ViewOverlayWidgets {
         return .{
             .allocator = allocator,
-            .widgets = std.array_list.Managed(IOverlayWidget).init(allocator),
-            .entries = std.array_list.Managed(WidgetRect).init(allocator),
+            .widgets = .empty,
+            .entries = .empty,
         };
     }
 
     pub fn deinit(self: *ViewOverlayWidgets) void {
         self.prepareNodeReset(true);
-        self.widgets.deinit();
-        self.entries.deinit();
+        self.widgets.deinit(self.allocator);
+        self.entries.deinit(self.allocator);
     }
 
     pub fn add(self: *ViewOverlayWidgets, widget: IOverlayWidget) !void {
-        try self.widgets.append(widget);
+        try self.widgets.append(self.allocator, widget);
     }
 
     pub fn remove(self: *ViewOverlayWidgets, id: []const u8) bool {
@@ -111,8 +111,8 @@ pub const ViewOverlayWidgets = struct {
         host: ?*editorBrowser.RetainedViewPartHost,
     ) !void {
         var old = self.entries;
-        self.entries = std.array_list.Managed(WidgetRect).init(self.allocator);
-        defer old.deinit();
+        self.entries = .empty;
+        defer old.deinit(self.allocator);
 
         // Upstream sorts overlay widgets by `stackOrdinal` before resolving
         // per-preference stack coordinates.
@@ -222,7 +222,7 @@ pub const ViewOverlayWidgets = struct {
                 _ = try target_root.appendChild(container);
                 if (host) |retained| try retained.addSubtree(container);
             }
-            try self.entries.append(.{
+            try self.entries.append(self.allocator, .{
                 .node = container,
                 .widget_context = widget.context,
                 .left = left,
