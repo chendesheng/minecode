@@ -4,11 +4,20 @@ expect "OriginalText"
 press Home
 type "New"
 press Ctrl+S
-expect-file edit.txt "NewOriginalText\n"
+expect-all
+    expect-file edit.txt "NewOriginalText\n"
+    expect "edit.txt ×" --row 2
+end
 press Ctrl+Z Ctrl+S
-expect-file edit.txt "OriginalText\n"
+expect-all
+    expect-file edit.txt "OriginalText\n"
+    expect "edit.txt ×" --row 2
+end
 press Ctrl+Y Ctrl+S
-expect-file edit.txt "NewOriginalText\n"
+expect-all
+    expect-file edit.txt "NewOriginalText\n"
+    expect "edit.txt ×" --row 2
+end
 quit
 launch edit.txt
 expect "NewOriginalText"
