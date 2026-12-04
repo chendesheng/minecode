@@ -2,6 +2,7 @@
 // The text-file working copy suspends its window fiber while listeners run;
 // workspace-edit RPCs are delivered by the normal window dispatcher.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const TextFiles = @import("../../services/textfile/common/textFileService.zig");
 const Window = @import("../../../base/common/windowDispatch.zig").Queue;
@@ -31,7 +32,7 @@ pub const MainThreadSaveParticipant = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const identifier = proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentSaveParticipant);
+        const identifier = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentSaveParticipant);
         const args = [_]rpc.Arg{
             .{ .json = try std_uri.jsonComponents(a, model.uri()) },
             .{ .json = .{ .integer = 1 } }, // SaveReason.EXPLICIT

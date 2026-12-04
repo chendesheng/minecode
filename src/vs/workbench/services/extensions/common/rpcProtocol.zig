@@ -14,7 +14,6 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const cancellation = @import("../../../../base/common/cancellation.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
-const protocol = @import("../../../api/common/extHost.protocol.zig");
 
 pub const MessageType = enum(u8) {
     request_json_args = 1,
@@ -96,18 +95,14 @@ pub const HandlerReply = union(enum) {
     err: HandlerError,
 };
 
-/// The generated protocol distinguishes requests that have a return value
-/// from void notifications. Log both by actor and method, but reject only
-/// requests: the upstream host does not consume notification results.
-pub fn unsupportedActorReply(nid: u8, method: []const u8, arena: Allocator) HandlerReply {
-    const actor = proxyIdentifier.getStringIdentifierForProxy(nid);
-    std.log.warn("Unimplemented extension host RPC: {s}.{s} (actor {d})", .{ actor, method, nid });
-    if (protocol.methodFor(nid, method)) |definition| {
-        if (definition.kind == .notification) return .empty;
-    }
+pub const UnsupportedReplyHook = *const fn (nid: u8, method: []const u8, arena: Allocator) HandlerReply;
+
+/// Fallback used by standalone RPC tests that do not wire the API layer.
+fn defaultUnsupportedReply(nid: u8, method: []const u8, arena: Allocator) HandlerReply {
+    _ = nid;
     return .{ .err = .{
         .name = "Unsupported",
-        .message = std.fmt.allocPrint(arena, "{s}.{s} is not implemented", .{ actor, method }) catch "Extension host RPC is not implemented",
+        .message = std.fmt.allocPrint(arena, "{s} is not implemented", .{method}) catch "Extension host RPC is not implemented",
     } };
 }
 
@@ -199,6 +194,8 @@ pub const RpcProtocol = struct {
     actors: [172]?ActorHandler = @splat(null),
     pending: std.AutoHashMap(u32, PendingReply),
     cancel_handlers: std.AutoHashMap(u32, *CancelHandler),
+    /// API-owned protocol fallback; services never import the generated table.
+    unsupported_reply: UnsupportedReplyHook = defaultUnsupportedReply,
     last_message_id: u32 = 0,
     disposed: bool = false,
     unacknowledged_count: u32 = 0,
@@ -471,7 +468,7 @@ pub const RpcProtocol = struct {
         var reply: HandlerReply = .empty;
         const actor = if (nid < self.actors.len) self.actors[nid] else null;
         if (actor == null) {
-            reply = unsupportedActorReply(nid, method, arena.allocator());
+            reply = self.unsupported_reply(nid, method, arena.allocator());
         } else {
             reply = actor.?.invoke(actor.?.context, method, args, token, arena.allocator()) catch |err| .{ .err = .{
                 .name = @errorName(err),

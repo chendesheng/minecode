@@ -1,10 +1,11 @@
 // Port of the contributed task provider bridge from `src/vs/workbench/api/browser/mainThreadTask.ts`.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const tasks = @import("../../contrib/tasks/common/taskService.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 
 pub const MainThreadTask = struct {

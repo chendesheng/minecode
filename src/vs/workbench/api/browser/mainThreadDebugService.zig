@@ -2,6 +2,7 @@
 // Main-thread bridge for extension-host debug adapters and providers used by
 // Run Without Debugging and test runners. Interactive debug UI is not ported.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const DebugService = @import("../../contrib/debug/browser/debugService.zig").DebugService;
 const DebugSession = @import("../../contrib/debug/browser/debugSession.zig").DebugSession;
@@ -158,7 +159,7 @@ pub const MainThreadDebugService = struct {
                 session.name = try session.arena.allocator().dupe(u8, try text(arg(args, 1)));
                 try self.sendSession("$acceptDebugSessionNameChanged", session, .{ .string = session.name });
             }
-        } else return rpc.unsupportedActorReply(14, method, arena);
+        } else return ext_host_proxy.unsupportedActorReply(14, method, arena);
         return .empty;
     }
 

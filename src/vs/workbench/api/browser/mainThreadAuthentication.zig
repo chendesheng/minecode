@@ -1,5 +1,6 @@
 // Bridge for the upstream Accounts menu and vscode.authentication.getAccounts.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const Allocator = std.mem.Allocator;
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -10,7 +11,7 @@ const storage_mod = @import("../../../platform/storage/common/storage.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const actor = proxy(protocol.ExtHostContext.ExtHostAuthentication);
 const command = "workbench.action.accounts.manage";
 const Window = @import("../../../base/common/windowDispatch.zig");

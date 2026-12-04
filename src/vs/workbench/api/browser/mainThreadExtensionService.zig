@@ -5,6 +5,7 @@
 // has started; activation timing feeds runtime status. Performance marks and
 // browser-URI translation remain no-ops/identity.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const ActivationTimes = @import("../../services/extensions/common/extensions.zig").ActivationTimes;
@@ -63,7 +64,7 @@ pub const MainThreadExtensionService = struct {
         }
         // Performance marks are intentionally not collected by the terminal.
         if (std.mem.eql(u8, method, "$setPerformanceMarks")) return .empty;
-        return rpc.unsupportedActorReply(protocol.MainThreadExtensionService.nid, method, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadExtensionService.nid, method, arena);
     }
 };
 

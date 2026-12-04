@@ -1,10 +1,11 @@
 // Extension-host terminal completion provider from src/vs/workbench/api/browser/mainThreadTerminalService.ts.
 // Mirrors the active terminal into the Node host and converts its completion DTOs.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const shell_integration = proxy(protocol.ExtHostContext.ExtHostTerminalShellIntegration);
 const api = @import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig");
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;

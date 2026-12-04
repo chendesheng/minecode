@@ -1,6 +1,7 @@
 // Terminal adapter for inlineCompletionsController.ts. Active-editor/model
 // events trigger the debounced provider request; stale RPC replies are discarded.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;
 const Tab = @import("../../browser/parts/editor/editorPane.zig").Tab;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
@@ -16,7 +17,7 @@ const features = @import("mainThreadLanguageFeatures.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const time = @import("../../../base/common/timeCompat.zig");
 const visibility = @import("../../../editor/contrib/inlineCompletions/browser/model/inlineCompletionIsVisible.zig");
 const inline_view = @import("../../../editor/contrib/inlineCompletions/browser/view/inlineEdits/inlineEditsViewInterface.zig");

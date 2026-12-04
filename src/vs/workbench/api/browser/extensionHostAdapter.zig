@@ -7,6 +7,7 @@
 // through the `type` command.
 
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -413,6 +414,9 @@ pub const Extensions = struct {
                 .user_data_dir = data,
                 .app_root = self.runtime_dir,
                 .parent_pid = @intCast(manager.currentProcessId()),
+                .ext_host_commands = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands),
+                .ext_host_extension_service = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+                .unsupported_reply = ext_host_proxy.unsupportedActorReply,
             }, &self.canceled);
             errdefer host.deinit();
 
@@ -641,6 +645,9 @@ pub const Extensions = struct {
             .user_data_dir = data,
             .app_root = runtime_dir,
             .parent_pid = @intCast(manager.currentProcessId()),
+            .ext_host_commands = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands),
+            .ext_host_extension_service = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            .unsupported_reply = ext_host_proxy.unsupportedActorReply,
         });
         errdefer host.deinit();
 
@@ -1015,7 +1022,7 @@ pub const Extensions = struct {
         defer arena.deinit();
         const data = try manager.buildExtensionsDeltaWithPolicy(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added, self.proposal_policy);
         pending.* = .{ .owner = self, .delta = delta, .pointers = pointers, .completion = completion };
-        pending.request = try self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$deltaExtensions", &.{.{ .json = data }}, null, .{ .context = pending, .callback = PendingDescriptionDelta.complete });
+        pending.request = try self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$deltaExtensions", &.{.{ .json = data }}, null, .{ .context = pending, .callback = PendingDescriptionDelta.complete });
         self.pending_delta = pending;
         owned = false;
         return .pending;
@@ -1046,7 +1053,7 @@ pub const Extensions = struct {
         try activation_reason.put(allocator, "startup", .{ .bool = false });
         try activation_reason.put(allocator, "extensionId", identifier);
         try activation_reason.put(allocator, "activationEvent", .{ .string = event });
-        _ = try self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activate", &.{ .{ .json = identifier }, .{ .json = .{ .object = activation_reason } } }, null, manager.noop_callback);
+        _ = try self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activate", &.{ .{ .json = identifier }, .{ .json = .{ .object = activation_reason } } }, null, manager.noop_callback);
     }
 
     fn registerActors(self: *Extensions) void {
@@ -1144,7 +1151,7 @@ pub const Extensions = struct {
 
     fn languageFeaturesRequest(context: *anyopaque, allocator: Allocator, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const actor = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures);
+        const actor = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures);
         if (@import("ui").WorkerIo.inFiber(self.services.window.io))
             return self.host.requestAwait(self.services.window, allocator, actor, method, args, token, timeout_ms);
         return self.host.requestSync(allocator, actor, method, args, token, timeout_ms);
@@ -1186,13 +1193,13 @@ pub const Extensions = struct {
         const pending = try self.allocator.create(AsyncActorRequest);
         errdefer self.allocator.destroy(pending);
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
-        pending.request_id = try self.host.call(proxyIdentifier.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
+        pending.request_id = try self.host.call(ext_host_proxy.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
     }
 
     fn terminalNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), method, args);
     }
 
     fn terminalShow(context: *anyopaque, id: usize, preserve_focus: bool) !void {
@@ -1220,7 +1227,7 @@ pub const Extensions = struct {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const event = std.fmt.allocPrint(self.allocator, "onView:{s}", .{id}) catch return;
         defer self.allocator.free(event);
-        self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }) catch {};
+        self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }) catch {};
     }
 
     fn treeViewsRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
@@ -1229,7 +1236,7 @@ pub const Extensions = struct {
 
     fn treeViewsNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTreeViews), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTreeViews), method, args);
     }
 
     fn executeTreeCommand(context: *anyopaque, id: []const u8, args: std.json.Value) !void {
@@ -1254,7 +1261,7 @@ pub const Extensions = struct {
 
     fn quickOpenNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickOpen), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickOpen), method, args);
     }
 
     fn invokeQuickOpen(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
@@ -1265,17 +1272,17 @@ pub const Extensions = struct {
 
     fn quickDiffNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickDiff), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostQuickDiff), method, args);
     }
 
     fn languageFeaturesNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures), method, args);
     }
 
     fn diagnosticsNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDiagnostics), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDiagnostics), method, args);
     }
 
     fn focusedTerminal(context: *anyopaque) ?*TerminalInstance {
@@ -1372,7 +1379,7 @@ pub const Extensions = struct {
 
     fn setVisibleOutputChannel(context: *anyopaque, id: ?[]const u8) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostOutputService), "$setVisibleChannel", &.{.{ .json = if (id) |value| .{ .string = value } else .null }});
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostOutputService), "$setVisibleChannel", &.{.{ .json = if (id) |value| .{ .string = value } else .null }});
     }
 
     fn invokeOutput(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1399,7 +1406,7 @@ pub const Extensions = struct {
 
     fn cancelProgress(context: *anyopaque, handle: i64) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostProgress), "$acceptProgressCanceled", &.{.{ .json = .{ .integer = handle } }});
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostProgress), "$acceptProgressCanceled", &.{.{ .json = .{ .integer = handle } }});
     }
 
     fn invokeProgress(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
@@ -1410,7 +1417,7 @@ pub const Extensions = struct {
 
     fn notifyFileEvents(context: *anyopaque, event: std.json.Value) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemEventService), "$onFileEvent", &.{.{ .json = event }});
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemEventService), "$onFileEvent", &.{.{ .json = event }});
     }
 
     fn invokeFileEvents(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1534,7 +1541,7 @@ pub const Extensions = struct {
 
     fn scmNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostSCM), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostSCM), method, args);
     }
 
     fn invokeSCM(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1545,12 +1552,12 @@ pub const Extensions = struct {
 
     fn debugRequest(context: *anyopaque, arena: Allocator, method: []const u8, args: []const rpc.Arg, after_token: bool) !std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args, if (after_token) .None else null, 60_000);
+        return self.host.requestAwait(self.services.window, arena, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args, if (after_token) .None else null, 60_000);
     }
 
     fn debugNotify(context: *anyopaque, method: []const u8, args: []const rpc.Arg) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDebugService), method, args);
     }
 
     fn invokeDebug(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1567,12 +1574,12 @@ pub const Extensions = struct {
 
     fn runControllerTests(context: *anyopaque, arena: Allocator, request: std.json.Value, token: @import("../../../base/common/cancellation.zig").CancellationToken) !std.json.Value {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        return self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, token, std.math.maxInt(u32));
+        return self.host.requestAwait(self.services.window, arena, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting), "$runControllerTests", &.{.{ .json = request }}, token, std.math.maxInt(u32));
     }
 
     fn refreshControllerTests(context: *anyopaque, arena: Allocator, controller: []const u8) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        const identifier = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
         _ = try self.host.requestAwait(self.services.window, arena, identifier, "$refreshTests", &.{.{ .json = .{ .string = controller } }}, .None, std.math.maxInt(u32));
         // Flush the extension host collection before reporting refresh
         // completion to the terminal view's event-driven context.
@@ -1585,7 +1592,7 @@ pub const Extensions = struct {
         defer arena.deinit();
         const args = try arena.allocator().alloc(rpc.Arg, values.len);
         for (values, args) |value, *arg| arg.* = .{ .json = value };
-        const identifier = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
+        const identifier = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTesting);
         try self.host.notify(identifier, method, args);
     }
 
@@ -1684,7 +1691,7 @@ pub const Extensions = struct {
     fn editorTabsNotifyHost(context: *anyopaque, method: []const u8, model: std.json.Value) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         var args = [_]rpc.Arg{.{ .json = model }};
-        _ = self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostEditorTabs), method, &args, null, manager.noop_callback) catch {};
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditorTabs), method, &args, null, manager.noop_callback) catch {};
     }
 
     fn editorTabsMoveHost(context: *anyopaque, tab_id: []const u8, requested_index: i64, column: i64, preserve_focus: bool) anyerror!void {
@@ -2024,7 +2031,7 @@ pub const Extensions = struct {
             .{ .json = data },
             .{ .json = .{ .object = change } },
         };
-        _ = self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration), "$acceptConfigurationChanged", &args, null, manager.noop_callback) catch {};
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration), "$acceptConfigurationChanged", &args, null, manager.noop_callback) catch {};
     }
 
     fn boot(self: *Extensions, runtime_dir: []const u8) !void {
@@ -2048,14 +2055,14 @@ pub const Extensions = struct {
         try self.host.expectControl(1, manager.startup_timeout_ms);
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
             .{ .json = try std_uri.jsonComponents(arena, file_resource) },
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
 
         const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
         try self.callAndWait(
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
             "$initializeWorkspace",
             &workspace_args,
             5_000,
@@ -2065,7 +2072,7 @@ pub const Extensions = struct {
         const configuration_data = try self.services.configuration_data(self.services.common.context, arena);
         var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
         try self.callAndWait(
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
             "$initializeConfiguration",
             &config_args,
             5_000,
@@ -2096,7 +2103,7 @@ pub const Extensions = struct {
         // extensions are still activating, so keep the window responsive.
         if (self.terminal_actor) |*actor| try actor.attach();
         self.eager_start_request = try self.host.call(
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
             "$startExtensionHost",
             &start_args,
             null,
@@ -2133,7 +2140,7 @@ pub const Extensions = struct {
         try self.attachWindowListeners();
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
             .{ .json = try std_uri.jsonComponents(arena, file_resource) },
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
@@ -2144,7 +2151,7 @@ pub const Extensions = struct {
         _ = self.host.requestAwait(
             self.services.window,
             arena,
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
             "$initializeWorkspace",
             &workspace_args,
             null,
@@ -2159,7 +2166,7 @@ pub const Extensions = struct {
         _ = self.host.requestAwait(
             self.services.window,
             arena,
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
             "$initializeConfiguration",
             &config_args,
             null,
@@ -2182,7 +2189,7 @@ pub const Extensions = struct {
         var start_args = [_]rpc.Arg{.{ .json = .{ .object = delta } }};
         if (self.terminal_actor) |*actor| try actor.attach();
         self.eager_start_request = try self.host.call(
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
             "$startExtensionHost",
             &start_args,
             null,
@@ -2410,7 +2417,7 @@ pub const Extensions = struct {
             .documents => protocol.ExtHostContext.ExtHostDocuments,
             .documents_and_editors => protocol.ExtHostContext.ExtHostDocumentsAndEditors,
         };
-        try self.host.notify(proxyIdentifier.identifierFromEnum(identifier), method, args);
+        try self.host.notify(ext_host_proxy.identifierFromEnum(identifier), method, args);
     }
 
     fn updateModels(context: *anyopaque, _: i64, _: bool) bool {
@@ -2481,7 +2488,7 @@ pub const Extensions = struct {
         const language_ids = try editor.language_service.getRegisteredLanguageIds(arena);
         var ids = std.json.Array.init(arena);
         for (language_ids) |id| try ids.append(.{ .string = id });
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages), "$acceptLanguageIds", &.{.{ .json = .{ .array = ids } }});
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages), "$acceptLanguageIds", &.{.{ .json = .{ .array = ids } }});
 
         const selections = try editor.getSelections();
         defer editor.allocator.free(selections);
@@ -2603,7 +2610,7 @@ pub const Extensions = struct {
         const arena = arena_instance.allocator();
         const delta = try documents_and_editors.removedEditorDelta(arena);
         var args = [_]rpc.Arg{.{ .json = delta }};
-        _ = self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentsAndEditors), "$acceptDocumentsAndEditorsDelta", &args, null, manager.noop_callback) catch {};
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentsAndEditors), "$acceptDocumentsAndEditorsDelta", &args, null, manager.noop_callback) catch {};
     }
 
     fn executeCommand(self: *Extensions, command: []const u8, command_args: []const std.json.Value) void {
@@ -2614,11 +2621,11 @@ pub const Extensions = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const data = try @import("mainThreadWorkspace.zig").workspaceData(arena.allocator(), self.io, self.services.workspace);
-        try self.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace), "$acceptWorkspaceData", &.{.{ .json = data }});
+        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace), "$acceptWorkspaceData", &.{.{ .json = data }});
     }
 
     fn invokeClipboard(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
-        if (!std.mem.eql(u8, method, "$writeText")) return rpc.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
+        if (!std.mem.eql(u8, method, "$writeText")) return ext_host_proxy.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
         const self: *Extensions = @ptrCast(@alignCast(context));
         if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
         const value = args[0].json.string;
@@ -2636,7 +2643,7 @@ pub const Extensions = struct {
     }
 
     fn invokeMessages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
-        if (!std.mem.eql(u8, method, "$showMessage")) return rpc.unsupportedActorReply(protocol.MainThreadMessageService.nid, method, arena);
+        if (!std.mem.eql(u8, method, "$showMessage")) return ext_host_proxy.unsupportedActorReply(protocol.MainThreadMessageService.nid, method, arena);
         const self: *Extensions = @ptrCast(@alignCast(context));
         self.requestRender();
         return self.message_service.showMessage(args);
@@ -2653,14 +2660,14 @@ pub const Extensions = struct {
             return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspace_folder_path(self.services.common.context), args) };
         }
         if (try @import("mainThreadWorkspace.zig").trustRequest(self.io, arena, self.services.workspace, method, args)) |reply| return reply;
-        return rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
     }
 
     fn invokeToolInventory(_: *anyopaque, method: []const u8, _: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         // Minecode exposes no language model tools. An empty inventory is
         // accurate, but an invocation or registration is not implemented.
         if (std.mem.eql(u8, method, "$getTools")) return .{ .json = .{ .array = std.json.Array.init(arena) } };
-        return rpc.unsupportedActorReply(protocol.MainThreadLanguageModelTools.nid, method, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadLanguageModelTools.nid, method, arena);
     }
 
     fn applyType(self: *Extensions, arena: Allocator, editor: *Editor, text: []const u8) !void {
@@ -2725,7 +2732,7 @@ pub const Extensions = struct {
             .{ .json = value.array.items[0] },
             .{ .json = value.array.items[1] },
         };
-        _ = self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
         self.visible_ranges_task.schedule(null);
         self.captureSelections(active.editor);
     }
@@ -2760,7 +2767,7 @@ pub const Extensions = struct {
             .{ .json = value.array.items[0] },
             .{ .json = value.array.items[1] },
         };
-        _ = self.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
         self.visible_ranges_task.schedule(null);
     }
 
@@ -2950,7 +2957,7 @@ fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json
 
 fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !void {
     const self: *Extensions = @ptrCast(@alignCast(context));
-    _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
+    _ = try self.host.requestAwait(self.services.window, arena, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
 }
 
 fn createContributedTerminalProfile(context: *anyopaque, arena: Allocator, id: []const u8) !void {
@@ -2958,7 +2965,7 @@ fn createContributedTerminalProfile(context: *anyopaque, arena: Allocator, id: [
     var options: std.json.ObjectMap = .empty;
     try options.put(arena, "location", .{ .integer = 1 });
     const args: []const rpc.Arg = &.{ .{ .json = .{ .string = id } }, .{ .json = .{ .object = options } } };
-    _ = try self.host.requestAwait(self.services.window, arena, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), "$createContributedProfileTerminal", args, null, 10_000);
+    _ = try self.host.requestAwait(self.services.window, arena, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTerminalService), "$createContributedProfileTerminal", args, null, 10_000);
     if (self.terminal_actor) |*actor| if (actor.service.active()) |instance| try Extensions.terminalShow(context, instance.id, false);
 }
 
@@ -3398,7 +3405,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 self.done = false;
                 self.failed = false;
                 self.result = .null;
-                return host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = ready });
+                return host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = ready });
             }
 
             fn wait(self: *@This(), wb: *terminal_window_type, timeout: i64) !void {
@@ -3935,7 +3942,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(for (command_picks) |pick| {
                 if (std.mem.eql(u8, pick.command_id, "python.setInterpreter")) break true;
             } else false);
-            const selection_request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "python.setInterpreter" } }}, null, .{ .context = &selection, .callback = Result.reply });
+            const selection_request = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "python.setInterpreter" } }}, null, .{ .context = &selection, .callback = Result.reply });
             defer if (!selection.done) host.host.rpc.cancel(selection_request);
             const picker = wb.quick_access.inputService().pickerRef();
             const deadline = time_compat.milliTimestamp(io) + 45_000;
@@ -5045,7 +5052,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var activation: Result = .{};
-            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onCommand:fixture.git.repository" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            _ = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onCommand:fixture.git.repository" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
             const activation_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -5053,7 +5060,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(activation.done);
             var result: Result = .{};
-            _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.git.repository" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.git.repository" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 20_000;
             while (!result.done and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -5275,7 +5282,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 var values: std.ArrayList(rpc.Arg) = .empty;
                 try values.append(a, .{ .json = .{ .string = selected.id } });
                 if (selected.arguments) |args| if (args == .array) for (args.array.items) |arg| try values.append(a, .{ .json = arg });
-                const replay_request = host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", values.items, null, .{ .context = &command, .callback = ExtensionCommandProbe.ready }) catch return error.CSharpCodeLensReferencesMissing;
+                const replay_request = host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", values.items, null, .{ .context = &command, .callback = ExtensionCommandProbe.ready }) catch return error.CSharpCodeLensReferencesMissing;
                 defer if (!command.done) host.host.rpc.cancel(replay_request);
                 command.wait(wb, 5000) catch {};
                 return error.CSharpCodeLensReferencesMissing;
@@ -6225,7 +6232,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.executeReferences"));
             var references: ExtensionCommandProbe = .{ .allocator = scratch };
-            const request = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeReferences" } }, .{ .json = .{ .string = source_uri } }, .{ .json = .{ .string = target_uri } } }, null, .{ .context = &references, .callback = ExtensionCommandProbe.ready });
+            const request = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeReferences" } }, .{ .json = .{ .string = source_uri } }, .{ .json = .{ .string = target_uri } } }, null, .{ .context = &references, .callback = ExtensionCommandProbe.ready });
             defer if (!references.done) host.host.rpc.cancel(request);
             try references.wait(wb, 5000);
             try std.testing.expect(references.result == .array and references.result.array.items.len == 3);
@@ -6785,7 +6792,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const Nested = struct {
                 fn run(ext: *Extensions, a: Allocator, uri: []const u8, completed: *bool) !bool {
                     defer completed.* = true;
-                    const reply = try ext.host.requestAwait(ext.services.window, a, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{
+                    const reply = try ext.host.requestAwait(ext.services.window, a, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{
                         .{ .json = .{ .string = "fixture.applyWorkspaceEdit" } },
                         .{ .json = .{ .string = uri } },
                     }, null, 5_000);
@@ -6810,7 +6817,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             // The real onWillSave listener sends a nested workspace edit.
             // It must be applied before the disk write and will-save reply.
-            const command_actor = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const command_actor = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             const enabled = try extension_host.host.requestSync(provider_arena.allocator(), command_actor, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.enableSaveParticipant" } }}, null, 5_000);
             try std.testing.expect(enabled == .bool and enabled.bool);
             const save_editor = workbench.activeTab().?.editor;
@@ -7049,7 +7056,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(lens.pending_fetch != null);
             try std.testing.expect(extension_host.eager_start_request != null);
             if (!abort_start) {
-                try extension_host.host.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.slowStartup.release" } }});
+                try extension_host.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.slowStartup.release" } }});
                 const finish_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
                 while ((extension_host.eager_start_request != null or lens.pending_fetch != null) and time_compat.milliTimestamp(std.testing.io) < finish_deadline) {
                     _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -7660,7 +7667,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 try std.testing.expectEqualStrings(title, list.lenses[0].command.?.title);
                 try std.testing.expect(list.lenses[1].command == null);
                 const uri = try std_uri.resourceKey(arena.allocator(), model.uri());
-                const id = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+                const id = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
                 const value = try extensions.host.requestSync(arena.allocator(), id, "$executeContributedCommand", &.{
                     .{ .json = .{ .string = "fixture.executeCodeLens" } },
                     .{ .json = .{ .string = uri } },
@@ -7743,6 +7750,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(@import("../../../editor/browser/editorBrowser.zig").DecorationKind, .word_highlight_strong), modified.word_highlighter.?.decorations.items[0].kind);
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
+<<<<<<< HEAD
             const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             // Nested provider commands can require other window-owned tasks
             // (model resolution, provider completions). The legacy
@@ -7771,6 +7779,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             const queries = try Execute.call(extensions, scratch.allocator(), command, &.{.{ .json = .{ .string = "fixture.highlightQueries" } }});
+||||||| parent of 2254d93f (refactor(extensions): move protocol ids into api)
+            const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const queries = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.highlightQueries" } }}, null, 5000);
+=======
+            const command = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const queries = try extensions.host.requestSync(scratch.allocator(), command, "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.highlightQueries" } }}, null, 5000);
+>>>>>>> 2254d93f (refactor(extensions): move protocol ids into api)
             var single_found = false;
             var multi_found = false;
             for (queries.array.items) |query| {
@@ -7887,7 +7902,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
             const arena = scratch.allocator();
-            const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const command = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             const Pump = struct {
                 fn fire(timer: *DeadlineTimer) !void {
                     const due = (timer.pending orelse return error.ExpectedHoverDeadline).deadline_ms;
@@ -8067,7 +8082,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("/baseline #?.txt", try std_uri.path(original.model.uri(), arena));
             try std.testing.expectEqualStrings("source=fixture#query", try std_uri.query(original.model.uri(), arena));
             const editor_uri = try std_uri.encodedResource(arena, editor.model.uri());
-            const command_id = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const command_id = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             const commands = struct {
                 fn call(host: *Extensions, allocator: Allocator, id: @TypeOf(command_id), name: []const u8, value: ?[]const u8) !std.json.Value {
                     var args = std.array_list.Managed(rpc.Arg).init(allocator);
@@ -8175,7 +8190,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const last = vm.items()[2];
             try std.testing.expect(multi.widget.impl.bindingFor(last) == null);
             for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-            const command_id = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+            const command_id = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             const command_args = &.{rpc.Arg{ .json = .{ .string = "fixture.tabState" } }};
             const state = try extensions.host.requestSync(arena, command_id, "$executeContributedCommand", command_args, null, 5000);
             const groups = state.object.get("groups").?.array.items;
@@ -9655,9 +9670,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
                 fn run(self: *@This()) anyerror!std.json.Value {
                     defer self.done = true;
-                    const activation = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService);
+                    const activation = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService);
                     _ = try self.host.requestAwait(self.queue, self.arena, activation, "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, 10_000);
-                    const command = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
+                    const command = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
                     return self.host.requestAwait(self.queue, self.arena, command, "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.transportEcho" } }, .{ .json = .{ .string = self.payload } } }, null, 10_000);
                 }
             };
@@ -9852,7 +9867,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var activation: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
             const activation_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
@@ -9860,7 +9875,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(activation.done);
             var result: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.testing.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.testing.run" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             while (!result.done and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -10009,7 +10024,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var activation: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onTaskType:fixture" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "onTaskType:fixture" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
             const activation_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
@@ -10017,7 +10032,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(activation.done);
             var result: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.execute" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
             while (!result.done and time_compat.milliTimestamp(io) < deadline) {
@@ -10038,7 +10053,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // CustomExecution supplies an actual extension-owned PTY; no
             // native shell or simulated process event is substituted.
             result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.task.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
             const custom_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -10071,7 +10086,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var activation: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = Result.reply });
             const activation_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!activation.done and time_compat.milliTimestamp(io) < activation_deadline) {
                 _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
@@ -10079,7 +10094,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(activation.done);
             var result: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.run" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.run" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 10_000;
             const service = wb.terminal_service.?;
             var saw_panel = false;
@@ -10104,7 +10119,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 0), service.instanceCount());
             try std.testing.expectEqual(@as(usize, 0), ext.terminal_actor.?.terminals.count());
             result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.terminal.custom" } }}, null, .{ .context = &result, .callback = Result.reply });
             const custom_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!result.done and time_compat.milliTimestamp(io) < custom_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -10145,10 +10160,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 fn run(ext: *Extensions, command: []const u8) !void {
                     var activation: @This() = .{};
-                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = reply });
+                    _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &activation, .callback = reply });
                     try wait(ext, &activation);
                     var result: @This() = .{};
-                    _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = &result, .callback = reply });
+                    _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = &result, .callback = reply });
                     try wait(ext, &result);
                     try std.testing.expect(result.success);
                 }
@@ -10237,7 +10252,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var result: Result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.events" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.events" } }}, null, .{ .context = &result, .callback = Result.reply });
             const deadline = time_compat.milliTimestamp(io) + 5000;
             while (!result.done and time_compat.milliTimestamp(io) < deadline) {
                 _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
@@ -10263,7 +10278,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Leaf 1", tree.tree.renderedItem(1).?.data.label);
             try std.testing.expectEqual(@as(usize, 2), tree.tree.count());
             result = .{};
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.reveal" } }}, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = "fixture.tree.reveal" } }}, null, .{ .context = &result, .callback = Result.reply });
             const reveal_deadline = time_compat.milliTimestamp(io) + 5000;
             while (!result.done and time_compat.milliTimestamp(io) < reveal_deadline) {
                 _ = ext.services.window.dispatch(time_compat.milliTimestamp(io));
@@ -10339,7 +10354,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 fn request(self: *@This(), host: *Extensions, command: []const u8) !void {
                     self.* = .{};
-                    _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = reply });
+                    _ = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = reply });
                 }
                 fn wait(self: *@This(), host: *Extensions, condition: enum { items, validation, done }) !void {
                     const picker = host.services.quick_access.inputService().pickerRef();
@@ -10358,7 +10373,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             var result: Result = .{};
             const picker = wb.quick_access.inputService().pickerRef();
-            _ = try ext.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &result, .callback = Result.reply });
+            _ = try ext.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = "*" } }, .{ .json = .{ .integer = 0 } } }, null, .{ .context = &result, .callback = Result.reply });
             try result.wait(ext, .done);
             try result.request(ext, "fixture.quickPick");
             try result.wait(ext, .items);
@@ -10422,7 +10437,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
                 fn request(self: *@This(), host: *Extensions, interactive: bool, scope: []const u8) !void {
                     self.success = null;
-                    _ = try host.host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{
+                    _ = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{
                         .{ .json = .{ .string = "fixture.account" } }, .{ .json = .{ .bool = interactive } }, .{ .json = .{ .string = scope } },
                     }, null, .{ .context = self, .callback = receive });
                 }

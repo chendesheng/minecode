@@ -1,6 +1,7 @@
 // Port of the core request/reply cases of
 // `src/vs/workbench/services/extensions/test/common/rpcProtocol.test.ts`.
 const std = @import("std");
+const ext_host_proxy = @import("../../../../api/common/extHostProxy.zig");
 const rpc = @import("../../common/rpcProtocol.zig");
 const proxyIdentifier = @import("../../common/proxyIdentifier.zig");
 
@@ -272,8 +273,8 @@ test "unimplemented named actors distinguish requests from notifications" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const protocol = @import("../../../../api/common/extHost.protocol.zig");
-    const request = rpc.unsupportedActorReply(protocol.MainThreadQuickOpen.nid, "$show", arena.allocator());
+    const request = ext_host_proxy.unsupportedActorReply(protocol.MainThreadQuickOpen.nid, "$show", arena.allocator());
     try std.testing.expectEqualStrings("Unsupported", request.err.name);
     try std.testing.expectEqualStrings("MainThreadQuickOpen.$show is not implemented", request.err.message);
-    try std.testing.expect(rpc.unsupportedActorReply(protocol.MainThreadWorkspace.nid, "$registerCanonicalUriProvider", arena.allocator()) == .empty);
+    try std.testing.expect(ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, "$registerCanonicalUriProvider", arena.allocator()) == .empty);
 }

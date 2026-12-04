@@ -1,9 +1,10 @@
 // One interactive request. A grant belongs to the exact extension, provider,
 // session and set of requested scopes. Grants expire with the extension host.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const p = @import("../common/extHost.protocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const Accounts = @import("mainThreadAuthentication.zig").Accounts;
 const QuickPick = @import("../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const Item = @import("../../../platform/quickinput/common/quickInput.zig").QuickPickItem;

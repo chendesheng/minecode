@@ -6,6 +6,7 @@
 // and forwards `$executeCommand` to the terminal command dispatcher. Reviving
 // marshalled arguments is a no-op in the terminal JSON path.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
@@ -163,7 +164,7 @@ pub const MainThreadCommands = struct {
             const a = self.arena.allocator();
             if (!actor.registrations.contains(self.id)) {
                 const event = try std.fmt.allocPrint(a, "onCommand:{s}", .{self.id});
-                const extension_service = proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService);
+                const extension_service = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService);
                 _ = try actor.host.requestAwait(actor.window.?, a, extension_service, "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, std.math.maxInt(u32));
             }
             // Upstream ExtHostCommands retries locally after activating a
@@ -172,7 +173,7 @@ pub const MainThreadCommands = struct {
             const call_args = try a.alloc(rpc.Arg, self.args.len + 1);
             call_args[0] = .{ .json = .{ .string = self.id } };
             for (self.args, call_args[1..]) |value, *arg| arg.* = .{ .json = value };
-            return actor.host.requestAwait(actor.window.?, a, proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", call_args, null, std.math.maxInt(u32));
+            return actor.host.requestAwait(actor.window.?, a, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", call_args, null, std.math.maxInt(u32));
         }
     };
 

@@ -16,7 +16,6 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const rpcProtocol = @import("rpcProtocol.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
-const protocol = @import("../../../api/common/extHost.protocol.zig");
 
 pub const max_frame_size: usize = 64 * 1024 * 1024;
 // LocalProcessExtensionHost._establishProtocol/_performHandshake allow 60s
@@ -94,6 +93,11 @@ pub const Options = struct {
     user_data_dir: []const u8,
     app_root: []const u8,
     parent_pid: u32,
+    /// API-layer proxy identifiers; the services RPC layer stays generic.
+    ext_host_commands: ?proxyIdentifier.ProxyIdentifier = null,
+    ext_host_extension_service: ?proxyIdentifier.ProxyIdentifier = null,
+    /// API-layer protocol fallback for unimplemented actors.
+    unsupported_reply: ?rpcProtocol.UnsupportedReplyHook = null,
 };
 
 const ProtocolWriter = @import("../../../../base/parts/ipc/common/ipc.net.zig").ProtocolWriter;
@@ -198,6 +202,8 @@ pub const HostManager = struct {
     started: bool = false,
     stopped: bool = false,
     requested_activation_events: std.StringHashMapUnmanaged(void) = .empty,
+    ext_host_commands: ?proxyIdentifier.ProxyIdentifier = null,
+    ext_host_extension_service: ?proxyIdentifier.ProxyIdentifier = null,
 
     pub fn start(allocator: Allocator, options: Options) !*HostManager {
         var never_canceled = std.atomic.Value(bool).init(false);
@@ -264,6 +270,7 @@ pub const HostManager = struct {
             self.sender.writer.deinit();
         }
         self.rpc = rpcProtocol.RpcProtocol.init(allocator, self.io, self.sender.transport());
+        if (options.unsupported_reply) |hook| self.rpc.unsupported_reply = hook;
         errdefer self.rpc.deinit();
         self.reader = try std.Thread.spawn(.{}, readerLoop, .{self});
         self.started = true;
@@ -624,7 +631,7 @@ pub const HostManager = struct {
         defer self.allocator.free(args);
         args[0] = .{ .json = .{ .string = id } };
         for (values, args[1..]) |value, *arg| arg.* = .{ .json = value };
-        try self.notify(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", args);
+        try self.notify(self.ext_host_commands orelse return error.MissingProtocolIdentifier, "$executeContributedCommand", args);
     }
 
     pub fn activateByEvent(self: *HostManager, activation_event: []const u8, activation_kind: u32) !void {
@@ -638,7 +645,7 @@ pub const HostManager = struct {
             .{ .json = .{ .integer = @intCast(activation_kind) } },
         };
         _ = try self.rpc.call(
-            proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            self.ext_host_extension_service orelse return error.MissingProtocolIdentifier,
             "$activateByEvent",
             &args,
             null,

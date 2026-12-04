@@ -7,6 +7,7 @@
 // `e2e`), which the `test-e2e` step enables
 // and both paths exist. `zig build test` therefore stays hermetic.
 const std = @import("std");
+const ext_host_proxy = @import("../../../../api/common/extHostProxy.zig");
 const build_options = @import("build_options");
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const manager = @import("../../common/extensionHostManager.zig");
@@ -84,7 +85,7 @@ const ActorSlot = struct {
             .{ .json = .{ .object = event } },
             .{ .json = .{ .bool = false } },
         };
-        _ = host.call(proxyIdentifier.identifierFromEnum(protocol.ExtHostContext.ExtHostDocuments), "$acceptModelChanged", &args, null, manager.noop_callback) catch {};
+        _ = host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocuments), "$acceptModelChanged", &args, null, manager.noop_callback) catch {};
     }
 
     fn handler(self: *ActorSlot) rpc.ActorHandler {

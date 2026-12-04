@@ -4,6 +4,7 @@
 // identity and canonical root match; the extension's actual repository data
 // remains available without mounting a second copy of the same SCM view.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const scm = @import("../../contrib/scm/common/scm.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const std_uri = @import("../../../base/common/stdUri.zig");
@@ -108,7 +109,7 @@ pub const MainThreadSCM = struct {
             // Keep the actual history-reference data alongside the provider.
             // Existing native history providers retain their own graph model.
             try provider.historyChanged(method, args[1..]);
-        } else return rpc.unsupportedActorReply(@backingInt(@import("../common/extHost.protocol.zig").MainContext.MainThreadSCM), method, arena);
+        } else return ext_host_proxy.unsupportedActorReply(@backingInt(@import("../common/extHost.protocol.zig").MainContext.MainThreadSCM), method, arena);
         return .empty;
     }
 };

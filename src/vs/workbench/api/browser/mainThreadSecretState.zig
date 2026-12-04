@@ -3,10 +3,11 @@
 // `vs/platform/secrets`, so this file only maps extension ids to a scope and
 // notifies the extension host.
 const std = @import("std");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const protocol = @import("../common/extHost.protocol.zig");
-const proxy = @import("../../services/extensions/common/proxyIdentifier.zig").identifierFromEnum;
+const proxy = ext_host_proxy.identifierFromEnum;
 const secrets = @import("../../../platform/secrets/common/secrets.zig");
 const A = std.mem.Allocator;
 
