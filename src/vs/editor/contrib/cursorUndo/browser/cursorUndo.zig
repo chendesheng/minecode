@@ -37,8 +37,8 @@ pub const CursorUndoRedoController = struct {
     model_listener: ?usize = null,
     cursor_listener: ?usize = null,
     allocator: Allocator,
-    undo_stack: ArrayList(StackElement),
-    redo_stack: ArrayList(StackElement),
+    undo_stack: std.ArrayList(StackElement),
+    redo_stack: std.ArrayList(StackElement),
     is_cursor_undo_redo: bool = false,
 
     pub fn registerFactory(editor: *Editor) !void {
@@ -114,19 +114,19 @@ pub const CursorUndoRedoController = struct {
     pub fn init(allocator: Allocator) CursorUndoRedoController {
         return .{
             .allocator = allocator,
-            .undo_stack = ArrayList(StackElement).init(allocator),
-            .redo_stack = ArrayList(StackElement).init(allocator),
+            .undo_stack = .empty,
+            .redo_stack = .empty,
         };
     }
 
     pub fn deinit(self: *CursorUndoRedoController) void {
         freeStack(&self.undo_stack, self.allocator);
         freeStack(&self.redo_stack, self.allocator);
-        self.undo_stack.deinit();
-        self.redo_stack.deinit();
+        self.undo_stack.deinit(self.allocator);
+        self.redo_stack.deinit(self.allocator);
     }
 
-    fn freeStack(stack: *ArrayList(StackElement), allocator: Allocator) void {
+    fn freeStack(stack: *std.ArrayList(StackElement), allocator: Allocator) void {
         for (stack.items) |element| allocator.free(element.cursor_state.selections);
         stack.clearRetainingCapacity();
     }
@@ -137,10 +137,10 @@ pub const CursorUndoRedoController = struct {
         return copy;
     }
 
-    fn pushState(self: *CursorUndoRedoController, stack: *ArrayList(StackElement), selections: []const Selection, scroll_top: usize, scroll_left: usize) !void {
+    fn pushState(self: *CursorUndoRedoController, stack: *std.ArrayList(StackElement), selections: []const Selection, scroll_top: usize, scroll_left: usize) !void {
         const copy = try cloneSelections(self.allocator, selections);
         errdefer self.allocator.free(copy);
-        try stack.append(.{
+        try stack.append(self.allocator, .{
             .cursor_state = .{ .selections = copy },
             .scroll_top = scroll_top,
             .scroll_left = scroll_left,
