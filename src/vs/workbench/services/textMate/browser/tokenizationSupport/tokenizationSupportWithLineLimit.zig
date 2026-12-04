@@ -5,7 +5,7 @@ const std = @import("std");
 const languages = @import("../../../../../editor/common/languages.zig");
 const encoded = @import("../../../../../editor/common/encodedTokenAttributes.zig");
 const nullTokenizeEncoded = @import("../../../../../editor/common/languages/nullTokenize.zig").nullTokenizeEncoded;
-const position = @import("../../../../api/common/positionConverter.zig");
+const position = @import("../../../../../base/common/utf16Position.zig");
 
 pub const default_limit: usize = 20_000;
 

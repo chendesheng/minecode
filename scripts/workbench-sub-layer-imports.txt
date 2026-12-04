@@ -86,7 +86,6 @@ src/vs/workbench/browser/parts/editor/textDiffEditor.zig -> src/vs/workbench/con
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/quickaccess/browser/commandsQuickAccess.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/search/browser/anythingQuickAccess.zig
 src/vs/workbench/browser/quickaccess.zig -> src/vs/workbench/contrib/search/browser/symbolsQuickAccess.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/api/common/positionConverter.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
 src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig
@@ -97,4 +96,3 @@ src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/c
 src/vs/workbench/services/extensions/common/extensionHostManager.zig -> src/vs/workbench/api/common/extHost.protocol.zig
 src/vs/workbench/services/extensions/common/proxyIdentifier.zig -> src/vs/workbench/api/common/extHost.protocol.zig
 src/vs/workbench/services/extensions/common/rpcProtocol.zig -> src/vs/workbench/api/common/extHost.protocol.zig
-src/vs/workbench/services/textMate/browser/tokenizationSupport/tokenizationSupportWithLineLimit.zig -> src/vs/workbench/api/common/positionConverter.zig

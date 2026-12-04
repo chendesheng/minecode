@@ -1550,13 +1550,13 @@ pub const EditorOpening = struct {
         const line_number = std.math.clamp(position.lineNumber, 1, editor.model.getLineCount());
         var line = try editor.model.getLineContent(line_number);
         defer line.deinit();
-        const column = @import("../../../api/common/positionConverter.zig").columnForUtf16Offset(line.items, position.column);
+        const column = @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(line.items, position.column);
         try editor.setCursorPosition(.init(line_number, column));
     }
 
     pub fn revealUtf16Range(editor: *Editor, range: @import("../../../../editor/common/core/range.zig").Range) !void {
         const Range = @import("../../../../editor/common/core/range.zig").Range;
-        const converter = @import("../../../api/common/positionConverter.zig");
+        const converter = @import("../../../../base/common/utf16Position.zig");
         const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
         const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
         const first_text = try editor.model.getLineContent(first);
