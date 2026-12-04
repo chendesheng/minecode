@@ -13,8 +13,6 @@
 # Test-path files are checked separately: integration tests may import the
 # view host they exercise.
 #
-src/vs/editor/browser/widget/codeEditor/codeEditorContributions.zig -> src/vs/editor/contrib/find/browser/findWidget.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorContributions.zig -> src/vs/editor/contrib/folding/browser/folding.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/bracketMatching/browser/bracketMatching.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/blockCommentCommand.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/lineCommentCommand.zig

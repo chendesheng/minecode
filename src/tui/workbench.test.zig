@@ -7209,7 +7209,11 @@ test "Workbench: the find bar reserves a view-zone row" {
     try std.testing.expectEqual(@as(usize, 0), tab.top_view_zone_rows);
     var saved = try tab.editor.saveViewState(allocator);
     defer saved.deinit(allocator);
-    try std.testing.expect(saved.contributionsState.getFind().?.widgetViewZoneVisible);
+    const find_json = (try saved.contributionsState.getJson(allocator, @import("../vs/editor/browser/widget/codeEditor/codeEditorContributions.zig").State.find_id)) orelse return error.MissingFindState;
+    defer allocator.free(find_json);
+    const find_state = try std.json.parseFromSlice(struct { widgetViewZoneVisible: bool, scrollTop: usize }, allocator, find_json, .{});
+    defer find_state.deinit();
+    try std.testing.expect(find_state.value.widgetViewZoneVisible);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();

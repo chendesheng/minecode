@@ -196,7 +196,11 @@ test "CodeEditorWidget: word highlighter contribution and view state survive mod
     try std.testing.expect(word.saveViewState());
     var state = try editor.saveViewState(a);
     defer state.deinit(a);
-    try std.testing.expectEqual(true, state.contributionsState.getWordHighlighter().?);
+    const word_json = (try state.contributionsState.getJson(a, @import("../../../browser/widget/codeEditor/codeEditorContributions.zig").State.word_highlighter_id)) orelse return error.MissingWordState;
+    defer a.free(word_json);
+    const word_state = try std.json.parseFromSlice(bool, a, word_json, .{});
+    defer word_state.deinit();
+    try std.testing.expectEqual(true, word_state.value);
     word.unbindHost();
     try editor.setModel(null);
     try std.testing.expectEqual(word, editor.getContribution(Word).?);

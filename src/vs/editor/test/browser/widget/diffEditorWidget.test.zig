@@ -2131,7 +2131,13 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(!editor.isModelLineVisible(2));
             var saved = try editor.saveViewState(a);
             defer saved.deinit(a);
-            try testing.expectEqual(1, saved.contributionsState.getFolding().?.collapsedRegions.len);
+            {
+                const json = (try saved.contributionsState.getJson(testing.allocator, @import("../../../browser/widget/codeEditor/codeEditorContributions.zig").State.folding_id)) orelse return error.MissingFoldingState;
+                defer testing.allocator.free(json);
+                const parsed = try std.json.parseFromSlice(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, testing.allocator, json, .{});
+                defer parsed.deinit();
+                try testing.expectEqual(1, parsed.value.collapsedRegions.len);
+            }
             try editor.unfoldAtCursor();
             try testing.expect(editor.isModelLineVisible(2));
             try editor.restoreViewState(saved);

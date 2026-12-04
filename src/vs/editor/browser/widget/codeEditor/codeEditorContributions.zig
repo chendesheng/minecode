@@ -10,106 +10,63 @@ const Description = extensions.IEditorContributionDescription;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 
-/// The terminal serializes the currently ported contribution mementos with
-/// their upstream IDs; the registry, not the code editor, invokes each
-/// instantiated contribution's state hooks. Folding's model memento is
-/// supplied by the existing built-in folding controller.
-pub const StateValue = union(enum) {
-    folding: @import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento,
-    find_controller: @import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState,
-    word_highlighter: bool,
-};
-
-/// Upstream `ICodeEditorContributions` stores a string-keyed memento map.
-/// The terminal keeps the same keyed map with typed values for the
-/// contributions that persist state; keys are the upstream contribution ids
-/// and are static, only folding values own memory.
+/// Upstream `ICodeEditorContributions` stores a JSON memento per contribution
+/// id. The terminal keeps the same shape without naming contribution types:
+/// each entry owns the parsed JSON value in an arena.
 pub const State = struct {
     pub const folding_id = "editor.contrib.folding";
     pub const find_id = "editor.contrib.findController";
     pub const word_highlighter_id = "editor.contrib.wordHighlighter";
 
-    entries: std.StringArrayHashMapUnmanaged(StateValue) = .empty,
+    const Entry = struct {
+        arena: std.heap.ArenaAllocator,
+        value: std.json.Value,
+    };
+
+    entries: std.StringArrayHashMapUnmanaged(Entry) = .empty,
 
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
-        for (self.entries.values()) |*value| switch (value.*) {
-            .folding => |*folding| folding.deinit(allocator),
-            else => {},
-        };
+        for (self.entries.values()) |*entry| entry.arena.deinit();
         self.entries.deinit(allocator);
         self.* = .{};
-    }
-
-    pub fn get(self: *const State, comptime id: []const u8) ?StateValue {
-        return self.entries.get(id);
-    }
-
-    pub fn getFolding(self: *const State) ?@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento {
-        const value = self.entries.get(folding_id) orelse return null;
-        return value.folding;
-    }
-
-    pub fn getFind(self: *const State) ?@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState {
-        const value = self.entries.get(find_id) orelse return null;
-        return value.find_controller;
-    }
-
-    pub fn getWordHighlighter(self: *const State) ?bool {
-        const value = self.entries.get(word_highlighter_id) orelse return null;
-        return value.word_highlighter;
-    }
-
-    fn put(self: *State, allocator: std.mem.Allocator, id: []const u8, value: StateValue) !void {
-        if (self.entries.getPtr(id)) |old| switch (old.*) {
-            .folding => |*folding| folding.deinit(allocator),
-            else => {},
-        };
-        try self.entries.put(allocator, id, value);
-    }
-
-    fn remove(self: *State, allocator: std.mem.Allocator, id: []const u8) void {
-        if (self.entries.fetchOrderedRemove(id)) |entry| {
-            switch (entry.value) {
-                .folding => |folding| {
-                    var owned = folding;
-                    owned.deinit(allocator);
-                },
-                else => {},
-            }
-        }
-    }
-
-    pub fn setFolding(self: *State, allocator: std.mem.Allocator, value: ?@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento) !void {
-        if (value) |folding| try self.put(allocator, folding_id, .{ .folding = folding }) else self.remove(allocator, folding_id);
-    }
-
-    pub fn setFind(self: *State, allocator: std.mem.Allocator, value: ?@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState) !void {
-        if (value) |find| try self.put(allocator, find_id, .{ .find_controller = find }) else self.remove(allocator, find_id);
-    }
-
-    pub fn setWordHighlighter(self: *State, allocator: std.mem.Allocator, value: ?bool) !void {
-        if (value) |word| try self.put(allocator, word_highlighter_id, .{ .word_highlighter = word }) else self.remove(allocator, word_highlighter_id);
     }
 
     pub fn isEmpty(self: *const State) bool {
         return self.entries.count() == 0;
     }
 
+    pub fn getJson(self: *const State, allocator: std.mem.Allocator, id: []const u8) !?[]u8 {
+        const entry = self.entries.get(id) orelse return null;
+        return try std.json.Stringify.valueAlloc(allocator, entry.value, .{});
+    }
+
+    pub fn setJson(self: *State, allocator: std.mem.Allocator, id: []const u8, json: []const u8) !void {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch |err| {
+            arena.deinit();
+            return err;
+        };
+        self.remove(allocator, id);
+        try self.entries.put(allocator, id, .{ .arena = arena, .value = value });
+    }
+
+    pub fn remove(self: *State, allocator: std.mem.Allocator, id: []const u8) void {
+        if (self.entries.fetchOrderedRemove(id)) |old| {
+            var entry = old.value;
+            entry.arena.deinit();
+        }
+        _ = allocator;
+    }
+
     /// The persisted shape is the upstream string-keyed memento object, e.g.
     /// `{"editor.contrib.folding": {...}}`, rather than the hash-map internals.
     pub fn jsonStringify(self: State, jw: anytype) !void {
         try jw.beginObject();
-        if (self.getFolding()) |folding| {
-            try jw.objectField(folding_id);
-            try jw.write(folding);
-        }
-        if (self.getFind()) |find| {
-            try jw.objectField(find_id);
-            try jw.write(find);
-        }
-        if (self.getWordHighlighter()) |word| {
-            try jw.objectField(word_highlighter_id);
-            try jw.write(word);
+        var it = self.entries.iterator();
+        while (it.next()) |entry| {
+            try jw.objectField(entry.key_ptr.*);
+            try jw.write(entry.value_ptr.value);
         }
         try jw.endObject();
     }
@@ -126,18 +83,20 @@ pub const State = struct {
                 .object_end => break,
                 else => return error.UnexpectedToken,
             };
-            if (std.mem.eql(u8, name, folding_id)) {
-                const folding = try std.json.innerParse(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, allocator, source, options);
-                try state.setFolding(allocator, folding);
-            } else if (std.mem.eql(u8, name, find_id)) {
-                const find = try std.json.innerParse(@import("../../../contrib/find/browser/findWidget.zig").FindWidgetViewState, allocator, source, options);
-                try state.setFind(allocator, find);
-            } else if (std.mem.eql(u8, name, word_highlighter_id)) {
-                const word = try std.json.innerParse(bool, allocator, source, options);
-                try state.setWordHighlighter(allocator, word);
-            } else {
-                _ = try std.json.innerParse(std.json.Value, allocator, source, options);
+            const known = std.mem.eql(u8, name, folding_id) or
+                std.mem.eql(u8, name, find_id) or
+                std.mem.eql(u8, name, word_highlighter_id);
+            if (!known) {
+                var scratch = std.heap.ArenaAllocator.init(allocator);
+                defer scratch.deinit();
+                _ = try std.json.Value.jsonParse(scratch.allocator(), source, options);
+                continue;
             }
+            const key = if (std.mem.eql(u8, name, folding_id)) folding_id else if (std.mem.eql(u8, name, find_id)) find_id else word_highlighter_id;
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            errdefer arena.deinit();
+            const value = try std.json.Value.jsonParse(arena.allocator(), source, options);
+            try state.entries.put(allocator, key, .{ .arena = arena, .value = value });
         }
         return state;
     }
@@ -162,49 +121,47 @@ pub const CodeEditorContributions = struct {
         if (self.instances.contains(T.ID)) return error.DuplicateEditorContribution;
         var instance: Instance = .{ .value = value, .lifetime = lifetime };
         if (comptime @hasDecl(T, "saveViewState") and @hasDecl(T, "restoreViewState")) {
-            if (comptime std.mem.eql(u8, T.ID, State.folding_id)) {
-                instance.save_view_state = struct {
-                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        try state.setFolding(a, contribution.saveViewState());
+            instance.save_view_state = struct {
+                fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
+                    const contribution: *T = @ptrCast(@alignCast(context));
+                    const SaveFn = @TypeOf(T.saveViewState);
+                    const info = @typeInfo(SaveFn).@"fn";
+                    const Ret = info.return_type.?;
+                    const Memento = switch (@typeInfo(Ret)) {
+                        .error_union => |eu| eu.payload,
+                        else => Ret,
+                    };
+                    var memento: Memento = undefined;
+                    if (comptime info.param_types.len >= 2) {
+                        memento = if (comptime @typeInfo(Ret) == .error_union) try contribution.saveViewState(a) else contribution.saveViewState(a);
+                    } else {
+                        memento = if (comptime @typeInfo(Ret) == .error_union) try contribution.saveViewState() else contribution.saveViewState();
                     }
-                }.run;
-                instance.restore_view_state = struct {
-                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
-                        _ = a;
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        contribution.restoreViewState(state.getFolding());
+                    defer if (comptime @typeInfo(Memento) == .@"struct") {
+                        if (comptime @hasDecl(Memento, "deinit")) memento.deinit(a);
+                    };
+                    const json = try std.json.Stringify.valueAlloc(a, memento, .{});
+                    defer a.free(json);
+                    try state.setJson(a, T.ID, json);
+                }
+            }.run;
+            instance.restore_view_state = struct {
+                fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
+                    const contribution: *T = @ptrCast(@alignCast(context));
+                    const RestoreFn = @TypeOf(T.restoreViewState);
+                    const Param = @typeInfo(RestoreFn).@"fn".param_types[1].?;
+                    const is_optional = @typeInfo(Param) == .optional;
+                    const Value = if (is_optional) @typeInfo(Param).optional.child else Param;
+                    if (try state.getJson(a, T.ID)) |json| {
+                        defer a.free(json);
+                        const parsed = try std.json.parseFromSlice(Value, a, json, .{});
+                        defer parsed.deinit();
+                        contribution.restoreViewState(parsed.value);
+                    } else if (comptime is_optional) {
+                        contribution.restoreViewState(null);
                     }
-                }.run;
-            } else if (comptime std.mem.eql(u8, T.ID, State.find_id)) {
-                instance.save_view_state = struct {
-                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        try state.setFind(a, contribution.saveViewState());
-                    }
-                }.run;
-                instance.restore_view_state = struct {
-                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
-                        _ = a;
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        contribution.restoreViewState(state.getFind());
-                    }
-                }.run;
-            } else if (comptime std.mem.eql(u8, T.ID, State.word_highlighter_id)) {
-                instance.save_view_state = struct {
-                    fn run(context: *anyopaque, state: *State, a: std.mem.Allocator) anyerror!void {
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        try state.setWordHighlighter(a, contribution.saveViewState());
-                    }
-                }.run;
-                instance.restore_view_state = struct {
-                    fn run(context: *anyopaque, state: State, a: std.mem.Allocator) anyerror!void {
-                        _ = a;
-                        const contribution: *T = @ptrCast(@alignCast(context));
-                        contribution.restoreViewState(state.getWordHighlighter());
-                    }
-                }.run;
-            }
+                }
+            }.run;
         }
         try self.instances.put(allocator, T.ID, instance);
     }
@@ -428,9 +385,18 @@ test "contributions: state memento serializes as a keyed object" {
     const json = "{\"editor.contrib.findController\":{\"widgetViewZoneVisible\":true,\"scrollTop\":3},\"editor.contrib.wordHighlighter\":false}";
     const parsed = try std.json.parseFromSlice(State, allocator, json, .{});
     defer parsed.deinit();
-    try std.testing.expect(parsed.value.getFind().?.widgetViewZoneVisible);
-    try std.testing.expectEqual(@as(usize, 3), parsed.value.getFind().?.scrollTop);
-    try std.testing.expectEqual(false, parsed.value.getWordHighlighter().?);
+    const FindState = struct { widgetViewZoneVisible: bool, scrollTop: usize };
+    const find_json = (try parsed.value.getJson(allocator, State.find_id)) orelse return error.MissingFindState;
+    defer allocator.free(find_json);
+    const find = try std.json.parseFromSlice(FindState, allocator, find_json, .{});
+    defer find.deinit();
+    try std.testing.expect(find.value.widgetViewZoneVisible);
+    try std.testing.expectEqual(@as(usize, 3), find.value.scrollTop);
+    const word_json = (try parsed.value.getJson(allocator, State.word_highlighter_id)) orelse return error.MissingWordState;
+    defer allocator.free(word_json);
+    const word = try std.json.parseFromSlice(bool, allocator, word_json, .{});
+    defer word.deinit();
+    try std.testing.expectEqual(false, word.value);
 
     const encoded = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
     defer allocator.free(encoded);

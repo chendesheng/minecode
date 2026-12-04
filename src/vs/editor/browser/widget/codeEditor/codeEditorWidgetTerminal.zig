@@ -5125,7 +5125,15 @@ pub const Editor = struct {
         };
         const state = @import("../../../common/viewModel/viewModelImpl.zig").saveState(&self.view_lines, self.converter.interface(), &self.view_layout);
         var contributions_state = try self.contributions.saveViewState(allocator);
-        try contributions_state.setFolding(allocator, if (self.folding_override == false) null else try self.folding.saveViewState(allocator));
+        if (self.folding_override == false) {
+            contributions_state.remove(allocator, @import("codeEditorContributions.zig").State.folding_id);
+        } else {
+            var folding_memento = try self.folding.saveViewState(allocator);
+            defer folding_memento.deinit(allocator);
+            const folding_json = try std.json.Stringify.valueAlloc(allocator, folding_memento, .{});
+            defer allocator.free(folding_json);
+            try contributions_state.setJson(allocator, @import("codeEditorContributions.zig").State.folding_id, folding_json);
+        }
         return .{
             .cursorState = cursor_state,
             .viewState = state,
@@ -5144,11 +5152,16 @@ pub const Editor = struct {
             }
             try self.setSelections(selections);
         }
-        if (self.folding_override != false) if (state.contributionsState.getFolding()) |folding_state| {
-            if (self.folding_dirty) try self.refreshFolding();
-            try self.folding.restoreViewState(folding_state);
-            try self.applyFoldingVisibility();
-        };
+        if (self.folding_override != false) {
+            if (try state.contributionsState.getJson(self.allocator, @import("codeEditorContributions.zig").State.folding_id)) |folding_json| {
+                defer self.allocator.free(folding_json);
+                const parsed = try std.json.parseFromSlice(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, self.allocator, folding_json, .{});
+                defer parsed.deinit();
+                if (self.folding_dirty) try self.refreshFolding();
+                try self.folding.restoreViewState(parsed.value);
+                try self.applyFoldingVisibility();
+            }
+        }
         try self.contributions.restoreViewState(state.contributionsState, self.allocator);
         self.restoreScrollState(state.viewState);
     }
