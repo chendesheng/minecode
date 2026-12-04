@@ -244,16 +244,16 @@ pub fn MappingAlignment(comptime T: type) type {
                 combined.items[j] = item;
             }
 
-            var current_diffs = [2]ArrayList(T){ ArrayList(T).init(allocator), ArrayList(T).init(allocator) };
+            var current_diffs = [2]std.ArrayList(T){ .empty, .empty };
             defer {
-                current_diffs[0].deinit();
-                current_diffs[1].deinit();
+                current_diffs[0].deinit(allocator);
+                current_diffs[1].deinit(allocator);
             }
             var delta_from_base_to_input = [2]isize{ 0, 0 };
-            var alignments = ArrayList(Self).init(allocator);
+            var alignments: std.ArrayList(Self) = .empty;
             errdefer {
                 for (alignments.items) |*alignment| alignment.deinit(allocator);
-                alignments.deinit();
+                alignments.deinit(allocator);
             }
 
             var current_input_range: ?MergeEditorLineRange = null;
@@ -267,13 +267,13 @@ pub fn MappingAlignment(comptime T: type) type {
                 }
                 delta_from_base_to_input[item.source] = item.diff.resultingDeltaFromOriginalToModified();
                 current_input_range = if (current_input_range) |input_range| input_range.join(diff_input_range) else diff_input_range;
-                try current_diffs[item.source].append(item.diff.*);
+                try current_diffs[item.source].append(allocator, item.diff.*);
             }
             if (current_input_range) |input_range| {
                 try pushAndReset(allocator, &alignments, &current_diffs, delta_from_base_to_input, input_range);
             }
 
-            return alignments.toOwnedSlice();
+            return alignments.toOwnedSlice(allocator);
         }
 
         fn joinRanges(mappings: []const T) ?LineRangeMapping {
@@ -293,8 +293,8 @@ pub fn MappingAlignment(comptime T: type) type {
 
         fn pushAndReset(
             allocator: Allocator,
-            alignments: *ArrayList(Self),
-            current_diffs: *[2]ArrayList(T),
+            alignments: *std.ArrayList(Self),
+            current_diffs: *[2]std.ArrayList(T),
             delta_from_base_to_input: [2]isize,
             input_range: MergeEditorLineRange,
         ) !void {
@@ -309,12 +309,12 @@ pub fn MappingAlignment(comptime T: type) type {
             const mapping1 = try joined1.extendInputRange(input_range);
             const mapping2 = try joined2.extendInputRange(input_range);
 
-            const output1 = try current_diffs[0].toOwnedSlice();
+            const output1 = try current_diffs[0].toOwnedSlice(allocator);
             errdefer allocator.free(output1);
-            const output2 = try current_diffs[1].toOwnedSlice();
+            const output2 = try current_diffs[1].toOwnedSlice(allocator);
             errdefer allocator.free(output2);
 
-            try alignments.append(.{
+            try alignments.append(allocator, .{
                 .input_range = input_range,
                 .output1_range = mapping1.output_range,
                 .output1_line_mappings = output1,
