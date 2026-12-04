@@ -121,7 +121,7 @@ pub fn StickyScrollDelegate(comptime Node: type) type {
             sticky_nodes: []const StickyNode,
             sticky_scroll_max_item_count: usize,
             max_widget_height: f64,
-            out: *std.array_list.Managed(StickyNode),
+            out: *std.ArrayList(StickyNode),
         ) anyerror!void,
         reset: *const fn (context: *anyopaque) void,
     };
@@ -167,8 +167,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// Current sticky-scroll projection, top row first. Upstream keeps the
         /// same state in `StickyScrollController`; the terminal recomputes it
         /// before each paint because there is no retained DOM tree.
-        sticky_nodes: std.array_list.Managed(StickyNode),
-        sticky_constrained: std.array_list.Managed(StickyNode),
+        sticky_nodes: std.ArrayList(StickyNode),
+        sticky_constrained: std.ArrayList(StickyNode),
         sticky_height: f64 = 0,
         sticky_delegate: ?StickyDelegate = null,
         sticky_focused: bool = false,
@@ -205,8 +205,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .renderer = renderer,
                 .options = validated_options,
                 .rendered = std.array_list.Managed(*Node).init(allocator),
-                .sticky_nodes = std.array_list.Managed(StickyNode).init(allocator),
-                .sticky_constrained = std.array_list.Managed(StickyNode).init(allocator),
+                .sticky_nodes = .empty,
+                .sticky_constrained = .empty,
             };
             self.widget.view.delegate.context = @ptrCast(self);
             if (self.widget.view.renderer) |*cell_renderer| cell_renderer.context = @ptrCast(self);
@@ -216,8 +216,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         pub fn deinit(self: *AbstractTreeForModel(T, Model)) void {
             self.invalidateStickyScroll();
-            self.sticky_constrained.deinit();
-            self.sticky_nodes.deinit();
+            self.sticky_constrained.deinit(self.allocator);
+            self.sticky_nodes.deinit(self.allocator);
             self.rendered.deinit();
             self.widget.deinit();
             self.allocator.destroy(self);
@@ -417,7 +417,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
             var next = self.getNextStickyNode(first_under, previous, sticky_nodes_height);
             while (next) |sticky| {
-                try self.sticky_nodes.append(sticky);
+                try self.sticky_nodes.append(self.allocator, sticky);
                 sticky_nodes_height += sticky.height;
 
                 if (self.sticky_nodes.items.len <= self.options.sticky_scroll_max_item_count) {
@@ -638,7 +638,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     &self.sticky_constrained,
                 );
                 self.sticky_nodes.clearRetainingCapacity();
-                try self.sticky_nodes.appendSlice(self.sticky_constrained.items);
+                try self.sticky_nodes.appendSlice(self.allocator, self.sticky_constrained.items);
             } else {
                 // Port of `DefaultStickyScrollDelegate`.
                 var keep: usize = self.sticky_nodes.items.len;

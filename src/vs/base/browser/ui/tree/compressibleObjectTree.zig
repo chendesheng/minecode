@@ -69,9 +69,8 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
             sticky_nodes: []const StickyNode,
             sticky_scroll_max_item_count: usize,
             max_widget_height: f64,
-            out: *std.array_list.Managed(StickyNode),
+            out: *std.ArrayList(StickyNode),
         ) anyerror!void {
-            _ = allocator;
             const self: *Self = @ptrCast(@alignCast(context));
             if (sticky_nodes.len == 0) return;
 
@@ -85,13 +84,13 @@ fn CompressibleStickyScrollDelegate(comptime T: type) type {
                 if (following_reaches_max_height or
                     (index >= max_item_count - 1 and max_item_count < sticky_nodes.len))
                 {
-                    try out.appendSlice(sticky_nodes[0..index]);
-                    try out.append(try self.compressStickyNodes(sticky_nodes[index..]));
+                    try out.appendSlice(allocator, sticky_nodes[0..index]);
+                    try out.append(allocator, try self.compressStickyNodes(sticky_nodes[index..]));
                     return;
                 }
             }
 
-            try out.appendSlice(sticky_nodes);
+            try out.appendSlice(allocator, sticky_nodes);
         }
 
         fn compressStickyNodes(self: *Self, sticky_nodes: []const StickyNode) !StickyNode {
