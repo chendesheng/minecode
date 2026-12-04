@@ -1573,7 +1573,7 @@ pub const ContextKeyService = struct {
     values: std.StringHashMap(ContextKeyValue),
     custom_values: std.StringHashMapUnmanaged(std.heap.ArenaAllocator) = .empty,
     keys: std.array_list.Managed(*KeyHandle),
-    listeners: std.array_list.Managed(StoredListener),
+    listeners: std.ArrayList(StoredListener),
     onDidChangeContext: Emitter(ContextKeyChangeEvent),
     configuration_context: ?IContext = null,
 
@@ -1588,7 +1588,7 @@ pub const ContextKeyService = struct {
             .allocator = allocator,
             .values = std.StringHashMap(ContextKeyValue).init(allocator),
             .keys = std.array_list.Managed(*KeyHandle).init(allocator),
-            .listeners = std.array_list.Managed(StoredListener).init(allocator),
+            .listeners = .empty,
             .onDidChangeContext = Emitter(ContextKeyChangeEvent).init(allocator),
         };
     }
@@ -1597,7 +1597,7 @@ pub const ContextKeyService = struct {
         for (self.keys.items) |key| self.allocator.destroy(key);
         self.keys.deinit();
         for (self.listeners.items) |entry| self.allocator.destroy(entry.stored);
-        self.listeners.deinit();
+        self.listeners.deinit(self.allocator);
         self.values.deinit();
         var custom = self.custom_values.iterator();
         while (custom.next()) |entry| {
@@ -1731,7 +1731,7 @@ pub const ContextKeyService = struct {
                 try value.callback(event, value.context);
             }
         }.wrapped);
-        try self.listeners.append(.{ .id = id, .stored = stored });
+        try self.listeners.append(self.allocator, .{ .id = id, .stored = stored });
         return id;
     }
     fn unlistenFn(context: *anyopaque, id: usize) void {
