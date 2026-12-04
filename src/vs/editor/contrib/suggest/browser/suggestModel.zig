@@ -42,19 +42,21 @@ const PendingRequest = struct {
 };
 
 const Session = struct {
-    items: std.array_list.Managed(completion.CompletionItem),
-    pending: std.array_list.Managed(PendingRequest),
+    allocator: Allocator,
+    items: std.ArrayList(completion.CompletionItem),
+    pending: std.ArrayList(PendingRequest),
 
     fn init(allocator: Allocator) Session {
         return .{
-            .items = std.array_list.Managed(completion.CompletionItem).init(allocator),
-            .pending = std.array_list.Managed(PendingRequest).init(allocator),
+            .allocator = allocator,
+            .items = .empty,
+            .pending = .empty,
         };
     }
 
     fn deinit(self: *Session) void {
-        self.items.deinit();
-        self.pending.deinit();
+        self.items.deinit(self.allocator);
+        self.pending.deinit(self.allocator);
     }
 };
 
@@ -349,7 +351,7 @@ pub const SuggestModel = struct {
         for (options, 0..) |option, index| {
             var sort_buffer: [32]u8 = undefined;
             const sort_text = std.fmt.bufPrint(&sort_buffer, "a{d}", .{index + 1}) catch "a";
-            try session.items.append(.{
+            try session.items.append(session.allocator, .{
                 .label = option,
                 .insert_text = option,
                 .sort_text = try arena.dupe(u8, sort_text),
@@ -639,7 +641,7 @@ pub const SuggestModel = struct {
                     CancellationToken.None,
                 ) catch continue;
                 if (request) |value| {
-                    session.pending.append(.{ .provider_index = provider_index, .request = value }) catch |err| {
+                    session.pending.append(session.allocator, .{ .provider_index = provider_index, .request = value }) catch |err| {
                         value.cancel(value.context);
                         return err;
                     };
@@ -659,7 +661,7 @@ pub const SuggestModel = struct {
                 if (!self.suggest_filters.allows(item.kind)) continue;
                 var copy = item;
                 copy.provider_index = provider_index;
-                try session.items.append(copy);
+                try session.items.append(session.allocator, copy);
             }
         }
 
@@ -723,7 +725,7 @@ pub const SuggestModel = struct {
                     if (!self.suggest_filters.allows(item.kind)) continue;
                     var copy = item;
                     copy.provider_index = pending.provider_index;
-                    try session.items.append(copy);
+                    try session.items.append(session.allocator, copy);
                 }
             } else |_| {}
             break;
