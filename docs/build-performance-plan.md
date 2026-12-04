@@ -531,7 +531,7 @@ widgets around observables. Landing therefore needs a dedicated integration
 change that keeps both refactors; the branch is pushed separately so the work
 is preserved.
 
-Remaining production edges (**39 exception lines** at the last measurement)
+Remaining production edges (**40 exception lines** at the last measurement)
 are concentrated in three hubs that need the upstream pane/contribution
 registries: `editorPane.zig` (17 workbench-contrib input/pane types),
 `codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),

@@ -16,6 +16,7 @@
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/bracketMatching/browser/bracketMatching.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/blockCommentCommand.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/lineCommentCommand.zig
+src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/cursorUndo/browser/cursorUndo.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/folding.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/foldingModel.zig
 src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/foldingRanges.zig
