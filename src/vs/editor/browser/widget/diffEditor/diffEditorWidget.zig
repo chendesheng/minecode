@@ -240,24 +240,9 @@ pub const DiffEditorWidget = struct {
         handle_key: *const fn (*anyopaque, *ui.KeyEvent) anyerror!bool,
         mouse_target: MouseTarget,
         set_theme: *const fn (*anyopaque, ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void,
-        attach_language: *const fn (*anyopaque, LanguageHost) void,
+        /// Opaque `editor/contrib/editorLanguageServices.LanguageServices`.
+        attach_language: *const fn (*anyopaque, *const anyopaque) void,
         dispose: *const fn (*anyopaque) void,
-        pub const LanguageHost = struct {
-            features: *@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService,
-            cache: ?*@import("../../../contrib/codelens/browser/codeLensCache.zig").CodeLensCache = null,
-            commands: ?@import("../../../contrib/codelens/browser/codelensWidget.zig").CommandHost = null,
-            inlay_hints: ?@import("../../../contrib/inlayHints/browser/inlayHintsController.zig").Services = null,
-            semantic_tokens: ?@import("../../../contrib/semanticTokens/browser/viewportSemanticTokens.zig").Services = null,
-            rename: ?@import("../../../contrib/rename/browser/rename.zig").Services = null,
-            code_actions: ?@import("../../../contrib/codeAction/browser/codeActionController.zig").Services = null,
-            opener: ?@import("../../../../platform/opener/common/opener.zig").IOpenerService = null,
-            hover_menus: ?@import("../../../contrib/hover/browser/markerHoverParticipant.zig").MenuServices = null,
-            clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
-            keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
-            keybinding_context: ?*anyopaque = null,
-            marker_navigation: ?@import("../../../contrib/gotoError/browser/gotoError.zig").Services = null,
-            window: *window_dispatch.Queue,
-        };
     };
 
     pub fn interface(self: *Self) @import("../../editorBrowser.zig").IDiffEditor {
@@ -1462,7 +1447,9 @@ pub const DiffEditorWidget = struct {
         services.set_theme(services.context, self.modified_view.themeColors());
     }
 
-    pub fn attachNativeLanguageServices(self: *Self, host: NativeInputServices.LanguageHost) void {
+    /// `host` points at `editorLanguageServices.LanguageServices`; the
+    /// composition callback owns the concrete type.
+    pub fn attachNativeLanguageServices(self: *Self, host: *const anyopaque) void {
         if (self.native_input_services) |services| services.attach_language(services.context, host);
     }
 

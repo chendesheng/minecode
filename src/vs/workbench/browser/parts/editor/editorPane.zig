@@ -2231,8 +2231,9 @@ pub const MultiDiffBindingServices = struct {
         self.original.setThemeColors(palette);
         self.modified.setThemeColors(palette);
     }
-    fn attachLanguage(context: *anyopaque, host: DiffWidget.NativeInputServices.LanguageHost) void {
+    fn attachLanguage(context: *anyopaque, host_ptr: *const anyopaque) void {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
+        const host: *const @import("../../../../editor/contrib/editorLanguageServices.zig").LanguageServices = @ptrCast(@alignCast(host_ptr));
         self.original.attachLanguageRegistry(host.features);
         self.modified.attachLanguageRegistry(host.features);
         if (host.commands) |commands| {

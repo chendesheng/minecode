@@ -47,14 +47,6 @@ src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig -> src
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/inlineCompletions/browser/ghostText.zig
 src/vs/editor/browser/widget/codeEditor/terminalEditorView.zig -> src/vs/editor/contrib/stickyScroll/browser/stickyScrollHost.zig
 src/vs/editor/browser/widget/codeEditor/terminalViewHost.zig -> src/vs/editor/contrib/folding/browser/foldingDecorations.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/codeAction/browser/codeActionController.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/codelens/browser/codeLensCache.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/codelens/browser/codelensWidget.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/gotoError/browser/gotoError.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/hover/browser/markerHoverParticipant.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/inlayHints/browser/inlayHintsController.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/rename/browser/rename.zig
-src/vs/editor/browser/widget/diffEditor/diffEditorWidget.zig -> src/vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig
 src/vs/workbench/browser/parts/editor/editorGroupView.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig
 src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
