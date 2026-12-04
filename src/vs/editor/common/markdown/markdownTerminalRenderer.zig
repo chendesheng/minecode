@@ -265,7 +265,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     try collectDefinitions(&definitions, root);
 
     var state = ParseState{ .slugs = slugify.SlugBuilder.init(allocator) };
-    var lines = std.array_list.Managed(Line).init(allocator);
+    var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, &definitions, root, .{
         .mermaid = options.mermaid,
         .math = options.math,
@@ -276,7 +276,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         .preview_breaks = options.preview_breaks,
         .state = &state,
     }, true, 0);
-    const owned_lines = try lines.toOwnedSlice();
+    const owned_lines = try lines.toOwnedSlice(allocator);
     if (options.text_color) |color| {
         for (owned_lines) |*line| {
             recolorDefaultText(line.spans, color);
@@ -294,7 +294,7 @@ fn recolorDefaultText(spans: []Span, color: ui.Color) void {
 }
 
 fn plainText(allocator: Allocator, source: []const u8) ![]Line {
-    var lines = std.array_list.Managed(Line).init(allocator);
+    var lines: std.ArrayList(Line) = .empty;
     var iterator = std.mem.splitScalar(u8, source, '\n');
     while (iterator.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
@@ -303,7 +303,7 @@ fn plainText(allocator: Allocator, source: []const u8) ![]Line {
         if (expanded.len > 0) {
             try spans.append(allocator, .{ .text = expanded, .style = .{ .color = text_color } });
         }
-        try lines.append(.{ .spans = spans.items });
+        try lines.append(allocator, .{ .spans = spans.items });
     }
     return lines.items;
 }
@@ -441,7 +441,7 @@ fn expandTabs(allocator: Allocator, text: []const u8) ![]const u8 {
 
 fn renderBlocks(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     parent: *const Node,
     ctx: Context,
@@ -452,20 +452,20 @@ fn renderBlocks(
     var emitted: usize = 0;
     var child = parent.first_child;
     while (child) |node| : (child = node.next) {
-        var block_lines = std.array_list.Managed(Line).init(allocator);
+        var block_lines: std.ArrayList(Line) = .empty;
         try renderBlock(allocator, &block_lines, definitions, node, ctx, depth);
         if (block_lines.items.len == 0) continue;
         if (emitted > 0 and separate_blocks) {
-            try out.append(try makeLine(allocator, ctx, &.{}, 0, false, false));
+            try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
         }
-        try out.appendSlice(block_lines.items);
+        try out.appendSlice(allocator, block_lines.items);
         emitted += 1;
     }
 }
 
 fn renderBlock(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -478,7 +478,7 @@ fn renderBlock(
         .code => try renderCode(allocator, out, node, ctx, depth),
         .thematic_break => {
             const block = nextBlock(ctx, node, .thematic_break, depth);
-            try out.append(try makeLine(allocator, ctx.withBlock(block), &.{}, 0, true, false));
+            try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), &.{}, 0, true, false));
         },
         .blockquote => try renderQuote(allocator, out, definitions, node, ctx, depth),
         .list => try renderList(allocator, out, definitions, node, ctx, depth),
@@ -490,7 +490,7 @@ fn renderBlock(
             var rows = std.mem.splitScalar(u8, text, '\n');
             while (rows.next()) |row| {
                 const copy = try allocator.dupe(u8, row);
-                try out.append(try makeLine(allocator, ctx.withBlock(block), &.{.{ .text = copy, .style = .{ .color = code_color } }}, 0, false, false));
+                try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), &.{.{ .text = copy, .style = .{ .color = code_color } }}, 0, false, false));
             }
         },
         .html, .definition, .yaml, .toml => {},
@@ -501,7 +501,7 @@ fn renderBlock(
 
 fn renderParagraph(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -515,7 +515,7 @@ fn renderParagraph(
 
 fn renderHeading(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -529,13 +529,13 @@ fn renderHeading(
     try renderInlineChildren(allocator, &builder, node, headingStyle(kind), definitions, depth);
     try builder.finish();
     if (isDocument(ctx) and (kind == .heading1 or kind == .heading2)) {
-        try out.append(try makeLine(allocator, block_ctx, &.{}, 0, true, false));
+        try out.append(allocator, try makeLine(allocator, block_ctx, &.{}, 0, true, false));
     }
 }
 
 fn renderCode(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     node: *const Node,
     ctx: Context,
     depth: usize,
@@ -601,19 +601,19 @@ fn renderCode(
 
 fn appendPlainCodeLine(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     ctx: Context,
     expanded: []const u8,
 ) !void {
     const text = try std.mem.concat(allocator, u8, &.{ "  ", expanded });
     const spans = try allocator.alloc(Span, 1);
     spans[0] = .{ .text = text, .style = codeBlockStyle(ctx), .is_code = true };
-    try out.append(try makeLine(allocator, ctx, spans, 0, false, false));
+    try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
 }
 
 fn appendHighlightedCodeLine(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     ctx: Context,
     expanded: []const u8,
     tokens: []const TokenPacked,
@@ -637,7 +637,7 @@ fn appendHighlightedCodeLine(
         try spans.append(allocator, .{ .text = expanded[start..], .style = codeBlockStyle(ctx), .is_code = true });
     }
 
-    try out.append(try makeLine(allocator, ctx, try spans.toOwnedSlice(allocator), 0, false, false));
+    try out.append(allocator, try makeLine(allocator, ctx, try spans.toOwnedSlice(allocator), 0, false, false));
 }
 
 fn codeBlockStyle(ctx: Context) ui.Style {
@@ -741,7 +741,7 @@ fn resolveCodeFenceLanguage(raw: ?[]const u8, fallback: []const u8) []const u8 {
 
 fn renderQuote(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -749,19 +749,19 @@ fn renderQuote(
 ) RenderError!void {
     const prefix = try std.mem.concat(allocator, u8, &.{ ctx.prefix, "│ " });
     const child_ctx = ctx.withPrefix(prefix, .{ .dim = true, .color = rule_color });
-    var lines = std.array_list.Managed(Line).init(allocator);
+    var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, definitions, node, child_ctx, true, depth + 1);
     if (lines.items.len == 0) {
         const block = nextBlock(ctx, node, .block_quote, depth);
-        try out.append(try makeLine(allocator, child_ctx.withBlock(block), &.{}, 0, false, false));
+        try out.append(allocator, try makeLine(allocator, child_ctx.withBlock(block), &.{}, 0, false, false));
     } else {
-        try out.appendSlice(lines.items);
+        try out.appendSlice(allocator, lines.items);
     }
 }
 
 fn renderList(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -775,18 +775,18 @@ fn renderList(
             // markdown-zig can keep a block that follows the list (for example
             // a block quote) as a child of the list container. Render it as a
             // sibling block after the items instead of dropping it.
-            var extra_lines = std.array_list.Managed(Line).init(allocator);
+            var extra_lines: std.ArrayList(Line) = .empty;
             try renderBlock(allocator, &extra_lines, definitions, item, ctx, depth);
             if (extra_lines.items.len == 0) continue;
             if (out.items.len > 0) {
-                try out.append(try makeLine(allocator, ctx, &.{}, 0, false, false));
+                try out.append(allocator, try makeLine(allocator, ctx, &.{}, 0, false, false));
             }
-            try out.appendSlice(extra_lines.items);
+            try out.appendSlice(allocator, extra_lines.items);
             continue;
         }
 
         if (item_index > 0 and list.spread) {
-            try out.append(try makeLine(allocator, ctx.withoutBlock(), &.{}, 0, false, false));
+            try out.append(allocator, try makeLine(allocator, ctx.withoutBlock(), &.{}, 0, false, false));
         }
 
         const item_block = nextBlock(ctx, item, .list_item, depth + 1);
@@ -801,7 +801,7 @@ fn renderList(
         const marker_width = textWidth(marker);
         const marker_style = ui.Style{ .color = text_color };
 
-        var item_lines = std.array_list.Managed(Line).init(allocator);
+        var item_lines: std.ArrayList(Line) = .empty;
         try renderBlocks(allocator, &item_lines, definitions, item, ctx, list.spread, depth + 1);
         for (item_lines.items) |*line| {
             if (line.block.id == 0) line.block = item_block;
@@ -810,7 +810,7 @@ fn renderList(
         if (item_lines.items.len == 0) {
             const spans = try allocator.alloc(Span, 1);
             spans[0] = .{ .text = marker, .style = marker_style };
-            try out.append(try makeLine(allocator, item_ctx, spans, marker_width, false, false));
+            try out.append(allocator, try makeLine(allocator, item_ctx, spans, marker_width, false, false));
             item_index += 1;
             continue;
         }
@@ -822,7 +822,7 @@ fn renderList(
             // marker on its own line so the nested marker is not doubled.
             const marker_spans = try allocator.alloc(Span, 1);
             marker_spans[0] = .{ .text = marker, .style = marker_style };
-            try out.append(try makeLine(allocator, item_ctx, marker_spans, marker_width, false, false));
+            try out.append(allocator, try makeLine(allocator, item_ctx, marker_spans, marker_width, false, false));
             for (item_lines.items) |*line| {
                 try prependSpan(allocator, line, marker_spaces, .{});
                 try prependContinuation(allocator, line, marker_spaces, .{});
@@ -840,14 +840,14 @@ fn renderList(
             }
         }
 
-        try out.appendSlice(item_lines.items);
+        try out.appendSlice(allocator, item_lines.items);
         item_index += 1;
     }
 }
 
 fn renderFootnoteDefinition(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -857,15 +857,15 @@ fn renderFootnoteDefinition(
     const prefix = try std.fmt.allocPrint(allocator, "{s}[^{s}]: ", .{ ctx.prefix, definition.label });
     const child_ctx = ctx.withPrefix(prefix, .{ .dim = true, .color = text_color });
     const block = nextBlock(ctx, node, .footnote, depth);
-    var lines = std.array_list.Managed(Line).init(allocator);
+    var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, definitions, node, child_ctx, false, depth + 1);
     if (lines.items.len == 0) {
-        try out.append(try makeLine(allocator, child_ctx.withBlock(block), &.{}, 0, false, false));
+        try out.append(allocator, try makeLine(allocator, child_ctx.withBlock(block), &.{}, 0, false, false));
     } else {
         for (lines.items) |*line| {
             if (line.block.id == 0) line.block = block;
         }
-        try out.appendSlice(lines.items);
+        try out.appendSlice(allocator, lines.items);
     }
 }
 
@@ -876,7 +876,7 @@ const Cell = struct {
 
 fn renderTable(
     allocator: Allocator,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     definitions: *const std.StringHashMap(Definition),
     node: *const Node,
     ctx: Context,
@@ -894,7 +894,7 @@ fn renderTable(
         var cell_node = row.first_child;
         while (cell_node) |cell| : (cell_node = cell.next) {
             if (cell.data != .table_cell) continue;
-            var scratch = std.array_list.Managed(Line).init(allocator);
+            var scratch: std.ArrayList(Line) = .empty;
             var builder = InlineBuilder.init(allocator, .{ .io = ctx.io }, &scratch);
             builder.replace_newline = true;
             try renderInlineChildren(allocator, &builder, cell, .{ .color = text_color }, definitions, depth);
@@ -921,17 +921,17 @@ fn renderTable(
     const table_block = nextBlock(ctx, node, .table, depth);
     const table_ctx = ctx.withBlock(table_block);
     const header_block = nextBlock(ctx, row_nodes.items[0], .table_row, depth + 1);
-    try out.append(try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
-    try out.append(try makeLine(allocator, ctx.withBlock(header_block), try rowSpans(allocator, rows.items[0], widths, alignments, true), 0, false, true));
-    try out.append(try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
+    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "┌", "┬", "┐", widths), 0, false, true));
+    try out.append(allocator, try makeLine(allocator, ctx.withBlock(header_block), try rowSpans(allocator, rows.items[0], widths, alignments, true), 0, false, true));
+    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "├", "┼", "┤", widths), 0, false, true));
     for (rows.items[1..], 1..) |row, row_index| {
         const block = if (row_index < row_nodes.items.len)
             nextBlock(ctx, row_nodes.items[row_index], .table_row, depth + 1)
         else
             table_block;
-        try out.append(try makeLine(allocator, ctx.withBlock(block), try rowSpans(allocator, row, widths, alignments, false), 0, false, true));
+        try out.append(allocator, try makeLine(allocator, ctx.withBlock(block), try rowSpans(allocator, row, widths, alignments, false), 0, false, true));
     }
-    try out.append(try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
+    try out.append(allocator, try makeLine(allocator, table_ctx, try borderSpans(allocator, "└", "┴", "┘", widths), 0, false, true));
 }
 
 fn spansWidth(spans: []const Span) usize {
@@ -1058,12 +1058,12 @@ fn truncateSpans(allocator: Allocator, spans: []const Span, limit: usize) ![]Spa
 const InlineBuilder = struct {
     allocator: Allocator,
     ctx: Context,
-    out: *std.array_list.Managed(Line),
+    out: *std.ArrayList(Line),
     replace_newline: bool = false,
     link: ?[]const u8 = null,
     spans: std.ArrayList(Span),
 
-    fn init(allocator: Allocator, ctx: Context, out: *std.array_list.Managed(Line)) InlineBuilder {
+    fn init(allocator: Allocator, ctx: Context, out: *std.ArrayList(Line)) InlineBuilder {
         return .{
             .allocator = allocator,
             .ctx = ctx,
@@ -1118,7 +1118,7 @@ const InlineBuilder = struct {
     }
 
     fn flush(self: *InlineBuilder) !void {
-        try self.out.append(try makeLine(self.allocator, self.ctx, self.spans.items, 0, false, false));
+        try self.out.append(self.allocator, try makeLine(self.allocator, self.ctx, self.spans.items, 0, false, false));
         self.spans.clearRetainingCapacity();
     }
 
