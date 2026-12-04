@@ -2,11 +2,14 @@
 // `src/vs/editor/browser/widget/diffEditor/diffEditorOptions.ts`.
 //
 // Terminal adaptation: there is no observable/configuration service in the
-// editor layer, so the workbench reads `diffEditor.*` settings and passes this
-// plain value. `normalize` preserves upstream integer and ratio validation;
+// editor layer, so the workbench reads `diffEditor.*` settings and passes a
+// normalized value. The width-based layout state is observable. `normalize`
+// preserves upstream integer and ratio validation;
 // the side-by-side breakpoint is projected to terminal cells by the
 // workbench. The provider, not options validation, owns package fallback.
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
 const doc_diff = @import("../../../common/diff/documentDiffProvider.zig");
 
@@ -94,36 +97,66 @@ pub const Options = struct {
 
 /// Port of DiffEditorOptions._widthBasedLayout and its transaction updates.
 pub const WidthBasedLayout = struct {
-    width: usize = 0,
-    mode: enum { auto, inline_view } = .auto,
-    /// Upstream derivedConstOnceDefined: the first defined smart-mode value
-    /// remains stable for that attached diff model.
-    smart_inline: ?bool = null,
+    pub const Mode = enum { auto, inline_view };
+
+    allocator: Allocator,
+    width_observable: *observableModule.ObservableValue(usize, void),
+    mode_observable: *observableModule.ObservableValue(Mode, void),
+    smart_inline_observable: *observableModule.ObservableValue(?bool, void),
+
+    pub fn init(allocator: Allocator) !*WidthBasedLayout {
+        const self = try allocator.create(WidthBasedLayout);
+        errdefer allocator.destroy(self);
+        const width = try observableModule.observableValue(usize, void, allocator, "WidthBasedLayout.width", 0, null);
+        errdefer width.destroy();
+        const mode = try observableModule.observableValue(Mode, void, allocator, "WidthBasedLayout.mode", .auto, null);
+        errdefer mode.destroy();
+        const smart = try observableModule.observableValue(?bool, void, allocator, "WidthBasedLayout.smartInline", null, null);
+        errdefer smart.destroy();
+        self.* = .{ .allocator = allocator, .width_observable = width, .mode_observable = mode, .smart_inline_observable = smart };
+        return self;
+    }
+
+    pub fn deinit(self: *WidthBasedLayout) void {
+        self.width_observable.destroy();
+        self.mode_observable.destroy();
+        self.smart_inline_observable.destroy();
+        self.allocator.destroy(self);
+    }
+
+    pub fn currentWidth(self: *const WidthBasedLayout) usize {
+        return self.width_observable.get();
+    }
+
+    pub fn smartInline(self: *const WidthBasedLayout) ?bool {
+        return self.smart_inline_observable.get();
+    }
 
     pub fn modelChanged(self: *WidthBasedLayout) void {
-        self.smart_inline = null;
+        self.smart_inline_observable.set(null, null, null);
     }
 
     pub fn shouldRenderInlineViewInSmartMode(self: *WidthBasedLayout, options: Options, state: ?*const @import("diffEditorViewModel.zig").DiffState) bool {
         if (!options.compact_mode) return false;
-        if (self.smart_inline) |value| return value;
+        if (self.smartInline()) |value| return value;
         const diff = state orelse return false;
         const zones = @import("components/diffEditorViewZones/diffEditorViewZones.zig");
-        self.smart_inline = for (diff.mappings) |mapping| {
+        const computed: bool = for (diff.mappings) |mapping| {
             const change = mapping.line_range_mapping;
             if (!change.original.isEmpty() and !change.modified.isEmpty() and
                 !(options.use_true_inline_view and zones.allowsTrueInlineDiffRendering(change))) break false;
         } else true;
-        return self.smart_inline.?;
+        self.smart_inline_observable.set(computed, null, null);
+        return computed;
     }
 
     pub fn setWidth(self: *WidthBasedLayout, options: Options, width: usize, smooth_resize_start_width: ?usize, screen_reader: bool, smart_inline: bool) void {
-        self.width = width;
+        self.width_observable.set(width, null, null);
         if (width <= options.minimum_side_by_side_width) {
-            self.mode = .auto;
+            self.mode_observable.set(.auto, null, null);
         } else if (smooth_resize_start_width) |start| {
-            if (self.mode == .auto and options.render_side_by_side and options.use_inline_view_when_space_is_limited and start <= options.minimum_side_by_side_width and !screen_reader and !(options.compact_mode and smart_inline)) {
-                self.mode = .inline_view;
+            if (self.mode_observable.get() == .auto and options.render_side_by_side and options.use_inline_view_when_space_is_limited and start <= options.minimum_side_by_side_width and !screen_reader and !(options.compact_mode and smart_inline)) {
+                self.mode_observable.set(.inline_view, null, null);
             }
         }
     }
@@ -133,22 +166,22 @@ pub const WidthBasedLayout = struct {
     }
 
     pub fn resetWidthBasedLayout(self: *WidthBasedLayout) void {
-        self.mode = .auto;
+        self.mode_observable.set(.auto, null, null);
     }
 
-    pub fn temporaryInlineMode(self: WidthBasedLayout) bool {
-        return self.mode == .inline_view;
+    pub fn temporaryInlineMode(self: *const WidthBasedLayout) bool {
+        return self.mode_observable.get() == .inline_view;
     }
 
-    pub fn renderSideBySideInAutomaticMode(self: WidthBasedLayout, options: Options, screen_reader: bool, smart_inline: bool) bool {
+    pub fn renderSideBySideInAutomaticMode(self: *const WidthBasedLayout, options: Options, screen_reader: bool, smart_inline: bool) bool {
         if (options.compact_mode and smart_inline) return false;
-        return self.width > options.minimum_side_by_side_width or screen_reader;
+        return self.currentWidth() > options.minimum_side_by_side_width or screen_reader;
     }
 
-    pub fn renderSideBySide(self: WidthBasedLayout, options: Options, screen_reader: bool, smart_inline: bool) bool {
+    pub fn renderSideBySide(self: *const WidthBasedLayout, options: Options, screen_reader: bool, smart_inline: bool) bool {
         if (options.compact_mode and smart_inline) return false;
-        return options.render_side_by_side and self.width >= 3 and self.mode == .auto and
-            !(options.use_inline_view_when_space_is_limited and self.width <= options.minimum_side_by_side_width and !screen_reader);
+        return options.render_side_by_side and self.currentWidth() >= 3 and self.mode_observable.get() == .auto and
+            !(options.use_inline_view_when_space_is_limited and self.currentWidth() <= options.minimum_side_by_side_width and !screen_reader);
     }
 };
 

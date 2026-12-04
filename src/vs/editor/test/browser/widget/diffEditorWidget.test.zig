@@ -121,7 +121,8 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorOptions: commits temporary inline when smoothly enlarging from automatic inline" {
             const option_mod = @import("../../../browser/widget/diffEditor/diffEditorOptions.zig");
             var options: option_mod.Options = .{ .minimum_side_by_side_width = 900 };
-            var layout: option_mod.WidthBasedLayout = .{};
+            const layout = try option_mod.WidthBasedLayout.init(testing.allocator);
+            defer layout.deinit();
             layout.setWidth(options, 1000, null, false, false);
             try testing.expect(layout.renderSideBySide(options, false, false));
             layout.setWidth(options, 800, 1000, false, false);
@@ -155,7 +156,8 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorOptions: keeps auto layout after a non-resize layout change" {
             const option_mod = @import("../../../browser/widget/diffEditor/diffEditorOptions.zig");
             const options: option_mod.Options = .{ .minimum_side_by_side_width = 900 };
-            var layout: option_mod.WidthBasedLayout = .{};
+            const layout = try option_mod.WidthBasedLayout.init(testing.allocator);
+            defer layout.deinit();
             layout.setWidth(options, 800, null, false, false);
             try testing.expect(!layout.renderSideBySide(options, false, false));
             layout.setWidth(options, 1000, null, false, false);
@@ -378,7 +380,7 @@ pub fn Tests(comptime View: type) type {
             const widget = try DiffEditorWidget.create(View.init, testing.allocator, testing.io, "a.txt", "b.txt", "one\ntwo", "one\ninserted\ntwo", "Original", "Modified", 80, 8, .{ .compact_mode = true });
             defer widget.destroy();
             try testing.expect(!widget.sideBySide());
-            try testing.expectEqual(@as(?bool, true), widget.width_based_layout.smart_inline);
+            try testing.expectEqual(@as(?bool, true), widget.width_based_layout.smartInline());
             widget.modified_editor.setReadOnly(false);
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 4 });
             try widget.modified_editor.insertText(" changed");

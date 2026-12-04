@@ -178,7 +178,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
         accessibility_help_keybinding: ?[]u8 = null,
         inline_mode_observable: *observableModule.ObservableValue(bool, void),
         side_by_side_observable: *derivedModule.Derived(bool, void, void),
-        width_based_layout: diff_editor_options.WidthBasedLayout = .{},
+        width_based_layout: *diff_editor_options.WidthBasedLayout,
         smooth_resize: SmoothResize = .{},
 
         view_model: *DiffEditorViewModel,
@@ -525,6 +525,8 @@ pub fn DiffEditorWidget(comptime View: type) type {
             errdefer height_observable.destroy();
             const inline_mode_observable = try observableModule.observableValue(bool, void, allocator, "DiffEditorWidget.inlineMode", false, null);
             errdefer inline_mode_observable.destroy();
+            const width_based_layout = try diff_editor_options.WidthBasedLayout.init(allocator);
+            errdefer width_based_layout.deinit();
             const side_by_side_observable = try derivedModule.derivedOpts(bool, allocator, .{ .debug_name = "DiffEditorWidget.sideBySide" }, inline_mode_observable, computeSideBySide, null);
             errdefer side_by_side_observable.destroy();
             self.* = .{
@@ -553,6 +555,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
                 .width_observable = width_observable,
                 .height_observable = height_observable,
                 .inline_mode_observable = inline_mode_observable,
+                .width_based_layout = width_based_layout,
                 .side_by_side_observable = side_by_side_observable,
             };
             return self;
@@ -790,6 +793,7 @@ pub fn DiffEditorWidget(comptime View: type) type {
             self.height_observable.destroy();
             self.inline_mode_observable.destroy();
             self.side_by_side_observable.destroy();
+            self.width_based_layout.deinit();
             self.contributions.deinit(allocator);
             self.smooth_resize.deinit();
             self.chrome.deinit();
