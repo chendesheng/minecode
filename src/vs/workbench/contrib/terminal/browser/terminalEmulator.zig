@@ -1,54 +1,18 @@
-// The terminal engine adapter. VS Code's browser terminal wraps xterm.js in
-// `src/vs/workbench/contrib/terminal/browser/xterm/xtermTerminal.ts`; this TUI
-// uses libghostty-vt instead. The adapter owns the ghostty `Terminal`, a
-// persistent `TerminalStream`, the render state and the effects that answer
-// program queries. Everything version-sensitive about the ghostty Zig API is
-// contained here.
-//
-// The ghostty Zig module API is not stable, but the engine is: we pin
-// libghostty-vt 1.0.1 in `build.zig.zon`. The C ABI is stable from 1.0.
-
+// Terminal counterpart of xtermTerminal.ts. The private engine archive owns
+// the parser and VT state. Rows are borrowed until the next engine update.
 const std = @import("std");
+const abi = @import("terminal-vt");
 const Allocator = std.mem.Allocator;
-const Io = std.Io;
-const ghostty = @import("ghostty-vt");
-const line_data_addon = @import("xterm/lineDataEventAddon.zig");
-
-pub const RenderState = ghostty.RenderState;
-pub const Style = ghostty.Style;
-pub const Terminal = ghostty.Terminal;
-const TerminalStream = ghostty.TerminalStream;
-// Observe the parsed VT action without a second parser or output scan. The
-// wrapped terminal remains the owner of buffer state and all VT effects.
-const LineHandler = struct {
-    inner: TerminalStream.Handler,
-    owner: *TerminalEmulator,
-
-    pub fn vt(self: *LineHandler, comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
-        if (action == .linefeed or action == .index or action == .next_line or (action == .cursor_pos and self.owner.line_data_cursor_moves)) {
-            self.owner.emitLineData();
-        }
-        self.inner.vt(action, value);
-    }
-    pub fn vtPrintAscii(self: *LineHandler, bytes: []const u8) void {
-        self.inner.vtPrintAscii(bytes);
-    }
-    pub fn deinit(self: *LineHandler) void {
-        self.inner.deinit();
-    }
-};
-pub const Stream = ghostty.Stream(LineHandler);
-pub const Input = ghostty.input;
-
+const RGB = abi.RGB;
 /// RGB terminal colors. The default 256-color palette is ghostty's; the first
 /// sixteen entries are overridden with the active workbench theme.
 pub const Colors = struct {
-    foreground: ghostty.color.RGB = .{ .r = 0xCC, .g = 0xCC, .b = 0xCC },
-    background: ghostty.color.RGB = .{ .r = 0x1E, .g = 0x1E, .b = 0x1E },
-    cursor: ?ghostty.color.RGB = null,
-    ansi: [16]ghostty.color.RGB = default_ansi,
+    foreground: RGB = .{ .r = 0xCC, .g = 0xCC, .b = 0xCC },
+    background: RGB = .{ .r = 0x1E, .g = 0x1E, .b = 0x1E },
+    cursor: ?RGB = null,
+    ansi: [16]RGB = default_ansi,
 
-    pub const default_ansi = [16]ghostty.color.RGB{
+    pub const default_ansi = [16]RGB{
         .{ .r = 0x00, .g = 0x00, .b = 0x00 },
         .{ .r = 0xCD, .g = 0x31, .b = 0x31 },
         .{ .r = 0x0D, .g = 0xBC, .b = 0x79 },
@@ -80,6 +44,19 @@ pub const Host = struct {
     render_hold: *const fn (*anyopaque, bool) void = noHold,
     line_data: ?*const fn (*anyopaque, []const u8) void = null,
 
+    fn deliver(ctx: *const anyopaque, event: abi.Event, bytes: abi.Bytes) callconv(.c) void {
+        const self: *const Host = @ptrCast(@alignCast(ctx));
+        switch (event) {
+            .reply => self.write_pty(self.context, bytes.slice()),
+            .bell => self.bell(self.context),
+            .title => self.title_changed(self.context, bytes.slice()),
+            .pwd => self.pwd_changed(self.context, bytes.slice()),
+            .reset => self.reset(self.context),
+            .render_hold, .render_release => self.render_hold(self.context, event == .render_hold),
+            .line => if (self.line_data) |listener| listener(self.context, bytes.slice()),
+        }
+    }
+
     fn noWrite(_: *anyopaque, _: []const u8) void {}
     fn noBell(_: *anyopaque) void {}
     fn noTitle(_: *anyopaque, _: []const u8) void {}
@@ -96,269 +73,109 @@ pub const Options = struct {
     host: Host,
 };
 
+pub const Cell = abi.Cell;
 pub const TerminalEmulator = struct {
-    allocator: Allocator,
-    terminal: Terminal,
-    stream: Stream,
-    render_state: RenderState = .empty,
+    handle: *abi.Handle,
     host: Host,
-    cols: u16,
-    rows: u16,
-    /// Set while the program holds the screen with synchronized output.
-    render_hold: bool = false,
-    /// Set by the bell effect; the panel can show a bell marker.
-    bell_pending: bool = false,
+    frame: abi.Frame = std.mem.zeroes(abi.Frame),
     line_data_enabled: bool = false,
     line_data_cursor_moves: bool = @import("builtin").os.tag == .windows,
-
-    /// Initializes in place. The stream handler points at `self.terminal`, so
-    /// the emulator must never be moved after this call.
-    pub fn init(self: *TerminalEmulator, allocator: Allocator, io: Io, options: Options) !void {
-        const cols = @max(options.cols, 1);
-        const rows = @max(options.rows, 1);
-        self.allocator = allocator;
-        self.cols = cols;
-        self.rows = rows;
-        self.host = options.host;
-        self.render_hold = false;
-        self.bell_pending = false;
-        self.line_data_enabled = false;
-        self.line_data_cursor_moves = @import("builtin").os.tag == .windows;
-        self.render_state = .empty;
-
-        self.terminal = try Terminal.init(io, allocator, .{
-            .cols = cols,
-            .rows = rows,
-            .max_scrollback_lines = options.scrollback_lines,
-        });
-        errdefer self.terminal.deinit(allocator);
-
-        applyColors(&self.terminal, options.colors);
-
-        var handler = self.terminal.vtHandler();
-        var effects = TerminalStream.Handler.Effects.readonly;
-        effects.write_pty = writePtyEffect;
-        effects.bell = bellEffect;
-        effects.title_changed = titleEffect;
-        effects.pwd_changed = pwdEffect;
-        effects.reset = resetEffect;
-        effects.render_hold = renderHoldEffect;
-        effects.device_attributes = deviceAttributesEffect;
-        effects.color_scheme = colorSchemeEffect;
-        effects.size = sizeEffect;
-        handler.effects = effects;
-
-        self.stream = Stream.init(.{ .allocator = allocator, .handler = .{ .inner = handler, .owner = self } });
-    }
-
-    pub fn deinit(self: *TerminalEmulator) void {
-        self.stream.deinit();
-        self.render_state.deinit(self.allocator);
-        self.terminal.deinit(self.allocator);
-    }
-
-    /// Feed bytes read from the pty into the persistent parser.
-    pub fn feed(self: *TerminalEmulator, bytes: []const u8) void {
-        if (bytes.len == 0) return;
-        self.stream.nextSlice(bytes);
-    }
-
-    /// Adapter for xterm's LineDataEventAddon: emit the completed logical
-    /// buffer line before LF scrolls it away, unwrapping continuation rows.
-    /// Only task/line listeners opt in; ordinary terminal output is unchanged.
-    pub fn emitLineData(self: *TerminalEmulator) void {
-        if (!self.line_data_enabled) return;
-        const listener = self.host.line_data orelse return;
-        const line = line_data_addon.currentLine(&self.terminal, self.allocator) catch return;
-        defer self.allocator.free(line);
-        listener(self.host.context, line);
-    }
-
-    pub fn update(self: *TerminalEmulator) !void {
-        if (self.render_hold) return;
-        try self.render_state.update(self.allocator, &self.terminal);
-    }
-
-    /// Capture a frame while synchronized output is active.
-    pub fn captureHeld(self: *TerminalEmulator) !void {
-        try self.render_state.update(self.allocator, &self.terminal);
-    }
-
-    pub fn cleanRenderState(self: *TerminalEmulator) void {
-        self.render_state.clean();
-    }
-
-    pub fn resize(self: *TerminalEmulator, cols: u16, rows: u16) !void {
-        self.cols = @max(cols, 1);
-        self.rows = @max(rows, 1);
-        try self.terminal.resize(self.allocator, .{
-            .cols = self.cols,
-            .rows = self.rows,
-            .cell_size_px = null,
-        });
-        self.render_hold = false;
-        try self.render_state.update(self.allocator, &self.terminal);
-    }
-
-    pub fn scrollViewport(self: *TerminalEmulator, delta: isize) void {
-        self.terminal.scrollViewport(.{ .delta = delta });
-    }
-
-    pub fn scrollToTop(self: *TerminalEmulator) void {
-        self.terminal.scrollViewport(.top);
-    }
-
-    pub fn scrollToBottom(self: *TerminalEmulator) void {
-        self.terminal.scrollViewport(.bottom);
-    }
-
-    pub fn isAtShellInput(self: *const TerminalEmulator) bool {
-        return self.terminal.screens.active.cursor.semantic_content == .input;
-    }
-
-    pub fn promptInput(self: *TerminalEmulator, allocator: Allocator) !?[]const u8 {
-        const screen = self.terminal.screens.active;
-        const cursor = screen.cursor;
-        if (!self.isAtShellInput()) return null;
-        const at = cursor.page_pin.*;
-        if (at.x == 0) return "";
-        const end = at.left(1);
-        if (end.rowAndCell().cell.semantic_content != .input) return "";
-        var start = end;
-        while (start.x > 0) {
-            const prev = start.left(1);
-            if (prev.rowAndCell().cell.semantic_content != .input) break;
-            start = prev;
-        }
-        return try screen.selectionString(allocator, .{ .sel = .init(start, end, false), .trim = false });
-    }
-
-    pub fn title(self: *const TerminalEmulator) ?[]const u8 {
-        return self.terminal.getTitle();
-    }
-
-    pub fn pwd(self: *const TerminalEmulator) ?[]const u8 {
-        return self.terminal.getPwd();
-    }
-
-    pub fn encodeKey(self: *const TerminalEmulator, writer: *Io.Writer, event: Input.KeyEvent) !void {
-        try Input.encodeKey(writer, event, Input.KeyEncodeOptions.fromTerminal(&self.terminal));
-    }
-
-    pub fn encodeFocus(self: *const TerminalEmulator, writer: *Io.Writer, focused: bool) !void {
-        if (!self.terminal.modes.get(.focus_event)) return;
-        try Input.encodeFocus(writer, if (focused) .gained else .lost);
-    }
-
-    pub fn mouseReporting(self: *const TerminalEmulator) bool {
-        return self.terminal.flags.mouse_event != .none;
-    }
-
-    pub fn encodeMouse(self: *const TerminalEmulator, writer: *Io.Writer, event: Input.MouseEncodeEvent) !void {
-        const options: Input.MouseEncodeOptions = .{
-            .event = self.terminal.flags.mouse_event,
-            .format = self.terminal.flags.mouse_format,
-            .size = .{
-                .screen = .{ .width = self.cols, .height = self.rows },
-                .cell = .{ .width = 1, .height = 1 },
-                .padding = .{},
-            },
+    /// The stream delivers synchronous effects through the host stored at this address.
+    /// Keep the emulator in place until deinit.
+    pub fn init(self: *TerminalEmulator, allocator: Allocator, io: std.Io, options: Options) !void {
+        self.* = .{ .handle = undefined, .host = options.host };
+        const colors = options.colors;
+        const init_options: abi.Options = .{
+            .cols = options.cols,
+            .rows = options.rows,
+            .scrollback_lines = options.scrollback_lines orelse 0,
+            .has_scrollback_limit = options.scrollback_lines != null,
+            .colors = .{ .foreground = colors.foreground, .background = colors.background, .ansi = colors.ansi, .cursor = colors.cursor orelse .{ .r = 0, .g = 0, .b = 0 }, .has_cursor = colors.cursor != null },
+            .host = .{ .context = &self.host, .callback = Host.deliver },
         };
-        try Input.encodeMouse(writer, event, options);
+        try abi.minecode_vt_create(&allocator, &io, &init_options, &self.handle).check();
     }
-
-    pub fn pasteOptions(self: *const TerminalEmulator) Input.PasteOptions {
-        return Input.PasteOptions.fromTerminal(&self.terminal);
+    pub fn deinit(self: *TerminalEmulator) void {
+        abi.minecode_vt_destroy(self.handle);
+    }
+    pub fn feed(self: *TerminalEmulator, bytes: []const u8) void {
+        abi.minecode_vt_feed(self.handle, abi.Bytes.from(bytes), self.line_data_enabled and self.host.line_data != null, self.line_data_cursor_moves);
+    }
+    pub fn emitLineData(self: *TerminalEmulator) void {
+        abi.minecode_vt_line(self.handle, self.line_data_enabled and self.host.line_data != null);
+    }
+    pub fn update(self: *TerminalEmulator) !void {
+        if (!abi.minecode_vt_update(self.handle, &self.frame)) return error.OutOfMemory;
+    }
+    pub fn readRow(self: *const TerminalEmulator, row: usize, start: usize, out: []Cell) void {
+        abi.minecode_vt_row(self.handle, row, start, out.ptr, out.len);
+    }
+    pub fn cleanRenderState(self: *TerminalEmulator) void {
+        abi.minecode_vt_clean(self.handle);
+    }
+    pub fn resize(self: *TerminalEmulator, cols: u16, rows: u16) !void {
+        try abi.minecode_vt_resize(self.handle, cols, rows).check();
+        try self.update();
+    }
+    pub fn scrollViewport(self: *TerminalEmulator, delta: isize) void {
+        abi.minecode_vt_scroll(self.handle, delta);
+    }
+    pub fn scrollToTop(self: *TerminalEmulator) void {
+        abi.minecode_vt_top(self.handle);
+    }
+    pub fn scrollToBottom(self: *TerminalEmulator) void {
+        abi.minecode_vt_bottom(self.handle);
+    }
+    pub fn isAtShellInput(self: *const TerminalEmulator) bool {
+        return abi.minecode_vt_at_input(self.handle);
+    }
+    /// Returns the current shell input, owned by the caller.
+    pub fn promptInput(self: *TerminalEmulator, allocator: Allocator) !?[:0]const u8 {
+        var s: abi.Bytes = undefined;
+        return switch (abi.minecode_vt_prompt(self.handle, &allocator, &s)) {
+            .no_input => null,
+            .text => s.ptr[0..s.len :0],
+            .out_of_memory => error.OutOfMemory,
+        };
+    }
+    pub fn title(self: *const TerminalEmulator) ?[]const u8 {
+        var s: abi.Bytes = undefined;
+        return if (abi.minecode_vt_title(self.handle, &s)) s.slice() else null;
+    }
+    pub fn pwd(self: *const TerminalEmulator) ?[]const u8 {
+        var s: abi.Bytes = undefined;
+        return if (abi.minecode_vt_pwd(self.handle, &s)) s.slice() else null;
+    }
+    pub fn mouseReporting(self: *const TerminalEmulator) bool {
+        return abi.minecode_vt_mouse_reporting(self.handle);
+    }
+    pub fn encodeFocus(self: *const TerminalEmulator, writer: *std.Io.Writer, focused: bool) !void {
+        var buffer: [32]u8 = undefined;
+        var out = abi.Output.init(&buffer);
+        if (!abi.minecode_vt_focus(self.handle, focused, &out)) return error.WriteFailed;
+        try writer.writeAll(out.slice());
     }
 };
-
-fn applyColors(terminal: *Terminal, colors: Colors) void {
-    terminal.colors.background = .init(colors.background);
-    terminal.colors.foreground = .init(colors.foreground);
-    if (colors.cursor) |cursor| terminal.colors.cursor = .init(cursor);
-    for (colors.ansi, 0..) |color, index| {
-        terminal.colors.palette.set(@intCast(index), color);
+export fn minecode_vt_log(level: u8, msg: abi.Bytes) void {
+    switch (@as(std.log.Level, @fromBackingInt(@intCast(level)))) {
+        inline else => |l| @field(std.log.scoped(.default), @tagName(l))("{s}", .{msg.slice()}),
     }
 }
-
-fn fromHandler(handler: *TerminalStream.Handler) *TerminalEmulator {
-    const wrapper: *LineHandler = @fieldParentPtr("inner", handler);
-    return wrapper.owner;
-}
-
-fn writePtyEffect(handler: *TerminalStream.Handler, data: []const u8) void {
-    const self = fromHandler(handler);
-    self.host.write_pty(self.host.context, data);
-}
-
-fn bellEffect(handler: *TerminalStream.Handler) void {
-    const self = fromHandler(handler);
-    self.bell_pending = true;
-    self.host.bell(self.host.context);
-}
-
-fn titleEffect(handler: *TerminalStream.Handler) void {
-    const self = fromHandler(handler);
-    if (self.terminal.getTitle()) |title| {
-        self.host.title_changed(self.host.context, title);
-    }
-}
-
-fn pwdEffect(handler: *TerminalStream.Handler) void {
-    const self = fromHandler(handler);
-    if (self.terminal.getPwd()) |pwd| {
-        self.host.pwd_changed(self.host.context, pwd);
-    }
-}
-
-fn resetEffect(handler: *TerminalStream.Handler) void {
-    const self = fromHandler(handler);
-    self.host.reset(self.host.context);
-}
-
-fn renderHoldEffect(handler: *TerminalStream.Handler, held: bool) void {
-    const self = fromHandler(handler);
-    self.render_hold = held;
-    if (held) {
-        // Capture exactly the frame the program wants left on screen.
-        self.render_state.update(self.allocator, &self.terminal) catch {};
-    }
-    self.host.render_hold(self.host.context, held);
-}
-
-fn deviceAttributesEffect(_: *TerminalStream.Handler) ghostty.device_attributes.Attributes {
-    return .{};
-}
-
-fn colorSchemeEffect(_: *TerminalStream.Handler) ?ghostty.device_status.ColorScheme {
-    return .dark;
-}
-
-fn sizeEffect(handler: *TerminalStream.Handler) ?ghostty.size_report.Size {
-    const self = fromHandler(handler);
-    return .{
-        .rows = self.rows,
-        .columns = self.cols,
-        .cell_width = 1,
-        .cell_height = 1,
-    };
-}
-
 const TestSink = struct {
-    written: std.array_list.Managed(u8),
+    written: std.ArrayList(u8),
 };
 
 fn testWrite(context: *anyopaque, data: []const u8) void {
     const self: *TestSink = @ptrCast(@alignCast(context));
-    self.written.appendSlice(data) catch {};
+    self.written.appendSlice(std.testing.allocator, data) catch {};
 }
 
 test "terminalEmulator: feeds text and updates the render state" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var state = TestSink{ .written = std.array_list.Managed(u8).init(allocator) };
-    defer state.written.deinit();
+    var state = TestSink{ .written = .empty };
+    defer state.written.deinit(std.testing.allocator);
 
     var emulator: TerminalEmulator = undefined;
     try emulator.init(allocator, io, .{
@@ -370,14 +187,34 @@ test "terminalEmulator: feeds text and updates the render state" {
 
     emulator.feed("hello\r\nworld");
     try emulator.update();
-    try std.testing.expectEqual(@as(usize, 3), @as(usize, emulator.render_state.rows));
-    try std.testing.expect(emulator.render_state.dirty != .false);
+    try std.testing.expectEqual(@as(usize, 3), @as(usize, emulator.frame.rows));
+    try std.testing.expect(emulator.frame.dirty);
 
     emulator.feed("\x1b]0;my-title\x07");
     try std.testing.expectEqualStrings("my-title", emulator.title().?);
-    try std.testing.expectEqualStrings("my-title", emulator.terminal.getTitle().?);
 
     state.written.clearRetainingCapacity();
     emulator.feed("\x1b[c");
     try std.testing.expect(state.written.items.len > 0);
+}
+
+test "terminalEmulator: prompt input returns owned empty and populated strings" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var emulator: TerminalEmulator = undefined;
+    try emulator.init(allocator, std.testing.io, .{
+        .cols = 16,
+        .rows = 2,
+        .host = .{ .context = undefined },
+    });
+    defer emulator.deinit();
+    try std.testing.expect(try emulator.promptInput(allocator) == null);
+    emulator.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
+    const empty = (try emulator.promptInput(allocator)).?;
+    defer allocator.free(empty);
+    try std.testing.expectEqualStrings("", empty);
+    emulator.feed("echo hi");
+    const input = (try emulator.promptInput(allocator)).?;
+    defer allocator.free(input);
+    try std.testing.expectEqualStrings("echo hi", input);
 }

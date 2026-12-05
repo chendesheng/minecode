@@ -186,8 +186,8 @@ pub fn build(b: *std.Build) void {
         const minimist = minimist_dep.module("minimist");
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
-        const ghostty_vt = ghosttyVtModule(b, target);
-        applyCodegenDeep(b, ghostty_vt, codegen);
+        const terminal_vt = terminalVtModule(b, target, optimize, codegen);
+        applyCodegenDeep(b, terminal_vt, codegen);
         applyCodegenDeep(b, markdown, codegen);
         applyCodegenDeep(b, vscode_syntax, codegen);
 
@@ -215,7 +215,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("minimist", minimist);
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
-        exe.root_module.addImport("ghostty-vt", ghostty_vt);
+        exe.root_module.addImport("terminal-vt", terminal_vt);
         exe.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
         if (!onig_static) {
             addOnigLibraryPath(b, exe.root_module, onig_paths);
@@ -264,7 +264,7 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, ghostty_vt, onig_paths, onig_static, gallery_test_step);
+        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step);
     }
 
     setupWatcherTests(b, target, optimize, codegen, magickwand);
@@ -451,7 +451,7 @@ fn linkMacFrameworks(module: *std.Build.Module, target: std.Build.ResolvedTarget
     module.linkFramework("CoreFoundation", .{});
 }
 
-fn ghosttyVtModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
+fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Module {
     // The workbench renders kitty images itself (see docs/terminal-ui.md);
     // the integrated-terminal engine still has no kitty-graphics support, so
     // keep the feature off here. Besides avoiding unused code, this keeps the
@@ -464,10 +464,23 @@ fn ghosttyVtModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.M
     // for the host. Use the scalar fallback for those targets.
     const dep = b.lazyDependency("ghostty", .{
         .target = target,
+        .optimize = optimize,
         .@"vt-features" = "-kitty-graphics",
         .simd = target.result.os.tag != .windows and target.result.cpu.arch != .aarch64,
     }) orelse @panic("libghostty-vt dependency was not resolved");
-    return dep.module("ghostty-vt");
+    const abi_source = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtAbi.zig");
+    const abi = b.createModule(.{ .root_source_file = abi_source, .target = target, .optimize = optimize });
+    const engine = b.createModule(.{ .root_source_file = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtEngine.zig"), .target = target, .optimize = optimize });
+    engine.addImport("ghostty-vt", dep.module("ghostty-vt"));
+    // The engine uses the same ABI declarations without linking back to itself.
+    const types = b.createModule(.{ .root_source_file = abi_source });
+    engine.addImport("terminal-vt", types);
+    engine.addImport("cell-attrs", b.createModule(.{ .root_source_file = b.path("ui/src/render/attributes.zig") }));
+    applyCodegenDeep(b, engine, codegen);
+    const archive = b.addLibrary(.{ .name = "ghostty_vt_shim", .linkage = .static, .root_module = engine });
+    applyCompileOptions(archive, codegen);
+    abi.linkLibrary(archive);
+    return abi;
 }
 
 /// Builds the markdown module from the pinned CommonMark + GFM package.
@@ -982,7 +995,7 @@ fn createTestRootModule(
     minimist: *std.Build.Module,
     markdown: *std.Build.Module,
     vscode_syntax: *std.Build.Module,
-    ghostty_vt: *std.Build.Module,
+    terminal_vt: *std.Build.Module,
     onig_paths: OnigPaths,
     onig_static: bool,
     bench: bool,
@@ -1001,7 +1014,7 @@ fn createTestRootModule(
     module.addImport("minimist", minimist);
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
-    module.addImport("ghostty-vt", ghostty_vt);
+    module.addImport("terminal-vt", terminal_vt);
     module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
     applyCodegenDeep(b, module, codegen);
     if (!onig_static) {
@@ -1061,7 +1074,7 @@ fn addFocusedTestRuns(
     }
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, ghostty_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -1090,7 +1103,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             minimist,
             markdown,
             vscode_syntax,
-            ghostty_vt,
+            terminal_vt,
             onig_paths,
             onig_static,
             false,
@@ -1225,7 +1238,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         minimist,
         markdown,
         vscode_syntax,
-        ghostty_vt,
+        terminal_vt,
         onig_paths,
         onig_static,
         false,
@@ -1287,7 +1300,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         addOnigLibraryPath(b, terminal_tests.root_module, onig_paths);
         terminal_tests.root_module.linkSystemLibrary("onig", .{});
     }
-    terminal_tests.root_module.addImport("ghostty-vt", ghostty_vt);
+    terminal_tests.root_module.addImport("terminal-vt", terminal_vt);
     terminal_tests.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
     const terminal_options = b.addOptions();
     const enable_fsevents = fseventsEnabled(b, target);
@@ -1317,7 +1330,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             minimist,
             markdown,
             vscode_syntax,
-            ghostty_vt,
+            terminal_vt,
             onig_paths,
             onig_static,
             false,
@@ -1378,7 +1391,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             minimist,
             markdown,
             vscode_syntax,
-            ghostty_vt,
+            terminal_vt,
             onig_paths,
             onig_static,
             false,
@@ -1454,7 +1467,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         minimist,
         markdown,
         vscode_syntax,
-        ghostty_vt,
+        terminal_vt,
         onig_paths,
         onig_static,
         true,
@@ -1490,7 +1503,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             minimist,
             markdown,
             vscode_syntax,
-            ghostty_vt,
+            terminal_vt,
             onig_paths,
             onig_static,
             true,
@@ -1518,7 +1531,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             minimist,
             markdown,
             vscode_syntax,
-            ghostty_vt,
+            terminal_vt,
             onig_paths,
             onig_static,
             true,

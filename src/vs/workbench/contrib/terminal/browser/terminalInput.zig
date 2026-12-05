@@ -12,52 +12,49 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
-const ghostty = @import("ghostty-vt");
+const abi = @import("terminal-vt");
 const emulator_mod = @import("./terminalEmulator.zig");
 
 pub const TerminalEmulator = emulator_mod.TerminalEmulator;
-pub const Input = ghostty.input;
 
 pub const Encoder = struct {
-    button_down: ?Input.MouseButton = null,
+    button_down: ?abi.MouseButton = null,
 
-    pub fn key(self: *Encoder, emulator: *const TerminalEmulator, event: ui.KeyEvent, out: *std.array_list.Managed(u8)) !void {
+    pub fn key(self: *Encoder, allocator: Allocator, emulator: *const TerminalEmulator, event: ui.KeyEvent, out: *std.ArrayList(u8)) !void {
         _ = self;
         if (event.key == .paste_start or event.key == .paste_end) return;
         var buffer: [512]u8 = undefined;
-        var writer = std.Io.Writer.fixed(&buffer);
+        var encoded = abi.Output.init(&buffer);
 
+        var utf8: [4]u8 = undefined;
         var key_event = toKeyEvent(event);
         switch (event.key) {
             .text => |text| {
-                key_event.utf8 = text;
+                key_event.utf8 = abi.Bytes.from(text);
             },
             .char => |codepoint| {
-                var utf8: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(codepoint, &utf8) catch 0;
                 if (len > 0) {
-                    key_event.utf8 = utf8[0..len];
+                    key_event.utf8 = abi.Bytes.from(utf8[0..len]);
                     if (event.mods.shift and codepoint >= 'A' and codepoint <= 'Z') {
-                        key_event.consumed_mods.shift = true;
+                        key_event.consumed_shift = true;
                     }
                 }
                 key_event.unshifted_codepoint = unshifted(codepoint, event.mods);
             },
             else => {},
         }
-        try emulator.encodeKey(&writer, key_event);
-        try out.appendSlice(writer.buffered());
+        if (!abi.minecode_vt_key(emulator.handle, &key_event, &encoded)) return error.WriteFailed;
+        try out.appendSlice(allocator, encoded.slice());
     }
 
-    pub fn mouse(self: *Encoder, emulator: *const TerminalEmulator, event: ui.MouseEvent, cols: u16, rows: u16, out: *std.array_list.Managed(u8)) !bool {
+    pub fn mouse(self: *Encoder, allocator: Allocator, emulator: *const TerminalEmulator, event: ui.MouseEvent, cols: u16, rows: u16, out: *std.ArrayList(u8)) !bool {
         _ = cols;
         _ = rows;
         if (!emulator.mouseReporting()) return false;
-        var mouse_event = Input.MouseEncodeEvent{
-            .pos = .{
-                .x = @as(f32, @floatFromInt(event.x)) + 0.5,
-                .y = @as(f32, @floatFromInt(event.y)) + 0.5,
-            },
+        var mouse_event = abi.MouseEvent{
+            .x = @as(f32, @floatFromInt(event.x)) + 0.5,
+            .y = @as(f32, @floatFromInt(event.y)) + 0.5,
             .mods = .{
                 .shift = event.mods.shift,
                 .ctrl = event.mods.ctrl,
@@ -68,7 +65,7 @@ pub const Encoder = struct {
             .down => {
                 mouse_event.action = .press;
                 mouse_event.button = button(event.button);
-                self.button_down = mouse_event.button;
+                self.button_down = if (mouse_event.button == .none) null else mouse_event.button;
             },
             .up => {
                 mouse_event.action = .release;
@@ -77,7 +74,7 @@ pub const Encoder = struct {
             },
             .move => {
                 mouse_event.action = .motion;
-                mouse_event.button = self.button_down;
+                mouse_event.button = self.button_down orelse .none;
             },
             .wheel => {
                 mouse_event.action = .press;
@@ -96,22 +93,18 @@ pub const Encoder = struct {
             .click => return false,
         }
         var buffer: [128]u8 = undefined;
-        var writer = std.Io.Writer.fixed(&buffer);
-        try emulator.encodeMouse(&writer, mouse_event);
-        var wrote = false;
-        if (writer.buffered().len > 0) {
-            try out.appendSlice(writer.buffered());
-            wrote = true;
-        }
-        return wrote;
+        var encoded = abi.Output.init(&buffer);
+        if (!abi.minecode_vt_mouse(emulator.handle, &mouse_event, &encoded)) return error.WriteFailed;
+        try out.appendSlice(allocator, encoded.slice());
+        return encoded.len != 0;
     }
 
-    pub fn focus(self: *Encoder, emulator: *const TerminalEmulator, focused: bool, out: *std.array_list.Managed(u8)) !void {
+    pub fn focus(self: *Encoder, allocator: Allocator, emulator: *const TerminalEmulator, focused: bool, out: *std.ArrayList(u8)) !void {
         _ = self;
         var buffer: [32]u8 = undefined;
         var writer = std.Io.Writer.fixed(&buffer);
         try emulator.encodeFocus(&writer, focused);
-        try out.appendSlice(writer.buffered());
+        try out.appendSlice(allocator, writer.buffered());
     }
 
     pub fn paste(
@@ -119,20 +112,20 @@ pub const Encoder = struct {
         emulator: *const TerminalEmulator,
         allocator: Allocator,
         content: []const u8,
-        out: *std.array_list.Managed(u8),
+        out: *std.ArrayList(u8),
     ) !void {
         _ = self;
         if (content.len == 0) return;
         const data = try allocator.dupe(u8, content);
         defer allocator.free(data);
-        const parts = Input.encodePaste(data, emulator.pasteOptions());
-        for (parts) |part| try out.appendSlice(part);
+        var parts: [3]abi.Bytes = undefined;
+        abi.minecode_vt_paste(emulator.handle, data.ptr, data.len, &parts);
+        for (parts) |part| try out.appendSlice(allocator, part.slice());
     }
 };
 
-fn toKeyEvent(event: ui.KeyEvent) Input.KeyEvent {
+fn toKeyEvent(event: ui.KeyEvent) abi.KeyEvent {
     return .{
-        .action = .press,
         .key = keyFor(event.key),
         .mods = .{
             .shift = event.mods.shift or event.key == .backtab,
@@ -142,7 +135,7 @@ fn toKeyEvent(event: ui.KeyEvent) Input.KeyEvent {
     };
 }
 
-fn keyFor(key: ui.Key) Input.Key {
+fn keyFor(key: ui.Key) abi.Key {
     return switch (key) {
         .text, .char, .paste_start, .paste_end => .unidentified,
         .enter => .enter,
@@ -174,9 +167,9 @@ fn keyFor(key: ui.Key) Input.Key {
     };
 }
 
-fn button(button_kind: ui.MouseButton) ?Input.MouseButton {
+fn button(button_kind: ui.MouseButton) abi.MouseButton {
     return switch (button_kind) {
-        .none => null,
+        .none => .none,
         .left => .left,
         .middle => .middle,
         .right => .right,
@@ -197,7 +190,7 @@ pub const PasteScan = union(enum) {
 /// Removes the first complete bracketed paste from `buffer`, returning its
 /// raw content. An incomplete paste keeps the whole buffer for the next read.
 /// The caller owns the returned content.
-pub fn takePaste(allocator: Allocator, buffer: *std.array_list.Managed(u8)) !PasteScan {
+pub fn takePaste(allocator: Allocator, buffer: *std.ArrayList(u8)) !PasteScan {
     const start_marker = "\x1b[200~";
     const end_marker = "\x1b[201~";
     const start = std.mem.indexOf(u8, buffer.items, start_marker) orelse return .none;
@@ -215,9 +208,9 @@ pub fn takePaste(allocator: Allocator, buffer: *std.array_list.Managed(u8)) !Pas
 
 test "terminalInput: takePaste extracts and removes one paste" {
     const allocator = std.testing.allocator;
-    var buffer = std.array_list.Managed(u8).init(allocator);
-    defer buffer.deinit();
-    try buffer.appendSlice("a\x1b[200~one\ntwo\x1b[201~b");
+    var buffer: std.ArrayList(u8) = .empty;
+    defer buffer.deinit(allocator);
+    try buffer.appendSlice(allocator, "a\x1b[200~one\ntwo\x1b[201~b");
     const scan = try takePaste(allocator, &buffer);
     switch (scan) {
         .taken => |content| {
@@ -231,9 +224,9 @@ test "terminalInput: takePaste extracts and removes one paste" {
 
 test "terminalInput: takePaste waits for the end marker" {
     const allocator = std.testing.allocator;
-    var buffer = std.array_list.Managed(u8).init(allocator);
-    defer buffer.deinit();
-    try buffer.appendSlice("\x1b[200~unfinished");
+    var buffer: std.ArrayList(u8) = .empty;
+    defer buffer.deinit(allocator);
+    try buffer.appendSlice(allocator, "\x1b[200~unfinished");
     const scan = try takePaste(allocator, &buffer);
     try std.testing.expect(scan == .incomplete);
 }
@@ -251,17 +244,17 @@ test "terminalInput: named keys encode through ghostty" {
     });
     defer emulator.deinit();
     var encoder = Encoder{};
-    var out = std.array_list.Managed(u8).init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
 
-    try encoder.key(&emulator, .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }, &out);
+    try encoder.key(allocator, &emulator, .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }, &out);
     try std.testing.expect(std.mem.indexOfScalar(u8, out.items, 0x03) != null);
 
     out.clearRetainingCapacity();
-    try encoder.key(&emulator, .{ .key = .up }, &out);
+    try encoder.key(allocator, &emulator, .{ .key = .up }, &out);
     try std.testing.expectEqualStrings("\x1b[A", out.items);
 
     out.clearRetainingCapacity();
-    try encoder.key(&emulator, .{ .key = .{ .text = "abc" } }, &out);
+    try encoder.key(allocator, &emulator, .{ .key = .{ .text = "abc" } }, &out);
     try std.testing.expectEqualStrings("abc", out.items);
 }

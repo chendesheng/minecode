@@ -2159,21 +2159,21 @@ renderer and measures the PTY. Moving between hosts transfers the instance
 without restarting the process. Panel and editor instances share the TUI poll
 loop, mouse and keyboard encoding, and raw bracketed-paste path.
 
-The engine is libghostty-vt, not a port of xterm.js:
+The integrated terminal uses libghostty-vt.
 
-- `src/vs/workbench/contrib/terminal/browser/terminalEmulator.zig` owns the
-  ghostty `Terminal`, one persistent `TerminalStream` (parser state survives
-  read boundaries), the render state and the effect callbacks. The ghostty Zig
-  API is treated as an unstable implementation detail behind this file.
+- `terminalEmulator.zig` owns an opaque engine handle. The separately compiled
+  `ghostty_vt_shim` archive owns Ghostty’s `Terminal`, persistent stream and
+  render state. The stream delivers parser effects synchronously to the instance
+  through the private interface in `terminalVtAbi.zig`.
 - `src/vs/platform/terminal/node/pty.zig` is the POSIX host: `forkpty`,
   non-blocking master fd, queued writes, resize ioctl and process-group
   signalling. Darwin uses a kqueue process-exit event and Linux uses a pidfd.
   POSIX hosts without a native descriptor use a blocking waitid and a pipe. The host reaps the child, drains its output and dispatches
   TerminalInstance.onExit before disposing the tab. Pending input resumes on
   writable master descriptors. The child only performs async-signal-safe calls after fork.
-- `src/vs/workbench/contrib/terminal/browser/terminalRenderer.zig` reads `RenderState` rows/cells, resolves palette
-  and RGB colors, maps SGR attributes to `ui.cell.Attr`, and writes graphemes
-  into the shared frame grid. Text is not rebuilt in a second cell buffer.
+- `terminalRenderer.zig` reads bounded spans of cells with resolved colors,
+  widths and SGR attributes. It paints directly into the shared frame grid.
+  The archive encodes multi-scalar graphemes into caller-supplied UTF-8 storage.
 - `src/vs/workbench/contrib/terminal/browser/terminalInput.zig` maps decoded `ui` key/mouse events through the
   ghostty key/mouse/paste encoders. Bracketed paste is taken from the raw input
   bytes while the terminal has focus because the editor decoder intentionally

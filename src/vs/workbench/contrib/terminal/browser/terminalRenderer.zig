@@ -5,7 +5,7 @@
 // terminal palette) and paints cells into the shared cell grid. Cursor
 // placement is reported to the workbench so the real terminal cursor is used.
 
-const std = @import("std");
+const abi = @import("terminal-vt");
 const ui = @import("ui");
 const emulator_mod = @import("./terminalEmulator.zig");
 
@@ -13,7 +13,7 @@ const TerminalEmulator = emulator_mod.TerminalEmulator;
 
 pub fn paint(emulator: *TerminalEmulator, grid: *ui.CellGrid, rect: ui.Rect) !void {
     emulator.update() catch return;
-    const state = &emulator.render_state;
+    const state = &emulator.frame;
     const origin_x = ui.cell.snap(rect.x);
     const origin_y = ui.cell.snap(rect.y);
     const width = @min(ui.cell.snap(rect.w), grid.cols -| origin_x);
@@ -23,76 +23,34 @@ pub fn paint(emulator: *TerminalEmulator, grid: *ui.CellGrid, rect: ui.Rect) !vo
     const rows = @min(@as(usize, state.rows), height);
     var row_index: usize = 0;
     while (row_index < rows) : (row_index += 1) {
-        if (row_index >= state.row_data.len) break;
-        const row = state.row_data.get(row_index);
-        const raw_cells = row.cells.items(.raw);
-        const graphemes = row.cells.items(.grapheme);
-        const styles = row.cells.items(.style);
-        const cells = @min(@as(usize, state.cols), width);
-        var x: usize = 0;
-        while (x < cells) {
-            const raw = raw_cells[x];
-            switch (raw.wide) {
-                .spacer_tail, .spacer_head => {
-                    x += 1;
-                    continue;
-                },
-                else => {},
-            }
-            const style: emulator_mod.Style = if (raw.hasStyling()) styles[x] else .{};
-            var fg = style.fg(.{
-                .default = state.colors.foreground,
-                .palette = &state.colors.palette,
-                .bold = .bright,
-            });
-            var bg = style.bg(&raw, &state.colors.palette) orelse state.colors.background;
-            if (style.flags.inverse) {
-                const tmp = fg;
-                fg = bg;
-                bg = tmp;
-            }
-            if (style.flags.invisible) fg = bg;
-
-            var attrs: u16 = 0;
-            if (style.flags.bold) attrs |= ui.cell.Attr.bold;
-            if (style.flags.faint) attrs |= ui.cell.Attr.dim;
-            if (style.flags.italic) attrs |= ui.cell.Attr.italic;
-            if (style.flags.underline != .none) attrs |= ui.cell.Attr.underline;
-            if (style.flags.strikethrough) attrs |= ui.cell.Attr.strikethrough;
-            if (style.flags.blink) attrs |= ui.cell.Attr.blink;
-            if (style.flags.overline) attrs |= ui.cell.Attr.overline;
-
-            const paint_style = ui.cell.PaintStyle{
-                .fg = ui.cell.packColor(.{ .r = fg.r, .g = fg.g, .b = fg.b }),
-                .bg = ui.cell.packColor(.{ .r = bg.r, .g = bg.g, .b = bg.b }),
-                .attrs = attrs,
-            };
-            const cell_width: usize = raw.gridWidth();
-
-            if (raw.hasText()) {
-                if (raw.hasGrapheme() and graphemes[x].len > 0) {
+        const cols = @min(@as(usize, state.cols), width);
+        var start: usize = 0;
+        while (start < cols) {
+            var cells: [128]emulator_mod.Cell = undefined;
+            const count = @min(cols - start, cells.len);
+            emulator.readRow(row_index, start, cells[0..count]);
+            for (cells[0..count], start..) |cell, x| {
+                if (cell.spacer) continue;
+                const style: ui.cell.PaintStyle = .{ .fg = cell.fg, .bg = cell.bg, .attrs = cell.attrs };
+                if (cell.grapheme) |cluster| {
                     var utf8: [256]u8 = undefined;
-                    const len = encodeGrapheme(graphemes[x], &utf8);
+                    var out = abi.Output.init(&utf8);
+                    abi.minecode_vt_grapheme(cell.codepoint, cluster, cell.grapheme_len, &out);
+                    const len = out.len;
                     if (len > 0) {
-                        try grid.putGrapheme(origin_x + x, origin_y + row_index, utf8[0..len], cell_width, paint_style);
-                    } else {
-                        grid.putSpace(origin_x + x, origin_y + row_index, paint_style);
+                        try grid.putGrapheme(origin_x + x, origin_y + row_index, utf8[0..len], cell.width, style);
+                        continue;
                     }
-                } else {
-                    grid.putCodepoint(origin_x + x, origin_y + row_index, raw.codepoint(), cell_width, paint_style);
+                } else if (cell.codepoint != 0) {
+                    grid.putCodepoint(origin_x + x, origin_y + row_index, @intCast(cell.codepoint), cell.width, style);
+                    continue;
                 }
-            } else {
-                grid.putSpace(origin_x + x, origin_y + row_index, paint_style);
+                grid.putSpace(origin_x + x, origin_y + row_index, style);
             }
-            if (cell_width == 0) {
-                x += 1;
-            } else {
-                x += cell_width;
-            }
+            start += count;
         }
     }
-
-    if (!emulator.render_hold) emulator.cleanRenderState();
+    if (!state.held) emulator.cleanRenderState();
 }
 
 pub const Cursor = struct {
@@ -103,25 +61,12 @@ pub const Cursor = struct {
 /// Reports the shell cursor in global cells when it is visible in the viewport.
 /// The caller decides whether the terminal owns focus.
 pub fn cursorCell(emulator: *const TerminalEmulator, rect: ui.Rect) ?Cursor {
-    const state = &emulator.render_state;
-    if (!state.cursor.visible) return null;
-    const viewport = state.cursor.viewport orelse return null;
+    const state = &emulator.frame;
+    if (!state.cursor_visible) return null;
     const origin_x = ui.cell.snap(rect.x);
     const origin_y = ui.cell.snap(rect.y);
     const width = ui.cell.snap(rect.w);
     const height = ui.cell.snap(rect.h);
-    if (viewport.x >= width or viewport.y >= height) return null;
-    return .{ .col = origin_x + viewport.x, .row = origin_y + viewport.y };
-}
-
-fn encodeGrapheme(codepoints: []const u21, buffer: *[256]u8) usize {
-    var len: usize = 0;
-    for (codepoints) |codepoint| {
-        var encoded: [4]u8 = undefined;
-        const size = std.unicode.utf8Encode(codepoint, &encoded) catch continue;
-        if (len + size > buffer.len) break;
-        @memcpy(buffer[len .. len + size], encoded[0..size]);
-        len += size;
-    }
-    return len;
+    if (state.cursor_x >= width or state.cursor_y >= height) return null;
+    return .{ .col = origin_x + state.cursor_x, .row = origin_y + state.cursor_y };
 }
