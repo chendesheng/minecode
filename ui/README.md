@@ -183,36 +183,35 @@ The architecture and the staged editor plan are in
 ## Examples
 
 ```sh
-cd ui
-zig build example-hello    # colors, bold, backgrounds, inline text runs
-zig build example-list     # rows, alternating backgrounds, right-aligned columns
-zig build example-layout   # absolute + percent layout, left/center/right text
-zig build example-flex     # flex row/column, wrap, grow, gaps, auto margins
-zig build example-flex-toolbar # grow spacer, justify-content, auto margins, order
-zig build example-flex-cards   # wrapping cards with gap and align-content
-zig build example-flex-columns # nested column/row flex, growing panels, footer
-zig build example-flex-reverse # row-reverse, column-reverse, wrap-reverse
-zig build example-width-bounds # block min/max width, wrapping and auto margins
-zig build example-flex-bounds  # flex grow/shrink/basis and column-stretch bounds
-zig build example-overflow # visible vs hidden/clip for text and absolute children
-zig build example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
-zig build example-wrap    # normal/nowrap/pre text flow, clipping vs ellipsis, alignment
-zig build example-borders  # margin, padding and border boxes, nested absolute child
-zig build example-table    # bordered table with aligned columns
-zig build example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
-zig build example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
-zig build example-image -Durl=https://example.com/pic.png # pick the downloaded image
-zig build example-tree     # box-drawing file tree
-zig build example-styling  # text attributes, truecolor, background swatches
-zig build example-css      # class records, ordered merging and inheritance
-zig build example-focus    # interactive: Tab/Shift-Tab, Enter, activeElement
-zig build example-mouse    # interactive: hover/click/drag a list, wheel scrolling
-zig build example-mouse-events # interactive: hover/down/move/up/click/wheel log
-zig build example-todo     # interactive: TodoMVC input, wrapped list, filters and buttons
-zig build example-context-menu # interactive: native context menu, checks, submenu, keyboard
-zig build example-select    # interactive: select/option drop-downs, borderless row, disabled options, change events
-zig build example-inputbox # interactive: dense and framed input fields, focus border, Enter/Esc events
-zig build examples         # fullscreen gallery with a side navigation menu
+zig build ui-example-hello    # colors, bold, backgrounds, inline text runs
+zig build ui-example-list     # rows, alternating backgrounds, right-aligned columns
+zig build ui-example-layout   # absolute + percent layout, left/center/right text
+zig build ui-example-flex     # flex row/column, wrap, grow, gaps, auto margins
+zig build ui-example-flex-toolbar # grow spacer, justify-content, auto margins, order
+zig build ui-example-flex-cards   # wrapping cards with gap and align-content
+zig build ui-example-flex-columns # nested column/row flex, growing panels, footer
+zig build ui-example-flex-reverse # row-reverse, column-reverse, wrap-reverse
+zig build ui-example-width-bounds # block min/max width, wrapping and auto margins
+zig build ui-example-flex-bounds  # flex grow/shrink/basis and column-stretch bounds
+zig build ui-example-overflow # visible vs hidden/clip for text and absolute children
+zig build ui-example-cjk     # CJK/emoji wrapping, clipping and ui.text ellipsis
+zig build ui-example-wrap    # normal/nowrap/pre text flow, clipping vs ellipsis, alignment
+zig build ui-example-borders  # margin, padding and border boxes, nested absolute child
+zig build ui-example-table    # bordered table with aligned columns
+zig build ui-example-markdown # rendered markdown with a scrollbar: headings, lists, code and a table
+zig build ui-example-image    # terminal image: a block img downloaded from the web, an inline img and alt fallback
+zig build ui-example-image -Durl=https://example.com/pic.png # pick the downloaded image
+zig build ui-example-tree     # box-drawing file tree
+zig build ui-example-styling  # text attributes, truecolor, background swatches
+zig build ui-example-css      # class records, ordered merging and inheritance
+zig build ui-example-focus    # interactive: Tab/Shift-Tab, Enter, activeElement
+zig build ui-example-mouse    # interactive: hover/click/drag a list, wheel scrolling
+zig build ui-example-mouse-events # interactive: hover/down/move/up/click/wheel log
+zig build ui-example-todo     # interactive: TodoMVC input, wrapped list, filters and buttons
+zig build ui-example-context-menu # interactive: native context menu, checks, submenu, keyboard
+zig build ui-example-select    # interactive: select/option drop-downs, borderless row, disabled options, change events
+zig build ui-example-inputbox # interactive: dense and framed input fields, focus border, Enter/Esc events
+zig build ui-examples         # fullscreen gallery with a side navigation menu
 ```
 
 Every example fills the terminal (80x24 when stdout is not a TTY), draws on the
@@ -248,7 +247,7 @@ another. It probes the terminal for kitty graphics and Unicode placeholders
 after entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
 terminal shows the alt-text fallback. The scene is also in the gallery.
 
-`zig build examples` opens the fullscreen gallery instead of running all
+`zig build ui-examples` opens the fullscreen gallery instead of running all
 examples in sequence: a side navigation menu on the left and the selected
 example in the content area. Up/Down, PageUp/PageDown, Home/End and the wheel
 move the selection; hover/click selects a menu item; `q`/Ctrl-Q quits. Scenes
@@ -920,14 +919,13 @@ try surface.renderWithOverlay(writer, .{}, .{
 ## Benchmarks and stress tests
 
 ```sh
-cd ui
-zig build test
-zig build stress                     # filtered stress-only run
-zig build bench -Dbench-args="--runs 5 --iterations 20 --markdown"
-zig build bench -Doptimize=ReleaseFast -Dbench-args="--runs 5 --markdown"
-zig build bench -Doptimize=ReleaseFast -Dbench-args="--allocated --runs 3 --markdown"
-zig build bench -Dbench-args="--only scroll,editor --profile editor --seconds 10 --iterations 200000"
-zig build bench -Doptimize=ReleaseFast \
+zig build ui-test
+zig build ui-stress                     # filtered stress-only run
+zig build ui-bench -Dbench-args="--runs 5 --iterations 20 --markdown"
+zig build ui-bench -Doptimize=ReleaseFast -Dbench-args="--runs 5 --markdown"
+zig build ui-bench -Doptimize=ReleaseFast -Dbench-args="--allocated --runs 3 --markdown"
+zig build ui-bench -Dbench-args="--only scroll,editor --profile editor --seconds 10 --iterations 200000"
+zig build ui-bench -Doptimize=ReleaseFast \
   -Dbench-args="--runs 5 --iterations 20 --markdown --report /tmp/ui-bench-report.md"
 # From the repository root: filtered stress tests + timing/allocation report.
 scripts/ui-stress-report.sh /tmp/ui-stress-report
@@ -1033,8 +1031,7 @@ class toggles. The heavier sizes are opt-in through the benchmark.
 ## Tests
 
 ```sh
-cd ui
-zig build test
+zig build ui-test
 ```
 
 The root repository's `zig build test` also runs `ui/tests/tests.zig`, so the library

@@ -83,6 +83,17 @@ fn codegenDependencyArgs(options: CodegenOptions) struct {
     };
 }
 
+/// Expose each standalone package command in the checkout's build graph.
+fn addPackageSteps(b: *std.Build, prefix: []const u8, dep: *std.Build.Dependency) void {
+    var steps = dep.builder.top_level_steps.iterator();
+    while (steps.next()) |entry| {
+        const name = entry.key_ptr.*;
+        if (std.mem.eql(u8, name, "install") or std.mem.eql(u8, name, "uninstall")) continue;
+        const package_step = entry.value_ptr.*;
+        b.step(b.fmt("{s}-{s}", .{ prefix, name }), package_step.description).dependOn(&package_step.step);
+    }
+}
+
 // Although this function looks imperative, note that its job is to
 // declaratively construct a build graph that will be executed by an external
 // runner.
@@ -149,6 +160,23 @@ pub fn build(b: *std.Build) void {
     b.step("test-processes", "Run the Windows process inheritance regression tests").dependOn(&b.addRunArtifact(process_tests).step);
     b.step("check-processes", "Compile the process inheritance regression tests").dependOn(&process_tests.step);
 
+    const dependency_codegen = codegenDependencyArgs(codegen);
+    const ui_bench_args = b.option(
+        []const u8,
+        "bench-args",
+        "Extra arguments for ui-bench (for example -Dbench-args=\"--runs 3 --markdown\")",
+    ) orelse "";
+    const ui_dep = b.dependency("ui", .{
+        .target = target,
+        .optimize = optimize,
+        .strip = dependency_codegen.strip,
+        .@"fast-dev" = dependency_codegen.@"fast-dev",
+        .magickwand = magickwand,
+        .@"bench-args" = ui_bench_args,
+        .url = b.option([]const u8, "url", "Image URL for the UI examples") orelse "",
+    });
+    const ui = ui_dep.module("ui");
+
     if (!watcher_only) {
         const onig = onigModule(b, target, optimize, onig_paths, onig_static);
 
@@ -158,7 +186,6 @@ pub fn build(b: *std.Build) void {
             vendoredOnigInclude(b)
         else
             onig_paths.include_dir orelse "";
-        const dependency_codegen = codegenDependencyArgs(codegen);
         const vscode_textmate_dep = b.dependency("vscode_textmate", .{
             .target = target,
             .optimize = optimize,
@@ -169,14 +196,8 @@ pub fn build(b: *std.Build) void {
             .@"fast-dev" = dependency_codegen.@"fast-dev",
         });
         const vscode_textmate = vscode_textmate_dep.module("vscode_textmate");
-        const ui_dep = b.dependency("ui", .{
-            .target = target,
-            .optimize = optimize,
-            .strip = dependency_codegen.strip,
-            .@"fast-dev" = dependency_codegen.@"fast-dev",
-            .magickwand = magickwand,
-        });
-        const ui = ui_dep.module("ui");
+        // Standalone test, inspect and bench targets all use this module.
+        if (onig_static) vscode_textmate.addImport("oniguruma", onig);
         const minimist_dep = b.dependency("minimist", .{
             .target = target,
             .optimize = optimize,
@@ -184,6 +205,9 @@ pub fn build(b: *std.Build) void {
             .@"fast-dev" = dependency_codegen.@"fast-dev",
         });
         const minimist = minimist_dep.module("minimist");
+        addPackageSteps(b, "ui", ui_dep);
+        addPackageSteps(b, "textmate", vscode_textmate_dep);
+        addPackageSteps(b, "minimist", minimist_dep);
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const terminal_vt = terminalVtModule(b, target, optimize, codegen);
@@ -264,10 +288,10 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step);
+        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step, ui_bench_args);
     }
 
-    setupWatcherTests(b, target, optimize, codegen, magickwand);
+    setupWatcherTests(b, target, optimize, codegen, ui);
     setupExtensionHost(b, gallery_extensions);
 }
 
@@ -936,7 +960,7 @@ const onig_sources = [_][]const u8{
     "src/onig_init.c",
 };
 
-fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, magickwand: bool) void {
+fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, ui: *std.Build.Module) void {
     // Watcher-only tests: compile and run without the POSIX TUI. This root is
     // also used to cross-check the Linux/macOS/Windows backends on a host that
     // cannot run the other targets' tests.
@@ -948,15 +972,7 @@ fn setupWatcherTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
     // `vs/base/common/windowDispatch.zig` schedules timers through the UI
     // library's WorkerIo, so the watcher root needs the same module import as
     // the full test roots.
-    const dependency_codegen = codegenDependencyArgs(codegen);
-    const watcher_ui = b.dependency("ui", .{
-        .target = target,
-        .optimize = optimize,
-        .strip = dependency_codegen.strip,
-        .@"fast-dev" = dependency_codegen.@"fast-dev",
-        .magickwand = magickwand,
-    }).module("ui");
-    watcher_module.addImport("ui", watcher_ui);
+    watcher_module.addImport("ui", ui);
     const enable_fsevents = fseventsEnabled(b, target);
     const watcher_options = b.addOptions();
     watcher_options.addOption(bool, "fsevents", enable_fsevents);
@@ -1074,7 +1090,7 @@ fn addFocusedTestRuns(
     }
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step) void {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -1682,11 +1698,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     applyCodegenDeep(b, ui_bench_exe.root_module, codegen);
     applyCompileOptions(ui_bench_exe, codegen);
     const run_ui_bench = b.addRunArtifact(ui_bench_exe);
-    const ui_bench_args = b.option(
-        []const u8,
-        "bench-args",
-        "Extra arguments for ui-bench (for example -Dbench-args=\"--runs 3 --markdown\")",
-    ) orelse "";
     var ui_bench_args_it = std.mem.tokenizeScalar(u8, ui_bench_args, ' ');
     while (ui_bench_args_it.next()) |arg| run_ui_bench.addArg(arg);
     const ui_bench_step = b.step("bench-ui", "Run the UI library stress benchmarks");
@@ -1709,9 +1720,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = vscode_textmate,
     });
     applyCompileOptions(vscode_textmate_tests, codegen);
-    // The textmate package no longer links Oniguruma itself when the embedder
-    // asks it not to; importing the shared module carries the static archive.
-    if (onig_static) vscode_textmate_tests.root_module.addImport("oniguruma", onig);
     const run_vscode_textmate_tests = b.addRunArtifact(vscode_textmate_tests);
     test_step.dependOn(&run_vscode_textmate_tests.step);
 
@@ -1726,7 +1734,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     textmate_bench_exe.root_module.addImport("vscode_textmate", vscode_textmate);
     applyCodegenDeep(b, textmate_bench_exe.root_module, codegen);
     applyCompileOptions(textmate_bench_exe, codegen);
-    if (onig_static) textmate_bench_exe.root_module.addImport("oniguruma", onig);
     const run_textmate_bench = b.addRunArtifact(textmate_bench_exe);
     run_textmate_bench.addPassthruArgs();
     const textmate_bench_step = b.step("bench-textmate", "Run the vscode-textmate tokenization benchmarks");

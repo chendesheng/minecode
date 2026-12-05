@@ -117,11 +117,11 @@ assignment VS Code performs after extracting declared `--no-*` booleans.
 
 ## Tests
 
-From `minimist/`:
+From the repository root:
 
 ```sh
-zig build test --summary all
-node test/reference/run.mjs
+zig build minimist-test --summary all
+node minimist/test/reference/run.mjs
 ```
 
 - `test/tests.zig` is the aggregator registered in `build.zig`; every upstream

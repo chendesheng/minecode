@@ -40,8 +40,8 @@ when a dependency version changes; do not edit the generated headers by hand.
 
 ```sh
 git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
-cd ui && zig build test
+zig build ui-test
 ```
 
-`zig build check-magickwand -Dtarget=...` links the test binary without running
+`zig build ui-check-magickwand -Dtarget=...` links the test binary without running
 it, and is the cross-target build proof.

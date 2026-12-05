@@ -51,8 +51,7 @@ path dependency named `vscode_textmate` in the root `build.zig.zon`.
 The `inspect` utility is available as a build step:
 
 ```sh
-cd textmate
-zig build inspect -- <mainGrammarPath> [<additionalGrammarPath> ...] <filePath>
+zig build textmate-inspect -- <mainGrammarPath> [<additionalGrammarPath> ...] <filePath>
 ```
 
 It prints the rule stack after each line with rule debug names, ids and live
@@ -65,8 +64,7 @@ allocations, exact tokenization checksums, and incremental live-editing
 scenarios:
 
 ```sh
-cd textmate
-zig build bench -Doptimize=ReleaseFast -- --runs 3 --no-fonts
+zig build textmate-bench -Doptimize=ReleaseFast -- --runs 3 --no-fonts
 
 # Compare with the committed CI baseline; exits non-zero on a regression or
 # checksum mismatch and writes `zig-out/textmate-bench-regression/report.md`.
@@ -86,11 +84,10 @@ timeout, which is too slow for the debug test suite on small CI machines.
 ## Building and testing
 
 ```sh
-cd textmate
-zig build test
+zig build textmate-test
 ```
 
-or from the repository root:
+or as part of the full repository test suite:
 
 ```sh
 zig build test

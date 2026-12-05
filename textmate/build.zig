@@ -32,15 +32,7 @@ pub fn build(b: *std.Build) void {
     module.addImport("c_onig", onig);
     applyCodegen(module, strip, fast_dev);
 
-    const test_module = b.createModule(.{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    test_module.addImport("c_onig", onig);
-    applyCodegen(test_module, strip, fast_dev);
-
-    const tests = b.addTest(.{ .root_module = test_module });
+    const tests = b.addTest(.{ .root_module = module });
     const run_tests = b.addRunArtifact(tests);
 
     const test_step = b.step("test", "Run the vscode-textmate port tests");

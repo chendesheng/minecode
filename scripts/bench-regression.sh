@@ -9,6 +9,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$root/.zig-cache}"
 baseline=${1:-"$root/ui/bench/baseline.jsonl"}
 out=${2:-"$root/zig-out/bench-regression"}
 

@@ -10,6 +10,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$root/.zig-cache}"
 baseline=${1:-"$root/textmate/benchmark/baseline.jsonl"}
 out=${2:-"$root/zig-out/textmate-bench-regression"}
 

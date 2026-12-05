@@ -110,11 +110,10 @@ jobs:
           }
       - name: Test optimized WorkerIo fibers on POSIX
         if: runner.os != 'Windows'
-        working-directory: ui
         shell: bash
         run: |
-          zig build test-worker-io -Doptimize=ReleaseFast
-          zig build test-worker-io -Doptimize=ReleaseSmall
+          zig build ui-test-worker-io -Doptimize=ReleaseFast
+          zig build ui-test-worker-io -Doptimize=ReleaseSmall
       - name: Install Node host dependencies
         working-directory: host
         # esbuild and the pinned node-pty prebuilds do not need native

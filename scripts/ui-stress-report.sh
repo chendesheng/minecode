@@ -10,6 +10,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$root/.zig-cache}"
 out=${1:-"$root/zig-out/ui-stress-report"}
 
 # The report path travels through the benchmark's space-separated

@@ -18,13 +18,14 @@ seconds=${2:-3}
 iterations=${3:-200}
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$root/.zig-cache}"
 cd "$root/ui"
 
 zig build bench -Doptimize=ReleaseFast -Dbench-args="--only calibration --runs 1 --iterations 1" >/dev/null
 
 # Pick the most recently built ui-bench binary in .zig-cache (older builds may
 # remain cached alongside the latest artifact).
-bin=$(find .zig-cache -name ui-bench -type f -perm -111 -print0 | xargs -0 ls -t 2>/dev/null | head -n 1)
+bin=$(find "$ZIG_LOCAL_CACHE_DIR/o" -name ui-bench -type f -perm -111 -print0 | xargs -0 ls -t 2>/dev/null | head -n 1)
 if [ -z "$bin" ]; then
     echo "ui-bench-profile: could not locate compiled ui-bench binary" >&2
     exit 1

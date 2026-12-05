@@ -237,7 +237,7 @@ provider decision and compatible-query fallback.
   model, `findWidget` is the terminal view, and `findController` wires state,
   model, widget and the view's decoration sink.
 - `zig build test` builds and runs `ui/tests/tests.zig` alongside the editor tests;
-  `cd ui && zig build test` runs the library on its own.
+  `zig build ui-test` runs the standalone library suite from the checkout root.
 - Because `ui/` is a new package, it uses Zig 0.17 unmanaged `std.ArrayList`;
   the editor's `std.array_list.Managed` shim is the legacy side.
 
@@ -469,6 +469,11 @@ by hand instead of copying the styling decisions into the widget:
 
 ### Disk space
 
+- Use the checkout root's `.zig-cache/` for root and standalone package builds.
+  Prefer the `ui-*`, `textmate-*` and `minimist-*` steps at the root.
+  When running Zig from `ui/`, `textmate/` or `minimist/`, set
+  `ZIG_LOCAL_CACHE_DIR` to the absolute checkout cache path or pass
+  `--cache-dir ../.zig-cache`. See `docs/usage.md` for shell examples.
 - Build caches are disposable and can grow to many gigabytes. Check `df -h`
   before and after large builds, and clean the build cache before free space is
   exhausted instead of waiting for `NoSpaceLeft` or a corrupted build.

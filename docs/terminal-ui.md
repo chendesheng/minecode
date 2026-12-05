@@ -1055,8 +1055,8 @@ a `stale-while-revalidate` window is validated synchronously instead. The host
 fetch returns status, headers and body, so the workbench's ported request
 service remains the transport (proxy and 30 s deadline) while `ui` owns caching.
 
-`cd ui && zig build example-image` (or the `image` scene in
-`zig build examples`) downloads a block image from the internet through
+`zig build ui-example-image` (or the `image` scene in
+`zig build ui-examples`) downloads a block image from the internet through
 `Node.setSrc` and the runner's window Io (choose the source with
 `-Durl=https://…`, default `https://httpbin.org/image/png`), shows an atomic
 inline image through the explicit `setImage` path and the alt-text fallback, and
@@ -2824,9 +2824,8 @@ one-time page-fault and allocator-growth costs are reported as part of the
 first sample.
 
 ```sh
-cd ui
-zig build bench -Dbench-args="--runs 5 --markdown"
-zig build bench -Doptimize=ReleaseFast -Dbench-args="--allocated --runs 3 --markdown"
+zig build ui-bench -Dbench-args="--runs 5 --markdown"
+zig build ui-bench -Doptimize=ReleaseFast -Dbench-args="--allocated --runs 3 --markdown"
 zig build test
 ```
 

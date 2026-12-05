@@ -71,6 +71,9 @@ scripts/install.sh --local                     # build ReleaseFast and install t
 scripts/install.sh --local --output-dir /tmp/minecode-dev  # isolated installation
 ```
 
+Run package targets from the repository root to share its Zig cache, e.g.
+`zig build ui-examples`, `zig build textmate-test`, or `zig build minimist-test`.
+
 JSON/JSONC intelligence, Markdown document symbols/folding/sticky
 sections/links/definitions/rename/completions and syntax highlighting are built in with vendored Oniguruma; other language
 services install via [Open VSX](docs/extension-gallery-plan.md) into

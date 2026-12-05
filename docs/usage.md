@@ -238,6 +238,22 @@ moving the editor. A release archive already has this layout.
 
 ## Building and testing
 
+Run package commands from the repository root. Their names start with
+`ui-`, `textmate-` or `minimist-`; `zig build -l` lists them. They use
+the checkout's `.zig-cache/`, including in a fresh worktree.
+
+```sh
+zig build ui-examples           # interactive gallery
+zig build ui-example-hello      # one example
+zig build ui-test               # standalone UI suite
+zig build textmate-test         # tokenizer and baseline tests
+zig build minimist-test         # argument parser tests
+```
+
+For a standalone invocation from inside a package directory, pass
+`--cache-dir ../.zig-cache` or set `ZIG_LOCAL_CACHE_DIR` to the absolute
+checkout cache path. CI's Zig setup supplies that variable.
+
 ```sh
 zig build                                      # Debug build with vendored Oniguruma
 zig build -Donig-static=false                  # opt into a system Oniguruma library
