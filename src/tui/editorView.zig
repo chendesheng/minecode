@@ -63,6 +63,7 @@
 //! scrollbar thumb is painted after the markers in the same cells, so it covers
 //! them on the rows it occupies, matching the terminal rendering of the
 //! browser's overlapping overview-ruler and slider layers.
+const ViewBinding = @import("../vs/editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
 
 const editor_all = @import("../vs/editor/editor.all.zig");
@@ -85,14 +86,12 @@ const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const editor_contrib_css = @import("../vs/editor/contrib/editorContribCss.zig");
 const decorationsOverviewRuler = @import("../vs/editor/browser/viewParts/overviewRuler/decorationsOverviewRuler.zig");
 const model_module = @import("../vs/editor/common/model.zig");
-const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
 const ModelDeltaDecoration = model_module.ModelDeltaDecoration;
 const ModelDecorationOptions = model_module.ModelDecorationOptions;
 const OverviewRulerLane = model_module.OverviewRulerLane;
 const MarkerService = @import("../vs/platform/markers/common/markerService.zig").MarkerService;
 const MarkerDecorationsService = @import("../vs/editor/common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const markers_mod = @import("../vs/platform/markers/common/markers.zig");
-const scrollbar_state = @import("../vs/base/browser/ui/scrollbar/scrollbarState.zig");
 const computeIndentLevel = @import("../vs/editor/common/model/utils.zig").computeIndentLevel;
 const rulers_mod = @import("../vs/editor/browser/viewParts/rulers/rulers.zig");
 const scroll_decoration = @import("../vs/editor/browser/viewParts/scrollDecoration/scrollDecoration.zig");
@@ -583,10 +582,10 @@ pub const View = struct {
         try editor_css.register(self.surface.document());
         try editor_contrib_css.register(self.surface.document());
         try editor_contrib_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(self.theme_colors));
-        try editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(self.theme_colors));
-        try editor_contrib_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(self.theme_colors));
-        try editor_contrib_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(self.theme_colors));
-        try editor_contrib_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(self.theme_colors));
+        try editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), editor_contrib_css.parameter_hints.resolveTheme(self.themeColors()));
+        try editor_contrib_css.rename.registerTheme(self.surface.document(), editor_contrib_css.rename.resolveTheme(self.themeColors()));
+        try editor_contrib_css.light_bulb.registerTheme(self.surface.document(), editor_contrib_css.light_bulb.resolveTheme(self.themeColors()));
+        try editor_contrib_css.message.registerTheme(self.surface.document(), editor_contrib_css.message.resolveTheme(self.themeColors()));
         self.owns_surface = true;
     }
 
@@ -1052,7 +1051,7 @@ pub const View = struct {
         const scrollbar_options = host.options.get(.scrollbar);
         if (!scrollbar_options.handle_mouse_wheel) return;
         const changed = host.viewRef().scrollbarPart().delegateScrollFromMouseWheelEvent(
-            self.editor,
+            self.editor.viewLayout(),
             event.delta_x,
             event.delta_y,
             event.mods,
@@ -1076,13 +1075,13 @@ pub const View = struct {
         const self: *View = @ptrCast(@alignCast(context));
         const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
         if (self.isHorizontalScrollbarHit(x, y)) {
-            scrollbar.beginHorizontalDrag(self.editor, x - self.editor.gutterWidth(), self.terminal_view_host.options.get(.scrollbar).scroll_by_page);
+            scrollbar.beginHorizontalDrag(self.editor.viewLayout(), x - self.editor.gutterWidth(), self.terminal_view_host.options.get(.scrollbar).scroll_by_page);
             self.invalidate();
             return;
         }
         scrollbar.endDrag();
         scrollbar.beginDrag(
-            self.editor,
+            self.editor.viewLayout(),
             x,
             y -| self.top_inset_rows,
             self.editor.screen_width,
@@ -1107,11 +1106,11 @@ pub const View = struct {
         const self: *View = @ptrCast(@alignCast(context));
         const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
         if (scrollbar.horizontal.drag != null) {
-            scrollbar.dragHorizontalTo(self.editor, x -| self.editor.gutterWidth());
+            scrollbar.dragHorizontalTo(self.editor.viewLayout(), x -| self.editor.gutterWidth());
             return;
         }
         _ = scrollbar.dragTo(
-            self.editor,
+            self.editor.viewLayout(),
             y -| self.top_inset_rows,
             self.editor.textHeight(),
         );
@@ -1420,15 +1419,16 @@ pub const View = struct {
 
     fn setPalette(self: *View, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme_colors = palette;
+        self.editor.on_did_change_color_theme.fire(self.themeColors()) catch {};
         // The host forwards the scheme through the ported ViewThemeChangedEvent
         // so ViewLines and every registered part refresh their theme snapshot.
         _ = self.terminal_view_host.setColorTheme(if (palette) |colors| colors.theme.theme_type else .DARK);
         if (self.owns_surface) {
             editor_contrib_css.hover.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-            editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
-            editor_contrib_css.rename.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
-            editor_contrib_css.light_bulb.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
-            editor_contrib_css.message.registerTheme(self.surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
+            editor_contrib_css.parameter_hints.registerTheme(self.surface.document(), editor_contrib_css.parameter_hints.resolveTheme(self.themeColors())) catch {};
+            editor_contrib_css.rename.registerTheme(self.surface.document(), editor_contrib_css.rename.resolveTheme(self.themeColors())) catch {};
+            editor_contrib_css.light_bulb.registerTheme(self.surface.document(), editor_contrib_css.light_bulb.resolveTheme(self.themeColors())) catch {};
+            editor_contrib_css.message.registerTheme(self.surface.document(), editor_contrib_css.message.resolveTheme(self.themeColors())) catch {};
         }
         self.ghost_text.editor_foreground = if (palette) |colors| colors.color("editor.foreground", .{ 212, 212, 212 }) else color(.{ 212, 212, 212 });
         self.ghost_text.foreground = if (palette) |colors| colors.color("editorGhostText.foreground", .{ 128, 128, 128 }) else color(.{ 128, 128, 128 });
@@ -1807,7 +1807,7 @@ pub const View = struct {
     pub fn setFocused(self: *View, focused: bool) bool {
         if (self.isFocused() == focused) return false;
         if (!focused and self.mount != null) self.focusEditor();
-        if (self.editor.focused_embedded) |child| _ = child.view.setFocused(focused);
+        if (ViewBinding.embeddedFocus(self.editor)) |child| _ = child.view.setFocused(focused);
         self.editor.emitViewEvent(.{ .ViewFocusChanged = .{ .isFocused = focused } });
         self.invalidate();
         return true;
@@ -2018,7 +2018,7 @@ pub const View = struct {
     /// out. Returns null when the caret is outside the text area.
     pub fn cursorCell(self: *View) ?Cell {
         self.ensureRendered() catch return null;
-        if (self.editor.focused_embedded) |child| {
+        if (ViewBinding.embeddedFocus(self.editor)) |child| {
             if (!child.view.isMounted()) return null;
             const cursor = child.view.cursorCell() orelse return null;
             const parent = self.surfaceContext();
@@ -2046,7 +2046,7 @@ pub const View = struct {
         return .{ .row = visible_row, .col = col };
     }
 
-    pub fn stickyScrollHostPtr(self: *View) *const anyopaque {
+    pub fn stickyScrollHostPtr(self: *View) *anyopaque {
         self.sticky_host_storage = self.stickyScrollHost();
         return @ptrCast(&self.sticky_host_storage);
     }
@@ -2158,7 +2158,7 @@ pub const View = struct {
         // survives a highlight.
         if (part.decoration_class) |classes| {
             applyBracketHighlightPaint(&value, classes, self);
-            @import("../vs/editor/contrib/inlayHints/browser/inlayHintsContribution.zig").applyPaint(&value, classes, theme_colors_mod.ThemeColors.inlayHintsTheme(self.theme_colors));
+            @import("../vs/editor/contrib/inlayHints/browser/inlayHintsContribution.zig").applyPaint(&value, classes, @import("../vs/editor/contrib/inlayHints/browser/inlayHintsContribution.zig").resolveTheme(self.themeColors()));
         }
         // `viewLines.css` gives `mtkw` its own color with `!important`: uniform
         // whitespace wins over token, selection and bracket colors.
@@ -2596,7 +2596,7 @@ pub const View = struct {
             .overflowing_overlay_widgets_root = self.overflowing_overlay_widgets_root,
             .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
             .host = chrome_host_ptr,
-            .editor = editor,
+            .margin_context = self.terminal_view_host.marginContext(),
             .cols = cols,
             .text_height = text_height,
             .text_right = text_right,

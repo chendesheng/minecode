@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/contrib/hover/browser/hoverActions.ts`.
 // Native wrapping replaces browser horizontal scroll geometry.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
@@ -49,7 +50,7 @@ const Scroll = enum { scrollUp, scrollDown, scrollLeft, scrollRight, pageUp, pag
 
 fn scrollAction(comptime id: []const u8, comptime title: []const u8, comptime tooltip: []const u8, comptime primary: codes.KeyCode, comptime secondary: ?u32, comptime scroll: Scroll) actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title, .tooltip = tooltip, .precondition = &hover_focused }, false, struct {
-        fn execute(editor: *Editor) !void {
+        fn execute(editor: ICodeEditor) !void {
             const controller = editor.getContribution(ContentHoverController) orelse return;
             if (!controller.isVisible()) return;
             const widget = controller.widget().widget;
@@ -72,7 +73,7 @@ pub const verbosity_actions = [_]actions.Action2{
 
 fn verbosityAction(comptime id: []const u8, comptime label: []const u8, comptime action: VerbosityAction) actions.Action2 {
     var command = EditorCommand.action(.{ .id = id, .title = label, .precondition = &hover_visible }, false, struct {
-        fn execute(editor: *Editor) !void {
+        fn execute(editor: ICodeEditor) !void {
             updateVerbosity(editor, action, .{});
         }
     }.execute);
@@ -87,17 +88,17 @@ fn verbosityAction(comptime id: []const u8, comptime label: []const u8, comptime
     return command;
 }
 
-fn updateVerbosity(editor: *Editor, action: VerbosityAction, args: HoverVerbosityArgs) void {
+fn updateVerbosity(editor: ICodeEditor, action: VerbosityAction, args: HoverVerbosityArgs) void {
     const controller = editor.getContribution(ContentHoverController) orelse return;
     const wrapper = controller.widget();
     wrapper.updateHoverVerbosityLevel(action, if (args.index) |index| std.math.cast(usize, index) else wrapper.focusedHoverPartIndex(), args.focus);
 }
 
-fn hide(editor: *Editor) !void {
+fn hide(editor: ICodeEditor) !void {
     if (editor.getContribution(ContentHoverController)) |controller| controller.hideContentHover();
 }
 
-pub fn showOrFocusHover(editor: *Editor, focus: HoverFocusBehavior) bool {
+pub fn showOrFocusHover(editor: ICodeEditor, focus: HoverFocusBehavior) bool {
     const controller = editor.getContribution(ContentHoverController) orelse return false;
     if (controller.isVisible() and focus != .NoAutoFocus) {
         controller.widget().focus();
@@ -113,6 +114,6 @@ pub fn showOrFocusHover(editor: *Editor, focus: HoverFocusBehavior) bool {
     return true;
 }
 
-fn run(editor: *Editor) !void {
+fn run(editor: ICodeEditor) !void {
     _ = showOrFocusHover(editor, .FocusIfVisible);
 }

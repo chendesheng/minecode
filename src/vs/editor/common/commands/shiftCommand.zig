@@ -219,7 +219,7 @@ pub const ShiftCommand = struct {
                             const enter_action_result = try getEnterAction(
                                 self.allocator,
                                 self.opts.autoIndent,
-                                model,
+                                model.interface(),
                                 range,
                                 self.language_configuration_service,
                             );

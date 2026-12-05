@@ -1,10 +1,11 @@
 // Port of getActiveCodeEditor in src/vs/workbench/services/editor/browser/codeEditorService.ts
 // and the focus lookup in src/vs/editor/browser/services/abstractCodeEditorService.ts.
 // Terminal group views expose the mounted code editors and their focus state.
+const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const service = @import("../../../../editor/browser/services/codeEditorService.zig");
 const IDiffEditor = @import("../../../../editor/browser/editorBrowser.zig").IDiffEditor;
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = service.ICodeEditor;
 const Registry = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").DecorationTypeRegistry;
 const TransientStore = @import("../../../../editor/browser/services/abstractCodeEditorService.zig").TransientModelPropertyStore;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
@@ -16,7 +17,7 @@ const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").Edito
 pub const CodeEditorService = struct {
     part: *EditorPart,
     allocator: std.mem.Allocator,
-    editors: std.ArrayList(*Editor) = .empty,
+    editors: std.ArrayList(ICodeEditor) = .empty,
     diff_editors: std.ArrayList(IDiffEditor) = .empty,
     decorations: Registry,
     transient_properties: TransientStore,
@@ -92,22 +93,22 @@ pub const CodeEditorService = struct {
         try opening.open(opening.context, options);
     }
 
-    fn addCodeEditor(context: *anyopaque, editor: *Editor) !void {
+    fn addCodeEditor(context: *anyopaque, editor: ICodeEditor) !void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
-        for (self.editors.items) |existing| if (existing == editor) return;
+        for (self.editors.items) |existing| if (ICodeEditor.same(existing, editor)) return;
         try self.editors.append(self.allocator, editor);
     }
 
-    fn removeCodeEditor(context: *anyopaque, editor: *Editor) void {
+    fn removeCodeEditor(context: *anyopaque, editor: ICodeEditor) void {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
         for (self.editors.items, 0..) |existing, index| {
-            if (existing != editor) continue;
+            if (!ICodeEditor.same(existing, editor)) continue;
             _ = self.editors.orderedRemove(index);
             return;
         }
     }
 
-    fn listCodeEditors(context: *anyopaque) []const *Editor {
+    fn listCodeEditors(context: *anyopaque) []const ICodeEditor {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
         return self.editors.items;
     }
@@ -136,16 +137,16 @@ pub const CodeEditorService = struct {
         return !tab.isImage() and tab.terminal_control == null and tab.markdown_preview == null;
     }
 
-    fn focusedEditor(context: *anyopaque) ?*Editor {
+    fn focusedEditor(context: *anyopaque) ?ICodeEditor {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
         for (self.part.group_views.items) |group| {
             const tab = group.activeTab() orelse continue;
             if (!hasTextControl(tab)) continue;
             if (tab.activeDiffWidget()) |widget| {
-                if (widget.focusedView().isFocused()) return widget.focusedEditor();
+                if (widget.focusedView().isFocused()) return widget.focusedEditor().interface();
             } else if (!tab.isMultiDiff() and tab.view.isFocused()) {
-                if (tab.editor.focused_embedded) |child| return child.view.editor;
-                return tab.editor;
+                if (ViewBinding.embeddedFocus(tab.editor)) |child| return child.view.editor.interface();
+                return tab.editor.interface();
             }
         }
         return null;
@@ -158,7 +159,7 @@ pub const CodeEditorService = struct {
             if (tab.activeDiffWidget()) |widget| {
                 if (widget.focusedView().isFocused()) return widget.interface();
             } else if (!tab.isMultiDiff() and tab.view.isFocused()) {
-                if (tab.editor.focused_embedded) |child| return child.diff;
+                if (ViewBinding.embeddedFocus(tab.editor)) |child| return child.diff;
             }
         }
         // The accessible review surface is not a code-editor widget. The
@@ -169,11 +170,11 @@ pub const CodeEditorService = struct {
         return widget.interface();
     }
 
-    fn activeEditor(context: *anyopaque) ?*Editor {
+    fn activeEditor(context: *anyopaque) ?ICodeEditor {
         const self: *CodeEditorService = @ptrCast(@alignCast(context));
         const group = self.part.activeView() orelse return null;
         const tab = group.activeTab() orelse return null;
         if (!hasTextControl(tab)) return null;
-        return tab.codeEditorControl();
+        return if (tab.codeEditorControl()) |control| control.interface() else null;
     }
 };

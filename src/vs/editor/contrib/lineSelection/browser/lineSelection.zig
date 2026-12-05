@@ -85,9 +85,10 @@ test "lineSelection: action metadata and run" {
 }
 
 const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "expandLineSelection", .title = "Expand Line Selection", .category = "Editor" }, false, ActionEditor.expandLineSelection),
+    ActionCommand.action(.{ .id = "expandLineSelection", .title = "Expand Line Selection", .category = "Editor" }, false, ICodeEditor.expandLineSelection),
 };

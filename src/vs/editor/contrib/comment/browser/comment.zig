@@ -1,3 +1,5 @@
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+const std = @import("std");
 // Port of the portable comment actions and helpers from `src/vs/editor/contrib/comment/browser/comment.ts`.
 const language_configuration_registry = @import("../../../common/languages/languageConfigurationRegistry.zig");
 const ICommentsConfiguration = language_configuration_registry.ICommentsConfiguration;
@@ -30,7 +32,7 @@ const CommentType = @import("lineCommentCommand.zig").Type;
 
 fn lineCommentAction(comptime id: []const u8, comptime title: []const u8, comptime mode: CommentType, comptime key: codes.KeyCode) action_registry.Action2 {
     var action = ActionCommand.action(.{ .id = id, .title = title, .category = "Editor", .precondition = &ActionCommand.writable }, true, struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             try lineComment(editor, mode);
         }
     }.run);
@@ -47,23 +49,27 @@ const LineCommentCommand = @import("lineCommentCommand.zig").LineCommentCommand;
 const BlockCommentCommand = @import("blockCommentCommand.zig").BlockCommentCommand;
 const ICommand = @import("../../../common/editorCommon.zig").ICommand;
 
-pub fn toggleLineComment(self: *ActionEditor) !void {
+pub fn toggleLineComment(self: ICodeEditor) !void {
     try lineComment(self, .Toggle);
 }
 
-pub fn lineComment(self: *ActionEditor, comment_type: CommentType) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn lineComment(self: ICodeEditor, comment_type: CommentType) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     const rule = self.commentRule() orelse {
-        self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
+        const message = try std.fmt.allocPrint(self.allocator, "No comment configuration for {s}", .{(self.getModel() orelse return).getLanguageId()});
+        defer self.allocator.free(message);
+        self.setMessage(message);
         return;
     };
     if (rule.lineComment == null and rule.blockComment == null) {
-        self.setMessage("Comments are not supported for {s}", .{self.model.getLanguageId()});
+        const message = try std.fmt.allocPrint(self.allocator, "Comments are not supported for {s}", .{(self.getModel() orelse return).getLanguageId()});
+        defer self.allocator.free(message);
+        self.setMessage(message);
         return;
     }
 
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
 
     const commands = try self.allocator.alloc(LineCommentCommand, selections.len);
@@ -74,9 +80,9 @@ pub fn lineComment(self: *ActionEditor, comment_type: CommentType) !void {
     for (selections, 0..) |selection, i| {
         commands[i] = LineCommentCommand.init(
             self.allocator,
-            self.language_service,
+            (self.getDocument() orelse return).language_service,
             selection,
-            self.cursor_config.indentSize,
+            self.cursorConfiguration().indentSize,
             comment_type,
             true,
             true,
@@ -85,22 +91,26 @@ pub fn lineComment(self: *ActionEditor, comment_type: CommentType) !void {
         interfaces[i] = commands[i].interface();
     }
 
-    try self.executeCommands(interfaces);
+    try self.executeEditorCommands(interfaces);
 }
 
-pub fn toggleBlockComment(self: *ActionEditor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn toggleBlockComment(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     const rule = self.commentRule() orelse {
-        self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
+        const message = try std.fmt.allocPrint(self.allocator, "No comment configuration for {s}", .{(self.getModel() orelse return).getLanguageId()});
+        defer self.allocator.free(message);
+        self.setMessage(message);
         return;
     };
     if (rule.blockComment == null) {
-        self.setMessage("Block comments are not supported for {s}", .{self.model.getLanguageId()});
+        const message = try std.fmt.allocPrint(self.allocator, "Block comments are not supported for {s}", .{(self.getModel() orelse return).getLanguageId()});
+        defer self.allocator.free(message);
+        self.setMessage(message);
         return;
     }
 
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
 
     const commands = try self.allocator.alloc(BlockCommentCommand, selections.len);
@@ -109,11 +119,11 @@ pub fn toggleBlockComment(self: *ActionEditor) !void {
     defer self.allocator.free(interfaces);
 
     for (selections, 0..) |selection, i| {
-        commands[i] = BlockCommentCommand.init(self.allocator, selection, true, self.language_service);
+        commands[i] = BlockCommentCommand.init(self.allocator, selection, true, (self.getDocument() orelse return).language_service);
         interfaces[i] = commands[i].interface();
     }
 
-    try self.executeCommands(interfaces);
+    try self.executeEditorCommands(interfaces);
 }
 
 pub const shortcuts = [_]ActionEditor.ShortcutAction{

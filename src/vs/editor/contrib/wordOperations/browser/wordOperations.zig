@@ -118,7 +118,7 @@ test "wordOperations: word move metadata" {
     try std.testing.expect(cursor_word_left_select.in_selection_mode);
 }
 
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const ReplaceCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
@@ -130,10 +130,10 @@ const text_focus = keys.Expr{ .Defined = "textInputFocus" };
 
 fn moveAction(comptime command: WordMoveCommand) actions.Action2 {
     var action = EditorCommand.action(.{ .id = command.id, .title = command.label }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             const selections = try editor.getSelections();
             defer editor.allocator.free(selections);
-            const result = try command.applyAll(editor.allocator, &editor.word_separators, editor.model_adapter.interface(), selections);
+            const result = try command.applyAll(editor.allocator, editor.wordSeparators(), editor.cursorModel(), selections);
             defer editor.allocator.free(result);
             editor.pushUndoStop();
             try editor.setSelections(result);
@@ -144,7 +144,7 @@ fn moveAction(comptime command: WordMoveCommand) actions.Action2 {
 }
 
 /// Both word and word-part deletion build one ReplaceCommand per selection.
-pub fn executeDelete(editor: *Editor, comptime rangeFor: fn (DeleteWordContext) ?Range, whitespace_heuristics: bool) !void {
+pub fn executeDelete(editor: ICodeEditor, comptime rangeFor: fn (DeleteWordContext) ?Range, whitespace_heuristics: bool) !void {
     const selections = try editor.getSelections();
     defer editor.allocator.free(selections);
     const commands = try editor.allocator.alloc(ReplaceCommand, selections.len);
@@ -153,12 +153,12 @@ pub fn executeDelete(editor: *Editor, comptime rangeFor: fn (DeleteWordContext) 
     defer editor.allocator.free(interfaces);
     for (selections, commands, interfaces) |selection, *command, *iface| {
         const range = rangeFor(.{
-            .wordSeparators = &editor.word_separators,
-            .model = editor.model_adapter.interface(),
+            .wordSeparators = editor.wordSeparators(),
+            .model = editor.cursorModel(),
             .selection = selection,
             .whitespaceHeuristics = whitespace_heuristics,
-            .autoClosingDelete = editor.cursor_config.autoClosingDelete,
-            .autoClosingPairs = editor.cursor_config.auto_closing_pairs,
+            .autoClosingDelete = editor.cursorConfiguration().autoClosingDelete,
+            .autoClosingPairs = editor.cursorConfiguration().auto_closing_pairs,
         }) orelse {
             iface.* = null;
             continue;
@@ -174,7 +174,7 @@ fn deleteAction(comptime command: DeleteWordCommand) actions.Action2 {
         fn range(context: DeleteWordContext) ?Range {
             return command.apply(context);
         }
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             try executeDelete(editor, range, command.whitespace_heuristics);
         }
     };
@@ -199,7 +199,7 @@ fn insideWordRange(context: DeleteWordContext) ?Range {
     return deleteInsideWord(context.wordSeparators, context.model, context.selection, false);
 }
 
-fn runDeleteInsideWord(editor: *Editor) !void {
+fn runDeleteInsideWord(editor: ICodeEditor) !void {
     try executeDelete(editor, insideWordRange, false);
 }
 

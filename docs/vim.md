@@ -181,7 +181,7 @@ fallback; extend the native engine instead.
 ## Layout
 
 - `src/vs/editor/contrib/vim/browser/vimEngine.zig` — state machine and edits.
-- `src/vs/workbench/contrib/vim/browser/vimExtension.zig` — built-in extension
+- `src/extensions/vim/src/vimExtension.zig` — built-in extension
   adapter.
 - `src/vs/workbench/api/common/extensionApi.zig` — extension-facing interfaces.
 - `src/vs/workbench/api/common/keyInput.zig` — generic key-input registry.
@@ -190,7 +190,7 @@ fallback; extend the native engine instead.
 Tests:
 
 - `src/vs/editor/contrib/vim/test/browser/vimEngine.test.zig`
-- `src/vs/workbench/contrib/vim/test/browser/vimExtension.test.zig`
+- `src/extensions/vim/test/vimExtension.test.zig`
 
 ## Reference cassettes
 

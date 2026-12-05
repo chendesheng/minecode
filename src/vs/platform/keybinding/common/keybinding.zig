@@ -15,6 +15,13 @@ const IKeybindingItem = @import("./keybindingsRegistry.zig").IKeybindingItem;
 const ResolutionResult = @import("./keybindingResolver.zig").ResolutionResult;
 const IContextKeyService = contextkey.IContextKeyService;
 
+/// Borrowed terminal label for a command. The window owns the resolved text.
+pub const CommandKeybindingLabels = struct {
+    context: *anyopaque,
+    lookup: *const fn (?*anyopaque, []const u8) ?[]const u8,
+};
+pub const command_labels_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(CommandKeybindingLabels, "commandKeybindingLabels");
+
 pub const IUserFriendlyKeybinding = struct {
     key: []const u8,
     command: []const u8,

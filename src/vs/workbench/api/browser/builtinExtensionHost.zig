@@ -15,8 +15,7 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
 
 fn tabCancelEditorSuggestions(context: *anyopaque) void {
     const tab: *Tab = @ptrCast(@alignCast(context));
-    const controllers = tab.controllers orelse return;
-    const suggest = controllers.suggest orelse return;
+    const suggest = tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return;
     suggest.cancelSnippetSession();
     suggest.cancel();
 }
@@ -31,7 +30,6 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const Editor = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const EditorTextEdit = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit;
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const QuickInputService = @import("../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -40,13 +38,11 @@ const LanguageFeaturesService = @import("../../../editor/common/services/languag
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
 const Tab = @import("../../browser/parts/editor/editorPane.zig").Tab;
-const editor_input_dispatch = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
 const time_compat = @import("../../../base/common/timeCompat.zig");
 const Position = @import("../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../editor/common/core/range.zig").Range;
 const Selection = @import("../../../editor/common/core/selection.zig").Selection;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
-const view_events = @import("../../../editor/common/viewEvents.zig");
 const commands = @import("../../../platform/commands/common/commands.zig");
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
@@ -54,7 +50,6 @@ const key_input = @import("../common/keyInput.zig");
 const KeyInputEvent = key_input.KeyInputEvent;
 const tunnel = @import("../../../platform/tunnel/common/tunnel.zig");
 const TunnelProvider = @import("../../../../extensions/tunnel-forwarding/portForwarding.zig").TunnelProvider;
-const TunnelView = @import("../../contrib/remote/browser/tunnelView.zig").TunnelView;
 const extension_api = @import("../common/extensionApi.zig");
 const builtin_extension = @import("../common/builtinExtension.zig");
 
@@ -96,7 +91,6 @@ pub const BuiltinExtensionHost = struct {
     context: IExtensionContext,
     tunnel_service: tunnel.TunnelService = .{},
     tunnel_provider: TunnelProvider = undefined,
-    tunnel_view: ?TunnelView = null,
 
     pub fn init(allocator: Allocator, services: Services) !*BuiltinExtensionHost {
         const self = try allocator.create(BuiltinExtensionHost);
@@ -161,17 +155,10 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
-        if (self.tunnel_view) |*view| view.deinit();
         self.tunnel_provider.deinit();
         self.extensions.deinit();
         self.key_registry.deinit();
         self.allocator.destroy(self);
-    }
-
-    pub fn registerPortActions(self: *BuiltinExtensionHost) !void {
-        self.tunnel_view = @as(TunnelView, undefined);
-        errdefer self.tunnel_view = null;
-        try self.tunnel_view.?.init(&self.context, self.services.quick_input, &self.tunnel_service);
     }
 
     pub fn registerBuiltin(self: *BuiltinExtensionHost, extension: builtin_extension.IBuiltinExtension) !void {
@@ -596,7 +583,7 @@ fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
 fn getTextDocument(context: *anyopaque, path: []const u8) ?*TextModel {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     const input = self.services.editors.findOpenFileInput(self.services.io, path) orelse return null;
-    return input.editor.model;
+    return input.document.model;
 }
 
 fn getBool(context: *anyopaque, key: []const u8, default: bool) bool {

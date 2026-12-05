@@ -45,9 +45,7 @@ pub const Options = struct {
 
 pub const IDocumentDiff = doc_diff.IDocumentDiff;
 
-pub const DiffMapping = struct {
-    line_range_mapping: DetailedLineRangeMapping,
-};
+pub const DiffMapping = @import("../../../common/diff/legacyLinesDiffComputer.zig").DiffMapping;
 
 pub const DiffState = struct {
     mappings: []DiffMapping,
@@ -835,45 +833,7 @@ pub const DiffEditorViewModel = struct {
 
     const LegacyLineChange = @import("../../../common/diff/legacyLinesDiffComputer.zig").LineChange;
 
-    pub fn toLegacyLineChanges(allocator: Allocator, mappings: []const DiffMapping) ![]LegacyLineChange {
-        const legacy = @import("../../../common/diff/legacyLinesDiffComputer.zig");
-        const result = try allocator.alloc(legacy.LineChange, mappings.len);
-        var initialized: usize = 0;
-        errdefer {
-            for (result[0..initialized]) |*change| change.deinit(allocator);
-            allocator.free(result);
-        }
-        for (mappings, 0..) |mapping, index| {
-            const lines = mapping.line_range_mapping;
-            const range = toLineChange(lines);
-            const inner = if (lines.original.isEmpty() or lines.modified.isEmpty()) null else lines.inner_changes;
-            const char_changes: ?[]legacy.CharChange = if (inner) |changes| blk: {
-                const converted = try allocator.alloc(legacy.CharChange, changes.len);
-                for (changes, 0..) |change, i| {
-                    converted[i] = .{
-                        .originalStartLineNumber = change.originalRange.startLineNumber,
-                        .originalStartColumn = change.originalRange.startColumn,
-                        .originalEndLineNumber = change.originalRange.endLineNumber,
-                        .originalEndColumn = change.originalRange.endColumn,
-                        .modifiedStartLineNumber = change.modifiedRange.startLineNumber,
-                        .modifiedStartColumn = change.modifiedRange.startColumn,
-                        .modifiedEndLineNumber = change.modifiedRange.endLineNumber,
-                        .modifiedEndColumn = change.modifiedRange.endColumn,
-                    };
-                }
-                break :blk converted;
-            } else null;
-            result[index] = .{
-                .originalStartLineNumber = range.originalStartLineNumber,
-                .originalEndLineNumber = range.originalEndLineNumber,
-                .modifiedStartLineNumber = range.modifiedStartLineNumber,
-                .modifiedEndLineNumber = range.modifiedEndLineNumber,
-                .charChanges = char_changes,
-            };
-            initialized = index + 1;
-        }
-        return result;
-    }
+    pub const toLegacyLineChanges = @import("../../../common/diff/legacyLinesDiffComputer.zig").toLegacyLineChanges;
 
     fn normalizeDocumentDiff(self: *DiffEditorViewModel, diff: doc_diff.IDocumentDiff) !DiffState {
         const mappings = try self.allocator.alloc(DiffMapping, diff.changes.len);
@@ -957,30 +917,7 @@ pub const DiffEditorViewModel = struct {
         return model.getLineMaxColumn(line_number);
     }
 
-    /// Upstream `toLineChange`: empty original/modified ranges are encoded with
-    /// a zero end line and a start line one before the mapping start.
-    pub fn toLineChange(mapping: DetailedLineRangeMapping) IChange {
-        var original_start = mapping.original.startLineNumber;
-        var original_end: usize = 0;
-        if (mapping.original.isEmpty()) {
-            original_start = mapping.original.startLineNumber -| 1;
-        } else {
-            original_end = mapping.original.endLineNumberExclusive - 1;
-        }
-        var modified_start = mapping.modified.startLineNumber;
-        var modified_end: usize = 0;
-        if (mapping.modified.isEmpty()) {
-            modified_start = mapping.modified.startLineNumber -| 1;
-        } else {
-            modified_end = mapping.modified.endLineNumberExclusive - 1;
-        }
-        return .{
-            .originalStartLineNumber = original_start,
-            .originalEndLineNumber = original_end,
-            .modifiedStartLineNumber = modified_start,
-            .modifiedEndLineNumber = modified_end,
-        };
-    }
+    pub const toLineChange = @import("../../../common/diff/legacyLinesDiffComputer.zig").toLineChange;
 };
 
 test "diffEditorViewModel: identical and changed line counts" {

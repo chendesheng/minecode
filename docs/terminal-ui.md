@@ -909,7 +909,7 @@ opens immediately. The standalone `example-context-menu` scene is the reference
 host implementation, including gallery overlay routing through
 `common.Example.overlay`.
 
-`Ctrl-Q` is the terminal equivalent of the window close button and follows
+`Alt-Q` is the terminal equivalent of the window close button and follows
 upstream's lifecycle shutdown: the workbench runs the `onBeforeShutdown`
 vetoes, then `onWillShutdown` joiners, then `onDidShutdown`, and only then
 does the host leave the event loop. The ported `WorkingCopyBackupTracker`
@@ -1273,7 +1273,7 @@ Public surface for the POC:
   `ui/src/terminal/input.zig` (the terminal byte decoder, including SGR mouse reports).
   `ui/src/terminal/pointer.zig` encodes OSC 22 pointer shapes; `Surface.Options.pointer_shapes`
   / `setPointerShapes` and `setPointer` drive emission. The preview also handles
-  Up/Down, PageUp/PageDown, Home/End and mouse-wheel scrolling, and Ctrl-Q to
+  Up/Down, PageUp/PageDown, Home/End and mouse-wheel scrolling, and Alt-Q to
   quit.
 
 Library constraints:
@@ -2645,7 +2645,7 @@ building text nodes for them.
   selection; the hardware cursor cell; an unchanged refresh writing no bytes;
   mouse click/shift-click/drag/wheel caret and viewport effects; find-control
   hover highlighting and click activation; input click-to-caret; plus keyboard
-  scrolling and Ctrl-Q through the library dispatcher. Content-widget tests
+  scrolling and Alt-Q through the library dispatcher. Content-widget tests
   cover model-position anchoring, wrapped anchors, above/below flipping and
   cell clamping; the hover
   contribution tests cover the upstream `contentHover.test.ts` placement cases,

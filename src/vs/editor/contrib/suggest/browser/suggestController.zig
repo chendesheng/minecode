@@ -8,6 +8,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
 const Position = @import("../../../common/core/position.zig").Position;
 const completion = @import("../../../common/languages/completion.zig");
 const SuggestModel = @import("./suggestModel.zig").SuggestModel;
@@ -59,6 +61,10 @@ pub const SuggestController = struct {
     did_change_listener: ?usize = null,
     host_bound: bool = true,
     model_attached: bool = false,
+    mounted_view: ?*View = null,
+    theme_listener: ?usize = null,
+    word_provider: @import("wordBasedSuggestions.zig").WordBasedCompletionProvider = .{},
+    fallback_providers: [1]completion.CompletionItemProvider = undefined,
 
     pub fn init(
         allocator: Allocator,
@@ -124,6 +130,63 @@ pub const SuggestController = struct {
         return self;
     }
 
+    pub fn canMount(_: *Editor) bool {
+        return true;
+    }
+
+    fn commandHost(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !@import("../../../common/languages.zig").CommandHost {
+        return (try accessor.get(@import("../../../common/languages.zig").provider_command_host_id)).*;
+    }
+    pub fn mountView(editor: *Editor, view: *View) !void {
+        const commands = if (editor.contribution_services) |services| services.invokeFunction(commandHost, .{}) catch null else null;
+        const registry = if (editor.language_features) |service| &service.completion_provider else null;
+        const self = if (editor.getInstantiatedContribution(SuggestController)) |existing| blk: {
+            if (existing.mounted_view == view) break :blk existing;
+            existing.unmountView();
+            break :blk try getOrCreate(editor, &.{}, viewHost(view, commands), registry);
+        } else try getOrCreate(editor, &.{}, viewHost(view, commands), registry);
+        self.setCommands(commands);
+        self.model.registry = registry;
+        self.fallback_providers[0] = self.word_provider.interface();
+        self.model.providers = if (registry == null) &self.fallback_providers else &.{};
+        if (self.mounted_view == null) {
+            errdefer self.unbindHost();
+            self.model.active_providers = self.model.providers;
+            try view.addContentWidget(self.widgetInterface());
+            self.mounted_view = view;
+            if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+            try onTheme(view.themeColors(), self);
+        }
+        if (editor.window_queue) |window| self.attachWindow(window);
+    }
+
+    pub fn unmountView(self: *SuggestController) void {
+        const view = self.mounted_view orelse return;
+        self.mounted_view = null;
+        const widget = self.widgetInterface();
+        view.removeContentWidget(widget.get_id(widget.context)) catch {};
+        self.unbindHost();
+    }
+
+    fn onTheme(palette: ?IColorTheme, self: *SuggestController) !void {
+        const theme = palette orelse return;
+        const resolveColor = @import("../../../common/editorTheme.zig").resolveColor;
+        self.setTheme(.{
+            .background = resolveColor(theme, "editorSuggestWidget.background", .{ 30, 31, 38 }),
+            .foreground = resolveColor(theme, "editorSuggestWidget.foreground", .{ 220, 220, 220 }),
+            .dim_foreground = resolveColor(theme, "editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
+            .selected_background = resolveColor(theme, "editorSuggestWidget.selectedBackground", .{ 58, 62, 82 }),
+            .selected_foreground = resolveColor(theme, "editorSuggestWidget.selectedForeground", .{ 255, 255, 255 }),
+            .scrollbar_foreground = resolveColor(theme, "scrollbarSlider.background", .{ 160, 160, 170 }),
+            .border = resolveColor(theme, "editorSuggestWidget.border", .{ 69, 69, 69 }),
+            .focus_border = resolveColor(theme, "editorSuggestWidget.focusBorder", .{ 0, 122, 204 }),
+            .selected_icon = resolveColor(theme, "editorSuggestWidget.selectedIconForeground", .{ 255, 255, 255 }),
+            .status_foreground = resolveColor(theme, "editorSuggestWidgetStatus.foreground", .{ 204, 204, 204 }),
+            .highlight = resolveColor(theme, "editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
+            .focus_highlight = resolveColor(theme, "editorSuggestWidget.focusHighlightForeground", .{ 140, 142, 150 }),
+        });
+    }
+
     fn onWillChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *SuggestController) !void {
         self.detachModel();
     }
@@ -168,6 +231,8 @@ pub const SuggestController = struct {
     }
 
     pub fn deinit(self: *SuggestController) void {
+        self.unmountView();
+        if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         if (self.will_change_listener) |id| self.editor.on_will_change_model.unlisten(id);
         if (self.did_change_listener) |id| self.editor.on_did_change_model.unlisten(id);
         self.detachModel();
@@ -582,12 +647,12 @@ const Command = enum { trigger, accept, cancel, next, previous, next_page, previ
 
 fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime operation: Command) actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = if (operation == .trigger or operation == .accept) &EditorCommand.writable else null }, operation == .trigger or operation == .accept, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: @import("../../../browser/editorBrowser.zig").ICodeEditor) !void {
             const controller = editor.getContribution(SuggestController) orelse return;
             if (!controller.model_attached) return;
             if (operation != .trigger and !controller.isOpen()) return;
             switch (operation) {
-                .trigger => try controller.triggerSuggest(clock.milliTimestamp(editor.clockIo())),
+                .trigger => try controller.triggerSuggest(clock.milliTimestamp(controller.editor.clockIo())),
                 .accept => if (controller.model.selectedItem() != null) {
                     _ = try controller.acceptSelected();
                 },
@@ -621,3 +686,89 @@ pub const editor_actions = [_]actions.Action2{
     suggestAction("toggleSuggestionDetails", "Toggle Suggestion Details", .toggle_details),
     suggestAction("toggleSuggestionFocus", "Toggle Suggestion Focus", .toggle_focus),
 };
+
+fn viewHost(view: *View, commands: ?@import("../../../common/languages.zig").CommandHost) SuggestControllerHost {
+    return .{
+        .context = view,
+        .text_height = viewTextHeight,
+        .visible_row_of = viewVisibleRowOf,
+        .request_frame = viewRequestFrame,
+        .focus_editor = viewFocusEditor,
+        .has_editor_focus = viewHasEditorFocus,
+        .quick_suggestions = viewQuickSuggestions,
+        .quick_suggestions_delay = viewQuickSuggestionsDelay,
+        .suggest_on_trigger_characters = viewSuggestOnTriggerCharacters,
+        .accept_suggestion_on_enter = viewAcceptSuggestionOnEnter,
+        .accept_suggestion_on_commit_character = viewAcceptSuggestionOnCommitCharacter,
+        .suggest_insert_mode_replace = viewSuggestInsertModeReplace,
+        .show_deprecated = viewShowDeprecated,
+        .suggest_filters = viewSuggestFilters,
+        .suggest_selection = viewSuggestSelection,
+        .suggest_show_status_bar = viewSuggestShowStatusBar,
+        .snippet_suggestions = viewSnippetSuggestions,
+        .commands = commands,
+    };
+}
+
+fn viewQuickSuggestions(context: *anyopaque) @import("../../../common/config/editorOptions.zig").QuickSuggestionsOptions {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.quickSuggestions);
+}
+fn viewQuickSuggestionsDelay(context: *anyopaque) i32 {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.quickSuggestionsDelay);
+}
+fn viewSuggestOnTriggerCharacters(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.suggestOnTriggerCharacters);
+}
+fn viewAcceptSuggestionOnEnter(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.acceptSuggestionOnEnter);
+}
+fn viewAcceptSuggestionOnCommitCharacter(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.acceptSuggestionOnCommitCharacter);
+}
+fn viewSuggestInsertModeReplace(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestInsertModeReplace();
+}
+fn viewShowDeprecated(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.options.get(.showDeprecated);
+}
+fn viewSuggestFilters(context: *anyopaque) @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestFilters {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestFilters();
+}
+fn viewSuggestSelection(context: *anyopaque) @import("../../../browser/config/terminalEditorConfiguration.zig").SuggestSelection {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestSelection();
+}
+fn viewSuggestShowStatusBar(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.suggestShowStatusBar();
+}
+fn viewSnippetSuggestions(context: *anyopaque) @import("../../../common/config/editorOptions.zig").SnippetSuggestions {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.terminal_view_host.snippetSuggestions();
+}
+
+fn viewTextHeight(context: *anyopaque) usize {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.editor.textHeight();
+}
+fn viewVisibleRowOf(context: *anyopaque, position: Position) ?usize {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.visibleRowOf(position);
+}
+fn viewRequestFrame(_: *anyopaque) void {}
+fn viewFocusEditor(context: *anyopaque) void {
+    const view: *View = @ptrCast(@alignCast(context));
+    view.focusEditor();
+}
+fn viewHasEditorFocus(context: *anyopaque) bool {
+    const view: *View = @ptrCast(@alignCast(context));
+    return view.hasEditorFocus();
+}

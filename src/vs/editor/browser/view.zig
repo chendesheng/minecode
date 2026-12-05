@@ -30,7 +30,7 @@ const ViewEventHandler = view_event_handler.ViewEventHandler;
 const ViewEvent = view_events.ViewEvent;
 const Position = @import("../common/core/position.zig").Position;
 const ui = @import("ui");
-const Editor = @import("./widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+
 const LineNumbersOverlay = @import("./viewParts/lineNumbers/lineNumbers.zig").LineNumbersOverlay;
 const LinesDecorationsOverlay = @import("./viewParts/linesDecorations/linesDecorations.zig").LinesDecorationsOverlay;
 const FoldingDecorationProvider = @import("./viewParts/margin/foldingDecorations.zig").FoldingDecorationProvider;
@@ -189,7 +189,7 @@ pub const View = struct {
         /// Explicit box-tree sync for retained parts; null while a full box
         /// rebuild is pending and the boxes are rebuilt from the DOM instead.
         host: ?*RetainedViewPartHost,
-        editor: *Editor,
+        margin_context: margin_mod.MarginContext,
         cols: usize,
         text_height: usize,
         text_right: usize,
@@ -211,7 +211,7 @@ pub const View = struct {
         try self.margin.render(
             options.doc,
             options.gutter_root,
-            options.editor,
+            options.margin_context,
             options.line_numbers,
             options.line_decorations,
             options.glyph_margin,
@@ -225,14 +225,14 @@ pub const View = struct {
         try self.scrollbar.render(
             options.doc,
             options.scrollbar_root,
-            options.editor,
+            options.margin_context.layout,
             options.text_height,
             options.cols,
             options.scrollbar_width,
             host,
         );
 
-        try self.scrollbar.renderHorizontal(options.doc, options.scrollbar_root, options.editor, options.gutter, host);
+        try self.scrollbar.renderHorizontal(options.doc, options.scrollbar_root, options.margin_context.layout, options.gutter, host);
 
         try self.overlay_widgets.renderRetainedWithOverflow(
             options.doc,
@@ -250,7 +250,7 @@ pub const View = struct {
             options.content_widgets_root,
             options.overflowing_content_widgets_root,
             options.allow_overflow,
-            options.editor,
+            self.context.view_model,
             &self.view_lines,
             options.cols,
             options.text_right,

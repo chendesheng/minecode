@@ -7,7 +7,6 @@
 // through the `type` command.
 
 const smart_selection = @import("../../../editor/contrib/smartSelect/browser/smartSelect.zig");
-const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const build_options = @import("build_options");
@@ -58,7 +57,6 @@ const ViewsExtensionPoint = @import("viewsExtensionPoint.zig").ViewsExtensionPoi
 const MainThreadQuickOpen = @import("./mainThreadQuickOpen.zig").MainThreadQuickOpen;
 const MainThreadQuickDiff = @import("./mainThreadQuickDiff.zig").MainThreadQuickDiff;
 const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentProviders.zig").MainThreadDocumentContentProviders;
-const languageFeaturesHost = @import("./mainThreadLanguageFeatures.zig").HostProxy;
 const MainThreadDiagnostics = @import("./mainThreadDiagnostics.zig").MainThreadDiagnostics;
 const MainThreadStorage = @import("./mainThreadStorage.zig").MainThreadStorage;
 const MainThreadStatusBar = @import("./mainThreadStatusBar.zig").MainThreadStatusBar;
@@ -74,7 +72,6 @@ const editor_tabs = @import("./mainThreadEditorTabs.zig");
 const MainThreadEditorTabs = editor_tabs.MainThreadEditorTabs;
 const MainThreadWindow = @import("./mainThreadWindow.zig").MainThreadWindow;
 const MainThreadExtensionService = @import("./mainThreadExtensionService.zig").MainThreadExtensionService;
-const diagnosticsHost = @import("./mainThreadDiagnostics.zig").HostProxy;
 const markers_mod = @import("../../../platform/markers/common/markers.zig");
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const position_converter = @import("../common/positionConverter.zig");
@@ -831,7 +828,7 @@ pub const Extensions = struct {
         self.output_actor = .init(allocator, services.output_service, services.views, .{ .context = self, .set_visible_channel = setVisibleOutputChannel });
         errdefer self.output_actor.?.deinit();
         try self.output_actor.?.attach();
-        self.file_events_actor = .init(allocator, try services.file_watcher(services.common.context), services.file_service, .{ .context = self, .notify = notifyFileEvents });
+        self.file_events_actor = .init(allocator, services.file_service, .{ .context = self, .notify = notifyFileEvents });
         errdefer self.file_events_actor.?.deinit();
         try self.file_events_actor.?.attach();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
@@ -1925,12 +1922,12 @@ pub const Extensions = struct {
         const arena = scratch.allocator();
         const components = try std_uri.componentsFromJson(uri, arena);
         const key = try std_uri.resourceKeyFromComponents(arena, components);
-        const editor = self.models.writableEditorForResource(key) orelse return .{ .json = .{ .bool = false } };
+        const document = self.models.writableDocumentForResource(key) orelse return .{ .json = .{ .bool = false } };
         const request = try self.allocator.create(DocumentSaveRequest);
         errdefer self.allocator.destroy(request);
-        editor.document.retain();
-        errdefer editor.document.release();
-        request.* = .{ .owner = self, .document = editor.document };
+        document.retain();
+        errdefer document.release();
+        request.* = .{ .owner = self, .document = document };
         try self.pending_document_saves.append(self.allocator, request);
         return .{ .deferred = .{ .context = request, .start = DocumentSaveRequest.start } };
     }
@@ -2521,7 +2518,7 @@ pub const Extensions = struct {
     fn textInputUri(input: *EditorInput) ?std.Uri {
         if (std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) {
             const file: *FileEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
-            return file.editor.model.uri();
+            return file.document.model.uri();
         }
         if (std.mem.eql(u8, input.type_id, TextResourceEditorInput.ID)) {
             const resource: *TextResourceEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
@@ -3008,21 +3005,21 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
     }
     if (std.mem.eql(u8, command, "editorScroll")) {
         if (self.active) |active| {
-            _ = core_commands.applyEditorScroll(active.editor, args);
+            _ = core_commands.applyEditorScroll(active.editor.interface(), args);
             try self.syncAfterEditorCommand(arena, active.editor);
         }
         return null;
     }
     if (std.mem.eql(u8, command, "revealLine")) {
         if (self.active) |active| {
-            _ = core_commands.applyRevealLine(active.editor, args);
+            _ = core_commands.applyRevealLine(active.editor.interface(), args);
             self.requestRender();
         }
         return null;
     }
     if (std.mem.eql(u8, command, "cursorMove")) {
         if (self.active) |active| {
-            _ = try core_commands.applyCursorMove(active.editor, args);
+            _ = try core_commands.applyCursorMove(active.editor.interface(), args);
             try self.syncAfterEditorCommand(arena, active.editor);
         }
         return null;
@@ -6090,7 +6087,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try owned.save();
 
             // A live editor outside this pane must keep its own listeners.
-            var stale = try editor_all.createFromText(allocator, io, "beta", "stale.txt", 40, 9);
+            var stale = try Editor.createFromText(allocator, io, "beta", "stale.txt", 40, 9);
             defer {
                 stale.deinit();
                 allocator.destroy(stale);
@@ -6132,7 +6129,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: insert-mode Backspace and Delete run the core editor commands" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try editor_all.createFromText(allocator, io, "abc", "test.zig", 40, 8);
+            var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -6913,7 +6910,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.outline_view.?.focused);
             workbench.focusEditor();
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.showHover"));
-            const hover_controller = workbench.activeTab().?.controllers.?.hover.?;
+            const hover_controller = workbench.activeTab().?.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?;
             const hover_deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
             while (!hover_controller.wrapper.operation.isIdle() and time_compat.milliTimestamp(std.testing.io) < hover_deadline) {
                 _ = extension_host.pump();
@@ -9398,15 +9395,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try tab.editor.setCursorPosition(Position.init(marker_line, marker_column));
             try std.testing.expect(try workbench.showHover());
             const controllers = tab.controllers orelse return error.TestUnexpectedResult;
-            try std.testing.expect(controllers.hover.?.isVisible());
-            const content = controllers.hover.?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;
+            try std.testing.expect(controllers.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
+            const content = controllers.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;
             try std.testing.expect(std.mem.indexOf(u8, content, "Error:") != null);
         }
 
         test "Extensions: showDocument applies a line selection" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try editor_all.createFromText(allocator, io, "alpha\nbeta\n", "selection.txt", 40, 8);
+            var editor = try Editor.createFromText(allocator, io, "alpha\nbeta\n", "selection.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -9422,7 +9419,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: editorScroll, revealLine and cursorMove command arguments" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
+            var editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -9437,7 +9434,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"value\":2}]",
                 .{},
             );
-            try std.testing.expect(core_commands.applyEditorScroll(editor, scroll_args.array.items));
+            try std.testing.expect(core_commands.applyEditorScroll(editor.interface(), scroll_args.array.items));
             try std.testing.expectEqual(@as(usize, 3), editor.topViewLine());
 
             const reveal_args = try std.json.parseFromSliceLeaky(
@@ -9446,7 +9443,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"lineNumber\":0,\"at\":\"top\"}]",
                 .{},
             );
-            try std.testing.expect(core_commands.applyRevealLine(editor, reveal_args.array.items));
+            try std.testing.expect(core_commands.applyRevealLine(editor.interface(), reveal_args.array.items));
             try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
 
             try editor.setCursorPosition(Position.init(1, 1));
@@ -9456,7 +9453,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 "[{\"to\":\"down\",\"by\":\"line\",\"select\":false,\"value\":1}]",
                 .{},
             );
-            try std.testing.expect(try core_commands.applyCursorMove(editor, move_args.array.items));
+            try std.testing.expect(try core_commands.applyCursorMove(editor.interface(), move_args.array.items));
             try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
         }
 
@@ -9726,17 +9723,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             // Real RelativePattern outside a workspace must start a native watch.
             try ext.host.executeContributedCommand("fixture.watchStart", &.{});
-            const watcher_service = workbench.file_watcher_service.?;
+            const disk = &workbench.disk_resource_provider;
             const watcher_actor = &ext.file_events_actor.?;
             const watch_channel = "extension-output-minecode.transport-fixture-#2-Watcher Events";
             const watch_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (time_compat.milliTimestamp(std.testing.io) < watch_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                if (watcher_actor.watches.count() == 1 and watcher_service.isReady() and workbench.output_service.getChannel(watch_channel) != null) break;
+                if (watcher_actor.watches.count() == 1 and disk.isWatchReady() and workbench.output_service.getChannel(watch_channel) != null) break;
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             try std.testing.expectEqual(@as(usize, 1), watcher_actor.watches.count());
-            try std.testing.expect(watcher_service.isReady());
+            try std.testing.expect(disk.isWatchReady());
             const watcher_steps = [_][]const u8{ "created example.watch", "changed example.watch", "deleted example.watch" };
             for (watcher_steps, 0..) |expected, index| {
                 switch (index) {

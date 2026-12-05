@@ -234,7 +234,7 @@ pub const TokenizationTextModelPart = struct {
     // #region Semantic Tokens
 
     pub fn setSemanticTokens(self: *TokenizationTextModelPart, tokens_: ?[]SparseMultilineTokens, isComplete: bool) !void {
-        try self._semanticTokens.set(tokens_, isComplete, self.textModel());
+        try self._semanticTokens.set(tokens_, isComplete, self.textModel().interface());
         var ranges = [_]ModelTokensChangedRange{.{ .fromLineNumber = 1, .toLineNumber = self.textModel().getLineCount() }};
         self._emitModelTokensChangedEvent(.{ .semanticTokensApplied = tokens_ != null, .ranges = &ranges });
     }

@@ -53,6 +53,32 @@ const hover_background = ui.Color{ .r = 72, .g = 72, .b = 92 };
 /// Terminal colors for the find bar. The editor layer does not import the
 /// workbench theme bridge; the host resolves the upstream color ids and passes
 /// this bundle, keeping the widget testable in isolation.
+pub fn resolveTheme(palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) Theme {
+    const editor_theme = @import("../../../common/editorTheme.zig");
+    const theme = palette orelse return .{};
+    const sash_fallback: [3]u8 = switch (theme.theme_type) {
+        .DARK => .{ 0x00, 0x7f, 0xd4 },
+        .LIGHT => .{ 0x00, 0x90, 0xf1 },
+        .HIGH_CONTRAST_DARK => .{ 0xf3, 0x85, 0x18 },
+        .HIGH_CONTRAST_LIGHT => .{ 0x00, 0x6b, 0xbd },
+    };
+    return .{
+        .background = editor_theme.resolveColor(theme, "editorWidget.background", .{ 45, 45, 55 }),
+        .foreground = editor_theme.resolveColor(theme, "editorWidget.foreground", .{ 230, 230, 230 }),
+        .dim_foreground = editor_theme.resolveColor(theme, "input.placeholderForeground", .{ 140, 140, 150 }),
+        .hover_background = editor_theme.resolveColor(theme, "toolbar.hoverBackground", .{ 72, 72, 92 }),
+        .sash_hover_border = editor_theme.resolveColorOr(theme, "sash.hoverBorder", editor_theme.resolveColor(theme, "focusBorder", sash_fallback)),
+        .input_background = editor_theme.resolveColor(theme, "input.background", .{ 30, 30, 35 }),
+        .input_foreground = editor_theme.resolveColor(theme, "input.foreground", .{ 230, 230, 230 }),
+        .placeholder = editor_theme.resolveColor(theme, "input.placeholderForeground", .{ 140, 140, 150 }),
+        .active_background = editor_theme.resolveColor(theme, "inputOption.activeBackground", .{ 230, 230, 230 }),
+        .active_foreground = editor_theme.resolveColor(theme, "inputOption.activeForeground", .{ 45, 45, 55 }),
+        .selection_background = editor_theme.optionalColor(theme, "editor.selectionBackground"),
+        .selection_foreground = editor_theme.optionalColor(theme, "editor.selectionForeground"),
+        .error_foreground = editor_theme.resolveColor(theme, "errorForeground", .{ 244, 135, 113 }),
+    };
+}
+
 pub const Theme = struct {
     background: ui.Color = background,
     foreground: ui.Color = foreground,
@@ -149,7 +175,7 @@ pub const FindWidget = struct {
     history_task: dispatch.Task = .{},
     pending_view_state: ?FindWidgetViewState = null,
 
-    pub fn init(allocator: Allocator, state: *FindReplaceState, model: *FindModel) !*FindWidget {
+    pub fn init(allocator: Allocator, state: *FindReplaceState, model: ?*FindModel) !*FindWidget {
         const self = try allocator.create(FindWidget);
         errdefer allocator.destroy(self);
 

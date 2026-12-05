@@ -36,6 +36,7 @@ pub const TerminalCommandId = struct {
 /// terminal has focus. This mirrors the corresponding upstream entries in
 /// `DEFAULT_COMMANDS_TO_SKIP_SHELL` for the commands this TUI implements.
 pub const DEFAULT_COMMANDS_TO_SKIP_SHELL = [_][]const u8{
+    "workbench.action.quit",
     "workbench.action.quickOpen",
     "workbench.action.showCommands",
     TerminalCommandId.toggle,

@@ -3,6 +3,14 @@
 const ui = @import("ui");
 pub const base: u16 = 0x0190;
 pub const Class = enum(u16) { rename_box = base, preview, rename_input_with_button, rename_input, rename_label };
+const editor_theme = @import("../../../common/editorTheme.zig");
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+
+pub fn resolveTheme(theme: ?IColorTheme) Colors {
+    if (theme == null) return .{};
+    return .{ .background = editor_theme.resolveColor(theme, "editorWidget.background", .{ 37, 37, 38 }), .foreground = editor_theme.resolveColor(theme, "editorWidget.foreground", .{ 204, 204, 204 }), .input_background = editor_theme.resolveColor(theme, "input.background", .{ 30, 30, 30 }), .input_foreground = editor_theme.resolveColor(theme, "input.foreground", .{ 204, 204, 204 }), .border = editor_theme.resolveColor(theme, "editorWidget.border", .{ 69, 69, 69 }) };
+}
+
 pub const Colors = struct {
     background: ui.Color = .{ .r = 37, .g = 37, .b = 38 },
     foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },

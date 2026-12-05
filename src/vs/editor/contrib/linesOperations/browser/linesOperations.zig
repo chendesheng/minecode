@@ -29,21 +29,21 @@ const actions = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const codes = @import("../../../../base/common/keyCodes.zig");
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const writable = keys.Expr{ .Not = "editorReadonly" };
 const text_focus = keys.Expr{ .Defined = "editorTextFocus" };
 
-fn directional(comptime operation: fn (*Editor, bool) anyerror!void, comptime direction: bool) fn (*Editor) anyerror!void {
+fn directional(comptime operation: fn (ICodeEditor, bool) anyerror!void, comptime direction: bool) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             try operation(editor, direction);
         }
     }.run;
 }
 
-fn lineAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (*Editor) anyerror!void, comptime menu_order: ?f64, comptime key: ?bindings.IKeybindings) actions.Action2 {
+fn lineAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (ICodeEditor) anyerror!void, comptime menu_order: ?f64, comptime key: ?bindings.IKeybindings) actions.Action2 {
     return .{
         .command = .{ .id = id, .title = title, .category = "Editor", .precondition = &writable },
         .f1 = true,
@@ -71,8 +71,8 @@ pub const editor_actions = [_]actions.Action2{
     lineAction("editor.action.duplicateSelection", "Duplicate Selection", duplicateSelectionInEditor, 5, null),
     lineAction("editor.action.sortLinesAscending", "Sort Lines Ascending", directional(sortLinesInEditor, false), null, null),
     lineAction("editor.action.sortLinesDescending", "Sort Lines Descending", directional(sortLinesInEditor, true), null, null),
-    lineAction("editor.action.insertLineBefore", "Insert Line Above", Editor.insertLineBefore, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.Enter) }),
-    lineAction("editor.action.insertLineAfter", "Insert Line Below", Editor.insertLineAfter, null, .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Enter) }),
+    lineAction("editor.action.insertLineBefore", "Insert Line Above", ICodeEditor.insertLineBefore, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.Enter) }),
+    lineAction("editor.action.insertLineAfter", "Insert Line Below", ICodeEditor.insertLineAfter, null, .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Enter) }),
     lineAction("editor.action.deleteLines", "Delete Line", deleteLines, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.KeyK) }),
     trimAction(),
     lineAction("editor.action.removeDuplicateLines", "Delete Duplicate Lines", directional(reorderLines, false), null, null),
@@ -289,8 +289,8 @@ pub fn trimTrailingWhitespace(
 }
 
 pub const indent_actions = [_]actions.Action2{
-    EditorCommand.action(.{ .id = "editor.action.indentLines", .title = "Indent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, Editor.indentLines),
-    EditorCommand.action(.{ .id = "editor.action.outdentLines", .title = "Outdent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, Editor.outdentLines),
+    EditorCommand.action(.{ .id = "editor.action.indentLines", .title = "Indent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, ICodeEditor.indentLines),
+    EditorCommand.action(.{ .id = "editor.action.outdentLines", .title = "Outdent Lines", .category = "Editor", .precondition = &EditorCommand.writable }, true, ICodeEditor.outdentLines),
 };
 
 const DeleteLinesOperation = struct {
@@ -305,7 +305,7 @@ const DeleteLinesOperation = struct {
 
 /// Port of DeleteLinesAction._getLinesToRemove and run. Merge the adjacent
 /// selected line ranges before producing edits in original model coordinates.
-fn deleteLines(editor: *Editor) !void {
+fn deleteLines(editor: ICodeEditor) !void {
     const allocator = editor.allocator;
     const model = editor.getModel() orelse return;
     if (model.getLineCount() == 1 and model.getLineMaxColumn(1) == 1) return;
@@ -388,10 +388,10 @@ fn trimWithArgument(_: *anyopaque, accessor: Accessor, argument: CommandArgument
 
 fn trim(accessor: Accessor, auto_save: bool) !void {
     const service = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
-    const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
+    const editor = (service.getFocusedCodeEditor() orelse service.getActiveCodeEditor()) orelse return;
     const model = editor.getModel() orelse return;
     const cfg = try accessor.get(configuration.configuration_service_id);
-    const value = cfg.getValueWithOverrides("files.trimTrailingWhitespaceInRegexAndStrings", .{ .resource = editor.path, .override_identifier = model.getLanguageId() });
+    const value = cfg.getValueWithOverrides("files.trimTrailingWhitespaceInRegexAndStrings", .{ .resource = (editor.getDocument() orelse return).path, .override_identifier = model.getLanguageId() });
     const trim_strings = if (value) |v| v.* != .bool or v.bool else true;
     const selections = try editor.getSelections();
     defer editor.allocator.free(selections);
@@ -417,7 +417,7 @@ fn rangeLessThan(_: void, a: Range, b: Range) bool {
     return range_mod.compareRangesUsingStarts(&a, &b) < 0;
 }
 
-fn applySelections(editor: *Editor, edits: []const TextEdit, selections: []const Selection) !void {
+fn applySelections(editor: ICodeEditor, edits: []const TextEdit, selections: []const Selection) !void {
     editor.pushUndoStop();
     const applied = try editor.applyTextEditsWithPositions(edits);
     defer editor.allocator.free(applied);
@@ -427,7 +427,7 @@ fn applySelections(editor: *Editor, edits: []const TextEdit, selections: []const
 
 /// Reverse and duplicate removal operate on whole selected lines. With one
 /// single-line selection the entire document is the input, as upstream.
-fn reorderLines(editor: *Editor, reverse: bool) !void {
+fn reorderLines(editor: ICodeEditor, reverse: bool) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const original = try editor.getSelections();
@@ -474,7 +474,7 @@ fn reorderLines(editor: *Editor, reverse: bool) !void {
     try applySelections(editor, edits.items, result.items);
 }
 
-fn deleteToBoundary(editor: *Editor, right: bool) !void {
+fn deleteToBoundary(editor: ICodeEditor, right: bool) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
@@ -529,7 +529,7 @@ fn deleteToBoundary(editor: *Editor, right: bool) !void {
 }
 
 /// Join selections and adjacent empty cursors before producing the line edits.
-fn joinLines(editor: *Editor) !void {
+fn joinLines(editor: ICodeEditor) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
@@ -597,7 +597,7 @@ fn joinLines(editor: *Editor) !void {
 
 /// Unlike Transpose Letters, this command swaps across the following EOL at
 /// the end of a line. MoveOperations adapts the character boundaries to UTF-8.
-fn transpose(editor: *Editor) !void {
+fn transpose(editor: ICodeEditor) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
@@ -611,7 +611,7 @@ fn transpose(editor: *Editor) !void {
     @memset(interfaces, null);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const cursor_model = editor.model_adapter.interface();
+    const cursor_model = editor.cursorModel();
     for (selections, commands, interfaces) |sel, *command, *iface| {
         if (!sel.isEmpty()) continue;
         const middle = sel.getPosition();
@@ -628,45 +628,46 @@ fn transpose(editor: *Editor) !void {
     try editor.executeEditorCommands(interfaces);
 }
 
-pub fn moveLinesInEditor(self: *Editor, down: bool) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn moveLinesInEditor(self: ICodeEditor, down: bool) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
-    const after = try moveLines(self.allocator, self.model, selections, down);
+    const after = try moveLines(self.allocator, self.getModel() orelse return, selections, down);
     try self.applyCommandResult(after);
 }
 
-pub fn copyLinesInEditor(self: *Editor, down: bool) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn copyLinesInEditor(self: ICodeEditor, down: bool) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
-    const after = try copyLines(self.allocator, self.model, selections, down);
+    const after = try copyLines(self.allocator, self.getModel() orelse return, selections, down);
     try self.applyCommandResult(after);
 }
 
-pub fn sortLinesInEditor(self: *Editor, descending: bool) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn sortLinesInEditor(self: ICodeEditor, descending: bool) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
-    const after = try sortLines(self.allocator, self.model, selections, descending);
+    const after = try sortLines(self.allocator, self.getModel() orelse return, selections, descending);
     try self.applyCommandResult(after);
 }
 
-pub fn duplicateSelectionInEditor(self: *Editor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn duplicateSelectionInEditor(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
-    const after = try duplicateSelection(self.allocator, self.model, selections);
+    const after = try duplicateSelection(self.allocator, self.getModel() orelse return, selections);
     try self.applyCommandResult(after);
 }
 
-pub const shortcuts = [_]Editor.ShortcutAction{
-    Editor.ShortcutAction.init("editor.action.moveLinesUp", directional(moveLinesInEditor, false)),
-    Editor.ShortcutAction.init("editor.action.moveLinesDown", directional(moveLinesInEditor, true)),
-    Editor.ShortcutAction.init("editor.action.copyLinesUp", directional(copyLinesInEditor, false)),
-    Editor.ShortcutAction.init("editor.action.copyLinesDown", directional(copyLinesInEditor, true)),
+const ShortcutAction = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor.ShortcutAction;
+pub const shortcuts = [_]ShortcutAction{
+    ShortcutAction.init("editor.action.moveLinesUp", directional(moveLinesInEditor, false)),
+    ShortcutAction.init("editor.action.moveLinesDown", directional(moveLinesInEditor, true)),
+    ShortcutAction.init("editor.action.copyLinesUp", directional(copyLinesInEditor, false)),
+    ShortcutAction.init("editor.action.copyLinesDown", directional(copyLinesInEditor, true)),
 };

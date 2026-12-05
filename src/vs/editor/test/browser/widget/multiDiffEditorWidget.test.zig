@@ -287,8 +287,8 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(first_original, third.original_editor);
             try testing.expectEqual(first_modified, third.modified_editor);
             try testing.expectEqual(@as(usize, 2), model_changes);
-            try testing.expectEqual(@as(usize, 0), a.original.?.textModel.?.editors.items.len);
-            try testing.expectEqual(@as(usize, 0), a.modified.?.textModel.?.editors.items.len);
+            try testing.expectEqual(@as(usize, 0), a.original.?.textModel.?.views.items.len);
+            try testing.expectEqual(@as(usize, 0), a.modified.?.textModel.?.views.items.len);
             try testing.expectEqual(c.original.?.textModel.?.model, third.originalModel());
             try testing.expectEqual(c.modified.?.textModel.?.model, third.modifiedModel());
             try testing.expectEqual(&f.vm.items()[2].diffEditorViewModel, third.getViewModel().?);

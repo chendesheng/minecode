@@ -336,7 +336,7 @@ lists every registered command. All of these can be rebound in
 
 | Action | Keys |
 | --- | --- |
-| Quit / save | `Ctrl-Q` / `Ctrl-S` |
+| Quit / save | `Alt-Q` / `Ctrl-S` |
 | Quick open (type `>` for commands) | `Ctrl-P` |
 | Command palette | `F1`, `Alt-P` |
 | Find / replace in editor | `Ctrl-F` / `Ctrl-R` |
@@ -382,8 +382,7 @@ idle. The terminal flushes its last output before notifying listeners and closin
 
 The panel handles interactive programs (alternate screen, colors, cursor
 addressing), UTF-8 and grapheme clusters, scrollback, native PTY resize,
-mouse and focus reporting, and bracketed paste. `Ctrl+Q` remains the TUI quit
-shortcut.
+mouse and focus reporting, and bracketed paste. The default `Alt+Q` binding runs **Quit Minecode** even when the terminal has focus.
 
 Terminal tabs form a resizable list beside the shell. By default the list is on
 the right and hides with one terminal. The `terminal.integrated.tabs` settings

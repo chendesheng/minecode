@@ -2,11 +2,11 @@
 //
 // Callback-backed providers exercise the upstream promise and cancellation cases.
 
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const languages = @import("../../../../common/languages.zig");
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
 const MarkerSeverity = @import("../../../../../platform/markers/common/markers.zig").MarkerSeverity;
@@ -34,7 +34,7 @@ test "OutlineModel: create compacts one provider and computes enclosing position
     }
 
     const Provider = struct {
-        fn provide(_: *anyopaque, arena: Allocator, _: *TextModel, _: CancellationToken) anyerror![]const languages.DocumentSymbol {
+        fn provide(_: *anyopaque, arena: Allocator, _: ITextModel, _: CancellationToken) anyerror![]const languages.DocumentSymbol {
             const method = languages.DocumentSymbol{
                 .name = "method",
                 .kind = 5,
@@ -95,7 +95,7 @@ test "OutlineModel: duplicate symbol ids fall back to the range" {
     }
 
     const Provider = struct {
-        fn provide(_: *anyopaque, arena: Allocator, _: *TextModel, _: CancellationToken) anyerror![]const languages.DocumentSymbol {
+        fn provide(_: *anyopaque, arena: Allocator, _: ITextModel, _: CancellationToken) anyerror![]const languages.DocumentSymbol {
             const symbols = [_]languages.DocumentSymbol{
                 .{ .name = "foo", .kind = 12, .range = Range.init(1, 1, 1, 4), .selection_range = Range.init(1, 1, 1, 4) },
                 .{ .name = "foo", .kind = 12, .range = Range.init(2, 1, 2, 4), .selection_range = Range.init(2, 1, 2, 4) },
@@ -209,12 +209,12 @@ const ServiceProvider = struct {
     cancelled: bool = false,
     callback: ?languages.DocumentSymbolCallback = null,
 
-    fn provide(ctx: *anyopaque, _: Allocator, _: *TextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
+    fn provide(ctx: *anyopaque, _: Allocator, _: ITextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
         const self: *ServiceProvider = @ptrCast(@alignCast(ctx));
         self.count += 1;
         return &.{};
     }
-    fn request(ctx: *anyopaque, _: Allocator, _: *TextModel, callback: languages.DocumentSymbolCallback) !?@import("../../../../../base/common/lifecycle.zig").IDisposable {
+    fn request(ctx: *anyopaque, _: Allocator, _: ITextModel, callback: languages.DocumentSymbolCallback) !?@import("../../../../../base/common/lifecycle.zig").IDisposable {
         const self: *ServiceProvider = @ptrCast(@alignCast(ctx));
         self.count += 1;
         self.callback = callback;

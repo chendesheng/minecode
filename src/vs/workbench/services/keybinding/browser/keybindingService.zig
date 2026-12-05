@@ -187,7 +187,12 @@ pub const KeybindingService = struct {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
         if (event.from_paste) return resolver.no_matching_kb;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
-        return self.service.softDispatch(self.allocator, keyboard.interface()) catch resolver.no_matching_kb;
+        if (keyboard.key_code == .KEY_IN_COMPOSITION or key_codes.isModifierKey(keyboard.key_code)) return resolver.no_matching_kb;
+        // A lookup only needs the dispatch string. Keep it local to the event
+        // instead of allocating labels and retaining them in the service arena.
+        const chord = (USLayoutResolvedKeybinding.getDispatchStr(self.allocator, keyboard.toKeyCodeChord()) catch return resolver.no_matching_kb) orelse return resolver.no_matching_kb;
+        defer self.allocator.free(chord);
+        return self.service.softDispatchChord(self.allocator, chord) catch resolver.no_matching_kb;
     }
 
     /// Label of the first resolved keybinding for a command, borrowed for the

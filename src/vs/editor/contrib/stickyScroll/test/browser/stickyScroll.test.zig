@@ -14,6 +14,7 @@
 
 // The test root injects the real terminal View; the tests keep their
 // upstream contribution path and all existing rendering assertions.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
@@ -169,7 +170,7 @@ pub fn Tests(comptime ViewType: type) type {
             symbols: []const languages.DocumentSymbol,
             calls: usize = 0,
 
-            fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
+            fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: ITextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
                 _ = allocator;
                 const self: *TestSymbols = @ptrCast(@alignCast(context));
                 self.calls += 1;
@@ -354,7 +355,7 @@ pub fn Tests(comptime ViewType: type) type {
             ranges: []const languages.FoldingRange,
             calls: usize = 0,
 
-            fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
+            fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: ITextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
                 _ = allocator;
                 const self: *TestFolds = @ptrCast(@alignCast(context));
                 self.calls += 1;
@@ -372,11 +373,11 @@ pub fn Tests(comptime ViewType: type) type {
         const TestAsyncFolds = struct {
             callback: ?languages.FoldingRangesCallback = null,
 
-            fn provide(_: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
+            fn provide(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
                 return null;
             }
 
-            fn request(context: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, callback: languages.FoldingRangesCallback) anyerror!@import("../../../../../base/common/lifecycle.zig").IDisposable {
+            fn request(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, callback: languages.FoldingRangesCallback) anyerror!@import("../../../../../base/common/lifecycle.zig").IDisposable {
                 const self: *TestAsyncFolds = @ptrCast(@alignCast(context));
                 self.callback = callback;
                 return .none;

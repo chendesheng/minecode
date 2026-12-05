@@ -91,13 +91,13 @@ pub const Request = struct {
         for (providers, self.slots, 0..) |provider, *slot, rank| {
             slot.* = .{ .owner = self, .provider = provider, .rank = rank };
             if (provider.request_code_lenses) |request| {
-                const pending = request(provider.context, a, model, .{ .context = slot, .complete = Slot.ready }) catch null;
+                const pending = request(provider.context, a, model.interface(), .{ .context = slot, .complete = Slot.ready }) catch null;
                 if (!slot.done) {
                     slot.pending = pending;
                     if (pending == null) Slot.ready(slot, null);
                 }
             } else {
-                const list = provider.provide_code_lenses(provider.context, a, model, CancellationToken.None) catch null;
+                const list = provider.provide_code_lenses(provider.context, a, model.interface(), CancellationToken.None) catch null;
                 Slot.ready(slot, list);
             }
         }
@@ -188,13 +188,13 @@ pub const Execution = struct {
         for (result.lenses.items, self.slots) |item, *slot| {
             if (slot.done) continue;
             if (item.provider.request_resolve_code_lens) |request| {
-                const pending = request(item.provider.context, a, self.model, item.symbol, .{ .context = slot, .complete = ResolveSlot.ready }) catch null;
+                const pending = request(item.provider.context, a, self.model.interface(), item.symbol, .{ .context = slot, .complete = ResolveSlot.ready }) catch null;
                 if (!slot.done) {
                     slot.pending = pending;
                     if (pending == null) ResolveSlot.ready(slot, null);
                 }
             } else if (item.provider.resolve_code_lens) |sync_resolve| {
-                const symbol = sync_resolve(item.provider.context, a, self.model, item.symbol, CancellationToken.None) catch null;
+                const symbol = sync_resolve(item.provider.context, a, self.model.interface(), item.symbol, CancellationToken.None) catch null;
                 ResolveSlot.ready(slot, symbol);
             }
         }

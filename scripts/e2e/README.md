@@ -12,7 +12,8 @@ launch hello.txt
 expect screen() "Hello"
 type Home "New " Ctrl+S
 expect file("hello.txt") equals "New Hello\n"
-quit
+type Alt+Q
+expect app() stopped
 launch hello.txt
 expect screen() "New Hello"
 ```
@@ -96,7 +97,7 @@ expect screen() "Python"
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
-| `quit` | Close the current app cleanly; required before launching again. |
+| `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
 | `click [locator] "text" [--timeout N]` | Wait for the first matching location and click its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
@@ -131,11 +132,10 @@ including servers in their own process group.
 
 - `expect process("tsserver.js") running [--timeout seconds]` waits for a running match.
 - `expect-not process("tsserver.js") running [--timeout seconds]` observes absence for the
-  whole interval while the editor runs (default one second). After `quit`, it
+  whole interval while the editor runs (default one second). After `expect app() stopped`, it
   waits for previously observed matching processes to exit (default 15 seconds).
-- `expect children() stopped [--timeout seconds]` follows `quit` and checks that every
-  observed descendant has stopped. The editor itself must exit successfully
-  on `quit`. Put these process assertions on separate lines outside `expect-all`.
+- `expect children() stopped [--timeout seconds]` follows `expect app() stopped` and checks that every
+  observed descendant has stopped. Put these process assertions on separate lines outside `expect-all`.
 
 
 Assertions wait against the current completed terminal frame (or the

@@ -8,6 +8,7 @@
 //  * the TUI dispatches Alt+. / Alt+, because terminals cannot encode the
 //    upstream Ctrl+Shift+Period / Ctrl+Shift+Comma chords. The action metadata
 //    still carries the upstream keybindings.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -197,10 +198,10 @@ pub const InPlaceReplaceDownAction = struct {
 const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
-fn replacePreviousValue(editor: *ActionEditor) !void {
+fn replacePreviousValue(editor: ICodeEditor) !void {
     _ = try inPlaceReplace(editor, false);
 }
-fn replaceNextValue(editor: *ActionEditor) !void {
+fn replaceNextValue(editor: ICodeEditor) !void {
     _ = try inPlaceReplace(editor, true);
 }
 
@@ -213,21 +214,21 @@ const InPlaceReplaceCommand = @import("inPlaceReplaceCommand.zig").InPlaceReplac
 const ICommand = @import("../../../common/editorCommon.zig").ICommand;
 const command_runner = @import("../../../common/commands/commandRunner.zig");
 
-pub fn inPlaceReplace(self: *ActionEditor, up: bool) !bool {
-    if (!self.hasModel()) return false;
+pub fn inPlaceReplace(self: ICodeEditor, up: bool) !bool {
+    const model = self.getModel() orelse return false;
     const controller = self.getContribution(InPlaceReplaceController) orelse return false;
     self.closeTypingGroup();
-    const selection = self.modelSelection();
-    var result = (try compute(self.allocator, self.model, selection, up)) orelse return false;
+    const selection = self.getSelection();
+    var result = (try compute(self.allocator, model, selection, up)) orelse return false;
     defer result.deinit(self.allocator);
 
     try self.killSecondaryCursors();
-    const primary = self.modelSelection();
+    const primary = self.getSelection();
     const before = [_]Selection{primary};
     var command = InPlaceReplaceCommand.init(result.range, result.selection, result.value);
     const after = try command_runner.executeCommands(
         self.allocator,
-        self.model,
+        model,
         &[_]?ICommand{command.interface()},
         &before,
     );

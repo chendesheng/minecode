@@ -26,7 +26,6 @@ const us_layout = @import("../../../../platform/keybinding/common/usLayoutResolv
 const keybinding_io = @import("../common/keybindingIO.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
-const file_watch = @import("../../../../platform/files/node/watcher/fileWatcherService.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const keybinding_service = @import("./keybindingService.zig");
@@ -176,9 +175,9 @@ pub const UserKeybindingsLoader = struct {
     current: ?*UserKeybindings = null,
     job: ?*ReloadJob = null,
     reload_pending: bool = false,
-    file_service: ?*file_watch.FileWatcherService = null,
+    file_service: ?files.IFileService = null,
     file_listener: ?usize = null,
-    watchers: std.ArrayList(*file_watch.WatchHandle) = .empty,
+    watchers: std.ArrayList(files.FileWatch) = .empty,
     reload_timer: dispatch.Task,
     on_did_change: Emitter(void),
 
@@ -210,7 +209,7 @@ pub const UserKeybindingsLoader = struct {
         return self;
     }
 
-    pub fn setPaths(self: *UserKeybindingsLoader, paths: []const []const u8, service: ?*file_watch.FileWatcherService) !void {
+    pub fn setPaths(self: *UserKeybindingsLoader, paths: []const []const u8, service: ?files.IFileService) !void {
         const next = try copyPaths(self.allocator, paths);
         self.cancelReload();
         self.unwatch();
@@ -218,7 +217,7 @@ pub const UserKeybindingsLoader = struct {
         self.paths = next;
         if (service) |file_service| {
             self.file_service = file_service;
-            self.file_listener = file_service.on_did_change.listen(self, onDidFilesChange) catch null;
+            self.file_listener = file_service.on_did_files_change.listen(self, onDidFilesChange) catch null;
             for (self.paths) |path| {
                 self.watch(file_service, std.fs.path.dirname(path) orelse ".");
                 self.watch(file_service, path);
@@ -227,24 +226,24 @@ pub const UserKeybindingsLoader = struct {
         self.reloadSync();
     }
 
-    fn watch(self: *UserKeybindingsLoader, service: *file_watch.FileWatcherService, path: []const u8) void {
-        const handle = service.watch(path, .{ .recursive = false }) catch return;
+    fn watch(self: *UserKeybindingsLoader, service: files.IFileService, path: []const u8) void {
+        const handle = service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }) catch return;
         self.watchers.append(self.allocator, handle) catch handle.dispose();
     }
 
     fn unwatch(self: *UserKeybindingsLoader) void {
-        if (self.file_listener) |listener| self.file_service.?.on_did_change.unlisten(listener);
+        if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
         self.file_listener = null;
         self.file_service = null;
         for (self.watchers.items) |handle| handle.dispose();
         self.watchers.clearRetainingCapacity();
     }
 
-    fn onDidFilesChange(changes: []const files.FileChange, self: *UserKeybindingsLoader) !void {
-        var event = try files.FileChangesEvent.init(self.allocator, changes, @import("builtin").os.tag == .windows);
-        defer event.deinit();
+    fn onDidFilesChange(event: files.FileChangesEvent, self: *UserKeybindingsLoader) !void {
         for (self.paths) |path| {
-            if (event.contains(path, &.{})) {
+            const uri = try @import("../../../../base/common/stdUri.zig").encodedResource(self.allocator, .{ .scheme = "file", .path = .{ .raw = path } });
+            defer self.allocator.free(uri);
+            if (event.contains(uri, &.{})) {
                 self.reload_timer.schedule(time_compat.milliTimestamp(self.window.io) + 50);
                 return;
             }

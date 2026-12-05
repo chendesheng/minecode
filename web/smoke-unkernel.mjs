@@ -127,7 +127,7 @@ try {
     assert.doesNotMatch(output, /Source Control disabled/);
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     assert.match(log.stdout, /startup: first-frame=/);
-    await pty.write("\x11"); // Ctrl+Q: verify input and a clean shutdown.
+    await pty.write("\x1bq"); // Alt+Q: verify input and a clean shutdown.
     assert.deepEqual(await Promise.race([pty.ended, delay(10000, "timeout")]), { type: "exit", code: 0 });
     await drain;
     if (outputError) throw outputError;

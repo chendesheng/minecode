@@ -517,9 +517,10 @@ pub const InMemoryFileSystemProvider = struct {
         return self.write(fd, position, data, offset, length);
     }
 
-    fn watchFn(context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!void {
+    fn watchFn(context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!@import("../../../base/common/lifecycle.zig").IDisposable {
         const self: *InMemoryFileSystemProvider = @ptrCast(@alignCast(context));
-        return self.watch(resource, options);
+        try self.watch(resource, options);
+        return .none;
     }
 
     fn addChangeListenerFn(context: *anyopaque, listener: IFileChangeListener) void {

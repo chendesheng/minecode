@@ -4,6 +4,7 @@
 // ChangeIndentationSizeAction uses the terminal IQuickInputService. The
 // editor owns the pending picker lifetime; only the terminal presentation
 // differs from upstream.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -237,7 +238,7 @@ pub const reindent_actions = [_]action_registry.Action2{
 
 pub const detect_action = ActionCommand.action(.{ .id = "editor.action.detectIndentation", .title = "Detect Indentation from Content", .category = "Editor" }, false, runDetectIndentation);
 
-fn runDetectIndentation(editor: *ActionEditor) !void {
+fn runDetectIndentation(editor: ICodeEditor) !void {
     detectIndentationInEditor(editor);
 }
 
@@ -262,8 +263,9 @@ fn sizeAction(comptime id: []const u8, comptime title: []const u8, comptime inse
                 const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
                 const service = try accessor.get(quick_input.quick_input_service_id);
                 const configuration = try accessor.get(config.configuration_service_id);
-                const owner = try ChangeIndentationSizeAction.getOrCreate(editor);
-                const value = configuration.getValueWithOverrides("editor.tabSize", .{ .resource = editor.path, .override_identifier = editor.languageId() });
+                const owner = editor.getContribution(ChangeIndentationSizeAction) orelse return;
+                const document = editor.getDocument() orelse return;
+                const value = configuration.getValueWithOverrides("editor.tabSize", .{ .resource = document.path, .override_identifier = document.model.getLanguageId() });
                 const configured: usize = if (value) |v| if (v.* == .integer and v.integer > 0) @intCast(v.integer) else 4 else 4;
                 try owner.show(service.*, configured, insert_spaces, display_size_only);
             }
@@ -271,7 +273,7 @@ fn sizeAction(comptime id: []const u8, comptime title: []const u8, comptime inse
     };
 }
 
-const ChangeIndentationSizeAction = struct {
+pub const ChangeIndentationSizeAction = struct {
     pub const ID = "editor.contrib.changeIndentationSize";
     editor: *ActionEditor,
     active: ?*Session = null,
@@ -292,20 +294,17 @@ const ChangeIndentationSizeAction = struct {
             if (owner.editor.getModel() != session.model) return;
             const pick = item orelse return;
             const size = std.fmt.parseUnsigned(usize, pick.id, 10) catch return;
-            changeIndentationInEditor(owner.editor, size, session.insert_spaces, session.display_size_only);
+            changeIndentationInEditor(owner.editor.interface(), size, session.insert_spaces, session.display_size_only);
         }
     };
 
-    fn getOrCreate(editor: *ActionEditor) !*ChangeIndentationSizeAction {
-        if (editor.getContribution(ChangeIndentationSizeAction)) |owner| return owner;
+    pub fn create(editor: *ActionEditor) !*ChangeIndentationSizeAction {
         const owner = try editor.allocator.create(ChangeIndentationSizeAction);
-        errdefer editor.allocator.destroy(owner);
         owner.* = .{ .editor = editor };
-        try editor.registerOwnedContribution(ChangeIndentationSizeAction, owner, dispose);
         return owner;
     }
 
-    fn dispose(self: *ChangeIndentationSizeAction) void {
+    pub fn dispose(self: *ChangeIndentationSizeAction) void {
         if (self.active) |session| session.owner = null;
         self.editor.allocator.destroy(self);
     }
@@ -330,16 +329,16 @@ const ChangeIndentationSizeAction = struct {
     }
 };
 
-pub fn reindentLinesInEditor(self: *ActionEditor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn reindentLinesInEditor(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
     var arena_state = std.heap.ArenaAllocator.init(self.allocator);
     defer arena_state.deinit();
 
     var edits = try reindentLines(
         arena_state.allocator(),
-        self.model,
-        self.language_config_service.interface(),
+        self.getModel() orelse return,
+        (self.getDocument() orelse return).language_config_service.interface(),
     );
     defer edits.deinit(arena_state.allocator());
     if (edits.items.len == 0) return;
@@ -348,19 +347,19 @@ pub fn reindentLinesInEditor(self: *ActionEditor) !void {
     self.pushUndoStop();
 }
 
-pub fn reindentSelectedLinesInEditor(self: *ActionEditor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn reindentSelectedLinesInEditor(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
     var arena_state = std.heap.ArenaAllocator.init(self.allocator);
     defer arena_state.deinit();
 
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
 
     var edits = try reindentSelectedLines(
         arena_state.allocator(),
-        self.model,
-        self.language_config_service.interface(),
+        self.getModel() orelse return,
+        (self.getDocument() orelse return).language_config_service.interface(),
         selections,
     );
     defer edits.deinit(arena_state.allocator());
@@ -370,13 +369,13 @@ pub fn reindentSelectedLinesInEditor(self: *ActionEditor) !void {
     self.pushUndoStop();
 }
 
-pub fn indentationToSpaces(self: *ActionEditor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn indentationToSpaces(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selection = self.modelSelection();
-    var command = IndentationToSpacesCommand.init(self.allocator, selection, self.cursor_config.tabSize);
-    try self.executeCommands(&[_]?ICommand{command.interface()});
-    self.model.updateOptions(.{
+    const selection = self.getSelection();
+    var command = IndentationToSpacesCommand.init(self.allocator, selection, self.cursorConfiguration().tabSize);
+    try self.executeEditorCommands(&[_]?ICommand{command.interface()});
+    (self.getModel() orelse return).updateOptions(.{
         .tabSize = null,
         .indentSize = null,
         .insertSpaces = true,
@@ -386,13 +385,13 @@ pub fn indentationToSpaces(self: *ActionEditor) !void {
     self.refreshCursorOptions();
 }
 
-pub fn indentationToTabs(self: *ActionEditor) !void {
-    if (self.read_only) return error.ReadOnly;
+pub fn indentationToTabs(self: ICodeEditor) !void {
+    if (self.isReadOnly()) return error.ReadOnly;
     self.closeTypingGroup();
-    const selection = self.modelSelection();
-    var command = IndentationToTabsCommand.init(self.allocator, selection, self.cursor_config.tabSize);
-    try self.executeCommands(&[_]?ICommand{command.interface()});
-    self.model.updateOptions(.{
+    const selection = self.getSelection();
+    var command = IndentationToTabsCommand.init(self.allocator, selection, self.cursorConfiguration().tabSize);
+    try self.executeEditorCommands(&[_]?ICommand{command.interface()});
+    (self.getModel() orelse return).updateOptions(.{
         .tabSize = null,
         .indentSize = null,
         .insertSpaces = false,
@@ -402,14 +401,14 @@ pub fn indentationToTabs(self: *ActionEditor) !void {
     self.refreshCursorOptions();
 }
 
-pub fn detectIndentationInEditor(self: *ActionEditor) void {
-    detectIndentation(self.model);
+pub fn detectIndentationInEditor(self: ICodeEditor) void {
+    detectIndentation(self.getModel() orelse return);
     self.refreshCursorOptions();
     self.ensureCursorVisible();
 }
 
-pub fn changeIndentationInEditor(self: *ActionEditor, tab_size: usize, insert_spaces: bool, display_size_only: bool) void {
-    changeIndentation(self.model, tab_size, insert_spaces, display_size_only);
+pub fn changeIndentationInEditor(self: ICodeEditor, tab_size: usize, insert_spaces: bool, display_size_only: bool) void {
+    changeIndentation(self.getModel() orelse return, tab_size, insert_spaces, display_size_only);
     self.refreshCursorOptions();
     self.ensureCursorVisible();
 }

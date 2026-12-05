@@ -21,7 +21,7 @@ ENTER = b"\r"
 ESC = b"\x1b"
 CTRL_P = b"\x10"
 CTRL_S = b"\x13"
-CTRL_Q = b"\x11"
+ALT_Q = ESC + b"q"
 UP = b"\x1b[A"
 DOWN = b"\x1b[B"
 LEFT = b"\x1b[D"
@@ -340,7 +340,10 @@ class Session:
             raise AssertionError(f"Timed out waiting for child process {match!r}")
 
     def quit(self, timeout=15):
-        self.send(CTRL_Q)
+        self.send(ALT_Q)
+        self.wait_for_exit(timeout)
+
+    def wait_for_exit(self, timeout):
         deadline = time.monotonic() + timeout
         while self.process.poll() is None and time.monotonic() < deadline:
             self.pump()

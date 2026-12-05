@@ -286,9 +286,6 @@ comptime {
     _ = @import("./vs/workbench/api/common/extensionApi.zig");
     _ = @import("./vs/workbench/api/common/builtinExtension.zig");
     _ = @import("./vs/workbench/api/browser/builtinExtensionHost.zig");
-    _ = @import("./vs/workbench/contrib/helix/browser/helixExtension.zig");
-    _ = @import("./vs/workbench/contrib/helix/browser/helixRuntime.zig");
-    _ = @import("./vs/workbench/contrib/vim/browser/vimExtension.zig");
     _ = @import("./vs/workbench/services/extensions/test/common/rpcProtocol.test.zig");
     _ = @import("./vs/workbench/services/extensions/test/common/extensionHostManager.test.zig");
     _ = @import("./vs/workbench/contrib/extensions/browser/extensionsWidgets.zig");

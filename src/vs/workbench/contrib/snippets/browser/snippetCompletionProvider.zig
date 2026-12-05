@@ -1,10 +1,10 @@
 // Port of the extension-file portions of snippetsFile.ts and
 // snippetCompletionProvider.ts. The terminal suggest model scores candidates
 // and its SnippetSession owns placeholder expansion and undo.
+const ITextModel = @import("../../../../editor/common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const completion = @import("../../../../editor/common/languages/completion.zig");
-const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 const Position = @import("../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
@@ -65,7 +65,7 @@ pub const SnippetCompletionProvider = struct {
         return result;
     }
 
-    fn provide(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
+    fn provide(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
         const self: *SnippetCompletionProvider = @ptrCast(@alignCast(context));
         if (token.isCancellationRequested()) return .{};
         const snippets = try self.forLanguage(model.getLanguageId());

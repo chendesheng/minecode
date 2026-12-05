@@ -330,7 +330,7 @@ const DropEditsRequest = struct {
             const handle = slot.provider.provide_document_drop_edits(
                 slot.provider.context,
                 allocator,
-                operation.model,
+                operation.model.interface(),
                 operation.position,
                 &operation.data_transfer,
                 token,

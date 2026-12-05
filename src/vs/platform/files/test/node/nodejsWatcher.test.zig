@@ -15,7 +15,7 @@ const Recorder = struct {
 };
 
 fn nowMs() i64 {
-    return std.Io.Timestamp.now(std.testing.io, .real).toMilliseconds();
+    return std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds();
 }
 
 fn waitFor(allocator: std.mem.Allocator, io: std.Io, watcher: *nodejs_mod.NodeJSWatcher, recorder: *Recorder, count: usize) !void {
@@ -117,7 +117,7 @@ test "nodejs watcher: missing file is suspended and resumes" {
     _ = try watcher.on_change.listen(&recorder, Recorder.onChange);
 
     try watcher.watch(&.{.{ .path = path, .recursive = false }});
-    try std.testing.expect(watcher.isSuspended(&watcher.base.requests.?.requests[0]) == .suspended);
+    try std.testing.expect(watcher.isSuspended(&.{ .path = path, .recursive = false }) == .suspended_polling);
 
     var created = try tmp.dir.createFile(io, "missing.json", .{});
     try created.writeStreamingAll(io, "{}");
@@ -173,7 +173,7 @@ test "watchFileContents: delivers appended data" {
     try std.testing.expect(recorder.ready);
 
     var append = try tmp.dir.createFile(io, "log.txt", .{ .truncate = false });
-    try append.writeStreamingAll(io, "two");
+    try append.writePositionalAll(io, "two", 3);
     append.close(io);
 
     const deadline = nowMs() + 3000;
@@ -181,5 +181,49 @@ test "watchFileContents: delivers appended data" {
         _ = try handle.poll(nowMs());
         io.sleep(.fromMilliseconds(10), .awake) catch {};
     }
-    try std.testing.expect(std.mem.indexOf(u8, recorder.data.items, "two") != null);
+    try std.testing.expectEqualStrings("onetwo", recorder.data.items);
+}
+
+test "nodejs watcher follows file and folder symlinks and emits the requested paths" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest; // symlink creation requires an OS privilege
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "real");
+    try tmp.dir.writeFile(io, .{ .sub_path = "real/file", .data = "a" });
+    try tmp.dir.symLink(io, "real", "folder", .{ .is_directory = true });
+    try tmp.dir.symLink(io, "real/file", "alias", .{});
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const folder = try std.fs.path.join(a, &.{ root, "folder" });
+    defer a.free(folder);
+    const alias = try std.fs.path.join(a, &.{ root, "alias" });
+    defer a.free(alias);
+    const folder_child = try std.fs.path.join(a, &.{ folder, "file" });
+    defer a.free(folder_child);
+    const Probe = struct {
+        file: []const u8,
+        child: []const u8,
+        saw_file: bool = false,
+        saw_dir: bool = false,
+        fn update(events: []const files.FileChange, self: *@This()) !void {
+            for (events) |e| {
+                if (std.mem.eql(u8, e.resource, self.file)) self.saw_file = true;
+                if (std.mem.eql(u8, e.resource, self.child)) self.saw_dir = true;
+            }
+        }
+    };
+    var probe = Probe{ .file = alias, .child = folder_child };
+    const w = try nodejs_mod.NodeJSWatcher.init(a, io, .{});
+    defer w.deinit();
+    _ = try w.on_change.listen(&probe, Probe.update);
+    try w.watch(&.{ .{ .path = alias, .recursive = false }, .{ .path = folder, .recursive = false } });
+    try tmp.dir.writeFile(io, .{ .sub_path = "real/file", .data = "after" });
+    const deadline = nowMs() + 3000;
+    while (nowMs() < deadline and !(probe.saw_dir and probe.saw_file)) {
+        _ = try w.poll(nowMs());
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try std.testing.expect(probe.saw_dir and probe.saw_file);
 }

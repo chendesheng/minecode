@@ -186,7 +186,7 @@ const Request = struct {
             }
             const provider = slot.provider;
             if (provider.request_code_actions) |request| {
-                const pending = request(provider.context, a, self.model, self.range, context, token, .{ .context = slot, .complete = Slot.ready }) catch |err| blk: {
+                const pending = request(provider.context, a, self.model.interface(), self.range, context, token, .{ .context = slot, .complete = Slot.ready }) catch |err| blk: {
                     Slot.ready(slot, err);
                     break :blk null;
                 };
@@ -196,7 +196,7 @@ const Request = struct {
                     slot.pending = pending;
                     if (pending == null) Slot.ready(slot, .{});
                 }
-            } else Slot.ready(slot, provider.provide_code_actions(provider.context, a, self.model, self.range, context, token));
+            } else Slot.ready(slot, provider.provide_code_actions(provider.context, a, self.model.interface(), self.range, context, token));
         }
         self.starting = false;
         if (self.canceled) {

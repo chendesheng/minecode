@@ -12,7 +12,6 @@ const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewCon
 const ViewPart = @import("../../view/viewPart.zig").ViewPart;
 const rendering = @import("../../view/renderingContext.zig");
 const events = @import("../../../common/viewEvents.zig");
-const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 pub const IViewZone = browser.IViewZone;
 pub const IViewZoneChangeAccessor = browser.IViewZoneChangeAccessor;
@@ -20,7 +19,7 @@ const WhitespaceAccessor = model.IWhitespaceChangeAccessor;
 
 pub const ViewZones = struct {
     allocator: std.mem.Allocator,
-    editor: ?*Editor = null,
+    view_context: ?*ViewContext = null,
     base: ViewPart = undefined,
     /// Insertion-ordered like the upstream string-keyed object: overlapping
     /// zone paint and `onDomNodeTop` notifications must follow creation order.
@@ -60,9 +59,9 @@ pub const ViewZones = struct {
         return .{ .allocator = allocator };
     }
 
-    pub fn attach(self: *ViewZones, editor: *Editor, context: *ViewContext) void {
-        std.debug.assert(self.editor == null);
-        self.editor = editor;
+    pub fn attach(self: *ViewZones, context: *ViewContext) void {
+        std.debug.assert(self.view_context == null);
+        self.view_context = context;
         self.base.initWithHandlerContext(context, self, .{
             .onConfigurationChanged = onConfigurationChanged,
             .onLineMappingChanged = onLineMappingChanged,
@@ -76,9 +75,9 @@ pub const ViewZones = struct {
 
     pub fn deinit(self: *ViewZones) void {
         self.prepareNodeReset();
-        if (self.editor) |editor| {
+        if (self.view_context) |context| {
             self.base.deinit();
-            editor.changeWhitespace(self, struct {
+            context.view_model.changeWhitespace(self, struct {
                 fn removeAll(zones: *ViewZones, accessor: WhitespaceAccessor) anyerror!void {
                     for (zones.zones.keys()) |id| try accessor.remove(id);
                 }
@@ -90,22 +89,23 @@ pub const ViewZones = struct {
     }
 
     fn computeProps(self: *ViewZones, zone: IViewZone) Props {
-        const editor = self.editor.?;
+        const vm = self.view_context.?.view_model;
         if (zone.after_line_number == 0) return .{
             .after_view_line = 0,
             .height = zone.height_in_lines,
             .hidden = false,
         };
-        const line = @min(zone.after_line_number, editor.model.getLineCount());
-        const max_column = editor.model.getLineMaxColumn(line);
-        const after = editor.model.validatePosition(Position.init(line, zone.after_column orelse max_column));
-        const before = editor.model.validatePosition(if (after.column == max_column)
+        const text_model = vm.get_model.?(vm.context);
+        const line = @min(zone.after_line_number, text_model.getLineCount());
+        const max_column = text_model.getLineMaxColumn(line);
+        const after = text_model.validatePosition(Position.init(line, zone.after_column orelse max_column));
+        const before = text_model.validatePosition(if (after.column == max_column)
             Position.init(after.lineNumber + 1, 1)
         else
             Position.init(after.lineNumber, after.column + 1));
-        const converter = editor.converter.interface();
+        const converter = vm.coordinates_converter;
         const view_position = converter.convertModelPositionToViewPosition(converter.context, after, zone.after_column_affinity, true, false);
-        const visible = zone.show_in_hidden_areas or editor.isModelLineVisible(before.lineNumber);
+        const visible = zone.show_in_hidden_areas or converter.modelPositionIsVisible(converter.context, before);
         return .{
             .after_view_line = view_position.lineNumber,
             .height = if (visible) zone.height_in_lines else 0,
@@ -121,7 +121,7 @@ pub const ViewZones = struct {
         context: anytype,
         comptime callback: fn (@TypeOf(context), IViewZoneChangeAccessor) anyerror!void,
     ) !bool {
-        const editor = self.editor orelse return error.ViewZonePartNotAttached;
+        const view_context = self.view_context orelse return error.ViewZonePartNotAttached;
         const Transaction = struct {
             owner: *ViewZones,
             user_context: @TypeOf(context),
@@ -138,7 +138,7 @@ pub const ViewZones = struct {
             }
         };
         var transaction = Transaction{ .owner = self, .user_context = context };
-        _ = try editor.changeWhitespace(&transaction, Transaction.run);
+        _ = try view_context.view_model.changeWhitespace(&transaction, Transaction.run);
         return transaction.zones_changed;
     }
 
@@ -216,8 +216,8 @@ pub const ViewZones = struct {
 
     fn recomputeWhitespacesProps(self: *ViewZones) !void {
         if (self.zones.count() == 0) return;
-        const editor = self.editor.?;
-        const old = try editor.viewLayout().getWhitespaces(self.allocator);
+        const vm = self.view_context.?.view_model;
+        const old = try vm.view_layout.getWhitespaces(self.allocator);
         defer self.allocator.free(old);
         const Transaction = struct {
             zones: *ViewZones,
@@ -234,7 +234,7 @@ pub const ViewZones = struct {
                 }
             }
         };
-        try editor.changeWhitespace(Transaction{ .zones = self, .old = old }, Transaction.run);
+        try vm.changeWhitespace(Transaction{ .zones = self, .old = old }, Transaction.run);
     }
 
     fn onLineMappingChanged(context: *anyopaque, _: *const events.ViewLineMappingChangedEvent) bool {
@@ -321,7 +321,7 @@ pub const ViewZones = struct {
             return err;
         }
         self.releaseRetiredNodes(host);
-        const viewport_height = if (self.editor) |editor| editor.textHeight() else 0;
+        const viewport_height: usize = if (self.view_context) |context| @intCast(@max(0, context.view_layout.getCurrentViewport().height)) else 0;
         for (self.zones.values()) |*zone| {
             const left = if (zone.delegate.full_editor_width) 0 else gutter;
             const width = text_width + if (zone.delegate.full_editor_width) gutter else 0;

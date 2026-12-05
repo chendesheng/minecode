@@ -2,7 +2,6 @@
 // and onDidVisibleEditorsChange in
 // src/vs/workbench/services/editor/browser/editorService.ts.
 // Terminal groups retain one pane per tab and expose their mounted pane.
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const resource_uri = @import("../../../../base/common/stdUri.zig");
 const ui = @import("ui");
@@ -52,9 +51,8 @@ pub const EditorService = struct {
             documents.deinit(a);
         }
         const Collector = struct {
-            fn add(list: *std.ArrayList(*Document), allocator: std.mem.Allocator, editor: *Editor, include: bool) !void {
-                if (editor.read_only or !editor.isDirty()) return;
-                const document = editor.document;
+            fn add(list: *std.ArrayList(*Document), allocator: std.mem.Allocator, document: *Document, include: bool) !void {
+                if (!document.isDirty()) return;
                 if (!include and std.mem.eql(u8, document.model.uri().scheme, "untitled")) return;
                 if (std.mem.indexOfScalar(*Document, list.items, document) != null) return;
                 try list.append(allocator, document);
@@ -64,10 +62,10 @@ pub const EditorService = struct {
         for (self.part.group_views.items) |pane| for (pane.tabs.items) |tab| {
             if (tab.multi_diff) |multi| {
                 for (0..multi.vtable.count(multi.context)) |entry_index| if (multi.vtable.entry(multi.context, entry_index).modified) |side| {
-                    if (side.fileInput()) |input| try Collector.add(&documents, a, input.editor, include_untitled);
+                    if (side.fileInput()) |input| try Collector.add(&documents, a, input.document, include_untitled);
                 };
             } else if (tab.file_input != null or tab.diff != null or tab.text_resource_input != null) {
-                try Collector.add(&documents, a, tab.editor, include_untitled);
+                if (!tab.editor.read_only) try Collector.add(&documents, a, tab.editor.document, include_untitled);
             }
         };
         const SaveWait = struct {
@@ -106,12 +104,17 @@ pub const EditorService = struct {
     /// Resolves an already-open input from the groups before opening a second
     /// model or reading the resource. The URI identity boundary is shared.
     pub fn findOpenFileInput(self: EditorService, io: std.Io, path: []const u8) ?*FileEditorInput {
+        const tab = self.findOpenFileTab(io, path) orelse return null;
+        return tab.file_input;
+    }
+
+    pub fn findOpenFileTab(self: EditorService, io: std.Io, path: []const u8) ?*Tab {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 const input = tab.file_input orelse continue;
-                if (!text_files.samePath(self.part.allocator, io, input.editor.path, path)) continue;
+                if (!text_files.samePath(self.part.allocator, io, input.document.path, path)) continue;
                 if (!pane.group.model.contains(.{ .input = &input.base }, .{})) continue;
-                return input;
+                return tab;
             }
         }
         return null;
@@ -129,13 +132,13 @@ pub const EditorService = struct {
                         for ([_]?text_diff_editor_mod.SideInput{ entry.original, entry.modified }) |maybe_side| {
                             const side = maybe_side orelse continue;
                             const input = side.fileInput() orelse continue;
-                            if (text_files.samePath(self.part.allocator, io, input.editor.path, path)) return input;
+                            if (text_files.samePath(self.part.allocator, io, input.document.path, path)) return input;
                         }
                     }
                 } else if (tab.diff) |diff| {
                     for ([_]text_diff_editor_mod.SideInput{ diff.original_input, diff.modified_input }) |side| {
                         const input = side.fileInput() orelse continue;
-                        if (text_files.samePath(self.part.allocator, io, input.editor.path, path)) return input;
+                        if (text_files.samePath(self.part.allocator, io, input.document.path, path)) return input;
                     }
                 }
             }
@@ -152,7 +155,7 @@ pub const EditorService = struct {
         const resolved = resource orelse return true;
         if (resolved.is_working_file) {
             const file = side.fileInput() orelse return false;
-            return text_files.samePath(self.part.allocator, io, file.editor.path, resolved.path);
+            return text_files.samePath(self.part.allocator, io, file.document.path, resolved.path);
         }
         if (side.fileInput() != null) return false;
         const key = @import("../../../../base/common/stdUri.zig").resourceKey(self.part.allocator, resolved.uri) catch return false;
@@ -173,18 +176,17 @@ pub const EditorService = struct {
         return null;
     }
 
-    fn resolveDiffSide(self: EditorService, io: std.Io, resource: ?diff_provider.SnapshotSource.Resource, text: []const u8, width: usize, height: usize, created: *?*FileEditorInput) !text_diff_editor_mod.SideSource {
+    fn resolveDiffSide(self: EditorService, io: std.Io, resource: ?diff_provider.SnapshotSource.Resource, text: []const u8, created: *?*FileEditorInput) !text_diff_editor_mod.SideSource {
         const resolver = if (self.opening) |opening| opening.text_model_resolver else null;
         const resolved = resource orelse return .{ .resolver = resolver };
         if (!resolved.is_working_file) return .{ .resource = resolved.uri, .encoding = resolved.encoding, .resolver = resolver };
         if (self.findResolvedFileInput(io, resolved.path)) |input| return .{ .file = input, .resolver = resolver };
-        const editor = if (self.opening) |opening| try opening.createResolvedFileEditor(resolved, text, width, height) else try editor_all.createFromTextWithOptions(self.part.allocator, io, text, resolved.path, width, height, .{ .reserve_scrollbar = true });
-        errdefer {
-            editor.deinit();
-            self.part.allocator.destroy(editor);
-        }
-        if (self.opening) |opening| opening.host.configure_editor(opening.host.context, editor);
-        const input = try FileEditorInput.init(self.part.allocator, editor);
+        const document = if (self.opening) |opening|
+            try opening.resolveFileDocument(resolved, text)
+        else
+            try editor_mod.EditorDocument.createFromText(self.part.allocator, io, resolved.path, text, null);
+        defer document.release();
+        const input = try FileEditorInput.init(self.part.allocator, document);
         created.* = input;
         return .{ .file = input, .resolver = resolver };
     }
@@ -214,11 +216,12 @@ pub const EditorService = struct {
     /// outcomes. Input/pane ownership changes exactly once.
     pub fn openTextEditor(self: EditorService, factory: editor_pane.EditorViewFactory, editor: *Editor, options: OpenOptions, images: *ui.image.Runtime) !OpenedTextEditor {
         const allocator = self.part.allocator;
-        const input = FileEditorInput.init(allocator, editor) catch |err| {
+        var editor_owned = true;
+        defer if (editor_owned) {
             editor.deinit();
             allocator.destroy(editor);
-            return err;
         };
+        const input = try FileEditorInput.init(allocator, editor.document);
         var input_owned = true;
         defer if (input_owned) input.deinit();
         const opened = try self.part.service.openEditor(&input.base, null, .{ .open = .{ .pinned = options.pinned, .active = true } });
@@ -235,7 +238,8 @@ pub const EditorService = struct {
             if (owned_tab) |tab| tab.deinit();
         }
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
-        const tab = try Tab.initFromInput(factory, allocator, input);
+        const tab = try Tab.initFromInput(factory, allocator, input, editor);
+        editor_owned = false;
         input_owned = false;
         owned_tab = tab;
         tab.setImageRuntime(images);
@@ -248,7 +252,7 @@ pub const EditorService = struct {
     pub fn openDiffSide(self: EditorService, input: text_diff_editor_mod.SideInput) !void {
         const opening = self.opening orelse return error.EditorOpeningUnavailable;
         switch (input) {
-            .file => |file| try opening.openPathWithOptions(file.editor.path, .{ .force_text = true }),
+            .file => |file| try opening.openPathWithOptions(file.document.path, .{ .force_text = true }),
             .resource => |resource| try opening.openTextResourceInput(resource),
         }
     }
@@ -308,13 +312,13 @@ pub const EditorService = struct {
             defer if (created_original) |input| input.deinit();
             var created_modified: ?*FileEditorInput = null;
             defer if (created_modified) |input| input.deinit();
-            const original = try self.resolveDiffSide(io, resources.original, original_text, dims.width, dims.height, &created_original);
+            const original = try self.resolveDiffSide(io, resources.original, original_text, &created_original);
             const modified = if (original.file) |file| blk_side: {
                 if (resources.modified) |resolved| {
-                    if (resolved.is_working_file and text_files.samePath(self.part.allocator, io, file.editor.path, resolved.path)) break :blk_side text_diff_editor_mod.SideSource{ .file = file, .resolver = original.resolver };
+                    if (resolved.is_working_file and text_files.samePath(self.part.allocator, io, file.document.path, resolved.path)) break :blk_side text_diff_editor_mod.SideSource{ .file = file, .resolver = original.resolver };
                 }
-                break :blk_side try self.resolveDiffSide(io, resources.modified, modified_text, dims.width, dims.height, &created_modified);
-            } else try self.resolveDiffSide(io, resources.modified, modified_text, dims.width, dims.height, &created_modified);
+                break :blk_side try self.resolveDiffSide(io, resources.modified, modified_text, &created_modified);
+            } else try self.resolveDiffSide(io, resources.modified, modified_text, &created_modified);
             const view = try editor_pane.DiffView.createWithSources(
                 factory,
                 self.part.allocator,
@@ -601,7 +605,7 @@ pub const EditorOpening = struct {
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
         dispose_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) void = null,
         register_working_copy: *const fn (*anyopaque, *Tab) void,
-        change_working_copy: ?*const fn (*anyopaque, *Editor, bool) void = null,
+        change_working_copy: ?*const fn (*anyopaque, *editor_mod.EditorDocument, bool) void = null,
         discard_tab: *const fn (*anyopaque, *Tab) void,
         request_close_editor: ?*const fn (*anyopaque, GroupIdentifier, *EditorInput, bool) anyerror!void = null,
         focus_editor: *const fn (*anyopaque) void,
@@ -850,17 +854,16 @@ pub const EditorOpening = struct {
         model.attachWorker(try self.ensureDiffWorker(), &self.diff_cache, self.window_events);
     }
 
-    fn createResolvedFileEditor(self: *EditorOpening, resource: diff_provider.SnapshotSource.Resource, text: []const u8, width: usize, height: usize) !*Editor {
-        if (try self.text_model_resolver.acquireExisting(resource.uri)) |value| {
-            var reference = value;
-            defer reference.dispose();
-            return editor_all.createViewFromDocument(TextModelResolverService.documentOf(reference), width, height, .{ .reserve_scrollbar = true });
-        }
-        var reference = try self.text_model_resolver.createResolvedModelReference(resource.uri, resource.path, text, false);
+    fn resolveFileDocument(self: *EditorOpening, resource: diff_provider.SnapshotSource.Resource, text: []const u8) !*editor_mod.EditorDocument {
+        const existing = try self.text_model_resolver.acquireExisting(resource.uri);
+        var reference = existing orelse try self.text_model_resolver.createResolvedModelReference(resource.uri, resource.path, text, false);
         defer reference.dispose();
-        const editor = try editor_all.createViewFromDocument(TextModelResolverService.documentOf(reference), width, height, .{ .reserve_scrollbar = true });
-        if (resource.encoding) |name| editor.setEncoding(name);
-        return editor;
+        const document = TextModelResolverService.documentOf(reference);
+        if (existing == null) {
+            if (resource.encoding) |name| document.setEncoding(name);
+        }
+        document.retain();
+        return document;
     }
 
     /// Consumes the provider's virtual document source on all outcomes.
@@ -1107,7 +1110,6 @@ pub const EditorOpening = struct {
         tab_owned = false;
         mounted = true;
         self.host.configure_tab(self.host.context, tab);
-        if (self.language_features.*) |features| tab.attachLanguageRegistry(features);
         tab.ensureControllers() catch {};
         tab.focusEditor();
         self.host.focus_editor(self.host.context);
@@ -1119,7 +1121,7 @@ pub const EditorOpening = struct {
             try self.finishTextEditorOpen(path, try service.openExistingFileInput(mounted, options), options);
         } else {
             const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
-            const editor = try Editor.createViewFromEditorWithOptions(existing.editor, size.width, size.height, .{ .reserve_scrollbar = true });
+            const editor = try Editor.createViewFromDocument(existing.document, size.width, size.height, .{ .reserve_scrollbar = true });
             try self.openCreatedTextEditor(path, editor, options);
         }
     }
@@ -1137,7 +1139,7 @@ pub const EditorOpening = struct {
             const document = TextModelResolverService.documentOf(reference);
             if (document != editor.document) {
                 const size = (self.part.activeView() orelse return error.GroupPaneMissing).contentDimensions();
-                actual = try editor_all.createViewFromDocument(document, size.width, size.height, .{ .reserve_scrollbar = true });
+                actual = try Editor.createViewFromDocument(document, size.width, size.height, .{ .reserve_scrollbar = true });
                 editor.deinit();
                 self.allocator.destroy(editor);
             }
@@ -1155,7 +1157,6 @@ pub const EditorOpening = struct {
                 self.host.configure_tab(self.host.context, tab);
                 self.host.register_working_copy(self.host.context, tab);
             }
-            if (self.language_features.*) |features| tab.attachLanguageRegistry(features);
             try tab.ensureControllers();
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
@@ -1164,7 +1165,7 @@ pub const EditorOpening = struct {
         }
         try self.history.add(path);
         self.pruneTabs(opened.pane);
-        if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback(tab.editor);
+        if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback(tab.editor.interface());
     }
 
     fn revealUtf16Position(editor: *Editor, position: @import("../../../../editor/common/core/position.zig").Position) !void {
@@ -1209,7 +1210,7 @@ pub const EditorOpening = struct {
         if (try self.text_model_resolver.acquireExisting(resource)) |reference| {
             var held = reference;
             defer held.dispose();
-            const editor = try editor_all.createViewFromDocument(TextModelResolverService.documentOf(held), size.width, size.height, .{ .reserve_scrollbar = true });
+            const editor = try Editor.createViewFromDocument(TextModelResolverService.documentOf(held), size.width, size.height, .{ .reserve_scrollbar = true });
             return self.openCreatedTextEditor(path, editor, options);
         }
         var loaded = try self.text_file_service.resolve(path, true);
@@ -1235,7 +1236,7 @@ pub const EditorOpening = struct {
             outer: for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {
                     const input = tab.file_input orelse continue;
-                    if (!self.samePath(input.editor.path, item.resource)) continue;
+                    if (!self.samePath(input.document.path, item.resource)) continue;
                     replacement = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = item.options.pinned, .active = true }, self.group_actions.transfer.copy);
                     break :outer;
                 }
@@ -1277,7 +1278,7 @@ pub const EditorOpening = struct {
             const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse try self.group_actions.newEmptyGroup(direction);
             for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {
-                    const resource = if (tab.file_input) |input| input.editor.path else tab.imagePath() orelse continue;
+                    const resource = if (tab.file_input) |input| input.document.path else tab.imagePath() orelse continue;
                     if (!self.samePath(resource, path)) continue;
                     const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true }, self.group_actions.transfer.copy);
                     try destination.activateTab(copy);
@@ -1285,7 +1286,7 @@ pub const EditorOpening = struct {
                         try active.ensureControllers();
                         if (options.selection_model) |selection| try active.editor.setSelection(selection);
                         if (options.selection_range_utf16) |selection| try revealUtf16Range(active.editor, selection);
-                        if (options.on_text_editor_opened) |opened| opened(active.editor);
+                        if (options.on_text_editor_opened) |opened| opened(active.editor.interface());
                     }
                     destination.focus();
                     try self.history.add(path);
@@ -1452,7 +1453,7 @@ pub const EditorOpening = struct {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
             if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
-            if (options.on_text_editor_opened) |callback| callback(tab.editor);
+            if (options.on_text_editor_opened) |callback| callback(tab.editor.interface());
         };
     }
 
@@ -1485,11 +1486,11 @@ pub const EditorOpening = struct {
         var content = job.awaitResult() catch return false;
         defer content.deinit(self.allocator);
         const input = self.findOpenInput(job.path) orelse return false;
-        if (input.editor.isDirty()) {
-            input.editor.markConflict();
+        if (input.document.isDirty()) {
+            input.document.markConflict();
         } else {
             const TextFileEditorModel = @import("../../textfile/common/textFileEditorModel.zig").TextFileEditorModel;
-            if (TextFileEditorModel.fromDocument(input.editor.document)) |model| {
+            if (TextFileEditorModel.fromDocument(input.document)) |model| {
                 model.resolveFromContent(content.text, content.encoding, false) catch {};
             }
         }
@@ -1508,7 +1509,7 @@ pub const EditorOpening = struct {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        const editor = try editor_all.createWithLanguageCatalogFromLoadedText(
+        const editor = try Editor.createWithLanguageCatalogFromLoadedText(
             self.allocator,
             self.io,
             &resolved,
@@ -1565,8 +1566,8 @@ pub const EditorOpening = struct {
                 }
             }
             if (self.findOpenInput(change.resource)) |input| {
-                if (input.editor.isDirty()) {
-                    input.editor.markConflict();
+                if (input.document.isDirty()) {
+                    input.document.markConflict();
                 } else {
                     self.requestFileReload(change.resource);
                 }

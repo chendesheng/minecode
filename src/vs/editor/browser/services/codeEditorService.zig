@@ -1,6 +1,6 @@
 // Port of the editor registration, focused and active editor contracts in
 // src/vs/editor/browser/services/codeEditorService.ts.
-const Editor = @import("../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+pub const ICodeEditor = @import("../editorBrowser.zig").ICodeEditor;
 const IDiffEditor = @import("../editorBrowser.zig").IDiffEditor;
 const ServiceIdentifier = @import("../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier;
 const std = @import("std");
@@ -33,20 +33,20 @@ pub const OpenCodeEditorOptions = struct {
     selection_utf16: ?Range = null,
     pinned: bool = false,
     side_by_side: bool = false,
-    on_opened: ?*const fn (*Editor) void = null,
+    on_opened: ?*const fn (ICodeEditor) void = null,
 };
 
 pub const ICodeEditorService = struct {
     context: *anyopaque,
-    focused: *const fn (*anyopaque) ?*Editor,
-    active: *const fn (*anyopaque) ?*Editor,
+    focused: *const fn (*anyopaque) ?ICodeEditor,
+    active: *const fn (*anyopaque) ?ICodeEditor,
     focused_diff: ?*const fn (*anyopaque) ?IDiffEditor = null,
     add_diff_editor: ?*const fn (*anyopaque, IDiffEditor) anyerror!void = null,
     remove_diff_editor: ?*const fn (*anyopaque, IDiffEditor) void = null,
     list_diff_editors: ?*const fn (*anyopaque) []const IDiffEditor = null,
-    add_code_editor: ?*const fn (*anyopaque, *Editor) anyerror!void = null,
-    remove_code_editor: ?*const fn (*anyopaque, *Editor) void = null,
-    list_code_editors: ?*const fn (*anyopaque) []const *Editor = null,
+    add_code_editor: ?*const fn (*anyopaque, ICodeEditor) anyerror!void = null,
+    remove_code_editor: ?*const fn (*anyopaque, ICodeEditor) void = null,
+    list_code_editors: ?*const fn (*anyopaque) []const ICodeEditor = null,
     open_code_editor: ?*const fn (*anyopaque, OpenCodeEditorOptions) anyerror!void = null,
     register_decoration_type: ?*const fn (*anyopaque, []const u8, std.json.Value) anyerror!void = null,
     remove_decoration_type: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
@@ -84,15 +84,15 @@ pub const ICodeEditorService = struct {
         if (self.clear_editor_decorations) |clear| clear(self.context);
     }
 
-    pub fn addCodeEditor(self: ICodeEditorService, editor: *Editor) !void {
+    pub fn addCodeEditor(self: ICodeEditorService, editor: ICodeEditor) !void {
         if (self.add_code_editor) |add| try add(self.context, editor);
     }
 
-    pub fn removeCodeEditor(self: ICodeEditorService, editor: *Editor) void {
+    pub fn removeCodeEditor(self: ICodeEditorService, editor: ICodeEditor) void {
         if (self.remove_code_editor) |remove| remove(self.context, editor);
     }
 
-    pub fn listCodeEditors(self: ICodeEditorService) []const *Editor {
+    pub fn listCodeEditors(self: ICodeEditorService) []const ICodeEditor {
         if (self.list_code_editors) |list| return list(self.context);
         return &.{};
     }
@@ -110,7 +110,7 @@ pub const ICodeEditorService = struct {
         return &.{};
     }
 
-    pub fn getFocusedCodeEditor(self: ICodeEditorService) ?*Editor {
+    pub fn getFocusedCodeEditor(self: ICodeEditorService) ?ICodeEditor {
         return self.focused(self.context);
     }
 
@@ -119,7 +119,7 @@ pub const ICodeEditorService = struct {
         return find(self.context);
     }
 
-    pub fn getActiveCodeEditor(self: ICodeEditorService) ?*Editor {
+    pub fn getActiveCodeEditor(self: ICodeEditorService) ?ICodeEditor {
         return self.active(self.context);
     }
 

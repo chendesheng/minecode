@@ -31,7 +31,7 @@ pub fn getOnTypeFormattingEdits(
     for (provider.auto_format_trigger_characters) |trigger| {
         if (std.mem.eql(u8, ch, trigger)) break;
     } else return &.{};
-    const raw = provider.provide_on_type_formatting_edits(provider.context, allocator, model, position, ch, options, token) catch return &.{};
+    const raw = provider.provide_on_type_formatting_edits(provider.context, allocator, model.interface(), position, ch, options, token) catch return &.{};
     try token.throwIfCancellationRequested();
     var result: std.ArrayList(languages.TextEdit) = .empty;
     const version = model.getVersionId();

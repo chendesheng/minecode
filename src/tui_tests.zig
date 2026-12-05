@@ -29,14 +29,14 @@ comptime {
     _ = @import("./tui/editorView.zig");
     _ = @import("./tui/editorView.test.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/contrib/helix/test/browser/helixExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/contrib/helix/test/browser/helixRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/contrib/helix/test/browser/helixWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/helix/test/helixWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
 }
 comptime {
-    _ = @import("./vs/workbench/contrib/vim/test/browser/vimExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/contrib/vim/test/browser/vimWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/contrib/vim/test/browser/vimRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/vim/test/vimExtension.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/vim/test/vimWindowCassette.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
+    _ = @import("extensions/vim/test/vimRuntime.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./tui/extensionStateStorage.zig");
     _ = @import("./tui/secretStorage.zig");
 }

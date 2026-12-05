@@ -6,7 +6,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Position = @import("./core/position.zig").Position;
 const ContiguousMultilineTokens = @import("./tokens/contiguousMultilineTokens.zig").ContiguousMultilineTokens;
-const TextModel = @import("./model/textModel.zig").TextModel;
+const ITextModel = @import("model.zig").ITextModel;
 const TokenPacked = @import("./tokens/lineTokens.zig").TokenPacked;
 const LanguageId = @import("./encodedTokenAttributes.zig").LanguageId;
 const Range = @import("./core/range.zig").Range;
@@ -233,7 +233,7 @@ pub const ITokenizationSupport = struct {
         /// allocations in `state_allocator`.
         tokenizeEncodedIncremental: ?*const fn (context: *anyopaque, io: std.Io, scratch: Allocator, state_allocator: Allocator, line: []const u8, hasEOL: bool, state: IState, prev_end_state: ?IState) anyerror!EncodedTokenizationResult = null,
         // Can be null if default background tokenization should be used.
-        createBackgroundTokenizer: ?*const fn (context: *anyopaque, textModel: *TextModel, store: IBackgroundTokenizationStore) IBackgroundTokenizer = null,
+        createBackgroundTokenizer: ?*const fn (context: *anyopaque, textModel: ITextModel, store: IBackgroundTokenizationStore) IBackgroundTokenizer = null,
         dispose: ?*const fn (context: *anyopaque) void = null,
     };
 
@@ -255,7 +255,7 @@ pub const ITokenizationSupport = struct {
         return self.tokenizeEncodedWithStateAllocator(io, scratch, state_allocator, line, hasEOL, state);
     }
 
-    pub fn createBackgroundTokenizer(self: ITokenizationSupport, textModel: *TextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {
+    pub fn createBackgroundTokenizer(self: ITokenizationSupport, textModel: ITextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {
         const create = self.vtable.createBackgroundTokenizer orelse return null;
         return create(self.context, textModel, store);
     }
@@ -320,7 +320,7 @@ pub const IBackgroundTokenizer = struct {
 // @internal
 pub const IBackgroundTokenizerFactory = struct {
     context: *anyopaque,
-    create: *const fn (context: *anyopaque, textModel: *TextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer,
+    create: *const fn (context: *anyopaque, textModel: ITextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer,
 };
 
 // @internal
@@ -433,10 +433,10 @@ pub const HoverCallback = struct {
 /// The contract between extensions and the hover feature.
 pub const HoverProvider = struct {
     context: *anyopaque,
-    request_hover: ?*const fn (*anyopaque, Allocator, *TextModel, Position, CancellationToken, ?*const HoverContext, HoverCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_hover: ?*const fn (*anyopaque, Allocator, ITextModel, Position, CancellationToken, ?*const HoverContext, HoverCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     provide_hover: *const fn (
         context: *anyopaque,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
         hover_context: ?*const HoverContext,
@@ -465,11 +465,11 @@ pub const DocumentHighlight = struct {
 pub const DocumentHighlightProvider = struct {
     context: *anyopaque,
     textual_fallback: bool = false,
-    request_document_highlights: ?*const fn (*anyopaque, Allocator, *TextModel, Position, CancellationToken, DocumentHighlightCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_document_highlights: ?*const fn (*anyopaque, Allocator, ITextModel, Position, CancellationToken, DocumentHighlightCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     provide_document_highlights: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror!?[]const DocumentHighlight,
@@ -494,8 +494,8 @@ pub const MultiDocumentHighlightCallback = struct {
 
 pub const MultiDocumentHighlightProvider = struct {
     context: *anyopaque,
-    request_multi_document_highlights: ?*const fn (*anyopaque, Allocator, *TextModel, Position, []const *TextModel, CancellationToken, MultiDocumentHighlightCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
-    provide_multi_document_highlights: *const fn (*anyopaque, Allocator, *TextModel, Position, []const *TextModel, CancellationToken) anyerror!?[]const MultiDocumentHighlight,
+    request_multi_document_highlights: ?*const fn (*anyopaque, Allocator, ITextModel, Position, []const ITextModel, CancellationToken, MultiDocumentHighlightCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    provide_multi_document_highlights: *const fn (*anyopaque, Allocator, ITextModel, Position, []const ITextModel, CancellationToken) anyerror!?[]const MultiDocumentHighlight,
 };
 
 pub const InlayHintKind = enum(u8) { Type = 1, Parameter = 2 };
@@ -530,8 +530,8 @@ pub const InlayHintsProvider = struct {
     context: *anyopaque,
     display_name: []const u8 = "",
     on_did_change: ?*@import("../../base/common/event.zig").Emitter(void) = null,
-    request_inlay_hints: *const fn (*anyopaque, Allocator, *TextModel, Range, InlayHintsCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
-    resolve_inlay_hint: ?*const fn (*anyopaque, Allocator, *TextModel, InlayHint, ResolveInlayHintCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_inlay_hints: *const fn (*anyopaque, Allocator, ITextModel, Range, InlayHintsCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
+    resolve_inlay_hint: ?*const fn (*anyopaque, Allocator, ITextModel, InlayHint, ResolveInlayHintCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
 };
 
 pub const SemanticTokensLegend = struct {
@@ -544,14 +544,14 @@ pub const DocumentSemanticTokensProvider = struct {
     context: *anyopaque,
     legend: SemanticTokensLegend,
     on_did_change: ?*@import("../../base/common/event.zig").Emitter(void) = null,
-    request_document_semantic_tokens: *const fn (*anyopaque, Allocator, *TextModel, ?u32, SemanticTokensCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
+    request_document_semantic_tokens: *const fn (*anyopaque, Allocator, ITextModel, ?u32, SemanticTokensCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
     release_document_semantic_tokens: *const fn (*anyopaque, u32) void,
 };
 pub const DocumentRangeSemanticTokensProvider = struct {
     context: *anyopaque,
     legend: SemanticTokensLegend,
     on_did_change: ?*@import("../../base/common/event.zig").Emitter(void) = null,
-    request_document_range_semantic_tokens: *const fn (*anyopaque, Allocator, *TextModel, Range, SemanticTokensCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
+    request_document_range_semantic_tokens: *const fn (*anyopaque, Allocator, ITextModel, Range, SemanticTokensCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable,
 };
 
 pub const SignatureHelpTriggerKind = enum(u8) { Invoke = 1, TriggerCharacter = 2, ContentChange = 3 };
@@ -596,8 +596,8 @@ pub const SignatureHelpProvider = struct {
     context: *anyopaque,
     trigger_characters: []const []const u8 = &.{},
     retrigger_characters: []const []const u8 = &.{},
-    provide_signature_help: *const fn (*anyopaque, Allocator, *TextModel, Position, SignatureHelpContext, CancellationToken) anyerror!?SignatureHelpResult,
-    request_signature_help: ?*const fn (*anyopaque, Allocator, *TextModel, Position, SignatureHelpContext, SignatureHelpCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
+    provide_signature_help: *const fn (*anyopaque, Allocator, ITextModel, Position, SignatureHelpContext, CancellationToken) anyerror!?SignatureHelpResult,
+    request_signature_help: ?*const fn (*anyopaque, Allocator, ITextModel, Position, SignatureHelpContext, SignatureHelpCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
 };
 
 /// Upstream FoldingRange uses one-based line numbers and an optional kind.
@@ -615,8 +615,8 @@ pub const FoldingRangeProvider = struct {
     context: *anyopaque,
     id: []const u8 = "",
     on_did_change: ?*@import("../../base/common/event.zig").Emitter(void) = null,
-    provide_folding_ranges: *const fn (*anyopaque, Allocator, *TextModel, CancellationToken) anyerror!?[]const FoldingRange,
-    request_folding_ranges: ?*const fn (*anyopaque, Allocator, *TextModel, FoldingRangesCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
+    provide_folding_ranges: *const fn (*anyopaque, Allocator, ITextModel, CancellationToken) anyerror!?[]const FoldingRange,
+    request_folding_ranges: ?*const fn (*anyopaque, Allocator, ITextModel, FoldingRangesCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
 };
 
 /// Port of `SelectionRange` from
@@ -640,7 +640,7 @@ pub const SelectionRangeProvider = struct {
     provide_selection_ranges: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         token: CancellationToken,
     ) anyerror![]const []const SelectionRange,
@@ -648,7 +648,7 @@ pub const SelectionRangeProvider = struct {
     request_selection_ranges: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         callback: SelectionRangesCallback,
     ) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
@@ -683,7 +683,7 @@ pub const DefinitionProvider = struct {
     provide_definition: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror![]LocationLink,
@@ -695,7 +695,7 @@ pub const DeclarationProvider = struct {
     provide_declaration: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror![]LocationLink,
@@ -707,7 +707,7 @@ pub const ImplementationProvider = struct {
     provide_implementation: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror![]LocationLink,
@@ -719,7 +719,7 @@ pub const TypeDefinitionProvider = struct {
     provide_type_definition: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror![]LocationLink,
@@ -738,7 +738,7 @@ pub const ReferenceProvider = struct {
     provide_references: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         reference_context: ReferenceContext,
         token: CancellationToken,
@@ -816,13 +816,13 @@ pub const LinkProvider = struct {
     provide_links: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         token: CancellationToken,
     ) anyerror!?LinksList,
     request_links: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: DocumentLinksCallback,
     ) anyerror!?IDisposable = null,
     resolve_link: ?*const fn (
@@ -856,11 +856,11 @@ pub const DocumentSymbolCallback = struct {
 pub const DocumentSymbolProvider = struct {
     context: *anyopaque,
     display_name: []const u8 = "",
-    request_document_symbols: ?*const fn (*anyopaque, Allocator, *TextModel, DocumentSymbolCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_document_symbols: ?*const fn (*anyopaque, Allocator, ITextModel, DocumentSymbolCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     provide_document_symbols: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         token: CancellationToken,
     ) anyerror![]const DocumentSymbol,
 };
@@ -883,7 +883,7 @@ pub const DocumentFormattingEditProvider = struct {
     provide_document_formatting_edits: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         options: FormattingOptions,
         token: CancellationToken,
     ) anyerror![]const TextEdit,
@@ -897,7 +897,7 @@ pub const DocumentRangeFormattingEditProvider = struct {
     provide_document_range_formatting_edits: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         range: Range,
         options: FormattingOptions,
         token: CancellationToken,
@@ -911,7 +911,7 @@ pub const OnTypeFormattingEditProvider = struct {
     provide_on_type_formatting_edits: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         ch: []const u8,
         options: FormattingOptions,
@@ -928,6 +928,8 @@ pub const Command = struct {
 };
 
 /// Native ICommandService execution of a language-provider command DTO.
+pub const provider_command_host_id = @import("../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(CommandHost, "providerCommandHost");
+
 pub const CommandHost = struct {
     context: *anyopaque,
     execute: *const fn (*anyopaque, Command) anyerror!void,
@@ -959,10 +961,10 @@ pub const CodeLensResolveCallback = struct {
 pub const CodeLensProvider = struct {
     context: *anyopaque,
     on_did_change: ?*@import("../../base/common/event.zig").Emitter(void) = null,
-    provide_code_lenses: *const fn (*anyopaque, Allocator, *TextModel, CancellationToken) anyerror!?CodeLensList,
-    request_code_lenses: ?*const fn (*anyopaque, Allocator, *TextModel, CodeLensCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
-    resolve_code_lens: ?*const fn (*anyopaque, Allocator, *TextModel, CodeLens, CancellationToken) anyerror!?CodeLens = null,
-    request_resolve_code_lens: ?*const fn (*anyopaque, Allocator, *TextModel, CodeLens, CodeLensResolveCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    provide_code_lenses: *const fn (*anyopaque, Allocator, ITextModel, CancellationToken) anyerror!?CodeLensList,
+    request_code_lenses: ?*const fn (*anyopaque, Allocator, ITextModel, CodeLensCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    resolve_code_lens: ?*const fn (*anyopaque, Allocator, ITextModel, CodeLens, CancellationToken) anyerror!?CodeLens = null,
+    request_resolve_code_lens: ?*const fn (*anyopaque, Allocator, ITextModel, CodeLens, CodeLensResolveCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
 };
 
 /// Resource edit contracts from `languages.ts`. A foreign text range stays
@@ -1011,10 +1013,10 @@ pub const RenameLocationCallback = struct { context: *anyopaque, complete: *cons
 pub const RenameEditCallback = struct { context: *anyopaque, complete: *const fn (*anyopaque, anyerror!?RenameEdit) void };
 pub const RenameProvider = struct {
     context: *anyopaque,
-    resolve_rename_location: ?*const fn (*anyopaque, Allocator, *TextModel, Position, CancellationToken) anyerror!?RenameLocation = null,
-    provide_rename_edits: *const fn (*anyopaque, Allocator, *TextModel, Position, []const u8, CancellationToken) anyerror!?RenameEdit,
-    request_rename_location: ?*const fn (*anyopaque, Allocator, *TextModel, Position, RenameLocationCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
-    request_rename_edits: ?*const fn (*anyopaque, Allocator, *TextModel, Position, []const u8, RenameEditCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
+    resolve_rename_location: ?*const fn (*anyopaque, Allocator, ITextModel, Position, CancellationToken) anyerror!?RenameLocation = null,
+    provide_rename_edits: *const fn (*anyopaque, Allocator, ITextModel, Position, []const u8, CancellationToken) anyerror!?RenameEdit,
+    request_rename_location: ?*const fn (*anyopaque, Allocator, ITextModel, Position, RenameLocationCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_rename_edits: ?*const fn (*anyopaque, Allocator, ITextModel, Position, []const u8, RenameEditCallback) anyerror!@import("../../base/common/lifecycle.zig").IDisposable = null,
 };
 
 /// Port of the code-action contracts in `languages.ts`. Workspace edit DTOs
@@ -1057,13 +1059,13 @@ pub const CodeActionProvider = struct {
     extension_id: []const u8 = "",
     provided_kinds: ?[]const []const u8 = null,
     documentation: []const CodeActionDocumentation = &.{},
-    request_code_actions: ?*const fn (*anyopaque, Allocator, *TextModel, Range, CodeActionContext, CancellationToken, CodeActionCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
+    request_code_actions: ?*const fn (*anyopaque, Allocator, ITextModel, Range, CodeActionContext, CancellationToken, CodeActionCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     resolve_code_action: ?*const fn (*anyopaque, Allocator, CodeAction, CancellationToken) anyerror!?CodeAction = null,
     request_resolve_code_action: ?*const fn (*anyopaque, Allocator, CodeAction, CancellationToken, ResolveCodeActionCallback) anyerror!?@import("../../base/common/lifecycle.zig").IDisposable = null,
     provide_code_actions: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         range: Range,
         action_context: CodeActionContext,
         token: CancellationToken,
@@ -1161,7 +1163,7 @@ pub const DocumentPasteEditProvider = struct {
     prepare_document_paste: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         ranges: []const Range,
         data: *const data_transfer.VSDataTransfer,
         token: CancellationToken,
@@ -1170,7 +1172,7 @@ pub const DocumentPasteEditProvider = struct {
     provide_document_paste_edits: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         ranges: []const Range,
         data: *const data_transfer.VSDataTransfer,
         paste_context: DocumentPasteContext,
@@ -1234,7 +1236,7 @@ pub const DocumentDropEditProvider = struct {
     provide_document_drop_edits: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         data: *const data_transfer.VSDataTransfer,
         token: CancellationToken,

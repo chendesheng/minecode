@@ -4,6 +4,18 @@
 const ui = @import("ui");
 pub const base: u16 = 0x0160;
 pub const Class = enum(u16) { monaco_editor_overlaymessage = base, message };
+const editor_theme = @import("../../../common/editorTheme.zig");
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+
+pub fn resolveTheme(theme: ?IColorTheme) Colors {
+    if (theme == null) return .{};
+    return .{
+        .foreground = editor_theme.resolveColor(theme, "editorHoverWidget.foreground", .{ 204, 204, 204 }),
+        .background = editor_theme.resolveColor(theme, "editorHoverWidget.background", .{ 37, 37, 38 }),
+        .border = editor_theme.resolveColor(theme, "inputValidation.infoBorder", .{ 0, 122, 204 }),
+    };
+}
+
 pub const Colors = struct {
     foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
     background: ui.Color = .{ .r = 37, .g = 37, .b = 38 },

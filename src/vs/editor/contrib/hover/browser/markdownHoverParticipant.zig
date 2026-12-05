@@ -483,7 +483,7 @@ pub const MarkdownHoverParticipant = struct {
                 return;
             };
             if (source.provider.request_hover) |request| {
-                const pending = request(source.provider.context, self.arena.allocator(), self.owner.model, source.position, token, &ctx, .{ .context = self, .complete = ready }) catch |err| blk: {
+                const pending = request(source.provider.context, self.arena.allocator(), self.owner.model.interface(), source.position, token, &ctx, .{ .context = self, .complete = ready }) catch |err| blk: {
                     ready(self, err);
                     break :blk null;
                 };
@@ -493,7 +493,7 @@ pub const MarkdownHoverParticipant = struct {
                     self.pending = pending;
                     if (pending == null) ready(self, null);
                 }
-            } else ready(self, source.provider.provide_hover(source.provider.context, self.owner.model, source.position, token, &ctx));
+            } else ready(self, source.provider.provide_hover(source.provider.context, self.owner.model.interface(), source.position, token, &ctx));
             self.starting = false;
             if (self.completed or self.canceled) self.dispose();
         }

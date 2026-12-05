@@ -2,6 +2,7 @@
 // `vscode/src/vs/editor/test/browser/widget/diffEditorWidget.test.ts`.
 // The test root supplies the real terminal View. No test assertions or
 // widget behavior are replaced by a mock to remove the import boundary.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const folding_contribution = @import("../../../contrib/folding/browser/folding.zig").FoldingController;
 const editor_all = @import("../../../editor.all.zig");
 const std = @import("std");
@@ -47,8 +48,8 @@ pub fn Tests(comptime View: type) type {
             defer widget.destroy();
             const original_control = widget.original_editor;
             const modified_control = widget.modified_editor;
-            try testing.expectEqual(original_control, widget.interface().getOriginalEditor().?);
-            try testing.expectEqual(modified_control, widget.interface().getModifiedEditor().?);
+            try testing.expectEqual(original_control.interface(), widget.interface().getOriginalEditor().?);
+            try testing.expectEqual(modified_control.interface(), widget.interface().getModifiedEditor().?);
             try testing.expect(widget.interface().getDiffComputationResult() == null);
             var binding: DiffEditorWidget.ModelBinding = .{
                 .original = original,
@@ -108,7 +109,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(original_view, widget.original_view);
             try testing.expectEqual(original.model, widget.originalModel());
             try testing.expectEqual(second.model, widget.modifiedModel());
-            try testing.expectEqual(@as(usize, 0), first.editors.items.len);
+            try testing.expectEqual(@as(usize, 0), first.views.items.len);
             try testing.expectEqual(@as(usize, 0), changes.original);
             try testing.expectEqual(@as(usize, 1), changes.modified);
             try testing.expect(changes.direct);
@@ -122,8 +123,8 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(widget.state() == null and widget.getViewModel() == null);
             try testing.expect(!widget.accessible_viewer.visible());
             try testing.expect(!original_control.hasModel() and !modified_control.hasModel());
-            try testing.expectEqual(original_control, widget.interface().getOriginalEditor().?);
-            try testing.expectEqual(modified_control, widget.interface().getModifiedEditor().?);
+            try testing.expectEqual(original_control.interface(), widget.interface().getOriginalEditor().?);
+            try testing.expectEqual(modified_control.interface(), widget.interface().getModifiedEditor().?);
             try testing.expect(widget.interface().getDiffComputationResult() == null);
             try testing.expectEqual(@as(usize, 3), changes.diff);
         }
@@ -2007,7 +2008,7 @@ pub fn Tests(comptime View: type) type {
             const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
             const Cache = @import("../../../contrib/codelens/browser/codeLensCache.zig").CodeLensCache;
             const Contribution = @import("../../../contrib/codelens/browser/codelensController.zig").CodeLensContribution;
-            const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+
             const Range = @import("../../../common/core/range.zig").Range;
             const languages = @import("../../../common/languages.zig");
             const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
@@ -2016,7 +2017,7 @@ pub fn Tests(comptime View: type) type {
                 provided: usize = 0,
                 resolved: usize = 0,
                 executed: usize = 0,
-                fn provide(context: *anyopaque, arena: std.mem.Allocator, model: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+                fn provide(context: *anyopaque, arena: std.mem.Allocator, model: ITextModel, _: CancellationToken) !?languages.CodeLensList {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.provided += 1;
                     var first = try model.getLineContent(1);
@@ -2025,7 +2026,7 @@ pub fn Tests(comptime View: type) type {
                     const lenses = try arena.dupe(languages.CodeLens, &.{ .{ .range = Range.init(line, 1, line, 1) }, .{ .range = Range.init(25, 1, 25, 1) } });
                     return .{ .lenses = lenses };
                 }
-                fn resolve(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, lens: languages.CodeLens, _: CancellationToken) !?languages.CodeLens {
+                fn resolve(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, lens: languages.CodeLens, _: CancellationToken) !?languages.CodeLens {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.resolved += 1;
                     var result = lens;
@@ -2217,12 +2218,12 @@ pub fn Tests(comptime View: type) type {
             const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
             const Models = @import("../../../contrib/documentSymbols/browser/outlineModel.zig").OutlineModelService;
             const Factory = @import("../../../contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory;
-            const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+
             const Range = @import("../../../common/core/range.zig").Range;
             const languages = @import("../../../common/languages.zig");
             const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
             const Provider = struct {
-                fn provide(_: *anyopaque, arena: std.mem.Allocator, _: *TextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
+                fn provide(_: *anyopaque, arena: std.mem.Allocator, _: ITextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
                     return arena.dupe(languages.DocumentSymbol, &.{.{ .name = "section", .kind = 5, .range = Range.init(12, 1, 40, 1), .selection_range = Range.init(12, 1, 12, 1) }});
                 }
             };

@@ -296,6 +296,15 @@ pub const ViewLayout = struct {
         return 1;
     }
 
+    pub fn viewLineAtViewportRow(self: *ViewLayout, row: usize) ?usize {
+        if (row >= @as(usize, @intCast(self.getCurrentViewport().height))) return null;
+        const offset = self.getCurrentScrollTop() + @as(f64, @floatFromInt(row));
+        const line = self.getLineNumberAtVerticalOffset(offset);
+        const line_offset = self.getVerticalOffsetForLineNumber(line, false);
+        if (offset < line_offset or offset >= line_offset + self.getLineHeightForLineNumber(line)) return null;
+        return line;
+    }
+
     pub fn getLineNumberAtVerticalOffset(self: *ViewLayout, vertical_offset: f64) usize {
         return self.lines_layout.getLineNumberAtOrAfterVerticalOffset(vertical_offset) catch 1;
     }

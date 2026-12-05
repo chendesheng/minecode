@@ -206,7 +206,7 @@ pub const MessageController = struct {
 const message_visible = context.Expr{ .Defined = "messageVisible" };
 pub const leave_message_action = blk: {
     var action = EditorCommand.action(.{ .id = "leaveEditorMessage", .title = "Close Editor Message", .precondition = &message_visible }, true, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: editor_browser.ICodeEditor) !void {
             if (editor.getInstantiatedContribution(MessageController)) |controller| controller.closeMessage();
         }
     }.run);

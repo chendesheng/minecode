@@ -4,6 +4,7 @@
 // language registers brackets and the same word pattern the upstream suite
 // uses, and the tokenizer marks the whole line as balanced brackets so the
 // ported bracket-pair model sees the test brackets.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -176,7 +177,7 @@ fn assertRanges(
     const all = try provider.provide_selection_ranges(
         provider.context,
         arena_state.allocator(),
-        fixture.model(),
+        fixture.model().interface(),
         &positions,
         CancellationToken.None,
     );
@@ -497,7 +498,7 @@ const CustomRangeProvider = struct {
     fn provide(
         _: *anyopaque,
         allocator: Allocator,
-        _: *@import("../../../../common/model/textModel.zig").TextModel,
+        _: ITextModel,
         positions: []const Position,
         _: CancellationToken,
     ) anyerror![]const []const SelectionRange {

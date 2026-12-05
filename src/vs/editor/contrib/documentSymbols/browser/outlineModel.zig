@@ -79,7 +79,7 @@ pub const OutlineModel = struct {
             const symbols = provider.provide_document_symbols(
                 provider.context,
                 arena,
-                model,
+                model.interface(),
                 CancellationToken.None,
             ) catch &.{};
             group.children = try buildChildren(arena, group.id, symbols, null);
@@ -409,10 +409,10 @@ pub const OutlineRequest = struct {
         errdefer self.cancelProviders();
         for (providers, self.slots) |provider, *slot| {
             if (provider.request_document_symbols) |request| {
-                slot.pending = request(provider.context, arena, text_model, .{ .context = slot, .complete = Slot.ready }) catch null;
+                slot.pending = request(provider.context, arena, text_model.interface(), .{ .context = slot, .complete = Slot.ready }) catch null;
                 if (slot.pending != null) self.remaining += 1;
             } else {
-                const symbols = provider.provide_document_symbols(provider.context, arena, text_model, CancellationToken.None) catch &.{};
+                const symbols = provider.provide_document_symbols(provider.context, arena, text_model.interface(), CancellationToken.None) catch &.{};
                 slot.group.children = try OutlineModel.buildChildren(arena, slot.group.id, symbols, null);
             }
         }

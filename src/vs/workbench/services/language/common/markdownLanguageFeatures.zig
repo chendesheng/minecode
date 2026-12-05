@@ -20,7 +20,8 @@
 //   workspace edits are converted from service ranges (zero-based UTF-8 byte
 //   columns) to editor ranges (one-based).
 
-const editor_all = @import("../../../../editor/editor.all.zig");
+const ITextModel = @import("../../../../editor/common/model.zig").ITextModel;
+const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -30,7 +31,6 @@ const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEdi
 const EditorDocument = editor_mod.EditorDocument;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Position = @import("../../../../editor/common/core/position.zig").Position;
-const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 const languages = @import("../../../../editor/common/languages.zig");
 const completion = @import("../../../../editor/common/languages/completion.zig");
 const selector_mod = @import("../../../../editor/common/languageSelector.zig");
@@ -1294,7 +1294,7 @@ pub const MarkdownLanguageFeatures = struct {
     diagnostics_options_context: *anyopaque = undefined,
     diagnostics_publisher: ?*const fn (*anyopaque, []const u8, u32, []const diagnostics_mod.Diagnostic) void = null,
     diagnostics_publisher_context: *anyopaque = undefined,
-    code_action_diagnostics: ?*const fn (*anyopaque, Allocator, *TextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic = null,
+    code_action_diagnostics: ?*const fn (*anyopaque, Allocator, ITextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic = null,
     code_action_diagnostics_context: *anyopaque = undefined,
     documents: std.array_list.Managed(*Document),
     symbol_registration: ?IDisposable = null,
@@ -1534,7 +1534,7 @@ pub const MarkdownLanguageFeatures = struct {
     pub fn setCodeActionDiagnostics(
         self: *MarkdownLanguageFeatures,
         context: *anyopaque,
-        callback: *const fn (*anyopaque, Allocator, *TextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic,
+        callback: *const fn (*anyopaque, Allocator, ITextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic,
     ) void {
         self.code_action_diagnostics_context = context;
         self.code_action_diagnostics = callback;
@@ -1543,7 +1543,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn collectCodeActionDiagnostics(
         self: *MarkdownLanguageFeatures,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         range: Range,
         json: ?std.json.Value,
     ) ![]const markdown_language.CodeActionDiagnostic {
@@ -1616,7 +1616,7 @@ pub const MarkdownLanguageFeatures = struct {
     pub fn requestLinksForModel(
         self: *MarkdownLanguageFeatures,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.DocumentLinksCallback,
     ) !?IDisposable {
         return requestLinks(self, allocator, model, callback);
@@ -1714,9 +1714,9 @@ pub const MarkdownLanguageFeatures = struct {
         document.deinit();
     }
 
-    fn documentForModel(self: *MarkdownLanguageFeatures, model: *TextModel) ?*Document {
+    fn documentForModel(self: *MarkdownLanguageFeatures, model: ITextModel) ?*Document {
         for (self.documents.items) |document| {
-            if (document.shared.model == model) return document;
+            if (document.shared.model.interface().eql(model)) return document;
         }
         return null;
     }
@@ -1883,26 +1883,26 @@ pub const MarkdownLanguageFeatures = struct {
         self.symbol_registration = null;
     }
 
-    fn openDocumentFor(self: *MarkdownLanguageFeatures, model: *TextModel) ?struct { document: *Document, client: *markdown_language.Client } {
+    fn openDocumentFor(self: *MarkdownLanguageFeatures, model: ITextModel) ?struct { document: *Document, client: *markdown_language.Client } {
         const document = self.documentForModel(model) orelse return null;
         if (document.uri == null) return null;
         const client = self.client orelse return null;
         return .{ .document = document, .client = client };
     }
 
-    fn provideDocumentSymbols(_: *anyopaque, _: Allocator, _: *TextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
+    fn provideDocumentSymbols(_: *anyopaque, _: Allocator, _: ITextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
         // The structural provider is asynchronous; synchronous consumers get
         // an empty outline instead of blocking the window.
         return &.{};
     }
 
-    fn provideFoldingRanges(_: *anyopaque, _: Allocator, _: *TextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
+    fn provideFoldingRanges(_: *anyopaque, _: Allocator, _: ITextModel, _: CancellationToken) anyerror!?[]const languages.FoldingRange {
         return null;
     }
 
     fn provideHoverFallback(
         _: *anyopaque,
-        _: *TextModel,
+        _: ITextModel,
         _: Position,
         _: CancellationToken,
         _: ?*const languages.HoverContext,
@@ -1915,7 +1915,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestHover(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
         hover_context: ?*const languages.HoverContext,
@@ -1960,7 +1960,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn provideDefinition(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror![]languages.LocationLink {
@@ -1995,7 +1995,7 @@ pub const MarkdownLanguageFeatures = struct {
         return links;
     }
 
-    fn provideDocumentHighlightsFallback(_: *anyopaque, allocator: Allocator, _: *TextModel, _: Position, _: CancellationToken) anyerror!?[]const languages.DocumentHighlight {
+    fn provideDocumentHighlightsFallback(_: *anyopaque, allocator: Allocator, _: ITextModel, _: Position, _: CancellationToken) anyerror!?[]const languages.DocumentHighlight {
         _ = allocator;
         return null;
     }
@@ -2003,7 +2003,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestDocumentHighlights(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         _: CancellationToken,
         callback: languages.DocumentHighlightCallback,
@@ -2046,14 +2046,14 @@ pub const MarkdownLanguageFeatures = struct {
         return .{ .context = request, .disposeFn = HighlightRequest.cancel };
     }
 
-    fn provideLinksFallback(_: *anyopaque, _: Allocator, _: *TextModel, _: CancellationToken) anyerror!?languages.LinksList {
+    fn provideLinksFallback(_: *anyopaque, _: Allocator, _: ITextModel, _: CancellationToken) anyerror!?languages.LinksList {
         return null;
     }
 
     fn requestLinks(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.DocumentLinksCallback,
     ) anyerror!?IDisposable {
         const self: *MarkdownLanguageFeatures = @ptrCast(@alignCast(context));
@@ -2088,7 +2088,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn provideReferences(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         reference_context: languages.ReferenceContext,
         token: CancellationToken,
@@ -2134,7 +2134,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn provideSelectionRangesFallback(
         _: *anyopaque,
         allocator: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         positions: []const Position,
         _: CancellationToken,
     ) anyerror![]const []const languages.SelectionRange {
@@ -2146,7 +2146,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestSelectionRanges(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         callback: languages.SelectionRangesCallback,
     ) anyerror!IDisposable {
@@ -2190,14 +2190,14 @@ pub const MarkdownLanguageFeatures = struct {
         return .{ .context = request, .disposeFn = SelectionRangeRequest.cancel };
     }
 
-    fn providePathCompletionsFallback(_: *anyopaque, _: Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+    fn providePathCompletionsFallback(_: *anyopaque, _: Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
         return .{};
     }
 
     fn providePathCompletionsDeferred(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         _: completion.CompletionContext,
         _: CancellationToken,
@@ -2238,7 +2238,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestDocumentSymbols(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.DocumentSymbolCallback,
     ) anyerror!?IDisposable {
         const self: *MarkdownLanguageFeatures = @ptrCast(@alignCast(context));
@@ -2271,7 +2271,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestFoldingRanges(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.FoldingRangesCallback,
     ) anyerror!IDisposable {
         const self: *MarkdownLanguageFeatures = @ptrCast(@alignCast(context));
@@ -2310,7 +2310,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn resolveRenameLocationFallback(
         _: *anyopaque,
         _: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         _: Position,
         _: CancellationToken,
     ) anyerror!?languages.RenameLocation {
@@ -2322,7 +2322,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn provideRenameEditsFallback(
         _: *anyopaque,
         _: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         _: Position,
         _: []const u8,
         _: CancellationToken,
@@ -2335,7 +2335,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestRenameLocation(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         callback: languages.RenameLocationCallback,
     ) anyerror!IDisposable {
@@ -2376,7 +2376,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestRenameEdits(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         new_name: []const u8,
         callback: languages.RenameEditCallback,
@@ -2419,7 +2419,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn provideCodeActionsFallback(
         _: *anyopaque,
         _: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         _: Range,
         _: languages.CodeActionContext,
         _: CancellationToken,
@@ -2432,7 +2432,7 @@ pub const MarkdownLanguageFeatures = struct {
     fn requestCodeActions(
         context: *anyopaque,
         arena: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         range: Range,
         action_context: languages.CodeActionContext,
         _: CancellationToken,
@@ -2497,7 +2497,7 @@ test "markdown features: image link hover and non-link null" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &service, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try editor_all.createFromTextWithLanguageCatalog(
+    const editor = try Editor.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "![img](./cat.png)",
@@ -2533,7 +2533,7 @@ test "markdown features: image link hover and non-link null" {
     const request = try providers[0].request_hover.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         Position.init(1, 11),
         .None,
         null,
@@ -2553,7 +2553,7 @@ test "markdown features: image link hover and non-link null" {
     const outside = try providers[0].request_hover.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         Position.init(1, 1),
         .None,
         null,
@@ -2606,7 +2606,7 @@ test "markdown features: file move edits are computed for workspace links" {
 
     const notes_path = try std.fs.path.join(allocator, &.{ root, "notes.md" });
     defer allocator.free(notes_path);
-    const editor = try editor_all.createFromTextWithLanguageCatalog(
+    const editor = try Editor.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "[target](./target.md)\n",

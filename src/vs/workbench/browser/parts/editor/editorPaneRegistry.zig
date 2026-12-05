@@ -25,7 +25,7 @@ pub const PanePlacement = struct {
 
 pub const ResourceInputFactory = struct {
     matches: *const fn ([]const u8) bool,
-    create: *const fn (Allocator, []const u8) anyerror!@import("editorPane.zig").ResourceInput,
+    create: *const fn (Allocator, []const u8) anyerror!@import("editor.zig").ResourceInput,
 };
 
 pub const Descriptor = struct {

@@ -37,6 +37,9 @@ class FakeSession:
     def send(self, *args):
         self.events.append(("send", args))
 
+    def wait_for_exit(self, timeout):
+        self.events.append(("exit", timeout))
+
     def click(self, row, col):
         self.events.append(("click", row, col))
 
@@ -116,8 +119,9 @@ class DSLTests(unittest.TestCase):
                     self.run_script(f'install-extension {spec}\nlaunch\n')
 
     def test_quit_then_expect_children_to_exit(self):
-        self.run_script('launch\nquit\nexpect-not process("tsserver.js") running\nexpect children() stopped\n')
+        self.run_script('launch\ntype Alt+Q\nexpect app() stopped\nexpect-not process("tsserver.js") running\nexpect children() stopped\n')
         tree = self.fixture.sessions[0].process_tree
+        self.assertEqual(self.fixture.sessions[0].events, [("send", (b"\x1bq",)), ("exit", 15)])
         tree.observe.assert_called_once()
         self.assertEqual([call.args for call in tree.expect_stopped.call_args_list],
                          [("tsserver.js", 15), (None, 15)])
@@ -163,7 +167,7 @@ class DSLTests(unittest.TestCase):
             '  expect-not screen() "other"\n'
             '  expect file("example.txt") equals "hello\\n"\n'
             'end\n'
-            'quit\nlaunch --session\nexpect screen() "Parent"\n')
+            'type Alt+Q\nexpect app() stopped\nlaunch --session\nexpect screen() "Parent"\n')
         self.assertEqual(len(self.fixture.sessions), 2)
         self.assertTrue(all(s.closed for s in self.fixture.sessions))
         self.assertIn(("wait", 45.0), self.fixture.sessions[0].events)
@@ -276,9 +280,9 @@ class DSLTests(unittest.TestCase):
             ('launch\ninstall-extension pub.name\n', "closed session"),
             ('install-extension ../evil.vsix\nlaunch\n', "expected publisher.name"),
             ('install-extension pub.name@\nlaunch\n', "expected publisher.name"),
-            ('launch\nexpect children() stopped\n', "closed by quit"),
+            ('launch\nexpect children() stopped\n', "confirmed app exit"),
             ('launch\nexpect all()\n', "unknown assertion subject"),
-            ('expect-not process("tsserver.js") running\nlaunch\n', "closed by quit"),
+            ('expect-not process("tsserver.js") running\nlaunch\n', "confirmed app exit"),
             ('launch\nunknown-command\n', "unknown command"),
             ('launch\nexpect file "x" equals "text"\n', "expected a subject call"),
             ('launch\nexpect .status "TypeScript"\n', "expected a subject call"),
@@ -320,8 +324,8 @@ class DSLTests(unittest.TestCase):
             ('file x <<EOF\nabc\nlaunch\n', "missing heredoc terminator"),
             ('settings []\nlaunch\n', "JSON object"),
             ('type Enter\nlaunch\n', "active session"),
-            ('launch\nlaunch\n', "quit the active session"),
-            ('quit\nlaunch\n', "no active session"),
+            ('launch\nlaunch\n', "wait for the active session"),
+            ('quit\nlaunch\n', "unknown command"),
             ('launch\nfile x "data"\n', "closed session"),
             ('launch\nend\n', "unexpected end"),
             ('launch\nexpect-all\nend\n', "empty expect-all"),

@@ -42,10 +42,10 @@ pub const Request = struct {
             const provider = self.providers[self.next];
             self.next += 1;
             if (provider.request_signature_help) |request| {
-                self.pending = request(provider.context, a, self.model, self.position, self.trigger, .{ .context = self, .complete = ready }) catch continue;
+                self.pending = request(provider.context, a, self.model.interface(), self.position, self.trigger, .{ .context = self, .complete = ready }) catch continue;
                 return;
             }
-            const result = provider.provide_signature_help(provider.context, a, self.model, self.position, self.trigger, .None) catch continue;
+            const result = provider.provide_signature_help(provider.context, a, self.model.interface(), self.position, self.trigger, .None) catch continue;
             if (result) |value| {
                 self.result = value;
                 self.callback.complete(self.callback.context, self);

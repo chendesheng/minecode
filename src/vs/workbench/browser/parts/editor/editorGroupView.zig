@@ -33,7 +33,7 @@ const ui = @import("ui");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const EditorGroupWatermark = @import("editorGroupWatermark.zig").EditorGroupWatermark;
 const editorPanes = @import("editorPanes.zig");
-const tab_bar = @import("multiEditorTabsControl.zig");
+const group_contract = @import("editor.zig");
 const title_mod = @import("editorTitleControl.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const editor_input = @import("../../../common/editor/editorInput.zig");
@@ -50,16 +50,7 @@ pub const WatermarkShortcuts = struct {
     render: *const fn (*anyopaque, *EditorGroupWatermark) anyerror!void,
 };
 
-/// Hit rectangle of one visible tab in the terminal tab strip. The browser
-/// derives the same information from DOM tab elements.
-pub const TabHit = struct {
-    start: usize,
-    end: usize,
-    index: usize,
-    /// The close/dirty cell, when the tab paints one.
-    close_start: ?usize = null,
-    close_end: ?usize = null,
-};
+pub const TabHit = @import("editor.zig").TabHit;
 
 /// One cell row is the terminal title control.
 pub const title_height: usize = 1;
@@ -78,7 +69,7 @@ pub fn EditorGroupView(comptime View: type) type {
         group: *editor_groups.EditorGroup,
         tabs: std.ArrayList(View),
         hits: std.array_list.Managed(TabHit),
-        title_action_hit: ?tab_bar.TitleActionHit = null,
+        title_action_hit: ?group_contract.TitleActionHit = null,
         title_control: title_mod.EditorTitleControl,
         toolbar_hits: std.array_list.Managed(title_mod.ToolbarHit),
         rect: ui.Rect = .{},
@@ -102,6 +93,29 @@ pub fn EditorGroupView(comptime View: type) type {
         on_did_focus: Emitter(*Self),
         on_did_change_active_editor_pane: Emitter(?View),
         model_listener: ?usize = null,
+
+        pub fn tabStrip(self: *Self) group_contract.TabStrip(View) {
+            return .{
+                .context = self,
+                .allocator = self.allocator,
+                .group = self.group,
+                .rect = self.rect,
+                .visible = self.titleHeight() != 0,
+                .title = if (self.dom) |dom| dom.title else null,
+                .active = self.activeTab(),
+                .ordered_tabs = struct {
+                    fn read(context: *anyopaque, allocator: Allocator, result: *std.ArrayList(View)) !void {
+                        const group: *Self = @ptrCast(@alignCast(context));
+                        try group.orderedTabs(allocator, result);
+                    }
+                }.read,
+                .title_action_hit = &self.title_action_hit,
+                .title_control = &self.title_control,
+                .toolbar_hits = &self.toolbar_hits,
+                .hits = &self.hits,
+                .tab_dom_root = &self.tab_dom_root,
+            };
+        }
 
         pub fn createPaneAt(self: *Self, input: *@import("../../../common/editor/editorInput.zig").EditorInput, placement: @import("editorPaneRegistry.zig").PanePlacement) !View {
             const registry = self.pane_registry orelse return error.UnknownEditorPane;
@@ -387,7 +401,14 @@ pub fn EditorGroupView(comptime View: type) type {
                 }
                 errdefer _ = self.group.model.closeEditor(&copied_input.base, .UNKNOWN, true) catch {};
 
-                const copied = try TabType.initFromInput(host.view_factory, self.allocator, copied_input);
+                const copied = blk: {
+                    const control = try @TypeOf(tab.editor.*).createViewFromEditor(tab.editor, tab.editor.screen_width, tab.editor.screen_height);
+                    errdefer {
+                        control.deinit();
+                        self.allocator.destroy(control);
+                    }
+                    break :blk try TabType.initFromInput(host.view_factory, self.allocator, copied_input, control);
+                };
                 tab_owned = copied;
                 input_owned = false;
                 try self.finishCopiedEditor(copied, host);
@@ -849,6 +870,9 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn setActivePane(self: *Self, pane: ?View) void {
             const previous = self.panes.activePane();
+            if (pane != previous) if (pane) |tab| {
+                if (@hasDecl(@typeInfo(View).pointer.child, "ensureControllers")) tab.ensureControllers() catch {};
+            };
             self.panes.setActive(pane);
             if (pane != previous) {
                 if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {

@@ -1,20 +1,19 @@
-// Built-in Helix extension integration tests.
+// Built-in Vim extension integration tests.
 
+const ITextModel = @import("../../../vs/editor/common/model.zig").ITextModel;
 const std = @import("std");
 const ui = @import("ui");
-const BuiltinExtensionHost = @import("../../../../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
-const helix_extension = @import("../../browser/helixExtension.zig");
-const time_compat = @import("../../../../../base/common/timeCompat.zig");
-const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
-const Position = @import("../../../../../editor/common/core/position.zig").Position;
-const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
-const completion = @import("../../../../../editor/common/languages/completion.zig");
+const BuiltinExtensionHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+const vim_extension = @import("../src/vimExtension.zig");
+const time_compat = @import("../../../vs/base/common/timeCompat.zig");
+const CancellationToken = @import("../../../vs/base/common/cancellation.zig").CancellationToken;
+const Position = @import("../../../vs/editor/common/core/position.zig").Position;
+const completion = @import("../../../vs/editor/common/languages/completion.zig");
 
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
-        const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
 
-        /// Types an Ex command into the `:` prompt and presses Enter.
         fn sendEx(host: *BuiltinExtensionHost, command: []const u8) !void {
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = ':' } }));
             for (command) |byte| {
@@ -23,20 +22,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(host.dispatchKey(&.{ .key = .enter }));
         }
 
-        /// Ctrl-w v splits the active editor into a new active group.
         fn splitActiveView(host: *BuiltinExtensionHost) !void {
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } }));
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
         }
-
-        test "Helix extension: registers a key handler and edits through the host" {
+        test "Vim extension: registers a key handler and edits through the host" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "helix.txt", .data = "hello\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "vim.txt", .data = "hello\n" });
             var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const relative_len = try tmp.dir.realPathFile(io, "helix.txt", &path_buffer);
+            const relative_len = try tmp.dir.realPathFile(io, "vim.txt", &path_buffer);
             const relative = path_buffer[0..relative_len];
 
             const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
@@ -45,7 +42,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
             defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
+            try host.registerBuiltin(try vim_extension.create(allocator));
             host.activate();
 
             const insert = ui.KeyEvent{ .key = .{ .char = 'i' } };
@@ -66,14 +63,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("hello\n", undone.items);
         }
 
-        test "Helix extension: deactivation removes its key handler" {
+        test "Vim extension: deactivation removes its key handler" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "helix.txt", .data = "hello\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "vim.txt", .data = "hello\n" });
             var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const relative_len = try tmp.dir.realPathFile(io, "helix.txt", &path_buffer);
+            const relative_len = try tmp.dir.realPathFile(io, "vim.txt", &path_buffer);
             const relative = path_buffer[0..relative_len];
 
             const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
@@ -82,7 +79,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
             defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
+            try host.registerBuiltin(try vim_extension.create(allocator));
             host.activate();
             host.extensions.deactivateAll();
 
@@ -90,7 +87,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(!host.dispatchKey(&insert));
         }
 
-        test "Helix extension: Insert mode pairs braces, accepts completion and repeats the inserted text" {
+        test "Vim: insert mode uses editor typing and completion" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -104,7 +101,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.enableLanguageFeatures();
 
             const Completion = struct {
-                fn provide(_: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) !completion.CompletionList {
+                fn provide(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) !completion.CompletionList {
                     return .{ .items = &.{.{ .label = "alphabet", .insert_text = "alphabet" }} };
                 }
             };
@@ -116,11 +113,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
             defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
+            try host.registerBuiltin(try vim_extension.create(allocator));
             host.activate();
 
             const tab = workbench.activeTab().?;
             try tab.ensureControllers();
+            // The terminal can deliver the mode change and the first typed character
+            // in the same text run.
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "i{" } }));
             var pair = try tab.editor.model.getLineContent(1);
             defer pair.deinit();
@@ -128,45 +127,43 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().column);
 
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'a' } }));
-            const suggest = tab.controllers.?.suggest.?;
+            const suggest = tab.editor.getInstantiatedContribution(@import("../../../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController).?;
             try std.testing.expect(suggest.model.hasPendingTrigger());
             try std.testing.expect(try suggest.onTick(time_compat.milliTimestamp(std.testing.io) + 1000));
             try std.testing.expect(suggest.isOpen());
             try std.testing.expect(host.dispatchKey(&.{ .key = .tab }));
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "}" } }));
             var inserted = try tab.editor.model.getLineContent(1);
             defer inserted.deinit();
             try std.testing.expectEqualStrings("{alphabet}", inserted.items);
 
+            // Typing the existing closing brace uses the editor's overtype behavior.
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "}" } }));
+            var closed = try tab.editor.model.getLineContent(1);
+            defer closed.deinit();
+            try std.testing.expectEqualStrings("{alphabet}", closed.items);
+            try std.testing.expectEqual(@as(usize, 11), tab.editor.modelCursorPosition().column);
             try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'u' } }));
             var undone = try tab.editor.model.getLineContent(1);
             defer undone.deinit();
             try std.testing.expectEqualStrings("", undone.items);
 
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '.' } }));
-            var repeated = try tab.editor.model.getLineContent(1);
-            defer repeated.deinit();
-            try std.testing.expectEqualStrings("{alphabet}", repeated.items);
-
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'u' } }));
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "ia" } }));
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } }));
-            try std.testing.expect(suggest.isOpen());
+            try std.testing.expect(suggest.model.hasPendingTrigger());
             try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
-            try std.testing.expect(!suggest.isOpen());
             try std.testing.expect(!suggest.model.hasPendingTrigger());
+            try std.testing.expect(!suggest.isOpen());
         }
 
-        test "Helix extension: helix.enabled is read from user settings" {
+        test "Vim extension: vim.enabled is read from user settings" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "helix.txt", .data = "hello\n" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"helix.enabled\": true}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "vim.txt", .data = "hello\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"vim.enabled\": true}" });
             var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const relative_len = try tmp.dir.realPathFile(io, "helix.txt", &path_buffer);
+            const relative_len = try tmp.dir.realPathFile(io, "vim.txt", &path_buffer);
             const relative = path_buffer[0..relative_len];
             var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const settings_len = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
@@ -175,42 +172,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
-            try std.testing.expect(!(workbench.configuration orelse return error.MissingConfiguration).getBool("helix.enabled", false));
+            try std.testing.expect(!(workbench.configuration orelse return error.MissingConfiguration).getBool("vim.enabled", false));
             try workbench.setUserSettingsPaths(&.{settings_path});
-            try std.testing.expect((workbench.configuration orelse return error.MissingConfiguration).getBool("helix.enabled", false));
+            try std.testing.expect((workbench.configuration orelse return error.MissingConfiguration).getBool("vim.enabled", false));
         }
 
-        test "Helix extension: read-only edits report an error and do not crash" {
-            const allocator = std.testing.allocator;
-            const io = std.testing.io;
-            var tmp = std.testing.tmpDir(.{});
-            defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "helix.txt", .data = "hello\n" });
-            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const relative_len = try tmp.dir.realPathFile(io, "helix.txt", &path_buffer);
-            const relative = path_buffer[0..relative_len];
-
-            const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
-            const workbench = workbench_window.workbench;
-            defer workbench_window.deinit();
-
-            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
-            defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
-            host.activate();
-
-            const editor = workbench.activeTab().?.editor;
-            editor.setReadOnly(true);
-            const delete = ui.KeyEvent{ .key = .{ .char = 'd' } };
-            try std.testing.expect(!host.dispatchKey(&delete));
-            try std.testing.expect(std.mem.startsWith(u8, editor.message(), "Helix:"));
-
-            var value = try editor.model.getValue(.LF, false);
-            defer value.deinit();
-            try std.testing.expectEqualStrings("hello\n", value.items);
-        }
-
-        test "Helix extension: :q closes the active view, not just its tab" {
+        test "Vim extension: :q closes the active view, not just its tab" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -231,18 +198,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
             defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
+            try host.registerBuiltin(try vim_extension.create(allocator));
             host.activate();
 
-            // Split b into a second group, then give that group a second tab.
             try splitActiveView(host);
             try workbench.openPath(c_buffer[0..c_len]);
             try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
             try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
-            try std.testing.expectEqual(@as(usize, 2), workbench.activePane().?.tabs.items.len);
 
-            // `:q` closes the active view (both tabs) and collapses the group;
-            // closing only the active tab would leave two groups and three tabs.
             try sendEx(host, "q");
             try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
             try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
@@ -255,7 +218,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.activeTab() == null);
         }
 
-        test "Helix extension: :bd closes only the active buffer in a split view" {
+        test "Vim extension: :bd closes only the active buffer in a split view" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -276,7 +239,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
             defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
+            try host.registerBuiltin(try vim_extension.create(allocator));
             host.activate();
 
             try splitActiveView(host);
@@ -284,81 +247,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
             try std.testing.expectEqual(@as(usize, 4), workbench.tabCount());
 
-            // `:bd` closes one buffer/tab; the split view stays open.
             try sendEx(host, "bd");
             try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
             try std.testing.expectEqual(@as(usize, 3), workbench.tabCount());
             const active = workbench.activePane().?;
             try std.testing.expectEqual(@as(usize, 1), active.tabs.items.len);
             try std.testing.expectEqualStrings("b.txt", active.activeTab().?.input.getName());
-        }
-
-        test "Helix extension: :q! force-closes the active view" {
-            const allocator = std.testing.allocator;
-            const io = std.testing.io;
-            var tmp = std.testing.tmpDir(.{});
-            defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "alpha" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "beta" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "c.txt", .data = "gamma" });
-            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            var c_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
-            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
-            const c_len = try tmp.dir.realPathFile(io, "c.txt", &c_buffer);
-
-            const workbench_window = try TestWindow.init(allocator, io, &.{ a_buffer[0..a_len], b_buffer[0..b_len] }, 80, 24);
-            const workbench = workbench_window.workbench;
-            defer workbench_window.deinit();
-
-            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
-            defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
-            host.activate();
-
-            try splitActiveView(host);
-            try workbench.openPath(c_buffer[0..c_len]);
-            // Dirty the active tab: `:q!` must not open the save dialog.
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
-            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "X" } }));
-            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
-
-            try sendEx(host, "q!");
-            try std.testing.expect(!workbench.isDialogOpen());
-            try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
-            try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
-        }
-
-        test "Helix extension: :bc closes the active buffer and shows the previous one" {
-            const allocator = std.testing.allocator;
-            const io = std.testing.io;
-            var tmp = std.testing.tmpDir(.{});
-            defer tmp.cleanup();
-            try tmp.dir.writeFile(io, .{ .sub_path = "previous.txt", .data = "previous\n" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "current.txt", .data = "current\n" });
-            var previous_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            var current_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const previous_len = try tmp.dir.realPathFile(io, "previous.txt", &previous_buffer);
-            const current_len = try tmp.dir.realPathFile(io, "current.txt", &current_buffer);
-
-            const workbench_window = try TestWindow.init(allocator, io, &.{ previous_buffer[0..previous_len], current_buffer[0..current_len] }, 80, 24);
-            const workbench = workbench_window.workbench;
-            defer workbench_window.deinit();
-
-            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
-            defer host.deinit();
-            try host.registerBuiltin(try helix_extension.create(allocator));
-            host.activate();
-
-            try workbench.activateIndex(1);
-            try std.testing.expectEqualStrings("current.txt", workbench.activeTab().?.input.getName());
-
-            // Helix's native `:bc`/`:bclose` alias; it closes the current
-            // buffer and the workbench activates the previously active one.
-            try sendEx(host, "bc");
-            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-            try std.testing.expectEqualStrings("previous.txt", workbench.activeTab().?.input.getName());
         }
     };
 }

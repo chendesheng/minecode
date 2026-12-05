@@ -8,6 +8,16 @@ pub const hint_class = "inlay-hint";
 pub const type_class = "inlay-hint-type";
 pub const parameter_class = "inlay-hint-parameter";
 pub const link_class = "inlay-hint-link";
+const editor_theme = @import("../../../common/editorTheme.zig");
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+
+pub fn resolveTheme(theme: ?IColorTheme) Theme {
+    if (theme == null) return .{};
+    const foreground = editor_theme.resolveColor(theme, "editorInlayHint.foreground", .{ 170, 170, 170 });
+    const background = editor_theme.resolveColor(theme, "editorInlayHint.background", .{ 48, 48, 48 });
+    return .{ .foreground = foreground, .background = background, .type_foreground = editor_theme.resolveColorOr(theme, "editorInlayHint.typeForeground", foreground), .type_background = editor_theme.resolveColorOr(theme, "editorInlayHint.typeBackground", background), .parameter_foreground = editor_theme.resolveColorOr(theme, "editorInlayHint.parameterForeground", foreground), .parameter_background = editor_theme.resolveColorOr(theme, "editorInlayHint.parameterBackground", background) };
+}
+
 pub const Theme = struct {
     foreground: ui.Color = .{ .r = 170, .g = 170, .b = 170 },
     background: ui.Color = .{ .r = 48, .g = 48, .b = 48 },

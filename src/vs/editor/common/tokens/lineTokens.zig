@@ -17,7 +17,7 @@ const TokenPresentation = @import("../encodedTokenAttributes.zig").TokenPresenta
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
 const OffsetRange = @import("../core/ranges/offsetRange.zig").OffsetRange;
 const Position = @import("../core/position.zig").Position;
-const TextModel = @import("../model/textModel.zig").TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 
 pub const TokenTextMetadata = struct { text: []const u8, metadata: TokenMetadata };
 
@@ -526,11 +526,11 @@ pub const IViewLineTokens = union(enum) {
     }
 };
 
-pub fn getStandardTokenTypeAtPosition(model: *TextModel, position: Position) !?StandardTokenType {
+pub fn getStandardTokenTypeAtPosition(model: ITextModel, position: Position) !?StandardTokenType {
     const lineNumber = position.lineNumber;
-    if (!model.tokenization().isCheapToTokenize(lineNumber)) return null;
-    model.tokenization().forceTokenization(lineNumber);
-    var lineTokens = try model.tokenization().getLineTokens(lineNumber);
+    if (!model.isCheapToTokenize(lineNumber)) return null;
+    model.forceTokenization(lineNumber);
+    var lineTokens = try model.getLineTokens(lineNumber);
     defer lineTokens.deinit();
     const tokenIndex = lineTokens.findTokenIndexAtOffset(position.column - 1);
     return lineTokens.getStandardTokenType(tokenIndex);

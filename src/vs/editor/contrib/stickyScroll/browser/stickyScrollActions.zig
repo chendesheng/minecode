@@ -6,6 +6,7 @@
 // focused-widget keys are handled by the sticky widget
 // itself (Up/Down/Enter/Escape), matching the upstream keybindings.
 
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const editorExtensions = @import("../../../browser/editorExtensions.zig");
 
 pub const Metadata = struct {
@@ -98,17 +99,17 @@ pub const editor_actions = [_]platform_actions.Action2{
     focusedAction(select_editor, StickyScrollController.selectEditor),
 };
 
-fn toggleAction(editor: *Editor) !void {
+fn toggleAction(editor: ICodeEditor) !void {
     if (editor.getContribution(StickyScrollController)) |controller| controller.toggle();
 }
 
-fn focusAction(editor: *Editor) !void {
+fn focusAction(editor: ICodeEditor) !void {
     if (editor.getContribution(StickyScrollController)) |controller| controller.focus();
 }
 
 fn focusedAction(comptime metadata: Metadata, comptime operation: fn (*StickyScrollController) void) platform_actions.Action2 {
     var descriptor = EditorCommand.action(.{ .id = metadata.id, .title = metadata.label }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getContribution(StickyScrollController)) |controller| {
                 if (controller.isFocused()) operation(controller);
             }

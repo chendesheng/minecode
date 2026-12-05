@@ -217,6 +217,71 @@ pub fn EditorPart(comptime GroupView: type) type {
             }
         }
 
+        const navigation = @import("../../../services/editor/common/editorService.zig");
+
+        pub fn navigationHost(self: *Self) navigation.IEditorNavigationHost {
+            return .{
+                .context = self,
+                .active_changed = &self.service.on_did_active_editor_change,
+                .visible_changed = &self.service.on_did_visible_editors_change,
+                .closed = &self.on_did_close_editor,
+                .active_group = navigationActiveGroup,
+                .active_pane = navigationActivePane,
+                .activate_group = navigationActivateGroup,
+                .reveal_active = navigationRevealActive,
+                .restore_closed = navigationRestoreClosed,
+                .visit_paths = visitNavigationPaths,
+            };
+        }
+
+        fn navigationPart(context: *anyopaque) *Self {
+            return @ptrCast(@alignCast(context));
+        }
+
+        fn navigationActiveGroup(context: *anyopaque) editor_mod.GroupIdentifier {
+            return navigationPart(context).service.activeGroup().id;
+        }
+
+        fn navigationActivePane(context: *anyopaque, source: navigation.IEditorNavigationHost.PaneSource) ?navigation.NavigationPane {
+            const pane = navigationPart(context).activeView() orelse return null;
+            const tab = (switch (source) {
+                .model => pane.activeTab(),
+                .mounted => pane.panes.activePane(),
+            }) orelse return null;
+            if (source == .mounted and tab.terminal_control != null) return null;
+            return tab.navigationPane();
+        }
+
+        fn navigationActivateGroup(context: *anyopaque, id: editor_mod.GroupIdentifier) bool {
+            const self = navigationPart(context);
+            const group = self.service.getGroup(id) orelse return false;
+            if (self.viewForGroup(group) == null) return false;
+            self.service.activateGroup(group);
+            return true;
+        }
+
+        fn navigationRevealActive(context: *anyopaque) void {
+            const pane = navigationPart(context).activeView() orelse return;
+            const tab = pane.activeTab() orelse return;
+            pane.activateTab(tab) catch {};
+            tab.focusEditor();
+        }
+
+        fn navigationRestoreClosed(context: *anyopaque, index: usize, pinned: bool) void {
+            const pane = navigationPart(context).activeView() orelse return;
+            const tab = pane.activeTab() orelse return;
+            if (index < pane.tabs.items.len) _ = pane.group.model.moveEditor(tab.input, @intCast(index)) catch {};
+            if (pinned) _ = pane.group.model.pin(tab.input) catch {};
+        }
+
+        fn visitNavigationPaths(context: *anyopaque, visitor: *anyopaque, visit: *const fn (*anyopaque, []const u8) void) void {
+            for (navigationPart(context).group_views.items) |pane| {
+                for (pane.tabs.items) |tab| {
+                    if (tab.terminal_control == null) visit(visitor, tab.editor.path);
+                }
+            }
+        }
+
         pub fn activeView(self: *const Self) ?*GroupView {
             return self.viewForGroup(self.service.activeGroup());
         }

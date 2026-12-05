@@ -277,7 +277,7 @@ const MarkerStatus = struct {
         self.* = .{ .participant = participant, .services = services, .context = context, .key = key, .hover_range = hover.range, .marker_range = r };
         self.timer = .{ .queue = services.window, .context = self, .run = showChecking };
         if (participant.menus) |menus| {
-            var scoped = @import("../../../browser/editorExtensions.zig").EditorScopedContext{ .editor = services.editor, .parent = menus.parent_context };
+            var scoped = @import("../../../browser/editorExtensions.zig").EditorScopedContext{ .editor = services.editor.interface(), .parent = menus.parent_context };
             self.menu_actions = try menus.menus.getMenuActions(a, @import("../../../../platform/actions/common/actions.zig").menu_ids.MarkerHoverStatusBar, scoped.interface());
             for (self.menu_actions.?.groups) |group| for (group.actions) |action| {
                 if (menu_api.MenuItemAction.from(action) != null and action.enabled()) self.menu_action_count += 1;

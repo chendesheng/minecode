@@ -564,6 +564,38 @@ trees** leaves 3,590 direct imports in common, 1,952 unique to Minecode and
 6,986 unique to upstream. These counts compare source dependencies. The
 build measurements below track recompilation separately.
 
+### Dependency graph alignment follow-up
+
+The production import scan compares the working tree with Minecode
+`fab0690d`. The upstream reference remains VS Code `e31c2e52`. The checker
+counts distinct source and target pairs and excludes test files, fixtures
+and imports inside Zig test blocks.
+
+| Dependency | Before | Current | Target |
+| --- | ---: | ---: | ---: |
+| Workbench composition → editor contributions | 40 | 0 | 0 |
+| Workbench → `editor.all.zig` | 8 | 1 | 1 |
+| Workbench contributions → workbench API | 11 | 0 | 0 |
+| Workbench common → editor browser | 2 | 0 | 0 |
+| Workbench browser → editor contributions | 36 | 1 | ≤ 3 |
+| Workbench services → editor contributions | 1 | 0 | 0 |
+
+The seven files in the pane and history cycle now each form a singleton
+component. The former 38-file language and model component split into a
+13-file language-contract component and a 21-file concrete-model component.
+The browser editor contract, extension registry, code editor service and
+concrete code editor widget each form a singleton. The view, scrollbar,
+margin, content widgets and view zones are also singletons. The remaining
+workbench browser import connects editor status to indentation, as upstream
+does. The boundary checker enforces the singleton and language/model
+separation checks with zero production sub-layer exceptions.
+
+The native CI boundary step and `zig build test` run the checker on the
+checkout and on small generated Zig trees. These fixtures cover allowed
+imports, a missing or misplaced editor composition import, direct imports
+of concrete implementations, and cycles through intermediate files. Each
+negative case checks the diagnostic for the dependency it introduced.
+
 ### Build measurements
 
 Measured on ARM64 macOS with Zig 0.17.1, default Debug settings and full

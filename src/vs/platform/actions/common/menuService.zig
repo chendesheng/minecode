@@ -27,6 +27,8 @@ const StorageService = storage_mod.StorageService;
 const StorageScope = storage_mod.StorageScope;
 const StorageTarget = storage_mod.StorageTarget;
 
+pub const menu_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(MenuService, "menuService");
+
 const IAction = base_actions.IAction;
 const MenuId = actions.MenuId;
 const MenuEntry = actions.MenuEntry;

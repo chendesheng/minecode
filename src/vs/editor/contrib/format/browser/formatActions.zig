@@ -1,12 +1,13 @@
 // Port of the action registration from `src/vs/editor/contrib/format/browser/formatActions.ts`.
 
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
     format_document_action,
-    ActionCommand.action(.{ .id = "editor.action.formatSelection", .title = "Format Selection", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.formatSelection),
+    ActionCommand.action(.{ .id = "editor.action.formatSelection", .title = "Format Selection", .category = "Editor", .precondition = &ActionCommand.writable }, true, ICodeEditor.formatSelection),
 };
 
 // Port of FormatOnType. Its subscriptions belong to the widget contribution,
@@ -277,7 +278,7 @@ const keys = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 const format_document_action = blk: {
-    var action = ActionCommand.action(.{ .id = "editor.action.formatDocument", .title = "Format Document", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.formatDocument);
+    var action = ActionCommand.action(.{ .id = "editor.action.formatDocument", .title = "Format Document", .category = "Editor", .precondition = &ActionCommand.writable }, true, ICodeEditor.formatDocument);
     action.keybindings = &.{.{
         .id = "editor.action.formatDocument",
         .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),

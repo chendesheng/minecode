@@ -6,9 +6,9 @@
 // still knows only the generic built-in extension and key-input contracts.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const IDisposable = @import("../../../api/common/extensionApi.zig").IDisposable;
-const BuiltinExtensionHost = @import("../../../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
-const vim_extension = @import("./vimExtension.zig");
+const IDisposable = @import("../../../vs/workbench/api/common/extensionApi.zig").IDisposable;
+const BuiltinExtensionHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+const vim_extension = @import("vimExtension.zig");
 
 pub const EnableListener = struct {
     context: *anyopaque,

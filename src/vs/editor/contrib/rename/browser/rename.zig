@@ -1,6 +1,8 @@
 // Port of `RenameSkeleton` from `src/vs/editor/contrib/rename/browser/rename.ts`.
 // Native cancellable continuations replace provider promises. The skeleton
 // owns the provider order, prepare location, and accumulated rejection messages.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const languages = @import("../../../common/languages.zig");
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -76,10 +78,10 @@ pub const RenameSkeleton = struct {
             const provider = self.providers[self.provider_index];
             const resolve = provider.resolve_rename_location orelse break;
             if (provider.request_rename_location) |request| {
-                self.pending = try request(provider.context, a, self.model, self.position, .{ .context = self, .complete = locationReady });
+                self.pending = try request(provider.context, a, self.model.interface(), self.position, .{ .context = self, .complete = locationReady });
                 return;
             }
-            if (try self.acceptLocation(try resolve(provider.context, a, self.model, self.position, .None))) return;
+            if (try self.acceptLocation(try resolve(provider.context, a, self.model.interface(), self.position, .None))) return;
         }
         // No provider could prepare a location. Use the word at the cursor
         // and restart rename edits at the first ranked provider.
@@ -129,10 +131,10 @@ pub const RenameSkeleton = struct {
         while (self.provider_index < self.providers.len) : (self.provider_index += 1) {
             const provider = self.providers[self.provider_index];
             if (provider.request_rename_edits) |request| {
-                self.pending = try request(provider.context, a, self.model, self.position, self.new_name, .{ .context = self, .complete = editsReady });
+                self.pending = try request(provider.context, a, self.model.interface(), self.position, self.new_name, .{ .context = self, .complete = editsReady });
                 return;
             }
-            if (try self.acceptEdit(try provider.provide_rename_edits(provider.context, a, self.model, self.position, self.new_name, .None))) return;
+            if (try self.acceptEdit(try provider.provide_rename_edits(provider.context, a, self.model.interface(), self.position, self.new_name, .None))) return;
         }
         self.finishEdits(.{ .reject_reason = try std.mem.join(a, "\n", self.rejects.items) });
     }
@@ -176,19 +178,49 @@ pub const RenameController = struct {
     content_listener: ?usize = null,
     language_listener: ?usize = null,
     attached_model: ?*TextModel = null,
+    view_listener: ?usize = null,
+    services_listener: ?usize = null,
+    features_listener: ?usize = null,
 
-    pub fn getOrCreate(editor: *Editor, view: *View, services: Services) !*RenameController {
-        if (editor.getInstantiatedContribution(RenameController)) |existing| {
-            try existing.bind(view, services);
-            return existing;
-        }
+    pub fn create(editor: *Editor) !*RenameController {
         const self = try editor.allocator.create(RenameController);
         self.* = .{ .editor = editor, .widget = .init(editor.allocator) };
         errdefer self.dispose();
-        try self.bind(view, services);
-        try editor.registerOwnedContribution(RenameController, self, dispose);
+        self.view_listener = try (try ViewBinding.ensure(editor)).changed.listen(self, onView);
+        self.services_listener = try editor.on_did_change_contribution_services.listen(self, onServices);
+        self.features_listener = try editor.on_did_change_language_features.listen(self, onFeatures);
+        try self.updateServices();
         return self;
     }
+
+    fn onView(_: ?*View, self: *RenameController) !void {
+        try self.updateServices();
+    }
+    fn onServices(_: void, self: *RenameController) !void {
+        try self.updateServices();
+    }
+    fn onFeatures(_: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService, self: *RenameController) !void {
+        try self.updateServices();
+    }
+    fn updateServices(self: *RenameController) !void {
+        const view = ViewBinding.currentView(self.editor) orelse return self.unbind();
+        const instantiation = self.editor.contribution_services orelse return self.unbind();
+        if (self.editor.language_features == null) return self.unbind();
+        const services = instantiation.invokeFunction(resolveServices, .{}) catch |err| switch (err) {
+            error.UnknownService => return self.unbind(),
+            else => return err,
+        };
+        try self.bind(view, services);
+    }
+    fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !Services {
+        const features = try accessor.get(@import("../../../common/services/languageFeatures.zig").language_features_service_id);
+        const configuration = accessor.get(resource_config.text_resource_configuration_service_id) catch |err| switch (err) {
+            error.UnknownService => null,
+            else => return err,
+        };
+        return .{ .registry = features.rename_provider, .bulk_edit = (try accessor.get(bulk.bulk_edit_service_id)).*, .configuration = if (configuration) |service| service.* else null };
+    }
+
     fn bind(self: *RenameController, view: *View, services: Services) !void {
         self.unbind();
         self.view = view;
@@ -216,7 +248,10 @@ pub const RenameController = struct {
         self.view = null;
         self.updateState();
     }
-    fn dispose(self: *RenameController) void {
+    pub fn dispose(self: *RenameController) void {
+        if (self.view_listener) |id| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(id);
+        if (self.services_listener) |id| self.editor.on_did_change_contribution_services.unlisten(id);
+        if (self.features_listener) |id| self.editor.on_did_change_language_features.unlisten(id);
         self.unbind();
         self.widget.deinit();
         self.editor.allocator.destroy(self);
@@ -238,8 +273,7 @@ pub const RenameController = struct {
         self.language_listener = null;
     }
     fn updateState(self: *RenameController) void {
-        const available = if (self.services) |svc| if (self.editor.hasModel()) svc.registry.has(self.editor.model) else false else false;
-        self.editor.setRenameState(available, self.widget.visible, self.widget.visible and self.widget.preview);
+        self.editor.setRenameState(self.editor.rename_available, self.widget.visible, self.widget.visible and self.widget.preview);
     }
     fn onRegistry(_: usize, self: *RenameController) !void {
         self.cancel(false);
@@ -378,7 +412,7 @@ const preview_enabled = contextkey.Expr{ .Defined = "config.editor.rename.enable
 const visible_preview = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &input_visible, &preview_enabled }) };
 const rename_action = blk: {
     var action = EditorCommand.action(.{ .id = "editor.action.rename", .title = "Rename Symbol", .precondition = &can_rename }, true, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getContribution(RenameController)) |controller| try controller.run();
         }
     }.run);
@@ -389,7 +423,7 @@ const rename_action = blk: {
 fn acceptAction(comptime with_preview: bool) actions.Action2 {
     const id = if (with_preview) "acceptRenameInputWithPreview" else "acceptRenameInput";
     var action = EditorCommand.action(.{ .id = id, .title = if (with_preview) "Accept Rename with Preview" else "Accept Rename", .precondition = if (with_preview) &visible_preview else &input_visible }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getInstantiatedContribution(RenameController)) |controller| controller.accept(with_preview);
         }
     }.run);
@@ -399,7 +433,7 @@ fn acceptAction(comptime with_preview: bool) actions.Action2 {
 }
 const cancel_action = blk: {
     var action = EditorCommand.action(.{ .id = "cancelRenameInput", .title = "Cancel Rename", .precondition = &input_visible }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getInstantiatedContribution(RenameController)) |controller| controller.cancel(true);
         }
     }.run);

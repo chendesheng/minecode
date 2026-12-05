@@ -14,6 +14,7 @@
 // revived into typed bulk-edit operations; their raw DTOs also preserve
 // extension command and public provider result conversion.
 
+const ITextModel = @import("../../../editor/common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -160,7 +161,7 @@ const CodeLensCommandRequest = struct {
         var rows = std.json.Array.init(a);
         for (try result) |lens| {
             var item: std.json.ObjectMap = .empty;
-            try item.put(a, "range", try rangeJson(a, self.document.model, lens.range));
+            try item.put(a, "range", try rangeJson(a, self.document.model.interface(), lens.range));
             if (lens.command) |command| {
                 var dto: std.json.ObjectMap = .empty;
                 try dto.put(a, "id", .{ .string = command.id });
@@ -285,7 +286,7 @@ const ModelPositionCommandRequest = struct {
 
     fn run(self: *ModelPositionCommandRequest, model: *TextModel) void {
         const command = self.commands.get(self.command.id()) orelse return self.fail(error.CommandNotFound);
-        const position = Position.init(self.input_position.lineNumber, columnForModel(model, self.input_position.lineNumber, self.input_position.column));
+        const position = Position.init(self.input_position.lineNumber, columnForModel(model.interface(), self.input_position.lineNumber, self.input_position.column));
         self.starting = true;
         switch (self.command) {
             .document_highlights => {
@@ -366,10 +367,10 @@ const ModelPositionCommandRequest = struct {
         for (links) |link| {
             var dto: std.json.ObjectMap = .empty;
             try dto.put(a, "uri", try std_uri.jsonComponents(a, try std.Uri.parse(link.uri)));
-            try dto.put(a, "range", if (link.range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model, link.range));
+            try dto.put(a, "range", if (link.range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model.interface(), link.range));
             if (!self.command.location.referencesOnly() and link.is_location_link) {
-                try dto.put(a, "targetSelectionRange", if (link.target_selection_range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model, link.target_selection_range));
-                if (link.origin_selection_range) |range| try dto.put(a, "originSelectionRange", try rangeJson(a, model, range));
+                try dto.put(a, "targetSelectionRange", if (link.target_selection_range_utf16) |range| try locationRangeJson(a, range) else try rangeJson(a, model.interface(), link.target_selection_range));
+                if (link.origin_selection_range) |range| try dto.put(a, "originSelectionRange", try rangeJson(a, model.interface(), range));
             }
             try locations.append(.{ .object = dto });
         }
@@ -387,7 +388,7 @@ const ModelPositionCommandRequest = struct {
     fn appendHover(self: *ModelPositionCommandRequest, hover: languages.Hover) !void {
         const a = self.arena.allocator();
         var dto: std.json.ObjectMap = .empty;
-        try dto.put(a, "range", try rangeJson(a, self.currentModel(), hover.range.?));
+        try dto.put(a, "range", try rangeJson(a, self.currentModel().interface(), hover.range.?));
         var contents = std.json.Array.init(a);
         for (hover.contents) |content| {
             var item: std.json.ObjectMap = .empty;
@@ -422,7 +423,7 @@ const ModelPositionCommandRequest = struct {
         var items = std.json.Array.init(a);
         for (highlights) |highlight| {
             var dto: std.json.ObjectMap = .empty;
-            dto.put(a, "range", rangeJson(a, model, highlight.range) catch |err| return self.fail(err)) catch |err| return self.fail(err);
+            dto.put(a, "range", rangeJson(a, model.interface(), highlight.range) catch |err| return self.fail(err)) catch |err| return self.fail(err);
             if (highlight.kind) |kind| dto.put(a, "kind", .{ .integer = @backingInt(kind) }) catch |err| return self.fail(err);
             items.append(.{ .object = dto }) catch |err| return self.fail(err);
         }
@@ -519,9 +520,9 @@ const CodeActionCommandRequest = struct {
             const column = intField(object, "selectionStartColumn") orelse return self.fail(error.InvalidArguments);
             const end_line = intField(object, "positionLineNumber") orelse return self.fail(error.InvalidArguments);
             const end_column = intField(object, "positionColumn") orelse return self.fail(error.InvalidArguments);
-            break :blk Selection.init(line, columnForModel(model, line, column), end_line, columnForModel(model, end_line, end_column));
+            break :blk Selection.init(line, columnForModel(model.interface(), line, column), end_line, columnForModel(model.interface(), end_line, end_column));
         } else null;
-        const range = if (selection) |value| Range.init(value.startLineNumber, value.startColumn, value.endLineNumber, value.endColumn) else rangeFromJson(model, self.input_range) orelse return self.fail(error.InvalidArguments);
+        const range = if (selection) |value| Range.init(value.startLineNumber, value.startColumn, value.endLineNumber, value.endColumn) else rangeFromJson(model.interface(), self.input_range) orelse return self.fail(error.InvalidArguments);
         const command = self.commands.get("_executeCodeActionProvider") orelse return self.fail(error.CommandNotFound);
         const args: code_action_model.ExecuteCodeActionProviderArgs = .{ .allocator = self.allocator, .registry = &self.owner.features.code_action_provider, .model = model, .range = model.validateRange(range), .selection = selection, .kind = self.kind, .resolve_count = self.resolve_count, .listener = .{ .context = self, .complete = ready }, .pending = &self.pending };
         command.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(code_action_model.ExecuteCodeActionProviderArgs, &args)) catch |err| self.fail(err);
@@ -576,10 +577,10 @@ const CodeActionCommandRequest = struct {
                             const model = self.currentModel();
                             const key = try std_uri.resourceKey(a, text.resource);
                             const current_key = try std_uri.resourceKey(a, model.uri());
-                            if (std.mem.eql(u8, key, current_key)) break :blk_range try rangeJson(a, model, range);
+                            if (std.mem.eql(u8, key, current_key)) break :blk_range try rangeJson(a, model.interface(), range);
                             var reference = try self.resolver_service.acquireModelReference(text.resource);
                             defer reference.dispose();
-                            break :blk_range try rangeJson(a, reference.object.textEditorModel, range);
+                            break :blk_range try rangeJson(a, reference.object.textEditorModel.interface(), range);
                         };
                         try text_dto.put(a, "range", range_dto);
                     }
@@ -1116,13 +1117,13 @@ pub const MainThreadLanguageFeatures = struct {
         return .empty;
     }
 
-    fn selectionRangeArgs(allocator: Allocator, registration: *Registration, model: *TextModel, positions: []const Position) ![3]rpc.Arg {
+    fn selectionRangeArgs(allocator: Allocator, registration: *Registration, model: ITextModel, positions: []const Position) ![3]rpc.Arg {
         var values = std.json.Array.init(allocator);
         for (positions) |position| try values.append(try positionJson(allocator, model, position));
         return .{ .{ .json = .{ .integer = registration.handle } }, .{ .json = try std_uri.jsonComponents(allocator, model.uri()) }, .{ .json = .{ .array = values } } };
     }
 
-    fn parseSelectionRangeReply(allocator: Allocator, model: *TextModel, value: std.json.Value) ![]const []const languages.SelectionRange {
+    fn parseSelectionRangeReply(allocator: Allocator, model: ITextModel, value: std.json.Value) ![]const []const languages.SelectionRange {
         if (value != .array) return &.{};
         const buckets = try allocator.alloc([]const languages.SelectionRange, value.array.items.len);
         for (value.array.items, buckets) |bucket, *dest| {
@@ -1138,7 +1139,7 @@ pub const MainThreadLanguageFeatures = struct {
         return buckets;
     }
 
-    fn provideSelectionRanges(context: *anyopaque, allocator: Allocator, model: *TextModel, positions: []const Position, token: CancellationToken) ![]const []const languages.SelectionRange {
+    fn provideSelectionRanges(context: *anyopaque, allocator: Allocator, model: ITextModel, positions: []const Position, token: CancellationToken) ![]const []const languages.SelectionRange {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const args = try selectionRangeArgs(allocator, registration, model, positions);
         const reply = try registration.owner.call(allocator, "$provideSelectionRanges", &args, token, timeout_default_ms);
@@ -1147,7 +1148,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     const SelectionRangeRequest = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.SelectionRangesCallback,
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -1160,7 +1161,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestSelectionRanges(context: *anyopaque, allocator: Allocator, model: *TextModel, positions: []const Position, callback: languages.SelectionRangesCallback) !IDisposable {
+    fn requestSelectionRanges(context: *anyopaque, allocator: Allocator, model: ITextModel, positions: []const Position, callback: languages.SelectionRangesCallback) !IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const proxy = registration.owner.proxy;
         const request = proxy.request_async orelse return error.RequestFailed;
@@ -1362,7 +1363,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     // --- provider implementations
 
-    fn hoverArgs(allocator: Allocator, handle: u32, model: *TextModel, position: Position, hover_context: ?*const languages.HoverContext) ![4]rpc.Arg {
+    fn hoverArgs(allocator: Allocator, handle: u32, model: ITextModel, position: Position, hover_context: ?*const languages.HoverContext) ![4]rpc.Arg {
         var context: std.json.ObjectMap = .empty;
         if (hover_context) |value| if (value.verbosity_request) |verbosity| {
             if (verbosity.previous_hover.id) |id| {
@@ -1382,7 +1383,7 @@ pub const MainThreadLanguageFeatures = struct {
         };
     }
 
-    fn parseHoverReply(allocator: Allocator, model: *TextModel, reply: std.json.Value) !?languages.Hover {
+    fn parseHoverReply(allocator: Allocator, model: ITextModel, reply: std.json.Value) !?languages.Hover {
         if (reply != .object) return null;
         const object = reply.object;
         // Match upstream: the extension host owns a bounded cache of ten
@@ -1402,7 +1403,7 @@ pub const MainThreadLanguageFeatures = struct {
         };
     }
 
-    fn provideHover(context: *anyopaque, model: *TextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext) anyerror!?languages.Hover {
+    fn provideHover(context: *anyopaque, model: ITextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext) anyerror!?languages.Hover {
         const state: *HoverState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         _ = state.arena.reset(.retain_capacity);
@@ -1414,7 +1415,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     const HoverAsyncRequest = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.HoverCallback,
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -1427,7 +1428,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestHover(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext, callback: languages.HoverCallback) !?IDisposable {
+    fn requestHover(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext, callback: languages.HoverCallback) !?IDisposable {
         const state: *HoverState = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const proxy = state.registration.owner.proxy;
@@ -1443,7 +1444,7 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn completionArgs(scratch: Allocator, handle: u32, model: *TextModel, position: Position, trigger: completion.CompletionContext) ![]rpc.Arg {
+    fn completionArgs(scratch: Allocator, handle: u32, model: ITextModel, position: Position, trigger: completion.CompletionContext) ![]rpc.Arg {
         var args = std.array_list.Managed(rpc.Arg).init(scratch);
         try args.append(.{ .json = .{ .integer = handle } });
         try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
@@ -1455,7 +1456,7 @@ pub const MainThreadLanguageFeatures = struct {
         return args.items;
     }
 
-    fn provideCompletion(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
+    fn provideCompletion(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
         const state: *CompletionState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1466,7 +1467,7 @@ pub const MainThreadLanguageFeatures = struct {
         return parseCompletionReply(allocator, self.proxy, state.registration.handle, model, reply);
     }
 
-    fn parseCompletionReply(allocator: Allocator, proxy: HostProxy, handle: u32, model: *TextModel, reply: std.json.Value) !completion.CompletionList {
+    fn parseCompletionReply(allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !completion.CompletionList {
         if (reply != .object) return .{};
         const object = reply.object;
         if (object.get("x")) |cache| {
@@ -1495,7 +1496,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     const CompletionAsyncRequest = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         proxy: HostProxy,
         handle: u32,
         pending: ?IDisposable = null,
@@ -1529,7 +1530,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestCompletion(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) !?completion.CompletionRequest {
+    fn requestCompletion(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, trigger: completion.CompletionContext, token: CancellationToken) !?completion.CompletionRequest {
         const state: *CompletionState = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const proxy = state.registration.owner.proxy;
@@ -1544,23 +1545,23 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .context = pending, .on_complete = CompletionAsyncRequest.onComplete, .cancel = CompletionAsyncRequest.cancel };
     }
 
-    fn provideDefinition(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
+    fn provideDefinition(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
         return provideLocationLinksFor(context, allocator, model, position, token, "$provideDefinition");
     }
 
-    fn provideDeclaration(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
+    fn provideDeclaration(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
         return provideLocationLinksFor(context, allocator, model, position, token, "$provideDeclaration");
     }
 
-    fn provideImplementation(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
+    fn provideImplementation(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
         return provideLocationLinksFor(context, allocator, model, position, token, "$provideImplementation");
     }
 
-    fn provideTypeDefinition(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
+    fn provideTypeDefinition(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken) anyerror![]languages.LocationLink {
         return provideLocationLinksFor(context, allocator, model, position, token, "$provideTypeDefinition");
     }
 
-    fn provideLocationLinksFor(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken, method: []const u8) anyerror![]languages.LocationLink {
+    fn provideLocationLinksFor(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken, method: []const u8) anyerror![]languages.LocationLink {
         const state: *LocationState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1592,7 +1593,7 @@ pub const MainThreadLanguageFeatures = struct {
         return result.toOwnedSlice();
     }
 
-    fn provideReferences(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, reference_context: languages.ReferenceContext, token: CancellationToken) anyerror![]languages.Location {
+    fn provideReferences(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, reference_context: languages.ReferenceContext, token: CancellationToken) anyerror![]languages.Location {
         const state: *ReferenceState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1623,7 +1624,7 @@ pub const MainThreadLanguageFeatures = struct {
         return result.toOwnedSlice();
     }
 
-    fn provideDocumentSymbols(context: *anyopaque, allocator: Allocator, model: *TextModel, token: CancellationToken) anyerror![]languages.DocumentSymbol {
+    fn provideDocumentSymbols(context: *anyopaque, allocator: Allocator, model: ITextModel, token: CancellationToken) anyerror![]languages.DocumentSymbol {
         const state: *DocumentSymbolState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1636,7 +1637,7 @@ pub const MainThreadLanguageFeatures = struct {
         return parseDocumentSymbolsReply(allocator, model, reply);
     }
 
-    fn parseDocumentSymbolsReply(allocator: Allocator, model: *TextModel, reply: std.json.Value) ![]languages.DocumentSymbol {
+    fn parseDocumentSymbolsReply(allocator: Allocator, model: ITextModel, reply: std.json.Value) ![]languages.DocumentSymbol {
         if (reply != .array) return &.{};
         var result = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
         for (reply.array.items) |item| {
@@ -1648,7 +1649,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     const DocumentSymbolsAsyncRequest = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.DocumentSymbolCallback,
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -1661,7 +1662,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestDocumentSymbols(context: *anyopaque, allocator: Allocator, model: *TextModel, callback: languages.DocumentSymbolCallback) !?IDisposable {
+    fn requestDocumentSymbols(context: *anyopaque, allocator: Allocator, model: ITextModel, callback: languages.DocumentSymbolCallback) !?IDisposable {
         const state: *DocumentSymbolState = @ptrCast(@alignCast(context));
         const proxy = state.registration.owner.proxy;
         const request = proxy.request_async orelse return null;
@@ -1686,7 +1687,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn parseCodeLens(allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.CodeLens {
+    fn parseCodeLens(allocator: Allocator, model: ITextModel, value: std.json.Value) !?languages.CodeLens {
         if (value != .object) return null;
         const range = rangeFromJson(model, value.object.get("range") orelse return null) orelse return null;
         var command: ?languages.Command = null;
@@ -1700,7 +1701,7 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .range = range, .command = command, .provider_data = try rpc.cloneJsonValue(allocator, value) };
     }
 
-    fn parseCodeLensList(state: *CodeLensState, allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.CodeLensList {
+    fn parseCodeLensList(state: *CodeLensState, allocator: Allocator, model: ITextModel, value: std.json.Value) !?languages.CodeLensList {
         if (value != .object) return null;
         var release: ?IDisposable = null;
         if (value.object.get("cacheId")) |cache| if (cache == .integer) {
@@ -1716,7 +1717,7 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .lenses = try result.toOwnedSlice(allocator), .disposable = release };
     }
 
-    fn highlightArgs(arena: Allocator, handle: u32, model: *TextModel, position: Position, others: ?[]const *TextModel) ![]rpc.Arg {
+    fn highlightArgs(arena: Allocator, handle: u32, model: ITextModel, position: Position, others: ?[]const ITextModel) ![]rpc.Arg {
         const args = try arena.alloc(rpc.Arg, if (others == null) 3 else 4);
         args[0] = .{ .json = .{ .integer = handle } };
         args[1] = .{ .json = try std_uri.jsonComponents(arena, model.uri()) };
@@ -1729,7 +1730,7 @@ pub const MainThreadLanguageFeatures = struct {
         return args;
     }
 
-    fn parseDocumentHighlights(allocator: Allocator, model: *TextModel, value: std.json.Value) !?[]const languages.DocumentHighlight {
+    fn parseDocumentHighlights(allocator: Allocator, model: ITextModel, value: std.json.Value) !?[]const languages.DocumentHighlight {
         if (value != .array) return null;
         var highlights: std.ArrayList(languages.DocumentHighlight) = .empty;
         errdefer highlights.deinit(allocator);
@@ -1742,13 +1743,13 @@ pub const MainThreadLanguageFeatures = struct {
         return try highlights.toOwnedSlice(allocator);
     }
 
-    fn parseMultiDocumentHighlights(allocator: Allocator, primary: *TextModel, others: []const *TextModel, value: std.json.Value) !?[]const languages.MultiDocumentHighlight {
+    fn parseMultiDocumentHighlights(allocator: Allocator, primary: ITextModel, others: []const ITextModel, value: std.json.Value) !?[]const languages.MultiDocumentHighlight {
         if (value != .array) return null;
-        const Accumulator = struct { model: *TextModel, highlights: std.ArrayList(languages.DocumentHighlight) = .empty };
+        const Accumulator = struct { model: ITextModel, highlights: std.ArrayList(languages.DocumentHighlight) = .empty };
         var scratch = std.heap.ArenaAllocator.init(allocator);
         defer scratch.deinit();
         const a = scratch.allocator();
-        var models: std.StringHashMapUnmanaged(*TextModel) = .empty;
+        var models: std.StringHashMapUnmanaged(ITextModel) = .empty;
         try models.put(a, try std_uri.resourceKey(a, primary.uri()), primary);
         for (others) |model| try models.put(a, try std_uri.resourceKey(a, model.uri()), model);
         var entries: std.StringArrayHashMapUnmanaged(Accumulator) = .empty;
@@ -1773,10 +1774,10 @@ pub const MainThreadLanguageFeatures = struct {
 
     const HighlightRequest = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: union(enum) {
             single: languages.DocumentHighlightCallback,
-            multi: struct { others: []const *TextModel, callback: languages.MultiDocumentHighlightCallback },
+            multi: struct { others: []const ITextModel, callback: languages.MultiDocumentHighlightCallback },
         },
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -1796,7 +1797,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn provideDocumentHighlights(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken) !?[]const languages.DocumentHighlight {
+    fn provideDocumentHighlights(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken) !?[]const languages.DocumentHighlight {
         const registration: *Registration = @ptrCast(@alignCast(context));
         var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
         defer scratch.deinit();
@@ -1806,7 +1807,7 @@ pub const MainThreadLanguageFeatures = struct {
         return parseDocumentHighlights(allocator, model, value);
     }
 
-    fn provideMultiDocumentHighlights(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, others: []const *TextModel, token: CancellationToken) !?[]const languages.MultiDocumentHighlight {
+    fn provideMultiDocumentHighlights(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, others: []const ITextModel, token: CancellationToken) !?[]const languages.MultiDocumentHighlight {
         const registration: *Registration = @ptrCast(@alignCast(context));
         var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
         defer scratch.deinit();
@@ -1816,7 +1817,7 @@ pub const MainThreadLanguageFeatures = struct {
         return parseMultiDocumentHighlights(allocator, model, others, value);
     }
 
-    fn requestDocumentHighlights(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken, callback: languages.DocumentHighlightCallback) !?IDisposable {
+    fn requestDocumentHighlights(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken, callback: languages.DocumentHighlightCallback) !?IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const proxy = registration.owner.proxy;
@@ -1832,7 +1833,7 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn requestMultiDocumentHighlights(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, others: []const *TextModel, token: CancellationToken, callback: languages.MultiDocumentHighlightCallback) !?IDisposable {
+    fn requestMultiDocumentHighlights(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, others: []const ITextModel, token: CancellationToken, callback: languages.MultiDocumentHighlightCallback) !?IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const proxy = registration.owner.proxy;
@@ -1848,7 +1849,7 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn provideCodeLenses(context: *anyopaque, allocator: Allocator, model: *TextModel, token: CancellationToken) !?languages.CodeLensList {
+    fn provideCodeLenses(context: *anyopaque, allocator: Allocator, model: ITextModel, token: CancellationToken) !?languages.CodeLensList {
         const state: *CodeLensState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
@@ -1862,7 +1863,7 @@ pub const MainThreadLanguageFeatures = struct {
     const CodeLensRequest = struct {
         state: *CodeLensState,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: union(enum) { provide: languages.CodeLensCallback, resolve: languages.CodeLensResolveCallback },
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -1874,7 +1875,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestCodeLenses(context: *anyopaque, allocator: Allocator, model: *TextModel, callback: languages.CodeLensCallback) !?IDisposable {
+    fn requestCodeLenses(context: *anyopaque, allocator: Allocator, model: ITextModel, callback: languages.CodeLensCallback) !?IDisposable {
         const state: *CodeLensState = @ptrCast(@alignCast(context));
         const proxy = state.registration.owner.proxy;
         if (proxy.request_async) |request| {
@@ -1889,14 +1890,14 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn resolveArgs(allocator: Allocator, state: *CodeLensState, model: *TextModel, symbol: languages.CodeLens) ![2]rpc.Arg {
+    fn resolveArgs(allocator: Allocator, state: *CodeLensState, model: ITextModel, symbol: languages.CodeLens) ![2]rpc.Arg {
         var dto = try rpc.cloneJsonValue(allocator, symbol.provider_data orelse return error.InvalidCodeLens);
         if (dto != .object) return error.InvalidCodeLens;
         try dto.object.put(allocator, "range", try rangeJson(allocator, model, symbol.range));
         return .{ .{ .json = .{ .integer = state.registration.handle } }, .{ .json = dto } };
     }
 
-    fn resolveCodeLens(context: *anyopaque, allocator: Allocator, model: *TextModel, symbol: languages.CodeLens, token: CancellationToken) !?languages.CodeLens {
+    fn resolveCodeLens(context: *anyopaque, allocator: Allocator, model: ITextModel, symbol: languages.CodeLens, token: CancellationToken) !?languages.CodeLens {
         const state: *CodeLensState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
@@ -1907,7 +1908,7 @@ pub const MainThreadLanguageFeatures = struct {
         return parseCodeLens(allocator, model, value);
     }
 
-    fn requestResolveCodeLens(context: *anyopaque, allocator: Allocator, model: *TextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?IDisposable {
+    fn requestResolveCodeLens(context: *anyopaque, allocator: Allocator, model: ITextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?IDisposable {
         const state: *CodeLensState = @ptrCast(@alignCast(context));
         const proxy = state.registration.owner.proxy;
         if (proxy.request_async) |request| {
@@ -1922,7 +1923,7 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn linkArgs(allocator: Allocator, handle: u32, model: *TextModel) ![2]rpc.Arg {
+    fn linkArgs(allocator: Allocator, handle: u32, model: ITextModel) ![2]rpc.Arg {
         return .{
             .{ .json = .{ .integer = handle } },
             .{ .json = try std_uri.jsonComponents(allocator, model.uri()) },
@@ -1944,7 +1945,7 @@ pub const MainThreadLanguageFeatures = struct {
     /// is converted with the supplied model. The model is retained on the
     /// link (`data`) because `LinkProvider.resolve_link` has no model
     /// parameter and its reply also carries a UTF-16 range.
-    fn parseLink(allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.ILink {
+    fn parseLink(allocator: Allocator, model: ITextModel, value: std.json.Value) !?languages.ILink {
         if (value != .object) return null;
         const object = value.object;
         const range = rangeFromJson(model, object.get("range") orelse return null) orelse return null;
@@ -1954,11 +1955,13 @@ pub const MainThreadLanguageFeatures = struct {
             .object => url = try std_uri.encodedResourceFromJson(allocator, url_value),
             else => {},
         };
+        const source = try allocator.create(ITextModel);
+        source.* = model;
         return .{
             .range = range,
             .url = url,
             .tooltip = try optionalJsonString(allocator, object.get("tooltip")),
-            .data = model,
+            .data = source,
             .cache_id = if (object.get("cacheId")) |cache| parseChainedCacheId(cache) else null,
         };
     }
@@ -1973,7 +1976,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn parseLinksList(proxy: HostProxy, handle: u32, allocator: Allocator, model: *TextModel, value: std.json.Value) !?languages.LinksList {
+    fn parseLinksList(proxy: HostProxy, handle: u32, allocator: Allocator, model: ITextModel, value: std.json.Value) !?languages.LinksList {
         if (value != .object) return null;
         var release: ?IDisposable = null;
         if (value.object.get("cacheId")) |cache| if (cache == .integer) {
@@ -1992,7 +1995,7 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .links = try links.toOwnedSlice(), .disposable = release };
     }
 
-    fn provideLinks(context: *anyopaque, allocator: Allocator, model: *TextModel, token: CancellationToken) anyerror!?languages.LinksList {
+    fn provideLinks(context: *anyopaque, allocator: Allocator, model: ITextModel, token: CancellationToken) anyerror!?languages.LinksList {
         const registration: *Registration = @ptrCast(@alignCast(context));
         var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
         defer scratch.deinit();
@@ -2005,7 +2008,7 @@ pub const MainThreadLanguageFeatures = struct {
         proxy: HostProxy,
         handle: u32,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.DocumentLinksCallback,
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -2018,7 +2021,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestLinks(context: *anyopaque, allocator: Allocator, model: *TextModel, callback: languages.DocumentLinksCallback) anyerror!?IDisposable {
+    fn requestLinks(context: *anyopaque, allocator: Allocator, model: ITextModel, callback: languages.DocumentLinksCallback) anyerror!?IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const proxy = registration.owner.proxy;
         if (proxy.request_async) |request| {
@@ -2048,15 +2051,15 @@ pub const MainThreadLanguageFeatures = struct {
         // Upstream returns a link without a chained cache id unchanged.
         if (link.cache_id == null) return link;
         const registration: *Registration = @ptrCast(@alignCast(context));
-        const model: *TextModel = if (link.data) |data| @ptrCast(@alignCast(data)) else return null;
+        const model: *ITextModel = if (link.data) |data| @ptrCast(@alignCast(data)) else return null;
         var scratch = std.heap.ArenaAllocator.init(registration.owner.allocator);
         defer scratch.deinit();
         const args = try resolveLinksArgs(scratch.allocator(), registration, link);
         const value = registration.owner.call(scratch.allocator(), "$resolveDocumentLink", &args, token, timeout_format_ms) catch return null;
-        return parseLink(allocator, model, value);
+        return parseLink(allocator, model.*, value);
     }
 
-    fn codeActionArgs(a: Allocator, handle: u32, model: *TextModel, range: Range, action_context: languages.CodeActionContext) ![4]rpc.Arg {
+    fn codeActionArgs(a: Allocator, handle: u32, model: ITextModel, range: Range, action_context: languages.CodeActionContext) ![4]rpc.Arg {
         var context_json: std.json.ObjectMap = .empty;
         if (action_context.only) |only| try context_json.put(a, "only", .{ .string = only });
         try context_json.put(a, "trigger", .{ .integer = action_context.trigger_kind });
@@ -2110,7 +2113,7 @@ pub const MainThreadLanguageFeatures = struct {
         return result.items;
     }
 
-    fn parseCodeActionList(a: Allocator, proxy: HostProxy, handle: u32, model: *TextModel, reply: std.json.Value) !languages.CodeActionList {
+    fn parseCodeActionList(a: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !languages.CodeActionList {
         if (reply != .object) return .{};
         var release: ?IDisposable = null;
         if (reply.object.get("cacheId")) |cache| if (cache == .integer) {
@@ -2173,7 +2176,7 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .actions = result.items, .disposable = release };
     }
 
-    fn provideCodeActions(context: *anyopaque, allocator: Allocator, model: *TextModel, range: Range, action_context: languages.CodeActionContext, token: CancellationToken) !languages.CodeActionList {
+    fn provideCodeActions(context: *anyopaque, allocator: Allocator, model: ITextModel, range: Range, action_context: languages.CodeActionContext, token: CancellationToken) !languages.CodeActionList {
         const state: *CodeActionState = @ptrCast(@alignCast(context));
         const self = state.registration.owner;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -2187,7 +2190,7 @@ pub const MainThreadLanguageFeatures = struct {
         allocator: Allocator,
         proxy: HostProxy,
         handle: u32,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.CodeActionCallback,
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
             const self: *CodeActionRequest = @ptrCast(@alignCast(context));
@@ -2199,7 +2202,7 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn requestCodeActions(context: *anyopaque, allocator: Allocator, model: *TextModel, range: Range, action_context: languages.CodeActionContext, token: CancellationToken, callback: languages.CodeActionCallback) !?IDisposable {
+    fn requestCodeActions(context: *anyopaque, allocator: Allocator, model: ITextModel, range: Range, action_context: languages.CodeActionContext, token: CancellationToken, callback: languages.CodeActionCallback) !?IDisposable {
         const state: *CodeActionState = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const proxy = state.registration.owner.proxy;
@@ -2280,24 +2283,24 @@ pub const MainThreadLanguageFeatures = struct {
         return null;
     }
 
-    fn provideDocumentFormatting(context: *anyopaque, allocator: Allocator, model: *TextModel, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideDocumentFormatting(context: *anyopaque, allocator: Allocator, model: ITextModel, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         const state: *FormattingState = @ptrCast(@alignCast(context));
         return state.registration.owner.provideFormattingEdits(state.registration, allocator, model, null, null, options, token);
     }
 
-    fn provideRangeFormatting(context: *anyopaque, allocator: Allocator, model: *TextModel, range: Range, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideRangeFormatting(context: *anyopaque, allocator: Allocator, model: ITextModel, range: Range, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         const state: *FormattingState = @ptrCast(@alignCast(context));
         return state.registration.owner.provideFormattingEdits(state.registration, allocator, model, range, null, options, token);
     }
 
-    fn provideOnTypeFormatting(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, ch: []const u8, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideOnTypeFormatting(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, ch: []const u8, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         const state: *FormattingState = @ptrCast(@alignCast(context));
         return state.registration.owner.provideFormattingEdits(state.registration, allocator, model, null, .{ .position = position, .ch = ch }, options, token);
     }
 
     const OnTypeContext = struct { position: Position, ch: []const u8 };
 
-    fn provideFormattingEdits(self: *MainThreadLanguageFeatures, registration: *Registration, allocator: Allocator, model: *TextModel, range: ?Range, on_type: ?OnTypeContext, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideFormattingEdits(self: *MainThreadLanguageFeatures, registration: *Registration, allocator: Allocator, model: ITextModel, range: ?Range, on_type: ?OnTypeContext, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
@@ -2409,14 +2412,14 @@ fn metadataKinds(value: ?std.json.Value) ?std.json.Value {
     return item.object.get("providedKinds");
 }
 
-pub fn positionJson(arena: Allocator, model: *TextModel, position: Position) !std.json.Value {
+pub fn positionJson(arena: Allocator, model: ITextModel, position: Position) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
     try object.put(arena, "lineNumber", .{ .integer = @intCast(position.lineNumber) });
     try object.put(arena, "column", .{ .integer = @intCast(utf16ColumnForModel(model, position.lineNumber, position.column)) });
     return .{ .object = object };
 }
 
-fn rangeJson(arena: Allocator, model: *TextModel, range: Range) !std.json.Value {
+fn rangeJson(arena: Allocator, model: ITextModel, range: Range) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
     try object.put(arena, "startLineNumber", .{ .integer = @intCast(range.startLineNumber) });
     try object.put(arena, "startColumn", .{ .integer = @intCast(utf16ColumnForModel(model, range.startLineNumber, range.startColumn)) });
@@ -2440,7 +2443,7 @@ fn rawRangeFromJson(value: std.json.Value) ?Range {
     return Range.init(intField(object, "startLineNumber") orelse return null, intField(object, "startColumn") orelse return null, intField(object, "endLineNumber") orelse return null, intField(object, "endColumn") orelse return null);
 }
 
-pub fn rangeFromJson(model: *TextModel, value: std.json.Value) ?Range {
+pub fn rangeFromJson(model: ITextModel, value: std.json.Value) ?Range {
     if (value != .object) return null;
     const object = value.object;
     const start_line = intField(object, "startLineNumber") orelse return null;
@@ -2455,14 +2458,14 @@ pub fn rangeFromJson(model: *TextModel, value: std.json.Value) ?Range {
     );
 }
 
-fn utf16ColumnForModel(model: *TextModel, line_number: usize, column: usize) usize {
+fn utf16ColumnForModel(model: ITextModel, line_number: usize, column: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return column;
     var line = model.getLineContent(line_number) catch return column;
     defer line.deinit();
     return position_converter.utf16OffsetForColumn(line.items, column);
 }
 
-fn columnForModel(model: *TextModel, line_number: usize, offset: usize) usize {
+fn columnForModel(model: ITextModel, line_number: usize, offset: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return offset;
     var line = model.getLineContent(line_number) catch return offset;
     defer line.deinit();
@@ -2507,7 +2510,7 @@ fn appendHoverContents(result: *std.array_list.Managed(languages.IMarkdownString
     }
 }
 
-fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, model: *TextModel) !completion.CompletionItem {
+fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, model: ITextModel) !completion.CompletionItem {
     const label_value = object.get("a") orelse std.json.Value{ .string = "" };
     var label: []const u8 = "";
     var detail: ?[]const u8 = null;
@@ -2590,13 +2593,13 @@ fn documentationText(allocator: Allocator, value: ?std.json.Value) !?[]const u8 
     return null;
 }
 
-fn completionRange(value: std.json.Value, model: *TextModel) ?Range {
+fn completionRange(value: std.json.Value, model: ITextModel) ?Range {
     if (value != .object) return null;
     if (value.object.get("replace")) |replace| return rangeFromJson(model, replace);
     return rangeFromJson(model, value);
 }
 
-fn defaultCompletionRange(value: ?std.json.Value, model: *TextModel) ?Range {
+fn defaultCompletionRange(value: ?std.json.Value, model: ITextModel) ?Range {
     if (value) |item| {
         if (item != .object) return null;
         if (item.object.get("replace")) |replace| return rangeFromJson(model, replace);
@@ -2605,7 +2608,7 @@ fn defaultCompletionRange(value: ?std.json.Value, model: *TextModel) ?Range {
     return null;
 }
 
-fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: *TextModel) !languages.DocumentSymbol {
+fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: ITextModel) !languages.DocumentSymbol {
     var children = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
     if (object.get("children")) |value| {
         if (value == .array) {
@@ -2772,7 +2775,7 @@ const FoldingState = struct {
     changed: @import("../../../base/common/event.zig").Emitter(void),
     event_handle: ?u32 = null,
 
-    fn args(self: *FoldingState, a: Allocator, model: *TextModel) ![3]rpc.Arg {
+    fn args(self: *FoldingState, a: Allocator, model: ITextModel) ![3]rpc.Arg {
         return .{
             .{ .json = .{ .integer = self.registration.handle } },
             .{ .json = try std_uri.jsonComponents(a, model.uri()) },
@@ -2798,7 +2801,7 @@ const FoldingState = struct {
         return result.items;
     }
 
-    fn provide(context: *anyopaque, a: Allocator, model: *TextModel, token: CancellationToken) !?[]const languages.FoldingRange {
+    fn provide(context: *anyopaque, a: Allocator, model: ITextModel, token: CancellationToken) !?[]const languages.FoldingRange {
         const self: *FoldingState = @ptrCast(@alignCast(context));
         const arguments = try self.args(a, model);
         const reply = try self.registration.owner.call(a, "$provideFoldingRanges", &arguments, token, timeout_default_ms);
@@ -2818,7 +2821,7 @@ const FoldingState = struct {
         }
     };
 
-    fn request(context: *anyopaque, a: Allocator, model: *TextModel, callback: languages.FoldingRangesCallback) !IDisposable {
+    fn request(context: *anyopaque, a: Allocator, model: ITextModel, callback: languages.FoldingRangesCallback) !IDisposable {
         const self: *FoldingState = @ptrCast(@alignCast(context));
         const proxy = self.registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -2867,7 +2870,7 @@ const InlayState = struct {
         };
         return part;
     }
-    fn parseHint(a: Allocator, model: *TextModel, value: std.json.Value) !?languages.InlayHint {
+    fn parseHint(a: Allocator, model: ITextModel, value: std.json.Value) !?languages.InlayHint {
         if (value != .object) return null;
         const pos = value.object.get("position") orelse return null;
         if (pos != .object) return null;
@@ -2907,7 +2910,7 @@ const InlayState = struct {
         };
         return hint;
     }
-    fn parseList(a: Allocator, model: *TextModel, proxy: HostProxy, handle: u32, value: std.json.Value) !?languages.InlayHintList {
+    fn parseList(a: Allocator, model: ITextModel, proxy: HostProxy, handle: u32, value: std.json.Value) !?languages.InlayHintList {
         if (value != .object) return null;
         var release: IDisposable = .none;
         if (value.object.get("cacheId")) |id| if (id == .integer) {
@@ -2924,7 +2927,7 @@ const InlayState = struct {
     }
     const ListPending = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         proxy: HostProxy,
         handle: u32,
         callback: languages.InlayHintsCallback,
@@ -2939,7 +2942,7 @@ const InlayState = struct {
     };
     const ResolvePending = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         hint: languages.InlayHint,
         callback: languages.ResolveInlayHintCallback,
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
@@ -2957,7 +2960,7 @@ const InlayState = struct {
             self.callback.complete(self.callback.context, hint);
         }
     };
-    fn request(context: *anyopaque, a: Allocator, model: *TextModel, range: Range, callback: languages.InlayHintsCallback) !IDisposable {
+    fn request(context: *anyopaque, a: Allocator, model: ITextModel, range: Range, callback: languages.InlayHintsCallback) !IDisposable {
         const self: *InlayState = @ptrCast(@alignCast(context));
         const proxy = self.registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -2965,7 +2968,7 @@ const InlayState = struct {
         pending.* = .{ .allocator = a, .model = model, .proxy = proxy, .handle = self.registration.handle, .callback = callback };
         return send(proxy.context, "$provideInlayHints", &.{ .{ .json = .{ .integer = self.registration.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) }, .{ .json = try rangeJson(a, model, range) } }, .{ .context = pending, .callback = ListPending.ready });
     }
-    fn resolve(context: *anyopaque, a: Allocator, model: *TextModel, hint: languages.InlayHint, callback: languages.ResolveInlayHintCallback) !IDisposable {
+    fn resolve(context: *anyopaque, a: Allocator, model: ITextModel, hint: languages.InlayHint, callback: languages.ResolveInlayHintCallback) !IDisposable {
         const self: *InlayState = @ptrCast(@alignCast(context));
         const cache = hint.cache_id orelse {
             callback.complete(callback.context, hint);
@@ -3001,7 +3004,7 @@ const SemanticState = struct {
             return try @import("../../../editor/common/services/semanticTokensDto.zig").decodeSemanticTokensDto(a, bytes);
         }
     };
-    fn requestFull(context: *anyopaque, a: Allocator, model: *TextModel, previous: ?u32, callback: languages.SemanticTokensCallback) !IDisposable {
+    fn requestFull(context: *anyopaque, a: Allocator, model: ITextModel, previous: ?u32, callback: languages.SemanticTokensCallback) !IDisposable {
         const self: *SemanticState = @ptrCast(@alignCast(context));
         const proxy = self.registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -3009,7 +3012,7 @@ const SemanticState = struct {
         pending.* = .{ .allocator = a, .callback = callback };
         return send(proxy.context, "$provideDocumentSemanticTokens", &.{ .{ .json = .{ .integer = self.registration.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) }, .{ .json = .{ .integer = previous orelse 0 } } }, .{ .context = pending, .callback = Pending.ready });
     }
-    fn requestRange(context: *anyopaque, a: Allocator, model: *TextModel, range: Range, callback: languages.SemanticTokensCallback) !IDisposable {
+    fn requestRange(context: *anyopaque, a: Allocator, model: ITextModel, range: Range, callback: languages.SemanticTokensCallback) !IDisposable {
         const self: *SemanticState = @ptrCast(@alignCast(context));
         const proxy = self.registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -3025,7 +3028,7 @@ const SemanticState = struct {
 };
 
 const RenameState = struct {
-    fn args(a: Allocator, registration: *Registration, model: *TextModel, position: Position) ![3]rpc.Arg {
+    fn args(a: Allocator, registration: *Registration, model: ITextModel, position: Position) ![3]rpc.Arg {
         return .{
             .{ .json = .{ .integer = registration.handle } },
             .{ .json = try std_uri.jsonComponents(a, model.uri()) },
@@ -3033,7 +3036,7 @@ const RenameState = struct {
         };
     }
 
-    fn parseLocation(a: Allocator, model: *TextModel, value: std.json.Value) !?languages.RenameLocation {
+    fn parseLocation(a: Allocator, model: ITextModel, value: std.json.Value) !?languages.RenameLocation {
         if (value != .object) return null;
         if (try optionalJsonString(a, value.object.get("rejectReason"))) |reason| return .{ .reject_reason = reason };
         const range = rangeFromJson(model, value.object.get("range") orelse return null) orelse return null;
@@ -3048,13 +3051,13 @@ const RenameState = struct {
         return .{ .edit = edit };
     }
 
-    fn resolve(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, token: CancellationToken) !?languages.RenameLocation {
+    fn resolve(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, token: CancellationToken) !?languages.RenameLocation {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const arguments = try args(a, registration, model, position);
         return parseLocation(a, model, try registration.owner.call(a, "$resolveRenameLocation", &arguments, token, timeout_default_ms));
     }
 
-    fn provide(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, new_name: []const u8, token: CancellationToken) !?languages.RenameEdit {
+    fn provide(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, new_name: []const u8, token: CancellationToken) !?languages.RenameEdit {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const arguments = (try args(a, registration, model, position)) ++ [_]rpc.Arg{.{ .json = .{ .string = new_name } }};
         return parseEdit(a, try registration.owner.call(a, "$provideRenameEdits", &arguments, token, timeout_default_ms));
@@ -3062,7 +3065,7 @@ const RenameState = struct {
 
     const LocationPending = struct {
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         callback: languages.RenameLocationCallback,
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
             const self: *LocationPending = @ptrCast(@alignCast(context));
@@ -3086,7 +3089,7 @@ const RenameState = struct {
         }
     };
 
-    fn requestLocation(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, callback: languages.RenameLocationCallback) !IDisposable {
+    fn requestLocation(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, callback: languages.RenameLocationCallback) !IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const proxy = registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -3096,7 +3099,7 @@ const RenameState = struct {
         return send(proxy.context, "$resolveRenameLocation", &arguments, .{ .context = pending, .callback = LocationPending.ready });
     }
 
-    fn requestEdits(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, new_name: []const u8, callback: languages.RenameEditCallback) !IDisposable {
+    fn requestEdits(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, new_name: []const u8, callback: languages.RenameEditCallback) !IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const proxy = registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;
@@ -3118,7 +3121,7 @@ const SignatureHelpState = struct {
         }
     };
 
-    fn args(a: Allocator, registration: *Registration, model: *TextModel, position: Position, context: languages.SignatureHelpContext) ![4]rpc.Arg {
+    fn args(a: Allocator, registration: *Registration, model: ITextModel, position: Position, context: languages.SignatureHelpContext) ![4]rpc.Arg {
         var dto: std.json.ObjectMap = .empty;
         try dto.put(a, "triggerKind", .{ .integer = @backingInt(context.trigger_kind) });
         try dto.put(a, "isRetrigger", .{ .bool = context.is_retrigger });
@@ -3195,7 +3198,7 @@ const SignatureHelpState = struct {
         }, .release = release };
     }
 
-    fn provide(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, trigger: languages.SignatureHelpContext, token: CancellationToken) !?languages.SignatureHelpResult {
+    fn provide(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, trigger: languages.SignatureHelpContext, token: CancellationToken) !?languages.SignatureHelpResult {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const arguments = try args(a, registration, model, position, trigger);
         const reply = try registration.owner.call(a, "$provideSignatureHelp", &arguments, token, timeout_default_ms);
@@ -3217,7 +3220,7 @@ const SignatureHelpState = struct {
         }
     };
 
-    fn request(context: *anyopaque, a: Allocator, model: *TextModel, position: Position, trigger: languages.SignatureHelpContext, callback: languages.SignatureHelpCallback) !IDisposable {
+    fn request(context: *anyopaque, a: Allocator, model: ITextModel, position: Position, trigger: languages.SignatureHelpContext, callback: languages.SignatureHelpCallback) !IDisposable {
         const registration: *Registration = @ptrCast(@alignCast(context));
         const proxy = registration.owner.proxy;
         const send = proxy.request_async orelse return error.RequestFailed;

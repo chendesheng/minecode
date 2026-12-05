@@ -12,7 +12,7 @@ const files = @import("../../../../platform/files/common/files.zig");
 const event_mod = @import("../../../../base/common/event.zig");
 
 const resolver = @import("../../../../editor/common/services/resolverService.zig");
-const EditorDocument = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
+const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
 const ModelUndoRedoStore = @import("../../../../editor/common/services/modelService.zig").ModelUndoRedoStore;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const worker_mod = @import("../../../../editor/browser/services/editorWorkerService.zig");

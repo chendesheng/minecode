@@ -70,6 +70,7 @@ pub const StickyScrollController = struct {
     document_symbol_listener: ?usize = null,
     folding_listener: ?usize = null,
     content_listener: ?usize = null,
+    mounted_view: ?*@import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView = null,
     host_bound: bool = true,
     view_handler_attached: bool = false,
     will_change_listener: usize = undefined,
@@ -205,7 +206,19 @@ pub const StickyScrollController = struct {
         self.scheduler.attachWindow(window);
     }
 
+    pub fn unmount(self: *StickyScrollController) void {
+        const view = self.mounted_view orelse return;
+        self.mounted_view = null;
+        const widget = self.widget.interface();
+        view.removeOverlayWidget(widget.get_id(widget.context)) catch {};
+        view.removeConfigurationListener(.{ .context = self, .notify = @import("stickyScrollContribution.zig").configurationChanged });
+        const host: *@import("stickyScrollHost.zig").StickyScrollHost = @ptrCast(@alignCast(self.host.context));
+        host.controller = null;
+        self.unbindHost();
+    }
+
     pub fn deinit(self: *StickyScrollController) void {
+        self.unmount();
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
         self.detachModel();

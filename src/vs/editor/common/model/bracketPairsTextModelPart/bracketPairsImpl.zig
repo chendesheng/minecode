@@ -29,19 +29,7 @@ const StandardTokenType = @import("../../encodedTokenAttributes.zig").StandardTo
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const NULL_LANGUAGE_ID = @import("../../languages.zig").NULL_LANGUAGE_ID;
 
-/// A single bracket, used by bracket-pair colorization.
-pub const BracketInfo = struct {
-    range: Range,
-    /// 0-based bracket-pair nesting level, or -1 for an unexpected closer.
-    nestingLevel: isize,
-    nestingLevelOfEqualBracketType: usize,
-    isInvalid: bool,
-    isColorized: bool,
-    bracketText: []const u8,
-    languageId: []const u8,
-    _startOffset: usize,
-    _endOffset: usize,
-};
+pub const BracketInfo = @import("../../model.zig").BracketInfo;
 
 pub const BracketPairInfo = struct {
     range: Range,

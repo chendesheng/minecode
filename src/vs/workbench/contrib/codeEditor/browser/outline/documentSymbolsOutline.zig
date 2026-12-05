@@ -15,7 +15,7 @@
 // browser-only drag/drop, accessibility labels and quick-pick source are not
 // ported.
 
-const editor_all = @import("../../../../../editor/editor.all.zig");
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const outline = @import("../../../../services/outline/browser/outline.zig");
@@ -523,7 +523,7 @@ test "DocumentSymbolsOutline: tree snapshot, active element and comparator" {
     const allocator = std.testing.allocator;
     const languages = @import("../../../../../editor/common/languages.zig");
     const io = std.testing.io;
-    const editor = try editor_all.createFromText(
+    const editor = try Editor.createFromText(
         allocator,
         io,
         "class A {\n  method() {}\n}\n",
@@ -536,7 +536,7 @@ test "DocumentSymbolsOutline: tree snapshot, active element and comparator" {
         allocator.destroy(editor);
     }
     const Provider = struct {
-        fn provide(_: *anyopaque, arena: Allocator, _: *TextModel, _: @import("../../../../../base/common/cancellation.zig").CancellationToken) anyerror![]const languages.DocumentSymbol {
+        fn provide(_: *anyopaque, arena: Allocator, _: ITextModel, _: @import("../../../../../base/common/cancellation.zig").CancellationToken) anyerror![]const languages.DocumentSymbol {
             const method = languages.DocumentSymbol{
                 .name = "method",
                 .kind = 5,

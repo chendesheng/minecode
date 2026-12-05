@@ -154,7 +154,7 @@ test "jsonLanguageFeatures: completion, symbols and formatting come from registe
         try testing.expectEqual(@as(usize, 1), providers.len);
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const list = try providers[0].provide_completion_items(providers[0].context, arena.allocator(), editor.model, Position.init(1, 3), .{}, .None);
+        const list = try providers[0].provide_completion_items(providers[0].context, arena.allocator(), editor.model.interface(), Position.init(1, 3), .{}, .None);
         try testing.expect(list.items.len > 0);
     }
 
@@ -165,7 +165,7 @@ test "jsonLanguageFeatures: completion, symbols and formatting come from registe
         try testing.expectEqual(@as(usize, 1), providers.len);
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const symbols = try providers[0].provide_document_symbols(providers[0].context, arena.allocator(), editor.model, .None);
+        const symbols = try providers[0].provide_document_symbols(providers[0].context, arena.allocator(), editor.model.interface(), .None);
         try testing.expectEqual(@as(usize, 1), symbols.len);
         try testing.expectEqualStrings("name", symbols[0].name);
     }
@@ -177,7 +177,7 @@ test "jsonLanguageFeatures: completion, symbols and formatting come from registe
         try testing.expectEqual(@as(usize, 1), providers.len);
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const edits = try providers[0].provide_document_formatting_edits(providers[0].context, arena.allocator(), editor.model, .{ .tab_size = 2, .insert_spaces = true }, .None);
+        const edits = try providers[0].provide_document_formatting_edits(providers[0].context, arena.allocator(), editor.model.interface(), .{ .tab_size = 2, .insert_spaces = true }, .None);
         try testing.expect(edits.len > 0);
         try applyProviderEdits(editor, allocator, edits);
     }
@@ -225,7 +225,7 @@ test "jsonLanguageFeatures: hover forwards the schema result through the registr
     try testing.expectEqual(@as(usize, 1), providers.len);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const hover = (try providers[0].provide_hover(providers[0].context, editor.model, Position.init(3, 4), .None, null)).?;
+    const hover = (try providers[0].provide_hover(providers[0].context, editor.model.interface(), Position.init(3, 4), .None, null)).?;
     try testing.expect(std.mem.indexOf(u8, hover.contents[0].value, "The name field") != null);
 }
 
@@ -257,14 +257,14 @@ test "jsonLanguageFeatures: incremental edits keep UTF-8 ranges and cancelled ou
     const providers = try harness.features.document_symbol_provider.ordered(allocator, editor.model, false);
     defer allocator.free(providers);
     const provider = providers[0];
-    const stale = (try provider.request_document_symbols.?(provider.context, scratch.allocator(), editor.model, callback)).?;
+    const stale = (try provider.request_document_symbols.?(provider.context, scratch.allocator(), editor.model.interface(), callback)).?;
     stale.dispose();
     const edits = [_]@import("../../../../editor/common/languages.zig").TextEdit{
         .{ .range = Range.init(1, 3, 1, 10), .text = "A" },
         .{ .range = Range.init(1, 15, 1, 17), .text = "猫" },
     };
     try applyProviderEdits(editor, allocator, &edits);
-    const handle = try provider.request_document_symbols.?(provider.context, scratch.allocator(), editor.model, callback);
+    const handle = try provider.request_document_symbols.?(provider.context, scratch.allocator(), editor.model.interface(), callback);
     try testing.expect(handle != null);
     try testing.expectEqual(@as(usize, 0), sink.calls);
     while (sink.calls == 0) try testing.expect(harness.client.dispatchResponses(true));
@@ -297,7 +297,7 @@ test "jsonLanguageFeatures: a pending outline request keeps its shared document 
     defer allocator.free(providers);
     const provider = providers[0];
     const callback = @import("../../../../editor/common/languages.zig").DocumentSymbolCallback{ .context = &sink, .complete = Sink.ready };
-    const handle = (try provider.request_document_symbols.?(provider.context, scratch.allocator(), document.model, callback)).?;
+    const handle = (try provider.request_document_symbols.?(provider.context, scratch.allocator(), document.model.interface(), callback)).?;
 
     // Closing the editor while the request is in flight must not free the
     // model the client still refers to; the request keeps its document alive.

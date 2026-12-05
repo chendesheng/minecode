@@ -186,7 +186,11 @@ pub const AbstractKeybindingService = struct {
         if (keybinding.hasMultipleChords()) return resolver_mod.no_matching_kb;
         const dispatch_chords = keybinding.getDispatchChords();
         if (dispatch_chords.len == 0) return resolver_mod.no_matching_kb;
-        const first = dispatch_chords[0] orelse return resolver_mod.no_matching_kb;
+        return self.softDispatchChord(allocator, dispatch_chords[0] orelse return resolver_mod.no_matching_kb);
+    }
+
+    /// Resolve a decoded dispatch chord without entering chord mode or executing a command.
+    pub fn softDispatchChord(self: *AbstractKeybindingService, allocator: Allocator, first: []const u8) !ResolutionResult {
         const current = try self.currentChordKeys(allocator);
         defer allocator.free(current);
         return self.resolver.resolve(self.context_key_service.getContext(), current, first);

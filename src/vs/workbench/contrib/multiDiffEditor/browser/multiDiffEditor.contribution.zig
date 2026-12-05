@@ -8,7 +8,6 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("scmMultiDiffSourceResolver.zig").OpenScmGroupAction.action);
 }
 
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = editor_mod.Editor;
@@ -145,7 +144,6 @@ pub const MultiDiffEditorOpening = struct {
         const multi = try multi_editor.MultiDiffEditor.create(self.opening.allocator, self.opening.io, input, self.opening.window_events, .{
             .context = self,
             .view_factory = self.opening.view_factory,
-            .install_contributions = editor_all.installContributions,
             .configure_diff = configureMultiDiffWidget,
             .dispose_diff = disposeMultiDiffWidget,
             .open_file = openMultiDiffFile,
@@ -344,17 +342,17 @@ pub const MultiDiffEditorOpening = struct {
                     _ = file.retain();
                 };
             };
-            var delta: std.AutoHashMap(*Editor, isize) = .init(opening.allocator);
+            var delta: std.AutoHashMap(*editor_mod.EditorDocument, isize) = .init(opening.allocator);
             defer delta.deinit();
             for (previous.items) |file| {
-                const entry = try delta.getOrPut(file.editor);
+                const entry = try delta.getOrPut(file.document);
                 if (!entry.found_existing) entry.value_ptr.* = 0;
                 entry.value_ptr.* -= 1;
             }
             const result = self.input.publishResolvedResources(resources, self.resourceModelAdapter());
             for (self.input.entries) |entry| for ([_]?text_diff_editor_mod.SideInput{ entry.original, entry.modified }) |side| {
                 if (side) |value| if (value.fileInput()) |file| {
-                    const counter = try delta.getOrPut(file.editor);
+                    const counter = try delta.getOrPut(file.document);
                     if (!counter.found_existing) counter.value_ptr.* = 0;
                     counter.value_ptr.* += 1;
                 };
@@ -384,16 +382,10 @@ pub const MultiDiffEditorOpening = struct {
             if (std.mem.eql(u8, uri.scheme, "file")) {
                 const editors = EditorService{ .part = opening.part };
                 if (editors.findOpenFileInput(opening.io, document.path)) |file| {
-                    if (file.editor.document != document) return error.ModelAlreadyRegistered;
+                    if (file.document != document) return error.ModelAlreadyRegistered;
                     return .{ .uri = uri, .input = .{ .file = file.retain() } };
                 }
-                const editor = try editor_all.createViewFromDocument(document, 80, 20, .{ .reserve_scrollbar = true });
-                errdefer {
-                    editor.deinit();
-                    opening.allocator.destroy(editor);
-                }
-                opening.host.configure_editor(opening.host.context, editor);
-                const input = try FileEditorInput.init(opening.allocator, editor);
+                const input = try FileEditorInput.init(opening.allocator, document);
                 return .{ .uri = uri, .input = .{ .file = input } };
             }
             const owned_reference = try opening.text_model_resolver.acquireModelReference(uri);

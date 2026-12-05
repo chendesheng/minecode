@@ -3,14 +3,16 @@
 // The terminal sends focus-in/focus-out reports instead of DOM window events.
 const std = @import("std");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const Continuation = @import("../../../../base/common/async.zig").Continuation;
 const IHostService = @import("host.zig").IHostService;
 
 pub const BrowserHostService = struct {
+    request_shutdown: Continuation,
     focused: bool = true,
     on_did_change_focus: Emitter(bool),
 
-    pub fn init(allocator: std.mem.Allocator) BrowserHostService {
-        return .{ .on_did_change_focus = .init(allocator) };
+    pub fn init(allocator: std.mem.Allocator, request_shutdown: Continuation) BrowserHostService {
+        return .{ .request_shutdown = request_shutdown, .on_did_change_focus = .init(allocator) };
     }
 
     pub fn deinit(self: *BrowserHostService) void {
@@ -18,7 +20,7 @@ pub const BrowserHostService = struct {
     }
 
     pub fn interface(self: *BrowserHostService) IHostService {
-        return .{ .context = self, .has_focus = hasFocus, .on_did_change_focus = &self.on_did_change_focus };
+        return .{ .request_shutdown = self.request_shutdown, .context = self, .has_focus = hasFocus, .on_did_change_focus = &self.on_did_change_focus };
     }
 
     fn hasFocus(context: *anyopaque) bool {

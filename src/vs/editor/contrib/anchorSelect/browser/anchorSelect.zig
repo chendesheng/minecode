@@ -21,6 +21,14 @@ pub const SelectionAnchorSet = "selectionAnchorSet";
 
 pub const SelectionAnchorController = struct {
     pub const ID = "editor.contrib.selectionAnchorController";
+    // TextModel retains these options for the lifetime of the decoration.
+    const decoration_options = blk: {
+        var options = model_mod.ModelDecorationOptions.init("selection-anchor", .NeverGrowsWhenTypingAtEdges);
+        options.className = "selection-anchor";
+        options.hoverMessage = "Selection Anchor";
+        options.zIndex = 0;
+        break :blk options;
+    };
     editor: *Editor,
     decoration_id: ?u64 = null,
     anchor: ?Position = null,
@@ -28,12 +36,17 @@ pub const SelectionAnchorController = struct {
 
     pub fn getOrCreate(editor: *Editor) !*SelectionAnchorController {
         if (editor.getContribution(SelectionAnchorController)) |self| return self;
+        const self = try create(editor);
+        errdefer self.dispose();
+        try editor.registerOwnedContribution(SelectionAnchorController, self, dispose);
+        return self;
+    }
+
+    pub fn create(editor: *Editor) !*SelectionAnchorController {
         const self = try editor.allocator.create(SelectionAnchorController);
         errdefer editor.allocator.destroy(self);
         self.* = .{ .editor = editor };
         self.model_listener = try editor.on_did_change_model.listen(self, onDidChangeModel);
-        errdefer editor.on_did_change_model.unlisten(self.model_listener.?);
-        try editor.registerOwnedContribution(SelectionAnchorController, self, dispose);
         return self;
     }
 
@@ -41,7 +54,7 @@ pub const SelectionAnchorController = struct {
         self.anchor = null;
     }
 
-    fn dispose(self: *SelectionAnchorController) void {
+    pub fn dispose(self: *SelectionAnchorController) void {
         self.cancelSelectionAnchor();
         if (self.model_listener) |id| self.editor.on_did_change_model.unlisten(id);
         self.editor.allocator.destroy(self);
@@ -58,10 +71,7 @@ pub const SelectionAnchorController = struct {
             old_storage[0] = id;
             old = old_storage[0..1];
         }
-        var options = model_mod.ModelDecorationOptions.init("selection-anchor", .NeverGrowsWhenTypingAtEdges);
-        options.className = "selection-anchor";
-        options.hoverMessage = "Selection Anchor";
-        const ids = model.deltaDecorations(old, &.{.{ .range = empty, .options = &options }}, 0) catch {
+        const ids = model.deltaDecorations(old, &.{.{ .range = empty, .options = @constCast(&decoration_options) }}, 0) catch {
             self.decoration_id = null;
             self.anchor = null;
             return;
@@ -103,10 +113,12 @@ pub const SelectionAnchorController = struct {
     }
 };
 
-fn operation(comptime action: fn (*SelectionAnchorController) void) fn (*Editor) anyerror!void {
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+
+fn operation(comptime action: fn (*SelectionAnchorController) void) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *Editor) anyerror!void {
-            const controller = try SelectionAnchorController.getOrCreate(editor);
+        fn run(editor: ICodeEditor) anyerror!void {
+            const controller = editor.getContribution(SelectionAnchorController) orelse return;
             action(controller);
         }
     }.run;
@@ -142,6 +154,9 @@ pub fn EditorTests(comptime editor_factory: type) type {
             controller.selectFromAnchorToCursor();
             try std.testing.expectEqual(Position.init(1, 9), editor.modelCursorPosition());
             try std.testing.expect(controller.decorationRange() == null);
+            const remaining = try editor.model.getAllDecorations(0, false);
+            defer allocator.free(remaining);
+            for (remaining) |decoration| try std.testing.expect(!std.mem.eql(u8, decoration.options.description, "selection-anchor"));
         }
     };
 }

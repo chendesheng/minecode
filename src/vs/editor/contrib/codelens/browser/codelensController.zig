@@ -39,6 +39,7 @@ pub const CodeLensContribution = struct {
     cache: *CodeLensCache,
     commands: widget_mod.CommandHost,
     colors: widget_mod.Colors = .{},
+    theme_listener: ?usize = null,
     handler: Handler = .{},
     handler_attached: bool = false,
     view_bound: bool = true,
@@ -130,6 +131,42 @@ pub const CodeLensContribution = struct {
         }
     };
 
+    const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+    const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+    const Services = struct { features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: languages.CommandHost };
+
+    pub fn canMount(editor: *Editor) bool {
+        return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
+    }
+
+    fn resolveServices(accessor: Accessor) !Services {
+        return .{
+            .features = (try accessor.get(features_mod.language_features_service_id)).*,
+            .cache = try accessor.get(@import("codeLensCache.zig").code_lens_cache_id),
+            .commands = (try accessor.get(languages.provider_command_host_id)).*,
+        };
+    }
+
+    pub fn mountView(editor: *Editor, view: *@import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView) !void {
+        const services = editor.contribution_services.?.invokeFunction(resolveServices, .{}) catch |err| switch (err) {
+            error.UnknownService => return,
+            else => return err,
+        };
+        const self = try getOrCreate(editor, view.terminal_view_host, view.viewZones(), services.features, services.cache, services.commands, editor.window_queue.?);
+        if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+        try onTheme(view.themeColors(), self);
+    }
+
+    pub const unmountView = unbindView;
+
+    fn onTheme(theme: ?IColorTheme, self: *CodeLensContribution) !void {
+        const resolveColor = @import("../../../common/editorTheme.zig").resolveColor;
+        self.setColors(if (theme != null) .{
+            .foreground = resolveColor(theme, "editorCodeLens.foreground", .{ 130, 130, 130 }),
+            .hover = resolveColor(theme, "editorLink.activeForeground", .{ 82, 170, 255 }),
+        } else .{});
+    }
+
     pub fn create(allocator: Allocator, editor: *Editor, view_host: *ViewHost, zones: *ViewZones, features: features_mod.ILanguageFeaturesService, cache: *CodeLensCache, commands: widget_mod.CommandHost, window: *dispatch.Queue) !*CodeLensContribution {
         return createInternal(allocator, editor, view_host, zones, features, cache, commands, window, false);
     }
@@ -218,6 +255,7 @@ pub const CodeLensContribution = struct {
     }
 
     pub fn dispose(self: *CodeLensContribution) void {
+        if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         if (self.contribution_registered) self.editor.unregisterContribution(CodeLensContribution, self);
         if (self.registry_listener) |id| self.features.code_lens_provider.on_did_change.unlisten(id);
         if (self.layout_listener) |id| self.editor.on_did_layout_change.unlisten(id);
@@ -530,7 +568,7 @@ pub const CodeLensContribution = struct {
                         self.allocator.destroy(slot);
                         return err;
                     };
-                    const pending = request(item.provider.context, a, self.editor.model, item.symbol, .{ .context = slot, .complete = ResolveSlot.ready }) catch null;
+                    const pending = request(item.provider.context, a, self.editor.model.interface(), item.symbol, .{ .context = slot, .complete = ResolveSlot.ready }) catch null;
                     slot.starting = false;
                     if (slot.done) self.finishResolve(slot) else if (pending) |active| {
                         slot.pending = active;
@@ -539,7 +577,7 @@ pub const CodeLensContribution = struct {
                         self.finishResolve(slot);
                     }
                 } else if (item.provider.resolve_code_lens) |resolve| {
-                    const symbol = resolve(item.provider.context, a, self.editor.model, item.symbol, CancellationToken.None) catch null;
+                    const symbol = resolve(item.provider.context, a, self.editor.model.interface(), item.symbol, CancellationToken.None) catch null;
                     self.applyResolved(widget, item, symbol);
                 }
             }

@@ -15,7 +15,7 @@ const IBackgroundTokenizationStore = @import("../../../../../editor/common/langu
 const IState = @import("../../../../../editor/common/languages.zig").IState;
 const ModelContentChange = @import("../../../../../editor/common/textModelEvents.zig").ModelContentChange;
 const ModelContentChangedEvent = @import("../../../../../editor/common/textModelEvents.zig").ModelContentChangedEvent;
-const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
 const TokenizationStateStore = @import("../../../../../editor/common/model/textModelTokens.zig").TokenizationStateStore;
 const linesLengthEditFromModelContentChange = @import("../../../../../editor/common/model/textModelStringEdit.zig").linesLengthEditFromModelContentChange;
 const String = @import("../../../../../base/common/strings.zig").String;
@@ -68,7 +68,7 @@ pub const Controller = struct {
     allocator: Allocator,
     host: Host,
     id: u64,
-    model: *TextModel,
+    model: ITextModel,
     store: IBackgroundTokenizationStore,
     states: TokenizationStateStore,
     pending_changes: std.ArrayList(PendingChange),
@@ -81,7 +81,7 @@ pub const Controller = struct {
         allocator: Allocator,
         host: Host,
         id: u64,
-        model: *TextModel,
+        model: ITextModel,
         store: IBackgroundTokenizationStore,
         max_tokenization_line_length: *const usize,
     ) !*Controller {
@@ -122,7 +122,7 @@ pub const Controller = struct {
             .text = ui.Transfer(ui.OwnedBytes).init(owned_text),
             .eol = model.getEOL(),
             .language_id = language_id,
-            .encoded_language_id = @intCast(try model.tokenization().tokens.super._languageIdCodec.encodeLanguageId(language_id)),
+            .encoded_language_id = @intCast(try model.encodedLanguageId()),
             .max_tokenization_line_length = self.max_tokenization_line_length.*,
         } });
         return self;

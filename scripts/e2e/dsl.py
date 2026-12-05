@@ -183,7 +183,7 @@ SPECS = {
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
                         "no-workspace": None}),
     "install-extension": (1, 1, TIMEOUT),
-    "quit": (0, 0, {}), "expect children stopped": (0, 0, TIMEOUT),
+    "expect app stopped": (0, 0, TIMEOUT), "expect children stopped": (0, 0, TIMEOUT),
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
     "click": (1, 1, TIMEOUT),
@@ -196,7 +196,7 @@ SPECS = {
     "expect git staged": (0, None, TIMEOUT), "expect git status": (1, 1, TIMEOUT),
 }
 ASSERTIONS = {name for name in SPECS if name.startswith("expect ")} | {"expect"}
-ASSERTIONS -= {"expect children stopped", "expect process"}
+ASSERTIONS -= {"expect app stopped", "expect children stopped", "expect process"}
 FIXTURE_ASSERTIONS = {"expect file", "expect log", "expect git staged", "expect git status"}
 SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit"}
 
@@ -264,7 +264,7 @@ def subject_tokens(step, text):
         if argument is None:
             raise ValueError(f"{subject}() requires an argument")
         step.args.append(argument)
-    elif subject in {"extension-host", "children", "git"}:
+    elif subject in {"app", "extension-host", "children", "git"}:
         if argument is not None:
             raise ValueError(f"{subject}() takes no argument")
     else:
@@ -413,16 +413,18 @@ def parse_script(path):
             raise step.error("unexpected end")
         if cmd == "launch":
             if active:
-                raise step.error("quit the active session before launching again")
+                raise step.error("wait for the active session to exit before launching again")
             active = True
-        elif cmd == "quit":
+        elif cmd == "expect app stopped":
+            if step.negated:
+                raise step.error("use a screen assertion to observe a running session")
             if not active:
                 raise step.error("no active session")
             active = False
             closed = True
         elif cmd == "expect children stopped" or (cmd == "expect process" and not active and not step.expects_running_process()):
             if active or not closed:
-                raise step.error("command requires a session closed by quit")
+                raise step.error("command requires a confirmed app exit")
         elif cmd in SETUP:
             if active:
                 raise step.error("fixture setup requires a closed session")
@@ -549,8 +551,8 @@ class Interpreter:
                 cols=options.get("cols", 140), rows=options.get("rows", 40),
                 session=options.get("session", False),
                 no_workspace=options.get("no-workspace", False)))
-        elif cmd == "quit":
-            self.app.process_tree.observe()
+        elif cmd == "expect app stopped":
+            self.app.wait_for_exit(options.get("timeout", 15))
             self.closed_session = self.app
             try:
                 stack.close()
@@ -605,10 +607,13 @@ class Interpreter:
             raise step.error("unsupported command")
 
     def run(self, steps):
+        track_children = any(step.command in {"expect process", "expect children stopped"} for step in steps)
         try:
             with ExitStack() as stack:
                 for step in steps:
                     try:
+                        if track_children and step.command in {"type", "click"}:
+                            self.app.process_tree.observe()
                         self.execute_step(step, stack)
                     except Exception as error:
                         raise step.error(str(error)) from error

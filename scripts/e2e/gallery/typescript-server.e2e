@@ -23,7 +23,8 @@ TS
 # The grammar recognizes TypeScript before the semantic extension is installed.
 launch app.ts --no-workspace
 expect screen(.status) "TypeScript"
-quit
+type Alt+Q
+expect app() stopped
 
 # Opening the folder starts the host. Only opening a TS document starts tsserver.
 install-extension vscode.typescript-language-features@1.95.3
@@ -205,7 +206,8 @@ expect file("format.ts") equals "export const totals = [1, 2];\nexport const dou
 
 expect process("extensionHost.mjs") running
 expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running
-quit
+type Alt+Q
+expect app() stopped
 expect-not process("tsserver.js") running
 expect-not process("extensionHost.mjs") running
 expect children() stopped

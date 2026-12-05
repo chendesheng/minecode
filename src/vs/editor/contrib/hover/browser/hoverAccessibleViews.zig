@@ -44,7 +44,7 @@ fn createProvider(allocator: std.mem.Allocator, accessor: ServicesAccessor, kind
         .id = .Hover,
         .kind = kind,
         .content = try allocator.dupe(u8, ""),
-        .language = if (kind == .View) editor.model.getLanguageId() else null,
+        .language = if (kind == .View and editor.getModel() != null) editor.getModel().?.getLanguageId() else null,
         .verbosity_setting_key = "accessibility.verbosity.hover",
         .on_close = .{ .context = state, .run = BaseHoverAccessibleViewProvider.restoreFocus },
         .live = state.interface(kind),

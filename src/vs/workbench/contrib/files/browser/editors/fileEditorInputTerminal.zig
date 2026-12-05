@@ -1,16 +1,8 @@
 // TUI adapter for upstream
 // `src/vs/workbench/contrib/files/browser/editors/fileEditorInput.ts`.
 //
-// Upstream a `TextFileEditorInput` owns a text file working copy and creates
-// the editor pane from the editor service. In this port the `Editor` already
-// owns the text model, undo stack and view state, so the input owns the
-// `Editor` directly and exposes its path, dirty state and save operation to
-// the ported `EditorGroupModel`. The tab strip and editor-part shell consume
-// this input. File resolution happens in the workbench before the editor is
-// constructed; save, encoding and the working copy belong to the workbench
-// text-file model attached when the document is registered.
+// Restored file inputs retain a shared document until a pane mounts its editor.
 
-const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
@@ -20,7 +12,7 @@ const GroupIdentifier = editor_input.GroupIdentifier;
 const SaveResult = editor_input.SaveResult;
 const editor_factory = @import("../../../../common/editor/editorFactory.zig");
 const IEditorSerializer = editor_factory.IEditorSerializer;
-const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorDocument = @import("../../../../../editor/common/services/editorDocument.zig").EditorDocument;
 
 pub const FileEditorInput = @import("../../../../common/editor/fileEditorInput.zig").FileEditorInput;
 
@@ -35,7 +27,7 @@ pub const FileEditorSerializer = struct {
     io: std.Io,
     width: usize,
     height: usize,
-    resolved_documents: std.ArrayList(*@import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument) = .empty,
+    resolved_documents: std.ArrayList(*EditorDocument) = .empty,
 
     pub fn init(allocator: Allocator, io: std.Io, width: usize, height: usize) FileEditorSerializer {
         return .{
@@ -86,12 +78,10 @@ pub const FileEditorSerializer = struct {
     fn deserialize(context: *anyopaque, data: []const u8) anyerror!?*EditorInput {
         const self: *FileEditorSerializer = @ptrCast(@alignCast(context));
         const text_files = @import("../../../../services/textfile/common/textFileService.zig");
-        const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
-        const editor = blk: {
+        const document_mod = @import("../../../../../editor/common/services/editorDocument.zig");
+        const document = blk: {
             for (self.resolved_documents.items) |document| {
-                if (text_files.samePath(self.allocator, self.io, document.path, data)) {
-                    break :blk editor_all.createViewFromDocument(document, self.width, self.height, .{ .reserve_scrollbar = true }) catch return null;
-                }
+                if (text_files.samePath(self.allocator, self.io, document.path, data)) break :blk document;
             }
             var files = @import("../../../../../platform/files/common/fileService.zig").DiskFileService.init(self.allocator, self.io);
             defer files.deinit();
@@ -99,39 +89,36 @@ pub const FileEditorSerializer = struct {
             defer service.deinit();
             var loaded = service.resolve(data, true) catch return null;
             defer loaded.deinit(self.allocator);
-            const resolved: editor_mod.LoadedText = .{
-                .text = loaded.text,
-                .encoding_name = @tagName(loaded.encoding),
-                .absolute_path = loaded.absolute_path,
-            };
-            const created = editor_all.createFromLoadedText(self.allocator, self.io, &resolved, data, self.width, self.height, .{ .reserve_scrollbar = true, .undo_store = self.undo_store }) catch return null;
-            self.resolved_documents.append(self.allocator, created.document) catch |err| {
-                created.deinit();
-                self.allocator.destroy(created);
-                return err;
-            };
-            created.document.retain();
+            const resolved: document_mod.LoadedText = .{ .text = loaded.text, .encoding_name = @tagName(loaded.encoding), .absolute_path = loaded.absolute_path };
+            const created = document_mod.EditorDocument.init(self.allocator, self.io, data, null, null, &resolved, null, self.undo_store) catch return null;
+            errdefer created.release();
+            try self.resolved_documents.append(self.allocator, created);
             break :blk created;
         };
-        const input = FileEditorInput.init(self.allocator, editor) catch |err| {
-            editor.deinit();
-            self.allocator.destroy(editor);
-            return err;
-        };
+        const input = try FileEditorInput.init(self.allocator, document);
         return &input.base;
     }
 };
 
 test "FileEditorInput exposes path and dirty state" {
+    const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    const editor_a = try editor_all.createFromText(allocator, io, "alpha", "a.txt", 20, 5);
-    const input_a = try FileEditorInput.init(allocator, editor_a);
+    const editor_a = try Editor.createFromText(allocator, io, "alpha", "a.txt", 20, 5);
+    defer {
+        editor_a.deinit();
+        allocator.destroy(editor_a);
+    }
+    const input_a = try FileEditorInput.init(allocator, editor_a.document);
     defer input_a.deinit();
 
-    const editor_b = try editor_all.createFromText(allocator, io, "beta", "b.txt", 20, 5);
-    const input_b = try FileEditorInput.init(allocator, editor_b);
+    const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 20, 5);
+    defer {
+        editor_b.deinit();
+        allocator.destroy(editor_b);
+    }
+    const input_b = try FileEditorInput.init(allocator, editor_b.document);
     defer input_b.deinit();
 
     try std.testing.expectEqualStrings("a.txt", input_a.base.getName());
@@ -143,12 +130,15 @@ test "FileEditorInput exposes path and dirty state" {
     try std.testing.expect(!input_b.base.isDirty());
 
     try std.testing.expect(input_a.base.matches(.{ .input = &input_b.base }) == false);
-    const same_path = try FileEditorInput.init(allocator, try editor_all.createFromText(allocator, io, "", "a.txt", 20, 5));
+    const other_document = try EditorDocument.createFromText(allocator, io, "a.txt", "other content", null);
+    defer other_document.release();
+    const same_path = try FileEditorInput.init(allocator, other_document);
     defer same_path.deinit();
     try std.testing.expect(input_a.base.matches(.{ .input = &same_path.base }));
 }
 
 test "FileEditorInput drives the editor group model" {
+    const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const group_mod = @import("../../../../common/editor/editorGroupModel.zig");
@@ -156,12 +146,20 @@ test "FileEditorInput drives the editor group model" {
     var group = try group_mod.EditorGroupModel.init(allocator, .{});
     defer group.deinit();
 
-    const editor_a = try editor_all.createFromText(allocator, io, "alpha", "a.txt", 30, 6);
-    const input_a = try FileEditorInput.init(allocator, editor_a);
+    const editor_a = try Editor.createFromText(allocator, io, "alpha", "a.txt", 30, 6);
+    defer {
+        editor_a.deinit();
+        allocator.destroy(editor_a);
+    }
+    const input_a = try FileEditorInput.init(allocator, editor_a.document);
     defer input_a.deinit();
 
-    const editor_b = try editor_all.createFromText(allocator, io, "beta", "b.txt", 30, 6);
-    const input_b = try FileEditorInput.init(allocator, editor_b);
+    const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 30, 6);
+    defer {
+        editor_b.deinit();
+        allocator.destroy(editor_b);
+    }
+    const input_b = try FileEditorInput.init(allocator, editor_b.document);
     defer input_b.deinit();
 
     _ = try group.openEditor(&input_a.base, .{ .pinned = true, .active = true });
@@ -197,6 +195,7 @@ test "FileEditorInput drives the editor group model" {
 }
 
 test "FileEditorSerializer round-trips a path" {
+    const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
@@ -204,8 +203,12 @@ test "FileEditorSerializer round-trips a path" {
     defer serializer.deinit();
     const ser = serializer.interface();
 
-    const editor = try editor_all.createFromText(allocator, io, "alpha", "serialized.txt", 20, 5);
-    const input = try FileEditorInput.init(allocator, editor);
+    const editor = try Editor.createFromText(allocator, io, "alpha", "serialized.txt", 20, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const input = try FileEditorInput.init(allocator, editor.document);
     defer input.deinit();
 
     try std.testing.expect(ser.canSerialize(ser.context, &input.base));

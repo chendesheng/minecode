@@ -49,14 +49,14 @@ const TestCodeEditorService = struct {
         };
     }
 
-    fn getFocused(context: *anyopaque) ?*Editor {
+    fn getFocused(context: *anyopaque) ?code_editor_service.ICodeEditor {
         const self: *TestCodeEditorService = @ptrCast(@alignCast(context));
-        return self.focused;
+        return if (self.focused) |ed| ed.interface() else null;
     }
 
-    fn getActive(context: *anyopaque) ?*Editor {
+    fn getActive(context: *anyopaque) ?code_editor_service.ICodeEditor {
         const self: *TestCodeEditorService = @ptrCast(@alignCast(context));
-        return self.active;
+        return if (self.active) |ed| ed.interface() else null;
     }
 
     fn listDiffEditors(context: *anyopaque) []const IDiffEditor {
@@ -115,13 +115,13 @@ const FakeDiffEditor = struct {
     }
 
     fn noop(_: *anyopaque) !void {}
-    fn getOriginal(context: *anyopaque) ?*Editor {
+    fn getOriginal(context: *anyopaque) ?@import("../../../../../editor/browser/editorBrowser.zig").ICodeEditor {
         const self: *FakeDiffEditor = @ptrCast(@alignCast(context));
-        return self.original;
+        return self.original.interface();
     }
-    fn getModified(context: *anyopaque) ?*Editor {
+    fn getModified(context: *anyopaque) ?@import("../../../../../editor/browser/editorBrowser.zig").ICodeEditor {
         const self: *FakeDiffEditor = @ptrCast(@alignCast(context));
-        return self.modified;
+        return self.modified.interface();
     }
     fn isSideBySide(context: *anyopaque) bool {
         const self: *FakeDiffEditor = @ptrCast(@alignCast(context));
@@ -192,7 +192,7 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
     try testing.expect(editor.getWrappingInfo().wrapping_column != -1);
 
     // First toggle writes transient override 'off' and unwraps to a single view line.
-    try toggle.ToggleWordWrapAction.runForEditor(api, editor);
+    try toggle.ToggleWordWrapAction.runForEditor(api, editor.interface());
     try testing.expectEqual(toggle.IWordWrapTransientState.Override.off, toggle.readTransientState(editor.model, api).?.word_wrap_override);
     try testing.expectEqual(@as(usize, 1), editor.viewLineCount());
     try testing.expectEqual(@as(f64, -1), editor.getWrappingInfo().wrapping_column);
@@ -207,7 +207,7 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
     try testing.expectEqual(@as(usize, 1), split.viewLineCount());
 
     // Second toggle clears transient state and re-wraps BOTH editors.
-    try toggle.ToggleWordWrapAction.runForEditor(api, editor);
+    try toggle.ToggleWordWrapAction.runForEditor(api, editor.interface());
     try testing.expect(toggle.readTransientState(editor.model, api) == null);
     try testing.expect(editor.viewLineCount() > 1);
     try testing.expect(split.viewLineCount() > 1);
@@ -216,15 +216,15 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
     // and toggling again returns to override1/configured off.
     editor.setWordWrapOverride1(.off);
     try testing.expectEqual(@as(usize, 1), editor.viewLineCount());
-    try toggle.ToggleWordWrapAction.runForEditor(api, editor);
+    try toggle.ToggleWordWrapAction.runForEditor(api, editor.interface());
     try testing.expect(editor.viewLineCount() > 1);
-    try toggle.ToggleWordWrapAction.runForEditor(api, editor);
+    try toggle.ToggleWordWrapAction.runForEditor(api, editor.interface());
     try testing.expectEqual(@as(usize, 1), editor.viewLineCount());
 
     // Simple widgets cannot toggle word wrap.
     editor.is_simple_widget = true;
-    try testing.expect(!toggle.canToggleWordWrap(api, editor));
-    try toggle.ToggleWordWrapAction.runForEditor(api, editor);
+    try testing.expect(!toggle.canToggleWordWrap(api, editor.interface()));
+    try toggle.ToggleWordWrapAction.runForEditor(api, editor.interface());
     try testing.expectEqual(@as(usize, 1), editor.viewLineCount());
 }
 
@@ -255,13 +255,13 @@ test "ToggleWordWrap: syncs both sides of side-by-side diff editor and skips hid
     _ = try toggle.ToggleWordWrapController.attach(allocator, modified, api);
 
     // Side-by-side diff: toggling modified also toggles original and refreshes diff layout.
-    try toggle.ToggleWordWrapAction.runForEditor(api, modified);
+    try toggle.ToggleWordWrapAction.runForEditor(api, modified.interface());
     try testing.expectEqual(@as(usize, 1), original.viewLineCount());
     try testing.expectEqual(@as(usize, 1), modified.viewLineCount());
     try testing.expectEqual(@as(usize, 1), diff.refresh_count);
 
     // Toggle back clears both.
-    try toggle.ToggleWordWrapAction.runForEditor(api, original);
+    try toggle.ToggleWordWrapAction.runForEditor(api, original.interface());
     try testing.expect(original.viewLineCount() > 1);
     try testing.expect(modified.viewLineCount() > 1);
     try testing.expectEqual(@as(usize, 2), diff.refresh_count);
@@ -290,8 +290,8 @@ test "ToggleWordWrap: syncs both sides of side-by-side diff editor and skips hid
 
     // Inline mode disables toggling on the hidden left-hand editor.
     diff.side_by_side = false;
-    try testing.expect(!toggle.canToggleWordWrap(api, original));
-    try testing.expect(toggle.canToggleWordWrap(api, modified));
+    try testing.expect(!toggle.canToggleWordWrap(api, original.interface()));
+    try testing.expect(toggle.canToggleWordWrap(api, modified.interface()));
 }
 
 test "EditorWordWrapContextKeyTracker and menus mirror upstream contracts" {
@@ -355,7 +355,7 @@ test "EditorWordWrapContextKeyTracker and menus mirror upstream contracts" {
     try testing.expect(keys_api.getContextKeyValue(toggle.can_toggle_word_wrap_key).boolean);
     try testing.expect(keys_api.getContextKeyValue(toggle.editor_word_wrap_key).boolean);
 
-    try toggle.ToggleWordWrapAction.runForEditor(code_api, editor);
+    try toggle.ToggleWordWrapAction.runForEditor(code_api, editor.interface());
     try testing.expect(keys_api.getContextKeyValue(toggle.can_toggle_word_wrap_key).boolean);
     try testing.expect(!keys_api.getContextKeyValue(toggle.editor_word_wrap_key).boolean);
 

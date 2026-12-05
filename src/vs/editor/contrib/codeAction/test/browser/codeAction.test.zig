@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/codeAction/test/browser/codeAction.test.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const a = std.testing.allocator;
 const languages = @import("../../../../common/languages.zig");
@@ -28,7 +29,7 @@ const Provider = struct {
     fn interface(self: *Provider) languages.CodeActionProvider {
         return .{ .context = self, .provided_kinds = self.kinds, .provide_code_actions = provide, .request_code_actions = if (self.asynchronous) request else null, .resolve_code_action = if (self.resolve_enabled) resolveAction else null };
     }
-    fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *TextModel, _: Range, call: languages.CodeActionContext, _: cancellation.CancellationToken) !languages.CodeActionList {
+    fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: ITextModel, _: Range, call: languages.CodeActionContext, _: cancellation.CancellationToken) !languages.CodeActionList {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.invoked = true;
         if (self.forward) {
@@ -38,7 +39,7 @@ const Provider = struct {
         }
         return .{ .actions = self.actions, .disposable = Disposable.from(Provider, self, release) };
     }
-    fn request(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Range, _: languages.CodeActionContext, token: cancellation.CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
+    fn request(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Range, _: languages.CodeActionContext, token: cancellation.CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.invoked = true;
         self.token = token;

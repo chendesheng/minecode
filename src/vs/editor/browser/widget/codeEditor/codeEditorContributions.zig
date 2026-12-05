@@ -180,6 +180,12 @@ pub const CodeEditorContributions = struct {
         if (pending.context == context) _ = self.pending.orderedRemove(id);
     }
 
+    pub fn getById(self: *CodeEditorContributions, id: []const u8, instantiate: bool) ?*anyopaque {
+        if (instantiate) _ = self.instantiateById(id);
+        const instance = self.instances.get(id) orelse return null;
+        return instance.value;
+    }
+
     pub fn getInstantiated(self: *const CodeEditorContributions, comptime T: type) ?*T {
         const instance = self.instances.get(T.ID) orelse return null;
         return @ptrCast(@alignCast(instance.value));
@@ -294,6 +300,7 @@ pub const CodeEditorContributions = struct {
     pub fn deinit(self: *CodeEditorContributions, allocator: std.mem.Allocator) void {
         self.cancelScheduled();
         self.pending.deinit(allocator);
+        self.pending = .empty;
         // Remove first: disposal can synchronously access the editor registry.
         while (self.instances.count() != 0) {
             var iterator = self.instances.iterator();

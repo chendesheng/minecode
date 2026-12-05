@@ -226,3 +226,5 @@ pub const ModelSemanticColoring = struct {
         self.previous_data = data;
     }
 };
+
+pub const document_semantic_tokens_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(DocumentSemanticTokensFeature, "documentSemanticTokensFeature");

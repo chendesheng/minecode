@@ -178,9 +178,7 @@ pub const Session = struct {
         if (self.actor == null or self.actor.?.inlineProviders().entries.items.len == 0) return false;
         if (!self.configuration.getBool("editor.inlineSuggest.enabled", true)) return false;
         if (tab.editor.snippet_state.in_snippet_mode) return false;
-        if (tab.controllers) |controllers| {
-            if (controllers.suggest) |suggest| if (suggest.isOpen()) return false;
-        }
+        if (tab.editor.getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController)) |suggest| if (suggest.isOpen()) return false;
         return true;
     }
 
@@ -306,8 +304,8 @@ pub const Session = struct {
         try ctx.put(a, "earliestShownDateTime", .{ .integer = now });
         self.stale = false;
         self.pending = try self.host.call(endpoint, "$provideInlineCompletions", &.{
-            .{ .json = .{ .integer = self.handle } },                               .{ .json = try uri.jsonComponents(a, editor.model.uri()) },
-            .{ .json = try features.positionJson(a, editor.model, self.position) }, .{ .json = .{ .object = ctx } },
+            .{ .json = .{ .integer = self.handle } },                                           .{ .json = try uri.jsonComponents(a, editor.model.uri()) },
+            .{ .json = try features.positionJson(a, editor.model.interface(), self.position) }, .{ .json = .{ .object = ctx } },
         }, .None, .{ .context = self, .callback = receive });
         self.request_task.schedule(now + 15_000);
     }
@@ -334,7 +332,7 @@ pub const Session = struct {
             const is_edit = if (item.object.get("isInlineEdit")) |edit| edit == .bool and edit.bool else false;
             if (is_edit != self.request_edits) continue;
             const p = self.position;
-            const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model, raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
+            const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model.interface(), raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
             if (!is_edit) {
                 const replacement = TextReplacement.init(range, text.string);
                 if (!(visibility.inlineCompletionIsVisible(self.arena.allocator(), replacement, null, editor.model, self.position) catch false)) continue;

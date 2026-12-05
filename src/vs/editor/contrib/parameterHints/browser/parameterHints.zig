@@ -1,9 +1,11 @@
 // Port of `src/vs/editor/contrib/parameterHints/browser/parameterHints.ts`.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const languages = @import("../../../common/languages.zig");
-const Registry = @import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(languages.SignatureHelpProvider);
+const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const ParameterHintsModel = @import("parameterHintsModel.zig").ParameterHintsModel;
 const ParameterHintsWidget = @import("parameterHintsWidget.zig").ParameterHintsWidget;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -22,44 +24,57 @@ pub const ParameterHintsController = struct {
     widget: ParameterHintsWidget,
     listener: ?usize = null,
     widget_mounted: bool = false,
+    view_listener: ?usize = null,
+    registry_listener: ?usize = null,
+    window_listener: ?usize = null,
 
-    pub fn getOrCreate(editor: *Editor, view: *View, registry: ?*Registry, window: ?*dispatch.Queue) !*ParameterHintsController {
-        if (editor.getInstantiatedContribution(ParameterHintsController)) |existing| {
-            try existing.bind(view, registry, window);
-            return existing;
-        }
+    pub fn create(editor: *Editor) !*ParameterHintsController {
         const self = try editor.allocator.create(ParameterHintsController);
         self.* = .{ .allocator = editor.allocator, .editor = editor, .model = .init(editor.allocator, editor), .widget = undefined };
         self.widget = .{ .editor = editor, .model = &self.model };
         errdefer self.dispose();
         self.listener = try self.model.on_changed_hints.listen(self, changed);
-        try self.bind(view, registry, window);
-        try editor.registerOwnedContribution(ParameterHintsController, self, dispose);
+        self.view_listener = try (try ViewBinding.ensure(editor)).changed.listen(self, onView);
+        self.registry_listener = try editor.on_did_change_language_features.listen(self, onRegistry);
+        self.window_listener = try editor.on_did_change_window.listen(self, onWindow);
+        try onView(ViewBinding.currentView(editor), self);
         return self;
     }
 
-    fn bind(self: *ParameterHintsController, view: *View, registry: ?*Registry, window: ?*dispatch.Queue) !void {
+    fn onView(target: ?*View, self: *ParameterHintsController) !void {
         self.unbind();
+        const view = target orelse return;
+        try view.addConfigurationListener(.{ .context = self, .notify = configurationChanged });
         self.view = view;
         self.widget.view = view;
         errdefer self.unbind();
-        try self.model.attach(registry, window);
+        self.configure();
+        try onRegistry(self.editor.language_features, self);
+    }
+
+    fn onRegistry(features: ?*LanguageFeaturesService, self: *ParameterHintsController) !void {
+        if (self.view == null) return;
+        try self.model.attach(if (features) |service| &service.signature_help_provider else null, self.editor.window_queue);
         try changed(null, self);
     }
 
-    pub fn bindRegistry(self: *ParameterHintsController, registry: *Registry) !void {
-        if (self.model.registry == registry) return;
-        const view = self.view orelse return;
-        const window = self.model.timer.queue;
-        try self.bind(view, registry, window);
+    fn onWindow(window: *dispatch.Queue, self: *ParameterHintsController) !void {
+        self.model.attachWindow(window);
     }
 
-    pub fn attachWindow(self: *ParameterHintsController, window: *dispatch.Queue) void {
-        self.model.attachWindow(window);
+    fn configurationChanged(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *ParameterHintsController = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.parameterHints)) self.configure();
+    }
+
+    fn configure(self: *ParameterHintsController) void {
+        const options = self.view.?.terminal_view_host.options.get(.parameterHints);
+        self.model.configure(options.enabled, options.cycle);
     }
 
     pub fn unbind(self: *ParameterHintsController) void {
         self.model.detach();
+        if (self.view) |view| view.removeConfigurationListener(.{ .context = self, .notify = configurationChanged });
         if (self.view) |view| if (self.widget_mounted) view.removeContentWidget(ParameterHintsWidget.ID) catch {};
         self.widget_mounted = false;
         self.view = null;
@@ -67,7 +82,10 @@ pub const ParameterHintsController = struct {
         self.editor.setParameterHintsState(false, false, false);
     }
 
-    fn dispose(self: *ParameterHintsController) void {
+    pub fn dispose(self: *ParameterHintsController) void {
+        if (self.view_listener) |id| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(id);
+        if (self.registry_listener) |id| self.editor.on_did_change_language_features.unlisten(id);
+        if (self.window_listener) |id| self.editor.on_did_change_window.unlisten(id);
         self.unbind();
         if (self.listener) |id| self.model.on_changed_hints.unlisten(id);
         self.model.deinit();
@@ -104,7 +122,7 @@ const navigate_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.E
 
 pub const trigger_action = blk: {
     var action = EditorCommand.action(.{ .id = "editor.action.triggerParameterHints", .title = "Trigger Parameter Hints", .precondition = &has_provider }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getContribution(ParameterHintsController)) |controller| try controller.trigger();
         }
     }.run);
@@ -114,7 +132,7 @@ pub const trigger_action = blk: {
 
 pub const close_action = blk: {
     var action = EditorCommand.action(.{ .id = "closeParameterHints", .title = "Close Parameter Hints", .precondition = &visible }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getInstantiatedContribution(ParameterHintsController)) |controller| controller.model.cancel();
         }
     }.run);
@@ -127,7 +145,7 @@ fn navigateAction(comptime forward: bool) actions.Action2 {
     const id = if (forward) "showNextParameterHint" else "showPrevParameterHint";
     const key = if (forward) keys.KeyCode.DownArrow else keys.KeyCode.UpArrow;
     var action = EditorCommand.action(.{ .id = id, .title = if (forward) "Next Parameter Hint" else "Previous Parameter Hint", .precondition = &visible_multiple }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getInstantiatedContribution(ParameterHintsController)) |controller| controller.model.move(forward);
         }
     }.run);

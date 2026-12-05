@@ -1,3 +1,4 @@
+// Port of the model contracts in `src/vs/editor/common/model.ts`.
 const std = @import("std");
 const Io = std.Io;
 const Uri = std.Uri;
@@ -749,3 +750,232 @@ pub const ModelDeltaDecoration = struct {
     // Options associated with this decoration.
     options: *ModelDecorationOptions,
 };
+
+const Position = @import("core/position.zig").Position;
+const WordAtPosition = @import("../../base/common/utils.zig").WordAtPosition;
+const LineTokens = @import("tokens/lineTokens.zig").LineTokens;
+
+/// Borrowed language-provider model. The owning document must outlive every call.
+pub const ITextModel = struct {
+    context: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        isTooLargeForSyncing: *const fn (*anyopaque) bool,
+        isTooLargeForTokenization: *const fn (*anyopaque) bool,
+        hasAccurateTokensForLine: *const fn (*anyopaque, lineNumber: usize) bool,
+        getAllocator: *const fn (*anyopaque) Allocator,
+        findMatches: *const fn (*anyopaque, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) anyerror!std.ArrayList(FindMatch),
+        findNextBracket: *const fn (*anyopaque, position: Position) ?BracketInfo,
+        findPrevBracket: *const fn (*anyopaque, position: Position) ?BracketInfo,
+        getLanguageConfigurationService: *const fn (*anyopaque) *LanguageConfigurationService,
+        uri: *const fn (*anyopaque) Uri,
+        clockIo: *const fn (*anyopaque) Io,
+        getLanguageId: *const fn (*anyopaque) []const u8,
+        getVersionId: *const fn (*anyopaque) u32,
+        getAlternativeVersionId: *const fn (*anyopaque) u32,
+        getLineCount: *const fn (*anyopaque) usize,
+        getLineLength: *const fn (*anyopaque, lineNumber: usize) usize,
+        getLineMaxColumn: *const fn (*anyopaque, lineNumber: usize) usize,
+        getLineContent: *const fn (*anyopaque, lineNumber: usize) anyerror!String,
+        getValue: *const fn (*anyopaque, eol: ?EndOfLinePreference, preserveBOM: bool) anyerror!String,
+        getValueInRange: *const fn (*anyopaque, rawRange: Range, eol: ?EndOfLinePreference) anyerror!String,
+        getWordAtPosition: *const fn (*anyopaque, position: Position) ?WordAtPosition,
+        getWordUntilPosition: *const fn (*anyopaque, position: Position) WordAtPosition,
+        validatePosition: *const fn (*anyopaque, position: Position) Position,
+        validateRange: *const fn (*anyopaque, _range: Range) Range,
+        getOffsetAt: *const fn (*anyopaque, rawPosition: Position) usize,
+        getPositionAt: *const fn (*anyopaque, rawOffset: usize) Position,
+        getFullModelRange: *const fn (*anyopaque) Range,
+        getEOL: *const fn (*anyopaque) EOL,
+        getOptions: *const fn (*anyopaque) TextModelResolvedOptions,
+        forceTokenization: *const fn (*anyopaque, lineNumber: usize) void,
+        isCheapToTokenize: *const fn (*anyopaque, lineNumber: usize) bool,
+        getLanguageIdAtPosition: *const fn (*anyopaque, lineNumber: usize, column: usize) []const u8,
+        getLineFirstNonWhitespaceColumn: *const fn (*anyopaque, lineNumber: usize) anyerror!usize,
+        getLineLastNonWhitespaceColumn: *const fn (*anyopaque, lineNumber: usize) anyerror!usize,
+        getValueLength: *const fn (*anyopaque, eol: ?EndOfLinePreference, preserveBOM: bool) usize,
+        id: *const fn (*anyopaque) []const u8,
+        isDisposed: *const fn (*anyopaque) bool,
+        getLineTokens: *const fn (*anyopaque, line: usize) anyerror!LineTokens,
+        encodedLanguageId: *const fn (*anyopaque) anyerror!u8,
+    };
+
+    pub fn isTooLargeForSyncing(self: ITextModel) bool {
+        return self.vtable.isTooLargeForSyncing(self.context);
+    }
+
+    pub fn isTooLargeForTokenization(self: ITextModel) bool {
+        return self.vtable.isTooLargeForTokenization(self.context);
+    }
+
+    pub fn hasAccurateTokensForLine(self: ITextModel, lineNumber: usize) bool {
+        return self.vtable.hasAccurateTokensForLine(self.context, lineNumber);
+    }
+
+    pub fn getAllocator(self: ITextModel) Allocator {
+        return self.vtable.getAllocator(self.context);
+    }
+
+    pub fn findMatches(self: ITextModel, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) anyerror!std.ArrayList(FindMatch) {
+        return self.vtable.findMatches(self.context, searchString, rawSearchScope, isRegex, matchCase, wordSeparators, captureMatches, limitResultCount);
+    }
+
+    pub fn findNextBracket(self: ITextModel, position: Position) ?BracketInfo {
+        return self.vtable.findNextBracket(self.context, position);
+    }
+
+    pub fn findPrevBracket(self: ITextModel, position: Position) ?BracketInfo {
+        return self.vtable.findPrevBracket(self.context, position);
+    }
+
+    pub fn getLanguageConfigurationService(self: ITextModel) *LanguageConfigurationService {
+        return self.vtable.getLanguageConfigurationService(self.context);
+    }
+
+    pub fn eql(self: ITextModel, other: ITextModel) bool {
+        return self.context == other.context and self.vtable == other.vtable;
+    }
+
+    pub fn uri(self: ITextModel) Uri {
+        return self.vtable.uri(self.context);
+    }
+
+    pub fn clockIo(self: ITextModel) Io {
+        return self.vtable.clockIo(self.context);
+    }
+
+    pub fn getLanguageId(self: ITextModel) []const u8 {
+        return self.vtable.getLanguageId(self.context);
+    }
+
+    pub fn getVersionId(self: ITextModel) u32 {
+        return self.vtable.getVersionId(self.context);
+    }
+
+    pub fn getAlternativeVersionId(self: ITextModel) u32 {
+        return self.vtable.getAlternativeVersionId(self.context);
+    }
+
+    pub fn getLineCount(self: ITextModel) usize {
+        return self.vtable.getLineCount(self.context);
+    }
+
+    pub fn getLineLength(self: ITextModel, lineNumber: usize) usize {
+        return self.vtable.getLineLength(self.context, lineNumber);
+    }
+
+    pub fn getLineMaxColumn(self: ITextModel, lineNumber: usize) usize {
+        return self.vtable.getLineMaxColumn(self.context, lineNumber);
+    }
+
+    pub fn getLineContent(self: ITextModel, lineNumber: usize) anyerror!String {
+        return self.vtable.getLineContent(self.context, lineNumber);
+    }
+
+    pub fn getValue(self: ITextModel, eol: ?EndOfLinePreference, preserveBOM: bool) anyerror!String {
+        return self.vtable.getValue(self.context, eol, preserveBOM);
+    }
+
+    pub fn getValueInRange(self: ITextModel, rawRange: Range, eol: ?EndOfLinePreference) anyerror!String {
+        return self.vtable.getValueInRange(self.context, rawRange, eol);
+    }
+
+    pub fn getWordAtPosition(self: ITextModel, position: Position) ?WordAtPosition {
+        return self.vtable.getWordAtPosition(self.context, position);
+    }
+
+    pub fn getWordUntilPosition(self: ITextModel, position: Position) WordAtPosition {
+        return self.vtable.getWordUntilPosition(self.context, position);
+    }
+
+    pub fn validatePosition(self: ITextModel, position: Position) Position {
+        return self.vtable.validatePosition(self.context, position);
+    }
+
+    pub fn validateRange(self: ITextModel, _range: Range) Range {
+        return self.vtable.validateRange(self.context, _range);
+    }
+
+    pub fn getOffsetAt(self: ITextModel, rawPosition: Position) usize {
+        return self.vtable.getOffsetAt(self.context, rawPosition);
+    }
+
+    pub fn getPositionAt(self: ITextModel, rawOffset: usize) Position {
+        return self.vtable.getPositionAt(self.context, rawOffset);
+    }
+
+    pub fn getFullModelRange(self: ITextModel) Range {
+        return self.vtable.getFullModelRange(self.context);
+    }
+
+    pub fn getEOL(self: ITextModel) EOL {
+        return self.vtable.getEOL(self.context);
+    }
+
+    pub fn getOptions(self: ITextModel) TextModelResolvedOptions {
+        return self.vtable.getOptions(self.context);
+    }
+
+    pub fn forceTokenization(self: ITextModel, lineNumber: usize) void {
+        return self.vtable.forceTokenization(self.context, lineNumber);
+    }
+
+    pub fn isCheapToTokenize(self: ITextModel, lineNumber: usize) bool {
+        return self.vtable.isCheapToTokenize(self.context, lineNumber);
+    }
+
+    pub fn getLanguageIdAtPosition(self: ITextModel, lineNumber: usize, column: usize) []const u8 {
+        return self.vtable.getLanguageIdAtPosition(self.context, lineNumber, column);
+    }
+
+    pub fn getLineFirstNonWhitespaceColumn(self: ITextModel, lineNumber: usize) anyerror!usize {
+        return self.vtable.getLineFirstNonWhitespaceColumn(self.context, lineNumber);
+    }
+
+    pub fn getLineLastNonWhitespaceColumn(self: ITextModel, lineNumber: usize) anyerror!usize {
+        return self.vtable.getLineLastNonWhitespaceColumn(self.context, lineNumber);
+    }
+
+    pub fn getValueLength(self: ITextModel, eol: ?EndOfLinePreference, preserveBOM: bool) usize {
+        return self.vtable.getValueLength(self.context, eol, preserveBOM);
+    }
+
+    pub fn id(self: ITextModel) []const u8 {
+        return self.vtable.id(self.context);
+    }
+
+    pub fn isDisposed(self: ITextModel) bool {
+        return self.vtable.isDisposed(self.context);
+    }
+
+    pub fn getLineTokens(self: ITextModel, line: usize) anyerror!LineTokens {
+        return self.vtable.getLineTokens(self.context, line);
+    }
+
+    pub fn encodedLanguageId(self: ITextModel) anyerror!u8 {
+        return self.vtable.encodedLanguageId(self.context);
+    }
+
+    pub fn getLineContentAlloc(self: ITextModel, allocator: Allocator, line: usize) ![]u8 {
+        var value = try self.getLineContent(line);
+        defer value.deinit();
+        return allocator.dupe(u8, value.items);
+    }
+};
+
+/// A single bracket, used by bracket-pair colorization.
+pub const BracketInfo = struct {
+    range: Range,
+    /// 0-based bracket-pair nesting level, or -1 for an unexpected closer.
+    nestingLevel: isize,
+    nestingLevelOfEqualBracketType: usize,
+    isInvalid: bool,
+    isColorized: bool,
+    bracketText: []const u8,
+    languageId: []const u8,
+    _startOffset: usize,
+    _endOffset: usize,
+};
+
+const LanguageConfigurationService = @import("languages/languageConfigurationRegistry.zig").LanguageConfigurationService;

@@ -6,6 +6,8 @@
 // the widget, exposes the commands the app calls (start, replace, close) and
 // forwards decoration changes to the view.
 
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -31,6 +33,9 @@ const strings = @import("../../../../base/common/strings.zig");
 pub const SeedSearchString = EditorFindOptions.SeedSearchString;
 pub const AutoFindInSelection = EditorFindOptions.AutoFindInSelection;
 
+const ContributionView = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+
 pub const FindController = struct {
     pub const ID = "editor.contrib.findController";
     allocator: Allocator,
@@ -48,6 +53,10 @@ pub const FindController = struct {
     sink: DecorationSink,
     state_listener: usize = undefined,
     match_picker: ?*MatchPicker = null,
+    mounted_view: ?*ContributionView = null,
+    view_listener: ?usize = null,
+    theme_listener: ?usize = null,
+    window_listener: ?usize = null,
 
     pub fn init(allocator: Allocator, editor: *Editor, sink: DecorationSink) !*FindController {
         const self = try allocator.create(FindController);
@@ -67,9 +76,10 @@ pub const FindController = struct {
             .sink = sink,
         };
 
-        self.model = try FindModel.init(allocator, editor, state, onDecorationsChanged, self);
-        errdefer self.model.deinit();
-        self.find_widget = try FindWidget.init(allocator, state, self.model);
+        self.model_attached = editor.hasModel();
+        if (self.model_attached) self.model = try FindModel.init(allocator, editor, state, onDecorationsChanged, self);
+        errdefer if (self.model_attached) self.model.deinit();
+        self.find_widget = try FindWidget.init(allocator, state, if (self.model_attached) self.model else null);
         errdefer self.find_widget.deinit();
 
         self.find_widget.close_context = self;
@@ -81,6 +91,65 @@ pub const FindController = struct {
         self.state_listener = try state.on_find_replace_state_change.listen(self, onStateChanged);
 
         return self;
+    }
+
+    pub fn create(editor: *Editor) !*FindController {
+        const self = try init(editor.allocator, editor, .{ .context = editor, .set = setModelDecorations });
+        errdefer self.deinit();
+        self.view_listener = try (try ViewBinding.ensure(editor)).changed.listen(self, onView);
+        self.window_listener = try editor.on_did_change_window.listen(self, onWindow);
+        self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+        if (editor.window_queue) |window| self.attachWindow(window);
+        try onView(ViewBinding.currentView(editor), self);
+        return self;
+    }
+
+    pub const dispose = deinit;
+
+    fn onView(target: ?*ContributionView, self: *FindController) !void {
+        self.unmount();
+        const view = target orelse return;
+        const overlay = self.find_widget.interface();
+        try view.addOverlayWidget(overlay);
+        errdefer view.removeOverlayWidget(overlay.get_id(overlay.context)) catch {};
+        try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
+        self.mounted_view = view;
+        self.find_widget.layout_context = view;
+        self.find_widget.on_layout = requestRender;
+        self.editor.setFindController(self, startFromContext);
+        self.applyConfiguration(view.terminal_view_host.options.get(.find));
+        self.setTheme(@import("findWidget.zig").resolveTheme(view.themeColors()));
+        if (self.editor.hasModel()) self.find_widget.attachViewZones(self.editor, view.terminal_view_host, view.viewZones());
+    }
+
+    fn unmount(self: *FindController) void {
+        const view = self.mounted_view orelse return;
+        self.mounted_view = null;
+        self.find_widget.detachViewZones();
+        const overlay = self.find_widget.interface();
+        view.removeOverlayWidget(overlay.get_id(overlay.context)) catch {};
+        view.removeConfigurationListener(.{ .context = self, .notify = onConfiguration });
+        self.find_widget.layout_context = null;
+        self.find_widget.on_layout = null;
+        self.editor.setFindController(null, null);
+    }
+
+    fn onConfiguration(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *FindController = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.find)) self.applyConfiguration(self.mounted_view.?.terminal_view_host.options.get(.find));
+    }
+
+    fn requestRender(context: ?*anyopaque) void {
+        const view: *ContributionView = @ptrCast(@alignCast(context orelse return));
+        view.invalidate();
+    }
+
+    fn onWindow(window: *WindowQueue, self: *FindController) !void {
+        self.attachWindow(window);
+    }
+
+    fn onTheme(theme: ?IColorTheme, self: *FindController) !void {
+        if (self.mounted_view != null) self.setTheme(@import("findWidget.zig").resolveTheme(theme));
     }
 
     /// The widget owns the contribution; the model-bound search and its
@@ -113,6 +182,7 @@ pub const FindController = struct {
     fn onWillChangeModel(change: ModelChange, self: *FindController) !void {
         if (change.newModelUrl == null) self.find_widget.focused = false;
         self.find_widget.onModelDetached();
+        if (self.mounted_view != null) self.find_widget.detachViewZones();
         self.disposeModel();
     }
 
@@ -125,10 +195,15 @@ pub const FindController = struct {
         self.model.cursor_move_on_type = self.cursor_move_on_type;
         self.find_widget.model = self.model;
         if (self.window) |window| self.model.attachWindow(window);
+        if (self.mounted_view) |view| self.find_widget.attachViewZones(self.editor, view.terminal_view_host, view.viewZones());
         self.find_widget.onModelAttached();
     }
 
     pub fn deinit(self: *FindController) void {
+        self.unmount();
+        if (self.view_listener) |id| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(id);
+        if (self.window_listener) |id| self.editor.on_did_change_window.unlisten(id);
+        if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         self.state.on_find_replace_state_change.unlisten(self.state_listener);
         self.editor.setFindWidgetVisible(false);
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
@@ -371,11 +446,11 @@ pub const editor_actions = [_]platform_actions.Action2{
     findAction("togglePreserveCase", "Toggle Preserve Case", .preserve_case, false),
 };
 
-fn startFindAction(editor: *Editor) !void {
+fn startFindAction(editor: ICodeEditor) !void {
     if (editor.getContribution(FindController)) |controller| try controller.startFind();
 }
 
-fn startReplaceAction(editor: *Editor) !void {
+fn startReplaceAction(editor: ICodeEditor) !void {
     if (editor.getContribution(FindController)) |controller| try controller.startReplace();
 }
 
@@ -403,7 +478,7 @@ const editor_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 
 fn findAction(comptime id: []const u8, comptime label: []const u8, comptime operation: FindOperation, comptime f1: bool) platform_actions.Action2 {
     var descriptor = EditorCommand.action(.{ .id = id, .title = label }, operation == .replace or operation == .replace_all, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             const controller = editor.getContribution(FindController) orelse return;
             if (!controller.model_attached) return;
             try execute(controller, operation);

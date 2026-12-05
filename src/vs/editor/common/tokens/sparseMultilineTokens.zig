@@ -8,7 +8,7 @@ const Io = std.Io;
 const ArrayList = std.array_list.Managed;
 const Range = @import("../core/range.zig").Range;
 const countEOL = @import("../core/misc/eolCounter.zig").countEOL;
-const TextModel = @import("../model/textModel.zig").TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
 const RateLimiter = @import("./common.zig").RateLimiter;
 const Position = @import("../core/position.zig").Position;
@@ -200,7 +200,7 @@ pub const SparseMultilineTokens = struct {
         self._tokens.acceptInsertText(@intCast(lineIndex), position.column - 1, eolCount, firstLineLength, lastLineLength, firstCharCode);
     }
 
-    pub fn reportIfInvalid(self: *const SparseMultilineTokens, model: *const TextModel) void {
+    pub fn reportIfInvalid(self: *const SparseMultilineTokens, model: ITextModel) void {
         self._tokens.reportIfInvalid(model, self._startLineNumber);
     }
 };
@@ -613,7 +613,7 @@ pub const SparseMultilineTokensStorage = struct {
 
     var _rateLimiter = RateLimiter.init(10.0 / 60.0);
 
-    pub fn reportIfInvalid(self: *const SparseMultilineTokensStorage, model: *const TextModel, startLineNumber: usize) void {
+    pub fn reportIfInvalid(self: *const SparseMultilineTokensStorage, model: ITextModel, startLineNumber: usize) void {
         for (0..self._tokens.items.len) |i| {
             const lineNumber = self._getDeltaLine(i) + startLineNumber;
 

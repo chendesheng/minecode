@@ -1,10 +1,10 @@
 // Regression coverage for `src/vs/editor/contrib/codelens/browser/codelens.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const testing = std.testing;
 const model = @import("../../browser/codelens.zig");
 const languages = @import("../../../../common/languages.zig");
 const Range = @import("../../../../common/core/range.zig").Range;
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
 const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
 const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
@@ -15,12 +15,12 @@ const Provider = struct {
     releases: usize = 0,
     cancels: usize = 0,
 
-    fn provide(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+    fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: CancellationToken) !?languages.CodeLensList {
         const self: *Provider = @ptrCast(@alignCast(context));
         return self.list();
     }
 
-    fn request(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, callback: languages.CodeLensCallback) !?Disposable {
+    fn request(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, callback: languages.CodeLensCallback) !?Disposable {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.pending = callback;
         return .{ .context = self, .disposeFn = cancel };
@@ -156,7 +156,7 @@ test "CodeLens: execute provider returns commands first and resolves only the re
     defer text.deinit();
     const Resolver = struct {
         calls: usize = 0,
-        fn provide(_: *anyopaque, arena: std.mem.Allocator, _: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+        fn provide(_: *anyopaque, arena: std.mem.Allocator, _: ITextModel, _: CancellationToken) !?languages.CodeLensList {
             return .{ .lenses = try arena.dupe(languages.CodeLens, &.{
                 .{ .range = Range.init(1, 1, 1, 1) },
                 lens(2, 1, "already resolved"),
@@ -164,7 +164,7 @@ test "CodeLens: execute provider returns commands first and resolves only the re
                 .{ .range = Range.init(4, 1, 4, 1) },
             }) };
         }
-        fn resolve(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, symbol: languages.CodeLens, _: CancellationToken) !?languages.CodeLens {
+        fn resolve(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, symbol: languages.CodeLens, _: CancellationToken) !?languages.CodeLens {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.calls += 1;
             if (symbol.range.startLineNumber != 1) return null;

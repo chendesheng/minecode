@@ -32,6 +32,7 @@ pub const UniversalWatcher = struct {
     recursive: *ParcelWatcher,
     non_recursive: *NodeJSWatcher,
 
+    requests: ?*common.OwnedRequests = null,
     on_change: Emitter([]const FileChange),
     on_log: Emitter(common.ILogMessage),
     on_error: Emitter(common.IWatcherErrorEvent),
@@ -53,6 +54,7 @@ pub const UniversalWatcher = struct {
         const non_recursive = try NodeJSWatcher.initWithLib(allocator, io, non_recursive_lib, .{}, false);
         errdefer non_recursive.deinit();
 
+        non_recursive.base.recursive_watcher = recursive.asSubscribable();
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -74,6 +76,7 @@ pub const UniversalWatcher = struct {
     }
 
     pub fn deinit(self: *UniversalWatcher) void {
+        if (self.requests) |owned| owned.deinit();
         self.non_recursive.deinit();
         self.recursive.deinit();
         self.on_change.deinit();
@@ -98,16 +101,35 @@ pub const UniversalWatcher = struct {
             }
         }
 
-        try self.recursive.watch(recursive.items);
-        try self.non_recursive.watch(non_recursive.items);
+        const owned = try common.copyRequests(self.allocator, requests);
+        if (self.requests) |previous| previous.deinit();
+        self.requests = owned;
+        self.recursive.base.failure_count = 0;
+        const first = self.recursive.watch(recursive.items);
+        self.non_recursive.watch(non_recursive.items) catch |err| {
+            try first;
+            return err;
+        };
+        try first;
     }
 
     pub fn stop(self: *UniversalWatcher) void {
+        if (self.requests) |owned| owned.deinit();
+        self.requests = null;
         self.non_recursive.stop();
         self.recursive.stop();
     }
 
     pub fn setVerboseLogging(self: *UniversalWatcher, enabled: bool) void {
+        if (enabled) if (self.requests) |owned| {
+            if (owned.requests.len > 0) {
+                const text = @import("watcherStats.zig").computeStats(self.allocator, owned.requests, self.recursive.base.failure_count, self.recursive, self.non_recursive) catch null;
+                if (text) |message| {
+                    defer self.allocator.free(message);
+                    self.log(.{ .type = .trace, .message = message });
+                }
+            }
+        };
         self.recursive.setVerboseLogging(enabled);
         self.non_recursive.setVerboseLogging(enabled);
     }
@@ -118,6 +140,8 @@ pub const UniversalWatcher = struct {
     }
 
     pub fn poll(self: *UniversalWatcher, now_ms: i64) !bool {
+        self.non_recursive.base.clock_ms = now_ms;
+        self.recursive.base.clock_ms = now_ms;
         var changed = false;
         if (try self.non_recursive.poll(now_ms)) changed = true;
         if (try self.recursive.poll(now_ms)) changed = true;
@@ -125,14 +149,7 @@ pub const UniversalWatcher = struct {
     }
 
     pub fn nextTimeout(self: *const UniversalWatcher, now_ms: i64) ?u32 {
-        const recursive_timeout = self.recursive_lib.nextTimeout(now_ms);
-        if (self.non_recursive_lib == self.recursive_lib) return recursive_timeout;
-        const non_recursive_timeout = self.non_recursive_lib.nextTimeout(now_ms);
-        if (recursive_timeout) |a| {
-            if (non_recursive_timeout) |b| return @min(a, b);
-            return a;
-        }
-        return non_recursive_timeout;
+        return common.minTimeout(self.recursive.nextTimeout(now_ms), self.non_recursive.nextTimeout(now_ms));
     }
 
     pub fn waitHandle(self: *const UniversalWatcher) plib.WaitHandle {

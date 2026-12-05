@@ -4,7 +4,6 @@
 // Terminal adaptation: resolved virtual text resources own native document
 // references. The widget mounts independent editor views over those documents,
 // with model-anchored alignment and deleted-code zones.
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const editor_view = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
@@ -149,7 +148,7 @@ pub const SideInput = union(enum) {
     pub fn resolve(self: SideInput) *EditorDocument {
         return switch (self) {
             .resource => |input| input.resolve(),
-            .file => |input| input.editor.document,
+            .file => |input| input.document,
         };
     }
 
@@ -177,7 +176,7 @@ pub const SideSource = struct {
 
     fn resolve(self: SideSource, allocator: Allocator, io: Io, path: []const u8, label: []const u8, text: []const u8) !SideInput {
         if (self.file) |input| {
-            if (self.resolver) |resolver| try resolver.registerDocument(input.editor.document, false);
+            if (self.resolver) |resolver| try resolver.registerDocument(input.document, false);
             return .{ .file = input.retain() };
         }
         const absolute = try text_files.absolutePath(allocator, io, path);
@@ -325,7 +324,7 @@ pub const DiffView = struct {
         const modified_label = try allocator.dupe(u8, model.modified_label);
         errdefer allocator.free(modified_label);
         const valid_computed = if (computed != null and snapshotLinesEqual(allocator, original_input.resolve().model, original_text) and snapshotLinesEqual(allocator, modified_input.resolve().model, modified_text)) computed else null;
-        const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, factory, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
+        const widget = try DiffEditorWidget.createWithModelSources(null, factory, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
         errdefer widget.destroy();
         self.* = .{
             .factory = factory,

@@ -363,7 +363,7 @@ pub const NativeEditorHost = struct {
             for (pane.tabs.items) |tab| {
                 if (!tab.isDiff() and pathsEqual(tab.editor.path, path)) {
                     const text_file_model = @import("../../../services/textfile/common/textFileEditorModel.zig");
-                    return text_file_model.requestEditorSave(tab.editor, completion);
+                    return text_file_model.requestDocumentSave(tab.editor.document, completion);
                 }
             }
         }

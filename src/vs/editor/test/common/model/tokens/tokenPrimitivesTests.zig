@@ -104,7 +104,7 @@ test "token primitives: contiguous store multiline update" {
 
     var changes = ArrayList(ModelTokensChangedRange).init(allocator);
     defer changes.deinit();
-    try store.setMultilineTokens(builder.finalize(), ctx.model, &changes);
+    try store.setMultilineTokens(builder.finalize(), ctx.model.interface(), &changes);
     try std.testing.expectEqual(1, changes.items.len);
     try std.testing.expectEqual(1, changes.items[0].fromLineNumber);
     try std.testing.expectEqual(2, changes.items[0].toLineNumber);

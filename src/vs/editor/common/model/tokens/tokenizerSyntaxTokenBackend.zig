@@ -175,11 +175,11 @@ pub const TokenizerSyntaxTokenBackend = struct {
             const onlyVerify = if (tokenizationSupport) |support| (support.vtable.backgroundTokenizerShouldOnlyVerifyTokens orelse false) else false;
 
             if (create and !onlyVerify) {
-                self._backgroundTokenizer = tokenizationSupport.?.createBackgroundTokenizer(self.textModel(), store);
+                self._backgroundTokenizer = tokenizationSupport.?.createBackgroundTokenizer(self.textModel().interface(), store);
             }
             if (self._backgroundTokenizer == null and !self.textModel().isTooLargeForTokenization()) {
                 if (TokenizationRegistry.instance.getBackgroundTokenizerFactory()) |factory| {
-                    self._backgroundTokenizer = factory.create(factory.context, self.textModel(), store);
+                    self._backgroundTokenizer = factory.create(factory.context, self.textModel().interface(), store);
                 }
             }
             if (self._backgroundTokenizer == null and !self.textModel().isTooLargeForTokenization()) {
@@ -191,7 +191,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
             if (onlyVerify and create) {
                 self._debugBackgroundTokens = ContiguousTokensStore.init(self._allocator, self.super._languageIdCodec);
                 self._debugBackgroundStates = TrackingTokenizationStateStore.init(self._allocator, self.textModel().getLineCount()) catch null;
-                self._debugBackgroundTokenizer = tokenizationSupport.?.createBackgroundTokenizer(self.textModel(), self._debugStore());
+                self._debugBackgroundTokenizer = tokenizationSupport.?.createBackgroundTokenizer(self.textModel().interface(), self._debugStore());
             } else {
                 self._debugBackgroundTokens = null;
                 self._debugBackgroundStates = null;
@@ -251,7 +251,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
                     if (backend._debugBackgroundTokens) |*store| {
                         var changes = ArrayList(ModelTokensChangedRange).init(backend._allocator);
                         defer changes.deinit();
-                        store.setMultilineTokens(tokens, backend.textModel(), &changes) catch {};
+                        store.setMultilineTokens(tokens, backend.textModel().interface(), &changes) catch {};
                     }
                 }
             }.f,
@@ -330,7 +330,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
     fn setTokensAndFire(self: *TokenizerSyntaxTokenBackend, tokens: []ContiguousMultilineTokens) void {
         var changes = ArrayList(ModelTokensChangedRange).init(self._allocator);
         defer changes.deinit();
-        self._tokens.setMultilineTokens(tokens, self.textModel(), &changes) catch return;
+        self._tokens.setMultilineTokens(tokens, self.textModel().interface(), &changes) catch return;
         if (changes.items.len > 0) {
             self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
         }
@@ -370,7 +370,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
 
         var changes = ArrayList(ModelTokensChangedRange).init(self._allocator);
         defer changes.deinit();
-        self._tokens.setMultilineTokens(builder.finalize(), self.textModel(), &changes) catch return;
+        self._tokens.setMultilineTokens(builder.finalize(), self.textModel().interface(), &changes) catch return;
         if (changes.items.len > 0) {
             self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
         }

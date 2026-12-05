@@ -4,6 +4,7 @@
 // Terminal adaptations: providers are called synchronously with an explicit
 // allocator, provider failures are skipped, and the caller owns the returned
 // `LocationLink` slice (including each URI). `freeLocationLinks` releases it.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -155,7 +156,7 @@ pub fn getDefinitionsAtPosition(
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
-        const links = provider.provide_definition(provider.context, allocator, model, position, token) catch continue;
+        const links = provider.provide_definition(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
     return result.toOwnedSlice();
@@ -178,7 +179,7 @@ pub fn getDeclarationsAtPosition(
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
-        const links = provider.provide_declaration(provider.context, allocator, model, position, token) catch continue;
+        const links = provider.provide_declaration(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
     return result.toOwnedSlice();
@@ -201,7 +202,7 @@ pub fn getImplementationsAtPosition(
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
-        const links = provider.provide_implementation(provider.context, allocator, model, position, token) catch continue;
+        const links = provider.provide_implementation(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
     return result.toOwnedSlice();
@@ -224,7 +225,7 @@ pub fn getTypeDefinitionsAtPosition(
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
-        const links = provider.provide_type_definition(provider.context, allocator, model, position, token) catch continue;
+        const links = provider.provide_type_definition(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
     return result.toOwnedSlice();
@@ -292,7 +293,7 @@ fn appendProviderReferences(
     var chosen = provider.provide_references(
         provider.context,
         allocator,
-        model,
+        model.interface(),
         position,
         .{ .include_declaration = true },
         token,
@@ -302,7 +303,7 @@ fn appendProviderReferences(
         const without_declaration = provider.provide_references(
             provider.context,
             allocator,
-            model,
+            model.interface(),
             position,
             .{ .include_declaration = false },
             token,
@@ -359,7 +360,7 @@ test "goToSymbol: compact references retry and merge" {
     const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
 
     const State = struct {
-        fn references(context: *anyopaque, allocator: Allocator, _: *TextModel, _: Position, reference_context: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
+        fn references(context: *anyopaque, allocator: Allocator, _: ITextModel, _: Position, reference_context: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
             _ = context;
             const count: usize = if (reference_context.include_declaration) 2 else 1;
             const locations = try allocator.alloc(languages.Location, count);
@@ -371,7 +372,7 @@ test "goToSymbol: compact references retry and merge" {
             }
             return locations;
         }
-        fn failing(_: *anyopaque, _: Allocator, _: *TextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
+        fn failing(_: *anyopaque, _: Allocator, _: ITextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
             return error.ProviderFailed;
         }
     };

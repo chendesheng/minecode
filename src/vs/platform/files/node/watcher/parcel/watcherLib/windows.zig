@@ -37,7 +37,7 @@ const FILE_NOTIFY_CHANGE_DIR_NAME: DWORD = 0x2;
 const FILE_NOTIFY_CHANGE_ATTRIBUTES: DWORD = 0x4;
 const FILE_NOTIFY_CHANGE_SIZE: DWORD = 0x8;
 const FILE_NOTIFY_CHANGE_LAST_WRITE: DWORD = 0x10;
-const ERROR_OPERATION_ABORTED: DWORD = 995;
+const WT_EXECUTEONLYONCE: DWORD = 8;
 const ERROR_NOTIFY_ENUM_DIR: DWORD = 1022;
 const ERROR_ACCESS_DENIED: DWORD = 5;
 const ERROR_INVALID_PARAMETER: DWORD = 87;
@@ -98,13 +98,23 @@ extern "kernel32" fn CreateEventW(
     name: ?[*:0]const u16,
 ) callconv(.winapi) ?HANDLE;
 
+extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
+extern "kernel32" fn ResetEvent(HANDLE) callconv(.winapi) BOOL;
+extern "kernel32" fn RegisterWaitForSingleObject(*?HANDLE, HANDLE, *const fn (?*anyopaque, u8) callconv(.winapi) void, ?*anyopaque, DWORD, DWORD) callconv(.winapi) BOOL;
+extern "kernel32" fn UnregisterWaitEx(HANDLE, HANDLE) callconv(.winapi) BOOL;
+
+fn signalBackend(context: ?*anyopaque, _: u8) callconv(.winapi) void {
+    _ = SetEvent(@ptrCast(context.?));
+}
+
 const Subscription = struct {
     backend: *Backend,
     watcher: *Watcher,
     handle: HANDLE,
     event_handle: ?HANDLE,
+    registered_wait: ?HANDLE = null,
     overlapped: Overlapped = .{},
-    buffer: []u8,
+    buffer: []align(@alignOf(DWORD)) u8,
     recursive: bool,
     running: bool = true,
 };
@@ -112,12 +122,14 @@ const Subscription = struct {
 pub const Backend = struct {
     allocator: Allocator,
     io: Io,
+    ready_event: HANDLE,
     subscriptions: std.array_list.Managed(*Subscription),
 
     pub fn init(allocator: Allocator, io: Io) !Backend {
         return .{
             .allocator = allocator,
             .io = io,
+            .ready_event = CreateEventW(null, .TRUE, .FALSE, null) orelse return error.WatchFailed,
             .subscriptions = std.array_list.Managed(*Subscription).init(allocator),
         };
     }
@@ -125,10 +137,11 @@ pub const Backend = struct {
     pub fn deinit(self: *Backend) void {
         for (self.subscriptions.items) |subscription| self.destroySubscription(subscription);
         self.subscriptions.deinit();
+        windows.CloseHandle(self.ready_event);
     }
 
-    pub fn waitHandle(_: *const Backend) WaitHandle {
-        return .none;
+    pub fn waitHandle(self: *const Backend) WaitHandle {
+        return .{ .handle = self.ready_event };
     }
 
     pub fn subscribe(self: *Backend, watcher: *Watcher) !void {
@@ -146,13 +159,11 @@ pub const Backend = struct {
         );
         if (handle == INVALID_HANDLE_VALUE) return error.WatchFailed;
 
-        const event_handle = CreateEventW(null, .FALSE, .FALSE, null);
-        if (event_handle == null) {
-            _ = windows.CloseHandle(handle);
-            return error.WatchFailed;
-        }
-
-        const buffer = try self.allocator.alloc(u8, 1024 * 1024);
+        errdefer _ = windows.CloseHandle(handle);
+        const event_handle = CreateEventW(null, .TRUE, .FALSE, null) orelse return error.WatchFailed;
+        errdefer _ = windows.CloseHandle(event_handle);
+        // This size also fits the network redirector's 64 KiB limit.
+        const buffer = try self.allocator.alignedAlloc(u8, .of(DWORD), 64 * 1024);
         errdefer self.allocator.free(buffer);
 
         const subscription = try self.allocator.create(Subscription);
@@ -168,18 +179,15 @@ pub const Backend = struct {
         subscription.overlapped.h_event = event_handle;
 
         try self.subscriptions.append(subscription);
-        self.issue(subscription) catch {
-            _ = self.subscriptions.pop();
-            self.destroySubscription(subscription);
-            return error.WatchFailed;
-        };
-
-        // Build the initial tree without emitting events.
-        try self.buildTree(watcher, watcher.dir);
+        errdefer _ = self.subscriptions.pop();
+        try self.issue(subscription);
     }
 
     fn issue(self: *Backend, subscription: *Subscription) !void {
-        _ = self;
+        _ = ResetEvent(subscription.event_handle.?);
+        if (RegisterWaitForSingleObject(&subscription.registered_wait, subscription.event_handle.?, signalBackend, self.ready_event, 0xffffffff, WT_EXECUTEONLYONCE) == .FALSE) return error.WatchFailed;
+        errdefer clearWait(subscription);
+        subscription.overlapped = .{ .h_event = subscription.event_handle };
         const result = ReadDirectoryChangesW(
             subscription.handle,
             subscription.buffer.ptr,
@@ -209,17 +217,20 @@ pub const Backend = struct {
     }
 
     pub fn poll(self: *Backend, now_ms: i64) !bool {
-        _ = now_ms;
+        _ = ResetEvent(self.ready_event);
         var changed = false;
         for (self.subscriptions.items) |subscription| {
             if (!subscription.running) continue;
             if (WaitForSingleObject(subscription.event_handle.?, 0) != 0) continue;
 
+            clearWait(subscription);
+            changed = true;
+            subscription.watcher.markDirty(now_ms);
             var transferred: DWORD = 0;
             const ok = GetOverlappedResult(subscription.handle, &subscription.overlapped, &transferred, .FALSE);
             if (ok == .FALSE) {
                 const err = windows.GetLastError();
-                if (err == .OPERATION_ABORTED) continue;
+
                 if (err == .ACCESS_DENIED) {
                     if (!self.pathIsDirectory(subscription.watcher.dir)) {
                         try subscription.watcher.recordDelete(subscription.watcher.dir);
@@ -232,19 +243,22 @@ pub const Backend = struct {
                 if (err == .NOTIFY_ENUM_DIR) {
                     try subscription.watcher.recordError("Buffer overflow. Some events may have been lost.");
                 }
-                self.restart(subscription) catch {};
+                try self.restart(subscription);
                 continue;
             }
 
-            try self.processBuffer(subscription, subscription.buffer[0..transferred]);
-            changed = true;
-            self.issue(subscription) catch |err| {
-                if (err == error.WatchFailed) {
-                    try subscription.watcher.recordError("Failed to read changes");
-                }
-            };
+            try self.complete(subscription, transferred);
         }
         return changed;
+    }
+
+    fn complete(self: *Backend, subscription: *Subscription, bytes: DWORD) !void {
+        if (bytes == 0) {
+            try subscription.watcher.recordError("Buffer overflow. Some events may have been lost.");
+        } else {
+            try self.processBuffer(subscription, subscription.buffer[0..bytes]);
+        }
+        try self.restart(subscription);
     }
 
     fn processBuffer(self: *Backend, subscription: *Subscription, data: []const u8) !void {
@@ -259,7 +273,8 @@ pub const Backend = struct {
             defer self.allocator.free(name_units);
             @memcpy(std.mem.sliceAsBytes(name_units), data[name_start .. name_start + name_bytes]);
             const name = std.unicode.utf16LeToUtf8Alloc(self.allocator, name_units) catch {
-                offset += if (info.next_entry_offset == 0) data.len else info.next_entry_offset;
+                if (info.next_entry_offset == 0) break;
+                offset += info.next_entry_offset;
                 continue;
             };
             defer self.allocator.free(name);
@@ -273,13 +288,20 @@ pub const Backend = struct {
     }
 
     fn processAction(self: *Backend, watcher: *Watcher, path: []const u8, action: DWORD) !void {
+        if (watcher.isIgnored(path)) return;
         switch (action) {
             FILE_ACTION_ADDED, FILE_ACTION_RENAMED_NEW_NAME => {
-                const stat = Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch return;
+                const stat = Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch |err| {
+                    if (err == error.AccessDenied or err == error.PermissionDenied) try watcher.recordCreate(path, 0, false);
+                    return;
+                };
                 try watcher.recordCreate(path, mtimeNs(stat.mtime), stat.kind == .directory);
             },
             FILE_ACTION_MODIFIED => {
-                const stat = Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch return;
+                const stat = Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch |err| {
+                    if (err == error.AccessDenied or err == error.PermissionDenied) try watcher.recordUpdate(path, 0);
+                    return;
+                };
                 try watcher.tree.add(path, mtimeNs(stat.mtime), stat.kind == .directory);
                 if (stat.kind != .directory) try watcher.recordUpdate(path, mtimeNs(stat.mtime));
             },
@@ -290,57 +312,31 @@ pub const Backend = struct {
         }
     }
 
-    fn buildTree(self: *Backend, watcher: *Watcher, root: []const u8) !void {
-        const stat = std.Io.Dir.cwd().statFile(self.io, root, .{ .follow_symlinks = false }) catch return;
-        try watcher.tree.add(root, mtimeNs(stat.mtime), stat.kind == .directory);
-        if (!watcher.recursive) return;
-
-        var stack: std.ArrayList([]u8) = .empty;
-        defer {
-            for (stack.items) |item| self.allocator.free(item);
-            stack.deinit(self.allocator);
-        }
-        try stack.append(self.allocator, try self.allocator.dupe(u8, root));
-        while (stack.pop()) |path| {
-            defer self.allocator.free(path);
-            var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch continue;
-            defer dir.close(self.io);
-            var iterator = dir.iterate();
-            while (true) {
-                const entry = (iterator.next(self.io) catch break) orelse break;
-                if (entry.kind == .sym_link) continue;
-                const child = try std.fs.path.join(self.allocator, &.{ path, entry.name });
-                if (watcher.isIgnored(child)) {
-                    self.allocator.free(child);
-                    continue;
-                }
-                const child_stat = dir.statFile(self.io, entry.name, .{ .follow_symlinks = false }) catch {
-                    self.allocator.free(child);
-                    continue;
-                };
-                try watcher.tree.add(child, mtimeNs(child_stat.mtime), child_stat.kind == .directory);
-                if (child_stat.kind == .directory) {
-                    try stack.append(self.allocator, child);
-                } else {
-                    self.allocator.free(child);
-                }
-            }
-        }
-    }
-
     fn pathIsDirectory(self: *Backend, path: []const u8) bool {
         const stat = std.Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch return false;
         return stat.kind == .directory;
     }
 
     fn restart(self: *Backend, subscription: *Subscription) !void {
-        _ = self;
-        _ = subscription;
+        self.issue(subscription) catch {
+            subscription.running = false;
+            try subscription.watcher.recordError("Failed to read changes");
+        };
+    }
+
+    fn clearWait(subscription: *Subscription) void {
+        if (subscription.registered_wait) |handle| {
+            _ = UnregisterWaitEx(handle, INVALID_HANDLE_VALUE);
+            subscription.registered_wait = null;
+        }
     }
 
     fn destroySubscription(self: *Backend, subscription: *Subscription) void {
         subscription.running = false;
+        clearWait(subscription);
         _ = CancelIoEx(subscription.handle, &subscription.overlapped);
+        var transferred: DWORD = 0;
+        _ = GetOverlappedResult(subscription.handle, &subscription.overlapped, &transferred, .TRUE);
         if (subscription.event_handle) |handle| _ = windows.CloseHandle(handle);
         _ = windows.CloseHandle(subscription.handle);
         self.allocator.free(subscription.buffer);
@@ -350,4 +346,34 @@ pub const Backend = struct {
 
 fn mtimeNs(timestamp: Io.Timestamp) i64 {
     return @intCast(timestamp.toNanoseconds());
+}
+
+test "Windows reissues overflowed reads and drains cancellation with an outstanding write" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    var backend = try Backend.init(a, io);
+    defer backend.deinit();
+    const watcher = try Watcher.init(a, io, root, &.{}, true);
+    defer watcher.deinit();
+    try backend.subscribe(watcher);
+    defer backend.unsubscribe(watcher);
+    const sub = backend.subscriptions.items[0];
+    try tmp.dir.writeFile(io, .{ .sub_path = "first", .data = "1" });
+    try std.testing.expectEqual(@as(DWORD, 0), WaitForSingleObject(sub.event_handle.?, 3000));
+    Backend.clearWait(sub);
+    var bytes: DWORD = 0;
+    try std.testing.expectEqual(BOOL.TRUE, GetOverlappedResult(sub.handle, &sub.overlapped, &bytes, .FALSE));
+    // Simulate the zero-byte completion Windows returns on buffer overflow.
+    try backend.complete(sub, 0);
+    try std.testing.expect(watcher.events.hasError() and sub.running);
+    watcher.events.clear();
+    try tmp.dir.writeFile(io, .{ .sub_path = "second", .data = "2" });
+    try std.testing.expectEqual(@as(DWORD, 0), WaitForSingleObject(sub.event_handle.?, 3000));
+    try std.testing.expect(try backend.poll(100));
+    try std.testing.expect(watcher.hasEvents());
+    try tmp.dir.writeFile(io, .{ .sub_path = "third", .data = "3" });
 }

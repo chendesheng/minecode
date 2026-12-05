@@ -70,7 +70,7 @@ test "clipboard: in-memory metadata round trip" {
     try std.testing.expect(manager.get("other") == null);
 }
 
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = editor_extensions.EditorCommand;
 const editor_extensions = @import("../../../browser/editorExtensions.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
@@ -92,13 +92,13 @@ fn lessThan(_: void, left: Selection, right: Selection) bool {
     return @import("../../../common/core/range.zig").compareRangesUsingStarts(&selectionRange(left), &selectionRange(right)) < 0;
 }
 
-fn emptySelectionClipboard(accessor: Accessor, editor: *Editor) bool {
+fn emptySelectionClipboard(accessor: Accessor, editor: ICodeEditor) bool {
     const configuration = accessor.get(config.configuration_service_id) catch return true;
-    const value = configuration.getValueWithOverrides("editor.emptySelectionClipboard", .{ .override_identifier = editor.languageId(), .resource = editor.path }) orelse return true;
+    const value = configuration.getValueWithOverrides("editor.emptySelectionClipboard", .{ .override_identifier = editor.getModel().?.getLanguageId(), .resource = (editor.getDocument() orelse return true).path }) orelse return true;
     return value.* != .bool or value.bool;
 }
 
-fn runCopy(editor: *Editor, service: clipboard.IClipboardService, empty_selection: bool, cut: bool) !void {
+fn runCopy(editor: ICodeEditor, service: clipboard.IClipboardService, empty_selection: bool, cut: bool) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
@@ -156,7 +156,7 @@ fn runCopy(editor: *Editor, service: clipboard.IClipboardService, empty_selectio
     try editor.executeEditorCommands(interfaces);
 }
 
-fn runPaste(editor: *Editor, service: clipboard.IClipboardService, empty_selection: bool) !void {
+fn runPaste(editor: ICodeEditor, service: clipboard.IClipboardService, empty_selection: bool) !void {
     const payload = service.readEditorText() orelse return;
     if (payload.text.len == 0) return;
     const allocator = editor.allocator;
@@ -172,7 +172,7 @@ fn runPaste(editor: *Editor, service: clipboard.IClipboardService, empty_selecti
     var split: std.ArrayList([]const u8) = .empty;
     defer split.deinit(allocator);
     var distributed = payload.multicursor_text;
-    if (distributed.len != selections.len and !payload.linewise and editor.multi_cursor_paste_spread and selections.len > 1) {
+    if (distributed.len != selections.len and !payload.linewise and editor.spreadMulticursorPaste() and selections.len > 1) {
         var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, payload.text, "\r\n"), '\n');
         while (lines.next()) |line| try split.append(allocator, std.mem.trimEnd(u8, line, "\r"));
         distributed = split.items;
@@ -199,7 +199,7 @@ fn descriptor(comptime id: []const u8, comptime label: []const u8, comptime oper
         .run_fn = struct {
             fn run(_: *anyopaque, accessor: Accessor) !void {
                 const code_editor = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
-                const editor = code_editor.getFocusedCodeEditor() orelse code_editor.getActiveCodeEditor() orelse return;
+                const editor = (code_editor.getFocusedCodeEditor() orelse code_editor.getActiveCodeEditor()) orelse return;
                 if (operation != .copy and editor.isReadOnly()) return;
                 const service = try accessor.get(clipboard.clipboard_service_id);
                 const empty = emptySelectionClipboard(accessor, editor);

@@ -179,7 +179,6 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - **Tasks**: `workbench.action.tasks.build`, `test`, `reRunTask`, `restartTask`, `terminate`, `showTasks`, `configureTaskRunner`, `configureDefaultBuildTask`, `openUserTasks` *(only `workbench.action.tasks.runTask` is registered dynamically when tasks exist)*
 - **Terminal**: `workbench.action.terminal.clear`, `selectAll`, `killAll`, `focusFind`, `findNext`, `findPrevious`
 - **Window / Developer / Help**:
-  - `workbench.action.quit` *(`Ctrl+Q` is hardcoded in `src/tui/app.zig` → `workbench.requestQuit()`, not registered as a command)*
   - `workbench.action.reloadWindow` (*Developer: Reload Window*)
   - `workbench.action.inspectContextKeys` (*Developer: Inspect Context Keys*)
   - `workbench.action.showAboutDialog` (*Help: About*)

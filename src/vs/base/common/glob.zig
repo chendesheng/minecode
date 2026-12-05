@@ -1348,3 +1348,18 @@ test "glob: sibling clauses are subject to exceptions" {
     try std.testing.expect(parsed.matchesWithSiblings("drop.js", "drop.js", query));
     try std.testing.expect(!parsed.matchesWithSiblings("other.js", "other.js", query));
 }
+
+/// Port of patternsEquals. Relative pattern identity includes the base path.
+pub fn patternsEquals(comptime T: type, a: []const T, b: []const T) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| {
+        if (T == Source) {
+            if (@as(std.meta.Tag(Source), left) != @as(std.meta.Tag(Source), right)) return false;
+            switch (left) {
+                .string => |value| if (!std.mem.eql(u8, value, right.string)) return false,
+                .relative => |rel| if (!std.mem.eql(u8, rel.base, right.relative.base) or !std.mem.eql(u8, rel.pattern, right.relative.pattern)) return false,
+            }
+        } else if (!std.mem.eql(u8, left, right)) return false;
+    }
+    return true;
+}

@@ -48,7 +48,6 @@ pub const GitHistoryProvider = history_provider_mod.GitHistoryProvider;
 pub const Original = quick_diff.Original;
 
 const dispatch = @import("../../../vs/base/common/windowDispatch.zig");
-const watchers = @import("../../../vs/platform/files/node/watcher/fileWatcherService.zig");
 const files = @import("../../../vs/platform/files/common/files.zig");
 const time = @import("../../../vs/base/common/timeCompat.zig");
 
@@ -521,11 +520,11 @@ pub const Repository = struct {
     primary_quick_diff: git_quick_diff.GitQuickDiffProvider,
     secondary_quick_diff: git_quick_diff.StagedResourceQuickDiffProvider,
     history: ?*GitHistoryProvider = null,
-    file_service: ?*watchers.FileWatcherService = null,
+    file_service: ?files.IFileService = null,
     file_listener: ?usize = null,
-    root_watcher: ?*watchers.WatchHandle = null,
-    dot_git_watcher: ?*watchers.WatchHandle = null,
-    upstream_watcher: ?*watchers.WatchHandle = null,
+    root_watcher: ?files.FileWatch = null,
+    dot_git_watcher: ?files.FileWatch = null,
+    upstream_watcher: ?files.FileWatch = null,
     dot_git: ?Git.DotGit = null,
     status_timer: dispatch.Task = .{},
     status_job: ?*StatusJob = null,
@@ -678,28 +677,30 @@ pub const Repository = struct {
         return self;
     }
 
-    pub fn watch(self: *Repository, service: *watchers.FileWatcherService) !void {
+    pub fn watch(self: *Repository, service: files.IFileService) !void {
         if (self.file_service != null) return;
         const git = self.git orelse return;
-        const root_watcher = try service.watch(self.root, .{ .recursive = true });
+        const root_watcher = try service.watch(.{ .scheme = "file", .path = .{ .raw = self.root } }, .{ .recursive = true });
         errdefer root_watcher.dispose();
         try self.listenForFileChanges(service);
         self.root_watcher = root_watcher;
         // A worktree's metadata can live outside its workspace.
         self.dot_git = git.getRepositoryDotGit(self.root) catch return;
-        self.dot_git_watcher = service.watch(self.dot_git.?.path, .{ .recursive = false }) catch null;
+        self.dot_git_watcher = service.watch(.{ .scheme = "file", .path = .{ .raw = self.dot_git.?.path } }, .{ .recursive = false }) catch null;
         self.updateUpstreamWatcher();
     }
 
     // The extension owns its workspace watcher subscription, just as
     // Repository listens to onRepositoryWorkingTreeFileChange and DotGitWatcher.
-    fn listenForFileChanges(self: *Repository, service: *watchers.FileWatcherService) !void {
-        self.file_listener = try service.on_did_change.listen(self, onFileChanges);
+    fn listenForFileChanges(self: *Repository, service: files.IFileService) !void {
+        self.file_listener = try service.on_did_files_change.listen(self, onFileChanges);
         self.file_service = service;
     }
 
-    fn onFileChanges(changes: []const files.FileChange, self: *Repository) !void {
-        for (changes) |change| self.onFileChange(change.resource);
+    fn onFileChanges(event: files.FileChangesEvent, self: *Repository) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        for (try event.nativeFileChanges(scratch.allocator())) |change| self.onFileChange(change.resource);
     }
 
     fn updateUpstreamWatcher(self: *Repository) void {
@@ -710,11 +711,11 @@ pub const Repository = struct {
         const target = if (upstream) |u| std.fs.path.join(self.allocator, &.{ dot.common_path, "refs", "remotes", u.remote, u.name }) catch return else null;
         defer if (target) |path| self.allocator.free(path);
         if (self.upstream_watcher) |watcher| {
-            if (target != null and std.mem.eql(u8, watcher.path, target.?)) return;
+            if (target) |path| if (watcher.matchesFilePath(self.allocator, path)) return;
             watcher.dispose();
             self.upstream_watcher = null;
         }
-        if (target) |path| self.upstream_watcher = service.watch(path, .{ .recursive = false }) catch null;
+        if (target) |path| self.upstream_watcher = service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }) catch null;
     }
 
     pub fn attachWindow(self: *Repository, window: *dispatch.Queue) void {
@@ -837,12 +838,12 @@ pub const Repository = struct {
         const ignore_case = @import("builtin").os.tag == .windows;
         const name = std.fs.path.basename(path);
         if (std.mem.startsWith(u8, name, ".watchman-cookie-")) return;
-        const upstream = if (self.upstream_watcher) |w| std.mem.eql(u8, w.path, path) else false;
+        const upstream = if (self.upstream_watcher) |w| w.matchesFilePath(self.allocator, path) else false;
         if (!upstream) {
             if (self.dot_git) |dot| {
-                if (std.mem.eql(u8, path, dot.path)) return;
+                if (files.pathEqual(path, dot.path, ignore_case)) return;
                 if (files.isParent(path, dot.path, ignore_case)) {
-                    if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse return, dot.path) or std.mem.eql(u8, name, "index.lock")) return;
+                    if (!files.pathEqual(std.fs.path.dirname(path) orelse return, dot.path, ignore_case) or std.mem.eql(u8, name, "index.lock")) return;
                     self.scheduleStatus();
                     return;
                 }
@@ -963,7 +964,7 @@ pub const Repository = struct {
         self.detachConfiguration();
         self.status_timer.schedule(null);
         self.cancelStatusJob();
-        if (self.file_listener) |listener| self.file_service.?.on_did_change.unlisten(listener);
+        if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
         if (self.upstream_watcher) |w| w.dispose();
         if (self.dot_git_watcher) |w| w.dispose();
         if (self.root_watcher) |w| w.dispose();
@@ -1725,6 +1726,14 @@ test "repository: file changes debounce status, wait for focus and respect autor
     const HostState = struct {
         enabled: bool = true,
         refreshes: usize = 0,
+        fn fire(service: files.IFileService, kind: files.FileChangeType, path: []const u8) !void {
+            const a = testing.allocator;
+            const encoded = try @import("../../../vs/base/common/stdUri.zig").encodedResource(a, .{ .scheme = "file", .path = .{ .raw = path } });
+            defer a.free(encoded);
+            var event = try files.FileChangesEvent.init(a, &.{.{ .type = kind, .resource = encoded }}, builtin.os.tag != .linux);
+            defer event.deinit();
+            try service.on_did_files_change.fire(event);
+        }
         fn enabledForWindow(ctx: *anyopaque) bool {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             return self.enabled;
@@ -1736,7 +1745,7 @@ test "repository: file changes debounce status, wait for focus and respect autor
     };
     var host = HostState{};
     var window = dispatch.Queue{ .io = testing.io };
-    const file_service = try watchers.FileWatcherService.init(allocator, testing.io);
+    var file_service = @import("../../../vs/platform/files/common/fileService.zig").ProviderFileService.init(allocator);
     defer file_service.deinit();
     const provider = try Repository.create(allocator, null, repository, test_root, .{
         .context = &host,
@@ -1746,7 +1755,7 @@ test "repository: file changes debounce status, wait for focus and respect autor
     });
     defer provider.destroy();
     provider.attachWindow(&window);
-    try provider.listenForFileChanges(file_service);
+    try provider.listenForFileChanges(file_service.interface());
     const index = try std.fs.path.join(allocator, &.{ test_root, ".git", "index" });
     defer allocator.free(index);
     const index_lock = try std.mem.concat(allocator, u8, &.{ index, ".lock" });
@@ -1755,14 +1764,14 @@ test "repository: file changes debounce status, wait for focus and respect autor
         .path = try allocator.dupe(u8, std.fs.path.dirname(index).?),
         .common_path = try allocator.dupe(u8, std.fs.path.dirname(index).?),
     };
-    try file_service.on_did_change.fire(&.{.{ .type = .ADDED, .resource = index_lock }});
+    try HostState.fire(file_service.interface(), .ADDED, index_lock);
     try testing.expect(provider.status_timer.at == null);
     host.enabled = false;
-    try file_service.on_did_change.fire(&.{.{ .type = .UPDATED, .resource = index }});
+    try HostState.fire(file_service.interface(), .UPDATED, index);
     try testing.expect(provider.status_timer.at == null);
     host.enabled = true;
-    try file_service.on_did_change.fire(&.{.{ .type = .UPDATED, .resource = index }});
-    try file_service.on_did_change.fire(&.{.{ .type = .UPDATED, .resource = index }});
+    try HostState.fire(file_service.interface(), .UPDATED, index);
+    try HostState.fire(file_service.interface(), .UPDATED, index);
     const due = provider.status_timer.at.?;
     try testing.expect(!window.dispatch(due - 1));
     provider.onWindowFocus(false);
@@ -1773,7 +1782,7 @@ test "repository: file changes debounce status, wait for focus and respect autor
     try testing.expectEqual(@as(usize, 1), host.refreshes);
     const deleted_file = try std.fs.path.join(allocator, &.{ test_root, "removed.txt" });
     defer allocator.free(deleted_file);
-    try file_service.on_did_change.fire(&.{.{ .type = .DELETED, .resource = deleted_file }});
+    try HostState.fire(file_service.interface(), .DELETED, deleted_file);
     try testing.expect(!window.dispatch(due + 4999));
     try testing.expect(window.dispatch(due + 5000));
     try testing.expectEqual(@as(usize, 2), host.refreshes);

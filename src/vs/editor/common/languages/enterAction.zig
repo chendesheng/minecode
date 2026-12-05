@@ -19,8 +19,7 @@ const ResolvedLanguageConfiguration = registry.ResolvedLanguageConfiguration;
 const indentation_line_processor = @import("./supports/indentationLineProcessor.zig");
 const IndentationContextProcessor = indentation_line_processor.IndentationContextProcessor;
 
-const text_model = @import("../model/textModel.zig");
-const TextModel = text_model.TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 
 /// Describes what to do when the user pressed Enter. All strings are owned by
 /// the caller.
@@ -39,11 +38,11 @@ pub const EnterActionResult = struct {
 pub fn getEnterAction(
     allocator: Allocator,
     auto_indent: EditorAutoIndentStrategy,
-    model: *TextModel,
+    model: ITextModel,
     range: Range,
     language_configuration_service: ILanguageConfigurationService,
 ) !?EnterActionResult {
-    model.tokenization().forceTokenization(range.startLineNumber);
+    model.forceTokenization(range.startLineNumber);
 
     var indentation_context_processor = IndentationContextProcessor.init(allocator, model, language_configuration_service);
     var processed_context_tokens = try indentation_context_processor.getProcessedTokenContextAroundRange(range);

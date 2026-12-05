@@ -216,7 +216,7 @@ test "in-place replace: editor integration and decoration expiry" {
 
     var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = io };
     editor.attachWindow(&queue);
-    try std.testing.expect(try in_place_replace.inPlaceReplace(editor, true));
+    try std.testing.expect(try in_place_replace.inPlaceReplace(editor.interface(), true));
     const value = try editor.model.getValue(.TextDefined, false);
     defer value.deinit();
     try std.testing.expectEqualStrings("false", value.items);
@@ -266,7 +266,7 @@ test "in-place replace: detaching a split editor only clears its own highlight a
     try std.testing.expect(second.model.getDecorationRange(first_id) == null);
     try std.testing.expect(second.model.getDecorationRange(second_id) != null);
     try std.testing.expect(two.timer.at != null);
-    try std.testing.expect(!try in_place_replace.inPlaceReplace(first, true));
+    try std.testing.expect(!try in_place_replace.inPlaceReplace(first.interface(), true));
 }
 
 test "in-place replace: action metadata matches upstream" {

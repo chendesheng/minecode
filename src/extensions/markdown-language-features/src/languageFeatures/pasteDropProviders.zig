@@ -33,6 +33,7 @@
 // - text/plain drops reuse the URL provider (the upstream resource provider
 //   only handles uri-list and media files); a non-URL text drop returns no
 //   edit.
+const ITextModel = @import("../../../../vs/editor/common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -44,7 +45,6 @@ const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposa
 const HierarchicalKind = @import("../../../../vs/base/common/hierarchicalKind.zig").HierarchicalKind;
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 const languages = @import("../../../../vs/editor/common/languages.zig");
-const TextModel = @import("../../../../vs/editor/common/model/textModel.zig").TextModel;
 const Position = @import("../../../../vs/editor/common/core/position.zig").Position;
 const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
 const features = @import("../../../../vs/editor/common/services/languageFeatures.zig");
@@ -399,7 +399,7 @@ fn serviceRangeToEditor(range: service_range.Range) Range {
 
 /// Builds the service's borrowed-text document for one editor model. The text
 /// and URI are copied into `arena`.
-fn modelDocument(arena: Allocator, model: *TextModel) !ServiceTextDocument {
+fn modelDocument(arena: Allocator, model: ITextModel) !ServiceTextDocument {
     const uri = try std_uri.resourceKey(arena, model.uri());
     var value = try model.getValue(.TextDefined, false);
     defer value.deinit();
@@ -416,7 +416,7 @@ fn modelDocument(arena: Allocator, model: *TextModel) !ServiceTextDocument {
 /// `allocator`.
 fn workspaceEditFromSnippets(
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     snippets: []const shared.SnippetTextEdit,
 ) !languages.WorkspaceEdit {
     const edits = try allocator.alloc(languages.WorkspaceResourceEdit, snippets.len);
@@ -440,7 +440,7 @@ fn workspaceEditFromSnippets(
 
 fn workspaceEditFromServiceEdits(
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     edits: []const service_edit.TextEdit,
 ) !languages.WorkspaceEdit {
     const resource_edits = try allocator.alloc(languages.WorkspaceResourceEdit, edits.len);
@@ -593,7 +593,7 @@ const UpdateLinksContext = struct {
 fn prepareUpdateLinks(
     context: *anyopaque,
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     ranges: []const Range,
     transfer: *const data_transfer.VSDataTransfer,
     token: CancellationToken,
@@ -645,7 +645,7 @@ fn prepareUpdateLinks(
 fn provideUpdateLinks(
     context: *anyopaque,
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     ranges: []const Range,
     transfer: *const data_transfer.VSDataTransfer,
     paste_context: languages.DocumentPasteContext,
@@ -748,7 +748,7 @@ const PasteUrlContext = struct {
 fn providePasteUrl(
     context: *anyopaque,
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     ranges: []const Range,
     transfer: *const data_transfer.VSDataTransfer,
     paste_context: languages.DocumentPasteContext,
@@ -864,7 +864,7 @@ const ResourcePasteContext = struct {
 fn providePasteResource(
     context: *anyopaque,
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     ranges: []const Range,
     transfer: *const data_transfer.VSDataTransfer,
     paste_context: languages.DocumentPasteContext,
@@ -1104,7 +1104,7 @@ fn textMatchesUriList(arena: Allocator, text: []const u8, list: *const uri_list.
 fn provideDrop(
     context: *anyopaque,
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     position: Position,
     transfer: *const data_transfer.VSDataTransfer,
     token: CancellationToken,

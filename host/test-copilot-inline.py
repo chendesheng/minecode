@@ -97,7 +97,7 @@ def run(root):
         wait_for(lambda: source.read_text() == "+ 2 + value")
         os.write(master, b"\x1a\x13")
         wait_for(lambda: source.read_text() == "+value")
-        os.write(master, b"\x11")
+        os.write(master, b"\x1bq")
         while process.poll() is None:
             if select.select([master], [], [], 0.1)[0]:
                 os.read(master, 65536)

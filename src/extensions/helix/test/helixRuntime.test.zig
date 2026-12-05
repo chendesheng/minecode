@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const HelixRuntime = @import("../../browser/helixRuntime.zig").HelixRuntime;
-const VimRuntime = @import("../../../vim/browser/vimRuntime.zig").VimRuntime;
-const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const HelixRuntime = @import("../src/helixRuntime.zig").HelixRuntime;
+const VimRuntime = @import("../../vim/src/vimRuntime.zig").VimRuntime;
+const time_compat = @import("../../../vs/base/common/timeCompat.zig");
 
 fn disableHelix(context: *anyopaque) void {
     const helix: *HelixRuntime = @ptrCast(@alignCast(context));
@@ -28,7 +28,7 @@ fn finishSettings(workbench: anytype) !void {
 
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
-        const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
         test "Helix runtime: enable/disable persist and control the key handler" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

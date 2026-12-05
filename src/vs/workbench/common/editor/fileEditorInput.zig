@@ -1,45 +1,41 @@
 // Port of `src/vs/workbench/contrib/files/browser/editors/fileEditorInput.ts`.
 //
-// Terminal adaptation: the input owns the ported `Editor` (model, undo stack
-// and view state) directly, so the workbench editor service, the diff pane and
-// the tab shell can depend on a common editor-input contract instead of the
-// files contribution. The serializer remains with the contribution in
-// `contrib/files/browser/editors/fileEditorInputTerminal.zig`.
+// Each input retains the shared text document. Editor panes own the mounted views.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Emitter = @import("../../../base/common/event.zig").Emitter;
+
 const editor_input = @import("./editorInput.zig");
 const EditorInput = editor_input.EditorInput;
 const GroupIdentifier = editor_input.GroupIdentifier;
 const SaveResult = editor_input.SaveResult;
-const Editor = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorDocument = @import("../../../editor/common/services/editorDocument.zig").EditorDocument;
 
 pub const FileEditorInput = struct {
     allocator: Allocator,
     base: EditorInput,
-    editor: *Editor,
+    document: *EditorDocument,
     refs: usize = 1,
-    dirty_listener: Emitter(void).ListenerId,
+    dirty_listener: usize,
 
     /// Upstream `FILE_EDITOR_INPUT_ID`.
     pub const TYPE_ID = "workbench.editors.files.fileEditorInput";
 
-    pub fn init(allocator: Allocator, editor: *Editor) !*FileEditorInput {
+    pub fn init(allocator: Allocator, document: *EditorDocument) !*FileEditorInput {
         const self = try allocator.create(FileEditorInput);
         errdefer allocator.destroy(self);
 
         self.* = .{
             .allocator = allocator,
             .base = EditorInput.init(allocator, TYPE_ID),
-            .editor = editor,
-            .dirty_listener = undefined,
+            .document = document,
+            .dirty_listener = try document.on_did_change_dirty.listen(self, onDocumentDirty),
         };
 
         self.base.impl = self;
         self.base.editor_id = "default";
-        self.base.resource = editor.path;
-        self.base.name = std.fs.path.basename(editor.path);
+        self.base.resource = document.path;
+        self.base.name = std.fs.path.basename(document.path);
         // File inputs are editable by default; upstream returns `None` here,
         // not `Readonly`.
         self.base.capabilities = 0;
@@ -50,45 +46,29 @@ pub const FileEditorInput = struct {
         self.base.rename_fn = rename;
         self.base.matches_fn = matches;
 
-        self.dirty_listener = try editor.on_did_change_dirty.listen(self, onEditorDirty);
+        document.retain();
         return self;
     }
 
-    /// A Markdown panel can keep its source document and scroll event source
-    /// alive after the file's tab closes.
+    /// A panel can retain its source document after the file tab closes.
     pub fn retain(self: *FileEditorInput) *FileEditorInput {
         self.refs += 1;
         return self;
     }
 
-    /// Closes the input and destroys the owned editor. The caller must close
-    /// the editor from the group and detach any view first.
+    /// Releases the input and its document reference.
     pub fn deinit(self: *FileEditorInput) void {
         self.refs -= 1;
         if (self.refs != 0) return;
-        self.editor.on_did_change_dirty.unlisten(self.dirty_listener);
+        self.document.on_did_change_dirty.unlisten(self.dirty_listener);
         self.base.dispose();
         self.base.deinit();
-        self.editor.deinit();
-        self.allocator.destroy(self.editor);
+        self.document.release();
         self.allocator.destroy(self);
     }
 
-    /// Terminal adaptation of upstream `EditorInput.copy()`. Upstream returns
-    /// the same input because a `TextFileEditorInput` does not own the editor
-    /// pane; here the input owns a text-editor view, so a split copy needs a
-    /// new view over the shared `EditorDocument`.
     pub fn copyInput(self: *FileEditorInput) !*FileEditorInput {
-        const editor = try Editor.createViewFromEditor(
-            self.editor,
-            self.editor.screen_width,
-            self.editor.screen_height,
-        );
-        errdefer {
-            editor.deinit();
-            self.allocator.destroy(editor);
-        }
-        return FileEditorInput.init(self.allocator, editor);
+        return init(self.allocator, self.document);
     }
 
     pub fn interface(self: *FileEditorInput) *EditorInput {
@@ -97,19 +77,19 @@ pub const FileEditorInput = struct {
 
     fn isDirty(base: *const EditorInput) bool {
         const self: *const FileEditorInput = @ptrCast(@alignCast(base.impl.?));
-        return self.editor.isDirty();
+        return self.document.isDirty();
     }
 
     fn requestSave(base: *EditorInput, _: GroupIdentifier, completion: ?editor_input.SaveCompletion) !void {
         const self: *FileEditorInput = @ptrCast(@alignCast(base.impl.?));
         const text_file_model = @import("../../services/textfile/common/textFileEditorModel.zig");
-        return text_file_model.requestEditorSave(self.editor, completion);
+        return text_file_model.requestDocumentSave(self.document, completion);
     }
 
     fn save(base: *EditorInput, group: GroupIdentifier) anyerror!SaveResult {
         _ = group;
         const self: *FileEditorInput = @ptrCast(@alignCast(base.impl.?));
-        try self.editor.save();
+        try self.document.save();
         return base;
     }
 
@@ -117,7 +97,7 @@ pub const FileEditorInput = struct {
         _ = group;
         const self: *FileEditorInput = @ptrCast(@alignCast(base.impl.?));
         const TextFileEditorModel = @import("../../services/textfile/common/textFileEditorModel.zig").TextFileEditorModel;
-        const model = TextFileEditorModel.fromDocument(self.editor.document) orelse return error.RevertUnsupported;
+        const model = TextFileEditorModel.fromDocument(self.document) orelse return error.RevertUnsupported;
         try model.revert(false);
     }
 
@@ -134,7 +114,9 @@ pub const FileEditorInput = struct {
         return std.mem.eql(u8, left, right);
     }
 
-    fn onEditorDirty(_: void, self: *FileEditorInput) anyerror!void {
-        try self.base.fireDirty();
+    fn onDocumentDirty(_: void, self: *FileEditorInput) !void {
+        _ = self.retain();
+        defer self.deinit();
+        self.base.fireDirty() catch {};
     }
 };

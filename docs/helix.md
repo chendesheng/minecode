@@ -229,9 +229,9 @@ These are documented gaps, not hidden behavior:
 
 - `src/vs/editor/contrib/helix/browser/helixEngine.zig` — state machine,
   selections, edits, registers, search and prompts.
-- `src/vs/workbench/contrib/helix/browser/helixExtension.zig` — built-in
+- `src/extensions/helix/src/helixExtension.zig` — built-in
   extension adapter and per-model engines.
-- `src/vs/workbench/contrib/helix/browser/helixRuntime.zig` — enable/disable
+- `src/extensions/helix/src/helixRuntime.zig` — enable/disable
   commands and persisted `helix.enabled`.
 - `src/tui/app.zig` — startup selection and the single active modal host.
 
@@ -240,8 +240,8 @@ Tests:
 - `src/vs/editor/contrib/helix/browser/helixSelection.zig` — Helix range,
   cursor, grapheme-boundary and history-mapping primitives.
 - `src/vs/editor/contrib/helix/test/browser/helixEngine.test.zig`
-- `src/vs/workbench/contrib/helix/test/browser/helixExtension.test.zig`
-- `src/vs/workbench/contrib/helix/test/browser/helixRuntime.test.zig`
+- `src/extensions/helix/test/helixExtension.test.zig`
+- `src/extensions/helix/test/helixRuntime.test.zig`
 - `src/vs/editor/contrib/helix/test/browser/helixCassette.test.zig`
 
 Run the focused suites with:

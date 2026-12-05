@@ -14,47 +14,43 @@ pub const DirEntry = struct {
     path: []const u8,
     mtime_ns: i64,
     is_dir: bool,
-    removed: bool = false,
 };
 
 pub const DirTree = struct {
     allocator: Allocator,
-    arena: std.heap.ArenaAllocator,
     entries: std.array_list.Managed(DirEntry),
     index: std.StringHashMap(usize),
 
     pub fn init(allocator: Allocator) DirTree {
         return .{
             .allocator = allocator,
-            .arena = std.heap.ArenaAllocator.init(allocator),
             .entries = std.array_list.Managed(DirEntry).init(allocator),
             .index = std.StringHashMap(usize).init(allocator),
         };
     }
 
     pub fn deinit(self: *DirTree) void {
+        for (self.entries.items) |entry| self.allocator.free(entry.path);
         self.entries.deinit();
         self.index.deinit();
-        self.arena.deinit();
     }
 
     pub fn add(self: *DirTree, path: []const u8, mtime_ns: i64, is_dir: bool) !void {
         if (self.index.get(path)) |index| {
             self.entries.items[index].mtime_ns = mtime_ns;
             self.entries.items[index].is_dir = is_dir;
-            self.entries.items[index].removed = false;
             return;
         }
-        const owned = try self.arena.allocator().dupe(u8, path);
+        const owned = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(owned);
         try self.entries.append(.{ .path = owned, .mtime_ns = mtime_ns, .is_dir = is_dir });
+        errdefer _ = self.entries.pop();
         try self.index.put(owned, self.entries.items.len - 1);
     }
 
     pub fn find(self: *DirTree, path: []const u8) ?*DirEntry {
         const index = self.index.get(path) orelse return null;
-        const entry = &self.entries.items[index];
-        if (entry.removed) return null;
-        return entry;
+        return &self.entries.items[index];
     }
 
     pub fn update(self: *DirTree, path: []const u8, mtime_ns: i64) void {
@@ -62,33 +58,36 @@ pub const DirTree = struct {
     }
 
     pub fn remove(self: *DirTree, path: []const u8) void {
-        if (self.find(path)) |entry| {
-            if (entry.is_dir) {
-                const prefix = entry.path;
-                for (self.entries.items) |*candidate| {
-                    if (candidate.removed) continue;
-                    if (isSubtree(candidate.path, prefix)) {
-                        candidate.removed = true;
-                        _ = self.index.remove(candidate.path);
-                    }
-                }
+        const root = self.find(path) orelse return;
+        const prefix = root.path;
+        if (root.is_dir) {
+            var index = self.entries.items.len;
+            while (index > 0) {
+                index -= 1;
+                const candidate = self.entries.items[index].path;
+                if (candidate.len > prefix.len and isSubtree(candidate, prefix)) self.removeAt(index);
             }
-            entry.removed = true;
-            _ = self.index.remove(entry.path);
         }
+        self.removeAt(self.index.get(prefix).?);
     }
 
-    fn isSubtree(path: []const u8, root: []const u8) bool {
+    fn removeAt(self: *DirTree, index: usize) void {
+        const removed = self.entries.swapRemove(index);
+        _ = self.index.remove(removed.path);
+        self.allocator.free(removed.path);
+        if (index < self.entries.items.len) self.index.getPtr(self.entries.items[index].path).?.* = index;
+    }
+
+    pub fn isSubtree(path: []const u8, root: []const u8) bool {
         if (std.mem.eql(u8, path, root)) return true;
         if (!std.mem.startsWith(u8, path, root)) return false;
         if (root.len == 0) return false;
-        return path[root.len] == std.fs.path.sep;
+        return root[root.len - 1] == std.fs.path.sep or path[root.len] == std.fs.path.sep;
     }
 
     /// Adds changes relative to `snapshot` to `events`.
     pub fn getChanges(self: *DirTree, snapshot: *DirTree, events: *EventList) !void {
         for (self.entries.items) |entry| {
-            if (entry.removed) continue;
             if (snapshot.find(entry.path)) |old| {
                 if (old.mtime_ns != entry.mtime_ns and !old.is_dir and !entry.is_dir) {
                     try events.update(entry.path);
@@ -98,7 +97,6 @@ pub const DirTree = struct {
             }
         }
         for (snapshot.entries.items) |entry| {
-            if (entry.removed) continue;
             if (self.find(entry.path) == null) {
                 try events.remove(entry.path);
             }
@@ -109,13 +107,8 @@ pub const DirTree = struct {
         var buffer: Io.Writer.Allocating = .init(self.allocator);
         defer buffer.deinit();
         const writer = &buffer.writer;
-        var count: usize = 0;
+        try writer.print("{d}\n", .{self.entries.items.len});
         for (self.entries.items) |entry| {
-            if (!entry.removed) count += 1;
-        }
-        try writer.print("{d}\n", .{count});
-        for (self.entries.items) |entry| {
-            if (entry.removed) continue;
             try writer.print("{d}{s}{d} {d}\n", .{
                 entry.path.len,
                 entry.path,
@@ -142,13 +135,14 @@ pub const DirTree = struct {
         var index: usize = 0;
         while (index < count) : (index += 1) {
             const path_len = try readUnsigned(data, &cursor);
-            if (cursor + path_len > data.len) return error.InvalidSnapshot;
+            if (path_len > data.len - cursor) return error.InvalidSnapshot;
             const entry_path = data[cursor .. cursor + path_len];
             cursor += path_len;
             const mtime = try readSigned(data, &cursor);
             try skipSpace(data, &cursor);
             const is_dir_value = try readUnsigned(data, &cursor);
             try skipNewline(data, &cursor);
+            if (is_dir_value > 1) return error.InvalidSnapshot;
             try tree.add(entry_path, mtime, is_dir_value != 0);
         }
         return tree;
@@ -161,7 +155,8 @@ fn readUnsigned(data: []const u8, cursor: *usize) !usize {
     while (cursor.* < data.len) : (cursor.* += 1) {
         const ch = data[cursor.*];
         if (ch < '0' or ch > '9') break;
-        value = value * 10 + (ch - '0');
+        value = std.math.mul(usize, value, 10) catch return error.InvalidSnapshot;
+        value = std.math.add(usize, value, ch - '0') catch return error.InvalidSnapshot;
         digits += 1;
     }
     if (digits == 0) return error.InvalidSnapshot;
@@ -169,12 +164,10 @@ fn readUnsigned(data: []const u8, cursor: *usize) !usize {
 }
 
 fn readSigned(data: []const u8, cursor: *usize) !i64 {
-    var sign: i64 = 1;
-    if (cursor.* < data.len and data[cursor.*] == '-') {
-        sign = -1;
-        cursor.* += 1;
-    }
-    return sign * @as(i64, @intCast(try readUnsigned(data, cursor)));
+    const start = cursor.*;
+    if (cursor.* < data.len and data[cursor.*] == '-') cursor.* += 1;
+    while (cursor.* < data.len and std.ascii.isDigit(data[cursor.*])) cursor.* += 1;
+    return std.fmt.parseInt(i64, data[start..cursor.*], 10) catch error.InvalidSnapshot;
 }
 
 fn skipSpace(data: []const u8, cursor: *usize) !void {
@@ -220,4 +213,25 @@ test "DirTree: snapshot roundtrip and changes" {
     const list = try events.getEvents(allocator);
     defer allocator.free(list);
     try std.testing.expectEqual(@as(usize, 3), list.len);
+}
+
+test "DirTree frees descendants under a filesystem root on every removal" {
+    var tree = DirTree.init(std.testing.allocator);
+    defer tree.deinit();
+    const root = if (std.fs.path.sep == '/') "/" else "C:\\";
+    const child = root ++ "dir" ++ std.fs.path.sep_str ++ "child";
+    for (0..256) |_| {
+        try tree.add(root, 0, true);
+        try tree.add(child, 1, false);
+        tree.remove(root);
+        try std.testing.expectEqual(@as(usize, 0), tree.entries.items.len);
+        try std.testing.expectEqual(@as(u32, 0), tree.index.count());
+    }
+}
+
+test "DirTree rejects out-of-range snapshot fields" {
+    var index: usize = 0;
+    try std.testing.expectError(error.InvalidSnapshot, readUnsigned("184467440737095516160", &index));
+    index = 0;
+    try std.testing.expectError(error.InvalidSnapshot, readSigned("9223372036854775808", &index));
 }

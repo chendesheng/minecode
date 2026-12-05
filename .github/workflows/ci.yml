@@ -81,27 +81,14 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $log = @()
-          $out = & zig build-exe scripts/check-workbench.zig -femit-bin=check-workbench-bin 2>&1
+          $out = & zig build check-workbench --summary all 2>&1
           $code = $LASTEXITCODE
-          $log += $out
-          $out | Write-Output
-          if ($code -ne 0) {
-            "### check-workbench build failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $log | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
-            exit 1
-          }
-          $bin = if (Test-Path -LiteralPath "check-workbench-bin.exe") { "check-workbench-bin.exe" } else { "check-workbench-bin" }
-          $out = & "./$bin" 2>&1
-          $code = $LASTEXITCODE
-          $log += $out
           $out | Write-Output
           if ($code -ne 0) {
             "### check-workbench failure (exit $code)" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $log | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-            $log | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
-            exit 1
+            $out | Select-Object -Last 200 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            $out | Select-Object -Last 30 | ForEach-Object { "::error::$_" }
+            exit $code
           }
       - name: Build
         shell: pwsh

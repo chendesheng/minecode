@@ -41,7 +41,7 @@ pub const OpenOptions = struct {
     selection_utf16: ?Position = null,
     selection_model: ?Range = null,
     selection_range_utf16: ?Range = null,
-    on_text_editor_opened: ?*const fn (*@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) void = null,
+    on_text_editor_opened: ?*const fn (@import("../../../../editor/browser/editorBrowser.zig").ICodeEditor) void = null,
 };
 
 /// Upstream IEditorCloseEvent, with the native pinned state retained for
@@ -164,3 +164,37 @@ test "editor service: text editor selections keep points and ranges" {
     try std.testing.expectEqual(@as(usize, 4), range.endLineNumber);
     try std.testing.expectEqual(@as(usize, 5), range.endColumn);
 }
+
+/// Mounted pane operations used by history to track and restore navigation.
+pub const NavigationPane = struct {
+    context: *anyopaque,
+    path: []const u8,
+    top_line: usize,
+    selection: *const fn (*anyopaque, std.mem.Allocator, bool) anyerror!?editor.IEditorPaneSelection,
+    subscribe: *const fn (*anyopaque, SelectionListener, ContentListener) anyerror!void,
+    unsubscribe: *const fn (*anyopaque, SelectionListener, ContentListener) void,
+    restore: *const fn (*anyopaque, ?editor.EditorOptions, usize) void,
+    report_error: *const fn (*anyopaque, anyerror) void,
+    focus: *const fn (*anyopaque) void,
+
+    pub const ContentListener = @import("../../../../editor/common/services/editorDocument.zig").ChangeListener;
+    pub const SelectionListener = struct {
+        context: *anyopaque,
+        callback: *const fn (*anyopaque, editor.EditorPaneSelectionChangeReason) void,
+    };
+};
+
+pub const IEditorNavigationHost = struct {
+    context: *anyopaque,
+    active_changed: *Emitter(?*EditorInput),
+    visible_changed: *Emitter(void),
+    closed: *Emitter(IEditorCloseEvent),
+    active_group: *const fn (*anyopaque) editor.GroupIdentifier,
+    active_pane: *const fn (*anyopaque, PaneSource) ?NavigationPane,
+    activate_group: *const fn (*anyopaque, editor.GroupIdentifier) bool,
+    reveal_active: *const fn (*anyopaque) void,
+    restore_closed: *const fn (*anyopaque, usize, bool) void,
+    visit_paths: *const fn (*anyopaque, *anyopaque, *const fn (*anyopaque, []const u8) void) void,
+
+    pub const PaneSource = enum { model, mounted };
+};

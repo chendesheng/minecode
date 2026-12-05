@@ -128,56 +128,7 @@ pub const ThemeColors = struct {
     }
 
     pub fn hoverTheme(palette: ?*const ThemeColors) @import("../../base/browser/ui/hover/hoverWidget.zig").Theme {
-        const colors = palette orelse return .{};
-        return .{
-            .background = colors.color("editorHoverWidget.background", .{ 37, 37, 38 }),
-            .foreground = colors.color("editorHoverWidget.foreground", .{ 204, 204, 204 }),
-            .border = colors.color("editorHoverWidget.border", .{ 69, 69, 69 }),
-            .focused_border = colors.color("focusBorder", .{ 96, 130, 200 }),
-            .scrollbar = colors.color("scrollbarSlider.background", .{ 90, 90, 90 }),
-            .scrollbar_thumb = colors.color("scrollbarSlider.hoverBackground", .{ 160, 160, 160 }),
-            .status_background = colors.colorOr("editorHoverWidget.statusBarBackground", colors.color("editorHoverWidget.background", .{ 37, 37, 38 })),
-            .status_foreground = colors.color("editorHoverWidget.foreground", .{ 225, 225, 225 }),
-            .status_action = colors.color("textLink.foreground", .{ 120, 180, 255 }),
-            .status_disabled = colors.color("disabledForeground", .{ 225, 225, 225 }),
-        };
-    }
-
-    pub fn inlayHintsTheme(palette: ?*const ThemeColors) @import("../../editor/contrib/inlayHints/browser/inlayHintsContribution.zig").Theme {
-        const colors = palette orelse return .{};
-        const foreground = colors.color("editorInlayHint.foreground", .{ 170, 170, 170 });
-        const background = colors.color("editorInlayHint.background", .{ 48, 48, 48 });
-        return .{ .foreground = foreground, .background = background, .type_foreground = colors.colorOr("editorInlayHint.typeForeground", foreground), .type_background = colors.colorOr("editorInlayHint.typeBackground", background), .parameter_foreground = colors.colorOr("editorInlayHint.parameterForeground", foreground), .parameter_background = colors.colorOr("editorInlayHint.parameterBackground", background) };
-    }
-
-    pub fn renameTheme(palette: ?*const ThemeColors) @import("../../editor/contrib/rename/browser/renameWidget_css.zig").Colors {
-        const colors = palette orelse return .{};
-        return .{ .background = colors.color("editorWidget.background", .{ 37, 37, 38 }), .foreground = colors.color("editorWidget.foreground", .{ 204, 204, 204 }), .input_background = colors.color("input.background", .{ 30, 30, 30 }), .input_foreground = colors.color("input.foreground", .{ 204, 204, 204 }), .border = colors.color("editorWidget.border", .{ 69, 69, 69 }) };
-    }
-
-    pub fn parameterHintsTheme(palette: ?*const ThemeColors) @import("../../editor/contrib/parameterHints/browser/parameterHints_css.zig").Colors {
-        const colors = palette orelse return .{};
-        const hover = hoverTheme(palette);
-        return .{ .background = hover.background, .foreground = hover.foreground, .border = hover.border, .highlight = colors.color("editorHoverWidget.highlightForeground", .{ 75, 160, 230 }) };
-    }
-
-    pub fn lightBulbTheme(palette: ?*const ThemeColors) @import("../../editor/contrib/codeAction/browser/lightBulbWidget_css.zig").Colors {
-        const colors = palette orelse return .{};
-        const normal = colors.color("editorLightBulb.foreground", .{ 235, 200, 62 });
-        return .{
-            .normal = normal,
-            .preferred = colors.colorOr("editorLightBulbAutoFix.foreground", normal),
-            .ai = colors.colorOr("editorLightBulbAi.foreground", colors.colorOr("icon.foreground", colors.foreground)),
-        };
-    }
-
-    pub fn messageTheme(palette: ?*const ThemeColors) @import("../../editor/contrib/message/browser/messageController_css.zig").Colors {
-        const colors = palette orelse return .{};
-        return .{
-            .foreground = colors.color("editorHoverWidget.foreground", .{ 204, 204, 204 }),
-            .background = colors.color("editorHoverWidget.background", .{ 37, 37, 38 }),
-            .border = colors.color("inputValidation.infoBorder", .{ 0, 122, 204 }),
-        };
+        return @import("../../editor/common/editorTheme.zig").hoverTheme(if (palette) |colors| colors.interface() else null);
     }
 
     /// Raw theme color, including its alpha. Surfaces that need to know

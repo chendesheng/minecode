@@ -1,8 +1,8 @@
 // Port of the registry subset of
 // `src/vs/editor/common/services/languageFeatures.ts`.
 //
-// The terminal workbench has no DI container. `LanguageFeaturesService` owns
-// the registries and returns this pointer bag through `interface()`.
+// The window owns the underlying registries and registers this interface
+// for contributions resolved through its instantiation service.
 //
 // Deferred registries from upstream (colors, call/type hierarchy and the
 // remaining language-feature registries) are not present.
@@ -40,3 +40,5 @@ pub const ILanguageFeaturesService = struct {
     on_type_formatting_edit_provider: *registry.LanguageFeatureRegistry(languages.OnTypeFormattingEditProvider),
     inline_completions_provider: *registry.LanguageFeatureRegistry(inline_completions.Provider),
 };
+
+pub const language_features_service_id = @import("../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(ILanguageFeaturesService, "languageFeaturesService");

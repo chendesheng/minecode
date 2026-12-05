@@ -169,7 +169,7 @@ pub const ResolvedLanguageConfiguration = struct {
 };
 
 /// Returns the indentation that precedes the given position.
-pub fn getIndentationAtPosition(allocator: Allocator, model: *@import("../model/textModel.zig").TextModel, lineNumber: usize, column: usize) ![]u8 {
+pub fn getIndentationAtPosition(allocator: Allocator, model: @import("../model.zig").ITextModel, lineNumber: usize, column: usize) ![]u8 {
     const line_text = try model.getLineContent(lineNumber);
     defer line_text.deinit();
     return getIndentationAtColumn(allocator, line_text.items, column);

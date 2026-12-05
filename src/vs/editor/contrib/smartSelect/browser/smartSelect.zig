@@ -5,6 +5,7 @@
 //    provider continuations; the pure direct-call harness accepts providers;
 //  * cursor/content/provider events invalidate the mounted controller's state;
 //  * the action wrappers expose the upstream metadata and are driven by the TUI.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -286,7 +287,7 @@ pub const SmartSelectController = struct {
             for (providers, self.pending) |provider, *pending| {
                 pending.* = .{ .request = self };
                 if (provider.request_selection_ranges) |request| {
-                    pending.disposable = request(provider.context, a, self.model, self.positions, .{ .context = pending, .complete = Pending.ready }) catch {
+                    pending.disposable = request(provider.context, a, self.model.interface(), self.positions, .{ .context = pending, .complete = Pending.ready }) catch {
                         self.remaining -= 1;
                         continue;
                     };
@@ -300,7 +301,7 @@ pub const SmartSelectController = struct {
         }
 
         fn collectLocal(self: *Request, provider: SelectionRangeProvider) !void {
-            const ranges = provider.provide_selection_ranges(provider.context, self.arena.allocator(), self.model, self.positions, .None) catch return;
+            const ranges = provider.provide_selection_ranges(provider.context, self.arena.allocator(), self.model.interface(), self.positions, .None) catch return;
             try self.collect(ranges);
         }
 
@@ -378,7 +379,7 @@ pub fn provideSelectionRanges(
         const all = provider.provide_selection_ranges(
             provider.context,
             arena_state.allocator(),
-            model,
+            model.interface(),
             positions,
             token,
         ) catch continue;
@@ -573,11 +574,13 @@ pub const ShrinkSelectionAction = struct {
 const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
-fn expandSelection(editor: *ActionEditor) !void {
-    try growSelection(editor, true);
+fn expandSelection(editor: ICodeEditor) !void {
+    const contribution = editor.getContribution(SmartSelectContribution) orelse return;
+    try growSelection(contribution.editor, true);
 }
-fn shrinkSelection(editor: *ActionEditor) !void {
-    try growSelection(editor, false);
+fn shrinkSelection(editor: ICodeEditor) !void {
+    const contribution = editor.getContribution(SmartSelectContribution) orelse return;
+    try growSelection(contribution.editor, false);
 }
 
 pub const editor_actions = [_]action_registry.Action2{
