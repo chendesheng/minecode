@@ -317,11 +317,28 @@ fn equalRequest(a: *const WatchRequest, b: *const WatchRequest) bool {
 // Translates a native event below the resolved watch root back to the public
 // request namespace. The returned path is owned by the supplied allocator.
 pub fn eventPath(allocator: Allocator, native: []const u8, real: []const u8, requested: []const u8) ![]const u8 {
-    if (native.len < real.len) return error.InvalidWatchPath;
-    const suffix = std.mem.trimStart(u8, native[real.len..], std.fs.path.sep_str);
-    const path = if (suffix.len == 0) try allocator.dupe(u8, requested) else try std.fs.path.join(allocator, &.{ requested, suffix });
-    if (@import("builtin").os.tag == .macos and @import("build_options").fsevents and !allAscii(path)) return normalizeNFC(allocator, path);
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    const normalized = try normalizedPath(scratch.allocator(), native);
+    const root = try normalizedPath(scratch.allocator(), real);
+    if (normalized.len < root.len) return error.InvalidWatchPath;
+    const suffix = std.mem.trimStart(u8, normalized[root.len..], std.fs.path.sep_str);
+    const prefix = if (std.mem.eql(u8, requested, real)) root else requested;
+    return if (suffix.len == 0) allocator.dupe(u8, prefix) else std.fs.path.join(allocator, &.{ prefix, suffix });
+}
+
+/// May borrow the input. Normalization scratch belongs to the caller's arena.
+pub fn normalizedPath(arena: Allocator, path: []const u8) ![]const u8 {
+    if (@import("builtin").os.tag == .macos and @import("build_options").fsevents and !allAscii(path)) return normalizeNFC(arena, path);
     return path;
+}
+
+test "macOS normalizes decomposed event roots before restoring the requested prefix" {
+    if (@import("builtin").os.tag != .macos or !@import("build_options").fsevents) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const result = try eventPath(a, "/caf\u{65}\u{301}/re\u{301}sume\u{301}", "/café", "/alias");
+    defer a.free(result);
+    try std.testing.expectEqualStrings("/alias/résumé", result);
 }
 
 const CFRange = extern struct { location: isize, length: isize };

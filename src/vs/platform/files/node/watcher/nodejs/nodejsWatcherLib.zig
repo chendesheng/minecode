@@ -81,7 +81,12 @@ pub const Instance = struct {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         for (raw_events) |raw| {
-            if (self.watched_file and !common.pathEqual(std.fs.path.basename(raw.path), self.basename, self.watcher.ignore_case)) continue;
+            if (self.watched_file) {
+                const base = @import("../baseWatcher.zig");
+                const name = base.normalizedPath(scratch.allocator(), std.fs.path.basename(raw.path)) catch continue;
+                const target = base.normalizedPath(scratch.allocator(), self.basename) catch continue;
+                if (!common.pathEqual(name, target, self.watcher.ignore_case)) continue;
+            }
             const path = if (self.watched_file) self.request.path else @import("../baseWatcher.zig").eventPath(scratch.allocator(), raw.path, self.real_path, self.request.path) catch continue;
             if (!self.watched_file and (self.exclude(path) or !self.include(path))) continue;
             const change_type: FileChangeType = switch (raw.type) {
