@@ -19,6 +19,9 @@ const FileChangeType = files.FileChangeType;
 const glob = @import("../../../../../base/common/glob.zig");
 const event = @import("../../../../../base/common/event.zig");
 const plib = @import("../parcel/watcherLib/root.zig");
+const timers = @import("../../../../../base/common/async.zig");
+const Aggregator = timers.RunOnceWorker(FileChange, *Instance);
+const Throttler = timers.ThrottledWorker(FileChange, *NodeJSWatcher);
 const Emitter = event.Emitter;
 
 pub const Options = struct {
@@ -29,11 +32,15 @@ pub const Instance = struct {
     allocator: Allocator,
     watcher: *NodeJSWatcher,
     request: *const WatchRequest,
-    subscription: *plib.Subscription,
+    subscription: ?*plib.Subscription = null,
+    aggregator: Aggregator,
+    real_path: []const u8,
     arena: std.heap.ArenaAllocator,
     excludes: []const glob.Pattern,
     includes: []const glob.Pattern,
     has_includes: bool,
+    delete_deadline: ?i64 = null,
+    reused: ?usize = null,
     watch_path: []u8,
     basename: []u8,
     watched_file: bool,
@@ -41,7 +48,13 @@ pub const Instance = struct {
     stopped: bool = false,
 
     pub fn deinit(self: *Instance) void {
-        self.subscription.unsubscribe();
+        if (self.reused) |id| {
+            const recursive = self.watcher.base.recursive_watcher.?;
+            recursive.unsubscribe_path(recursive.context, id);
+        }
+        if (self.subscription) |sub| sub.unsubscribe();
+        for (self.aggregator.units.items) |change| self.allocator.free(change.resource);
+        self.aggregator.deinit();
         self.arena.deinit();
         self.allocator.free(self.watch_path);
         self.allocator.free(self.basename);
@@ -65,46 +78,78 @@ pub const Instance = struct {
 
     fn handleEvents(self: *Instance, raw_events: []const plib.Event) void {
         if (self.stopped or self.failed) return;
-        var changes = std.array_list.Managed(FileChange).init(self.allocator);
-        defer changes.deinit();
-
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
         for (raw_events) |raw| {
             if (self.watched_file) {
-                if (!std.mem.eql(u8, std.fs.path.basename(raw.path), self.basename)) continue;
+                const base = @import("../baseWatcher.zig");
+                const name = base.normalizedPath(scratch.allocator(), std.fs.path.basename(raw.path)) catch continue;
+                const target = base.normalizedPath(scratch.allocator(), self.basename) catch continue;
+                if (!common.pathEqual(name, target, self.watcher.ignore_case)) continue;
             }
-            if (!self.watched_file and (self.exclude(raw.path) or !self.include(raw.path))) continue;
+            const path = if (self.watched_file) self.request.path else @import("../baseWatcher.zig").eventPath(scratch.allocator(), raw.path, self.real_path, self.request.path) catch continue;
+            if (!self.watched_file and (self.exclude(path) or !self.include(path))) continue;
             const change_type: FileChangeType = switch (raw.type) {
                 .create => .ADDED,
                 .update => .UPDATED,
                 .delete => .DELETED,
             };
-            changes.append(.{
-                .type = change_type,
-                .resource = raw.path,
-                .cId = self.request.correlationId,
-            }) catch return;
+            if (self.watched_file and change_type == .DELETED) {
+                self.delete_deadline = self.watcher.base.clock_ms + 100;
+                continue;
+            }
+            if (self.delete_deadline != null) {
+                self.delete_deadline = null;
+                self.enqueue(path, .UPDATED);
+            } else self.enqueue(path, change_type);
         }
-        if (changes.items.len == 0) return;
+    }
 
-        const coalesced = common.coalesceEventsWithCase(self.allocator, changes.items, self.watcher.ignore_case) catch return;
+    fn enqueue(self: *Instance, path: []const u8, kind: FileChangeType) void {
+        const owned = self.allocator.dupe(u8, path) catch return;
+        self.aggregator.work(self.watcher.base.clock_ms, .{ .type = kind, .resource = owned, .cId = self.request.correlationId }) catch self.allocator.free(owned);
+    }
+
+    fn handleChanges(self: *Instance, changes: []FileChange) void {
+        defer for (changes) |change| self.allocator.free(change.resource);
+        const coalesced = common.coalesceEventsWithCase(self.allocator, changes, self.watcher.ignore_case) catch return;
         defer self.allocator.free(coalesced);
 
         var filtered = std.array_list.Managed(FileChange).init(self.allocator);
         defer filtered.deinit();
         const filter: ?u8 = if (self.request.correlationId != null) self.request.filter else null;
+        var root_deleted = false;
         for (coalesced) |change| {
+            if (change.type == .DELETED and common.pathEqual(change.resource, self.request.path, self.watcher.ignore_case)) root_deleted = true;
             if (common.isFiltered(change, filter)) continue;
-            filtered.append(change) catch return;
+            const path = self.allocator.dupe(u8, change.resource) catch break;
+            filtered.append(.{ .resource = path, .type = change.type, .cId = change.cId }) catch {
+                self.allocator.free(path);
+                break;
+            };
         }
-        if (filtered.items.len == 0) return;
-        self.watcher.on_change.fire(filtered.items) catch {};
+        if (filtered.items.len != 0) {
+            if (!self.watcher.throttler.work(self.watcher.base.clock_ms, filtered.items)) {
+                for (filtered.items) |change| self.allocator.free(change.resource);
+                self.watcher.on_log.fire(.{ .type = .warn, .message = "Started ignoring events due to too many file changes at once." }) catch {};
+            } else if (self.watcher.verbose_logging and self.watcher.throttler.pendingCount() != 0) {
+                self.watcher.on_log.fire(.{ .type = .trace, .message = "Started throttling file change events." }) catch {};
+            }
+        }
+        if (root_deleted and !self.failed) self.fail();
     }
 
-    fn handleError(self: *Instance, message: []const u8) void {
-        if (self.stopped or self.failed) return;
+    fn watchNative(self: *Instance) !void {
+        if (builtin.os.tag == .macos and (common.pathEqual(self.watch_path, "/Volumes", true) or files.isParent(self.watch_path, "/Volumes", true))) {
+            self.watcher.on_log.fire(.{ .type = .@"error", .message = "[File Watcher (node.js)] Refusing to watch a possibly network-mounted path under /Volumes" }) catch {};
+            return error.NetworkShare;
+        }
+        self.subscription = try self.watcher.lib.subscribe(self.watch_path, .{ .context = self, .call = subscriptionCallback }, .{ .recursive = false, .target_basename = if (self.watched_file) self.basename else null });
+    }
+
+    fn fail(self: *Instance) void {
         self.failed = true;
-        self.watcher.on_log.fire(.{ .type = .warn, .message = message }) catch {};
-        self.watcher.base.requestFailed(self.request, nowMs(self.watcher.io));
+        self.watcher.base.requestFailed(self.request, self.watcher.base.clock_ms);
     }
 };
 
@@ -112,6 +157,7 @@ pub const NodeJSWatcher = struct {
     allocator: Allocator,
     io: Io,
     lib: *plib.Lib,
+    throttler: Throttler,
     owns_lib: bool = true,
     base: BaseWatcher,
     instances: std.array_list.Managed(*Instance),
@@ -141,6 +187,7 @@ pub const NodeJSWatcher = struct {
             .io = io,
             .lib = lib,
             .owns_lib = owns_lib,
+            .throttler = .init(allocator, .{ .max_work_chunk_size = 100, .throttle_delay_ms = 200, .max_buffered_work = 10000 }, self, deliverChanges),
             .base = undefined,
             .instances = std.array_list.Managed(*Instance).init(allocator),
             .ignore_case = options.ignore_case,
@@ -155,11 +202,14 @@ pub const NodeJSWatcher = struct {
             stopRequestCallback,
             emitChangesCallback,
         );
+        self.base.throttleStarts();
         return self;
     }
 
     pub fn deinit(self: *NodeJSWatcher) void {
         self.base.deinit();
+        for (self.throttler.pending.items) |change| self.allocator.free(change.resource);
+        self.throttler.deinit();
         for (self.instances.items) |instance| instance.deinit();
         self.instances.deinit();
         self.on_change.deinit();
@@ -169,10 +219,23 @@ pub const NodeJSWatcher = struct {
     }
 
     pub fn watch(self: *NodeJSWatcher, requests: []const WatchRequest) !void {
-        try self.base.watch(requests, nowMs(self.io));
+        var unique = std.array_list.Managed(WatchRequest).init(self.allocator);
+        defer unique.deinit();
+        for (requests) |req| {
+            for (unique.items) |*other| {
+                if (req.correlationId == other.correlationId and common.pathEqual(req.path, other.path, self.ignore_case)) {
+                    other.* = req;
+                    break;
+                }
+            } else try unique.append(req);
+        }
+        try self.base.watch(unique.items, nowMs(self.io));
     }
 
     pub fn stop(self: *NodeJSWatcher) void {
+        for (self.throttler.pending.items) |change| self.allocator.free(change.resource);
+        self.throttler.pending.clearRetainingCapacity();
+        self.throttler.deadline_ms = null;
         self.base.stop();
         for (self.instances.items) |instance| instance.deinit();
         self.instances.clearRetainingCapacity();
@@ -188,8 +251,34 @@ pub const NodeJSWatcher = struct {
     }
 
     pub fn poll(self: *NodeJSWatcher, now_ms: i64) !bool {
-        _ = try self.lib.poll(now_ms);
-        return self.base.poll(now_ms);
+        self.base.clock_ms = now_ms;
+        var worked = try self.lib.poll(now_ms);
+        for (self.instances.items) |instance| {
+            if (instance.delete_deadline) |deadline| {
+                if (now_ms >= deadline) {
+                    instance.delete_deadline = null;
+                    const exists = if (Io.Dir.cwd().statFile(self.io, instance.request.path, .{})) |_| true else |_| false;
+                    instance.enqueue(instance.request.path, if (exists) .UPDATED else .DELETED);
+                }
+            }
+            worked = instance.aggregator.poll(now_ms) or worked;
+        }
+        worked = self.throttler.poll(now_ms) or worked;
+        return try self.base.poll(now_ms) or worked;
+    }
+
+    pub fn nextTimeout(self: *const NodeJSWatcher, now_ms: i64) ?u32 {
+        var result = common.minTimeout(self.base.nextTimeout(now_ms), self.lib.nextTimeout(now_ms));
+        for (self.instances.items) |instance| {
+            result = common.minTimeout(result, instance.aggregator.nextTimeout(now_ms));
+            if (instance.delete_deadline) |deadline| result = common.minTimeout(result, @intCast(std.math.clamp(deadline - now_ms, 0, std.math.maxInt(u32))));
+        }
+        return common.minTimeout(result, self.throttler.nextTimeout(now_ms));
+    }
+
+    fn deliverChanges(self: *NodeJSWatcher, changes: []FileChange) void {
+        defer for (changes) |change| self.allocator.free(change.resource);
+        self.on_change.fire(changes) catch {};
     }
 
     fn startRequest(self: *NodeJSWatcher, request: *const WatchRequest) !void {
@@ -197,14 +286,16 @@ pub const NodeJSWatcher = struct {
             if (sameRequest(instance.request, request)) return;
         }
 
-        const stat = Io.Dir.cwd().statFile(self.io, request.path, .{ .follow_symlinks = false }) catch return error.FileNotFound;
+        const stat = try Io.Dir.cwd().statFile(self.io, request.path, .{ .follow_symlinks = true });
+        const real_path = try Io.Dir.cwd().realPathFileAlloc(self.io, request.path, self.allocator);
+        defer self.allocator.free(real_path);
         const is_dir = stat.kind == .directory;
         const watch_path = if (is_dir)
-            try self.allocator.dupe(u8, request.path)
+            try self.allocator.dupe(u8, real_path)
         else
-            try self.allocator.dupe(u8, std.fs.path.dirname(request.path) orelse request.path);
+            try self.allocator.dupe(u8, std.fs.path.dirname(real_path) orelse real_path);
         errdefer self.allocator.free(watch_path);
-        const basename = try self.allocator.dupe(u8, std.fs.path.basename(request.path));
+        const basename = try self.allocator.dupe(u8, std.fs.path.basename(real_path));
         errdefer self.allocator.free(basename);
 
         const instance = try self.allocator.create(Instance);
@@ -213,7 +304,8 @@ pub const NodeJSWatcher = struct {
             .allocator = self.allocator,
             .watcher = self,
             .request = request,
-            .subscription = undefined,
+            .aggregator = .init(self.allocator, instance, Instance.handleChanges, 75),
+            .real_path = undefined,
             .arena = std.heap.ArenaAllocator.init(self.allocator),
             .excludes = &.{},
             .includes = &.{},
@@ -236,14 +328,28 @@ pub const NodeJSWatcher = struct {
             instance.includes = try common.parseWatcherPatterns(arena, request.path, request.includes, self.ignore_case);
         }
 
-        instance.subscription = try self.lib.subscribe(watch_path, .{
-            .context = instance,
-            .call = subscriptionCallback,
-        }, .{
-            .ignore = &.{},
-            .recursive = false,
-        });
+        instance.real_path = watch_path;
+        if (!is_dir) if (self.base.recursive_watcher) |recursive| {
+            instance.reused = try recursive.subscribe_path(recursive.context, request.path, .{ .context = instance, .callback = onRecursive });
+        };
+        errdefer if (instance.reused) |id| {
+            const recursive = self.base.recursive_watcher.?;
+            recursive.unsubscribe_path(recursive.context, id);
+        };
+        if (instance.reused == null) try instance.watchNative();
+        errdefer if (instance.subscription) |sub| sub.unsubscribe();
         try self.instances.append(instance);
+        if (self.verbose_logging) self.on_log.fire(.{ .type = .trace, .message = "[File Watcher (node.js)] Started watching" }) catch {};
+    }
+
+    fn onRecursive(ctx: *anyopaque, failed: bool, change: ?FileChange) !void {
+        const instance: *Instance = @ptrCast(@alignCast(ctx));
+        if (failed) {
+            instance.reused = null;
+            instance.watchNative() catch instance.fail();
+        } else if (change) |value| {
+            if (value.cId != null or instance.request.correlationId != null) instance.enqueue(instance.request.path, value.type);
+        }
     }
 
     fn stopRequest(self: *NodeJSWatcher, request: *const WatchRequest) void {
@@ -261,12 +367,16 @@ pub const NodeJSWatcher = struct {
 
 fn subscriptionCallback(context: *anyopaque, error_message: ?[]const u8, events: []const plib.Event) anyerror!void {
     const instance: *Instance = @ptrCast(@alignCast(context));
-    if (error_message) |message| {
-        instance.handleEvents(events);
-        instance.handleError(message);
-        return;
-    }
     instance.handleEvents(events);
+    if (error_message) |message| {
+        if (std.mem.indexOf(u8, message, "watched path got deleted") != null) {
+            _ = instance.aggregator.flush(instance.watcher.base.clock_ms);
+            if (!instance.failed) instance.fail();
+        } else {
+            instance.watcher.on_log.fire(.{ .type = .warn, .message = message }) catch {};
+            if (std.mem.indexOf(u8, message, "Buffer overflow") == null) instance.fail();
+        }
+    }
 }
 
 fn startRequestCallback(context: *anyopaque, request: *const WatchRequest) anyerror!void {
@@ -292,7 +402,7 @@ pub fn sameRequest(a: *const WatchRequest, b: *const WatchRequest) bool {
 }
 
 pub fn nowMs(io: Io) i64 {
-    return std.Io.Timestamp.now(io, .real).toMilliseconds();
+    return timers.monotonicNowMs(io);
 }
 
 pub const FileContentsHandle = struct {
@@ -306,15 +416,7 @@ pub const FileContentsHandle = struct {
     on_data: *const fn (context: *anyopaque, chunk: []const u8) void,
 
     pub fn poll(self: *FileContentsHandle, now_ms: i64) !bool {
-        const changed = try self.watcher.poll(now_ms);
-        if (!changed) return false;
-        while (true) {
-            const read = try self.file.readPositionalAll(self.io, self.buffer, self.position);
-            if (read == 0) break;
-            self.position += read;
-            self.on_data(self.on_data_context, self.buffer[0..read]);
-        }
-        return true;
+        return self.watcher.poll(now_ms);
     }
 
     pub fn deinit(self: *FileContentsHandle) void {

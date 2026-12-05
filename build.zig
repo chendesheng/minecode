@@ -122,7 +122,8 @@ pub fn build(b: *std.Build) void {
     const fast_dev = b.option(bool, "fast-dev", "Skip DWARF, unwind tables and error tracing in Debug builds (~2x faster LLVM)") orelse false;
     const strip = b.option(bool, "strip", "Strip debug info from compiled Zig modules (defaults to -Dfast-dev)") orelse fast_dev;
     const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
-    const magickwand = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only fast dev builds)") orelse true;
+    const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
+    const magickwand = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only fast dev builds)") orelse !watcher_only;
     const codegen = CodegenOptions{
         .strip = if (strip) true else null,
         .error_tracing = if (fast_dev) false else null,
@@ -131,7 +132,6 @@ pub fn build(b: *std.Build) void {
         .zig_lib_dir = windowsZigLib(b, target),
     };
 
-    const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
     // User installations get these features from Open VSX. The complete pinned
     // bundles can still be staged in a separate prefix for interoperability tests.
     const gallery_extensions = b.option(bool, "gallery-extensions", "Omit optional Open VSX language-feature packages from the install") orelse true;
@@ -499,7 +499,15 @@ fn fseventsEnabled(b: *std.Build, target: std.Build.ResolvedTarget) bool {
 
 fn linkMacFrameworks(module: *std.Build.Module, target: std.Build.ResolvedTarget, enabled: bool) void {
     if (!enabled) return;
-    _ = target;
+    // Zig does not discover framework search paths for an explicit macOS
+    // triple, even on a macOS host with the SDK installed.
+    if (!target.query.isNativeOs()) {
+        const b = module.owner;
+        if (std.zig.system.darwin.getSdk(b.allocator, b.graph.io, &target.result)) |sdk| {
+            module.addFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+            module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+        }
+    }
     module.linkFramework("CoreServices", .{});
     module.linkFramework("CoreFoundation", .{});
 }

@@ -103,8 +103,6 @@ const workbench_configuration = @import("../vs/workbench/browser/workbenchConfig
 const zen_mode_contribution = @import("../vs/workbench/browser/workbench.zenMode.contribution.zig");
 
 const ConfigurationService = configuration_mod.ConfigurationService;
-const file_watcher_service_mod = @import("../vs/platform/files/node/watcher/fileWatcherService.zig");
-const FileWatcherService = file_watcher_service_mod.FileWatcherService;
 const contributions_mod = @import("../vs/workbench/common/contributions.zig");
 const workspace_watcher_mod = @import("../vs/workbench/contrib/files/browser/workspaceWatcher.zig");
 const WorkspaceWatcher = workspace_watcher_mod.WorkspaceWatcher;
@@ -452,7 +450,7 @@ pub const TerminalWorkbench = struct {
     environment_api: @import("../vs/workbench/services/environment/common/environmentService.zig").IWorkbenchEnvironmentService,
     settings_watcher: ?*SettingsWatcher = null,
     /// Window file service shared by workspace and configuration watchers.
-    file_watcher_service: ?*FileWatcherService = null,
+    files_change_listener: usize,
     /// Port of the `workspaceWatcher.ts` contribution. Instantiated by the
     /// upstream `AfterRestored` phase, after the first frame.
     workspace_watcher: ?*WorkspaceWatcher = null,
@@ -845,7 +843,6 @@ pub const TerminalWorkbench = struct {
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
         self.settings_watcher = null;
-        self.file_watcher_service = null;
         self.workspace_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
         self.lifecycle = .init(allocator);
@@ -1402,6 +1399,7 @@ pub const TerminalWorkbench = struct {
                 }.reveal,
             },
         };
+        self.files_change_listener = try self.file_service_api.on_did_files_change.listen(self, onWorkspaceFileChanges);
         return self;
     }
 
@@ -2240,6 +2238,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
+        self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
         if (self.list_search_surface) |*surface| surface.deinit();
         self.list_search_surface = null;
@@ -2367,10 +2366,6 @@ pub const TerminalWorkbench = struct {
         if (self.workspace_watcher) |watcher| {
             watcher.deinit();
             self.workspace_watcher = null;
-        }
-        if (self.file_watcher_service) |service| {
-            service.deinit();
-            self.file_watcher_service = null;
         }
         self.contributions.deinit();
         self.lifecycle.deinit();
@@ -2665,7 +2660,7 @@ pub const TerminalWorkbench = struct {
     /// Sets the user keybinding files. They are watched by the settings
     /// watcher; the keymap itself is rebuilt by the keybinding phase.
     pub fn setKeybindingsPaths(self: *TerminalWorkbench, paths: []const []const u8) !void {
-        try self.user_keybindings.setPaths(paths, self.ensureFileService() catch null);
+        try self.user_keybindings.setPaths(paths, self.file_service_api);
     }
 
     fn ensureConfiguration(self: *TerminalWorkbench) !void {
@@ -2709,7 +2704,7 @@ pub const TerminalWorkbench = struct {
         try self.configuration.?.onDidChangeConfiguration(self, onWorkbenchConfigurationChange);
         try self.tab_focus.setTabFocusMode(self.configuration.?.getBool("editor.tabFocusMode", false));
         if (self.terminal_service) |service| service.options.configuration = self.configuration;
-        self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, try self.ensureFileService(), &self.window_events) catch null;
+        self.settings_watcher = SettingsWatcher.init(self.allocator, self.io, self.configuration.?, self.file_service_api, &self.window_events) catch null;
         if (self.settings_watcher) |watcher| {
             watcher.setAsyncIo(self.async_io);
         }
@@ -2857,18 +2852,6 @@ pub const TerminalWorkbench = struct {
         try self.word_wrap_context_tracker.start(self.editor_api, self.code_editor_api, self.core.context_keys);
     }
 
-    pub fn ensureFileService(self: *TerminalWorkbench) !*FileWatcherService {
-        if (self.file_watcher_service == null) {
-            const service = try FileWatcherService.init(self.allocator, self.io);
-            errdefer service.deinit();
-            _ = try service.on_did_change.listen(self, onWorkspaceFileChanges);
-            service.client.attachWindow(&self.window_events);
-            self.file_watcher_service = service;
-        }
-
-        return self.file_watcher_service.?;
-    }
-
     fn ensureWorkspaceWatcher(self: *TerminalWorkbench) !void {
         if (self.workspace.getWorkspace().folders.items.len == 0) return;
         if (self.configuration == null) try self.ensureConfiguration();
@@ -2879,15 +2862,18 @@ pub const TerminalWorkbench = struct {
                 self.allocator,
                 configuration,
                 self.workspace,
-                self.file_watcher_service.?,
+                self.file_service_api,
                 .{ .context = self, .callback = reportWatcherMessage },
             );
         }
-        for (self.git_model.repositories()) |provider| provider.watch(self.file_watcher_service.?) catch {};
+        for (self.git_model.repositories()) |provider| provider.watch(self.file_service_api) catch {};
     }
 
-    fn onWorkspaceFileChanges(changes: []const @import("../vs/platform/files/common/files.zig").FileChange, self: *TerminalWorkbench) !void {
-        self.handleFileChanges(changes);
+    fn onWorkspaceFileChanges(event: @import("../vs/platform/files/common/files.zig").FileChangesEvent, self: *TerminalWorkbench) !void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const changes = try event.nativeFileChanges(scratch.allocator());
+        if (changes.len > 0) self.handleFileChanges(changes);
     }
 
     fn reportWatcherMessage(_: *anyopaque, message: []const u8) void {
@@ -4557,7 +4543,7 @@ pub const TerminalWorkbench = struct {
         const quick_providers = provider.quickDiffProviders();
         if (!first) {
             try self.scm.registerProvider(provider.interface(), &quick_providers);
-            if (self.file_watcher_service) |files_service| provider.watch(files_service) catch {};
+            provider.watch(self.file_service_api) catch {};
             self.requestFrame();
             return;
         }
@@ -4610,7 +4596,7 @@ pub const TerminalWorkbench = struct {
 
         try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, provider.historyProvider() != null);
 
-        if (self.file_watcher_service) |files_service| provider.watch(files_service) catch {};
+        provider.watch(self.file_service_api) catch {};
         self.requestFrame();
     }
 

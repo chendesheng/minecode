@@ -45,6 +45,7 @@ const Binding = struct {
     watcher: *Watcher,
     path: []u8,
     is_dir: bool,
+    generation: usize,
 };
 
 pub const Backend = struct {
@@ -58,6 +59,7 @@ pub const Backend = struct {
     /// the soft limit; the rest of the tree stays unwatched instead of failing
     /// the whole watch or starving `spawn` of descriptors.
     fd_budget: usize,
+    next_generation: usize = 1,
 
     pub fn init(allocator: Allocator, io: Io) !Backend {
         const kq = std.c.kqueue();
@@ -92,7 +94,7 @@ pub const Backend = struct {
 
     fn watchTree(self: *Backend, watcher: *Watcher, path: []const u8, root: bool) !void {
         if (watcher.isCancelled()) return;
-        if (self.bindings.items.len >= self.fd_budget) return;
+        if (self.bindings.items.len >= self.fd_budget) return if (root) error.WatchLimitReached else {};
         try self.addWatch(watcher, path, root);
 
         const stat = Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false }) catch return;
@@ -105,29 +107,17 @@ pub const Backend = struct {
         while (true) {
             if (watcher.isCancelled()) return;
             const entry = (iterator.next(self.io) catch break) orelse break;
-            if (entry.kind == .sym_link) continue;
+            if (!matchesTarget(watcher, entry.name)) continue;
             const child = try std.fs.path.join(self.allocator, &.{ path, entry.name });
-            if (watcher.isIgnored(child)) {
-                self.allocator.free(child);
-                continue;
-            }
-            if (watcher.recursive) {
-                if (self.bindings.items.len >= self.fd_budget) {
-                    self.allocator.free(child);
-                    return;
-                }
+            defer self.allocator.free(child);
+            if (watcher.ignore.isDirectoryIgnored(child) and entry.kind == .directory or watcher.isIgnored(child)) continue;
+            const child_stat = dir.statFile(self.io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            if (watcher.recursive and child_stat.kind == .directory) {
                 try self.watchTree(watcher, child, false);
-                self.allocator.free(child);
             } else {
-                const child_stat = dir.statFile(self.io, entry.name, .{ .follow_symlinks = false }) catch {
-                    self.allocator.free(child);
-                    continue;
-                };
                 try watcher.tree.add(child, mtimeNs(child_stat.mtime), child_stat.kind == .directory);
-                if (child_stat.kind != .directory) {
-                    self.addWatch(watcher, child, false) catch {};
-                }
-                self.allocator.free(child);
+                if (child_stat.kind != .directory and child_stat.kind != .sym_link and self.bindings.items.len < self.fd_budget)
+                    try self.addWatch(watcher, child, false);
             }
         }
     }
@@ -157,20 +147,25 @@ pub const Backend = struct {
             .flags = EV_ADD | EV_ENABLE | EV_CLEAR,
             .fflags = VNODE_FLAGS,
             .data = 0,
-            .udata = 0,
+            .udata = self.next_generation,
         };
         var event_buffer: [1]std.c.Kevent = undefined;
         if (std.c.kevent(self.kq, @ptrCast(&change), 1, &event_buffer, 0, null) < 0) {
             if (root) return error.WatchFailed;
+            std.Io.Threaded.closeFd(fd);
             return;
         }
 
+        const owned_path = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(owned_path);
         try self.bindings.append(self.allocator, .{
             .fd = fd,
             .watcher = watcher,
-            .path = try self.allocator.dupe(u8, path),
+            .path = owned_path,
             .is_dir = is_dir,
+            .generation = self.next_generation,
         });
+        self.next_generation +%= 1;
     }
 
     pub fn unsubscribe(self: *Backend, watcher: *Watcher) void {
@@ -187,25 +182,36 @@ pub const Backend = struct {
 
     pub fn poll(self: *Backend, now_ms: i64) !bool {
         var events: [128]std.posix.Kevent = undefined;
-        var timeout = std.posix.timespec{ .sec = 0, .nsec = 0 };
-        var no_changes: [1]std.c.Kevent = undefined;
-        const count = std.c.kevent(self.kq, &no_changes, 0, &events, events.len, &timeout);
-        if (count < 0) return error.KqueuePollFailed;
+        const count = try readEvents(self.kq, &events, readKqueue);
 
         var changed = false;
         var index: usize = 0;
-        while (index < @as(usize, @intCast(count))) : (index += 1) {
+        while (index < count) : (index += 1) {
             const event = events[index];
             const binding_index = self.findBinding(@intCast(event.ident)) orelse continue;
             const binding = self.bindings.items[binding_index];
+            // Directory diffs may close and reuse an fd before a later event in this batch.
+            if (binding.generation != event.udata) continue;
 
             if ((event.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) != 0) {
+                _ = self.bindings.orderedRemove(binding_index);
+                defer self.closeBinding(binding);
+                if (!binding.is_dir) {
+                    if (Io.Dir.cwd().statFile(self.io, binding.path, .{ .follow_symlinks = false })) |stat| {
+                        if (stat.kind != .directory) {
+                            if (stat.kind != .sym_link) try self.addWatch(binding.watcher, binding.path, false);
+                            try binding.watcher.recordUpdate(binding.path, mtimeNs(stat.mtime));
+                            binding.watcher.markDirty(now_ms);
+                            changed = true;
+                            continue;
+                        }
+                    } else |_| {}
+                }
                 try binding.watcher.recordDelete(binding.path);
                 if (std.mem.eql(u8, binding.path, binding.watcher.dir)) {
                     try binding.watcher.recordError("Watcher shutdown because watched path got deleted");
                 }
                 binding.watcher.markDirty(now_ms);
-                self.closeBinding(self.bindings.orderedRemove(binding_index));
                 changed = true;
                 continue;
             }
@@ -238,16 +244,25 @@ pub const Backend = struct {
         while (true) {
             if (binding.watcher.isCancelled()) return;
             const entry = (iterator.next(self.io) catch break) orelse break;
-            if (entry.kind == .sym_link) continue;
+            if (!matchesTarget(binding.watcher, entry.name)) continue;
             const child = try std.fs.path.join(self.allocator, &.{ binding.path, entry.name });
-            if (binding.watcher.isIgnored(child)) {
+            if (binding.watcher.isIgnored(child) or (entry.kind == .directory and binding.watcher.ignore.isDirectoryIgnored(child))) {
                 self.allocator.free(child);
                 continue;
             }
+            present_keys.append(self.allocator, child) catch |err| {
+                self.allocator.free(child);
+                return err;
+            };
             try present.put(child, {});
-            try present_keys.append(self.allocator, child);
 
             const stat = dir.statFile(self.io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            if (binding.watcher.tree.find(child)) |old| {
+                if (old.is_dir != (stat.kind == .directory)) {
+                    self.removeBindingsUnder(binding.watcher, child);
+                    try binding.watcher.recordDelete(child);
+                }
+            }
             if (binding.watcher.tree.find(child)) |old| {
                 if (old.mtime_ns != mtimeNs(stat.mtime) and !old.is_dir and stat.kind != .directory) {
                     try binding.watcher.recordUpdate(child, mtimeNs(stat.mtime));
@@ -258,7 +273,7 @@ pub const Backend = struct {
                     if (binding.watcher.recursive) {
                         self.watchTree(binding.watcher, child, false) catch {};
                     }
-                } else {
+                } else if (stat.kind != .sym_link) {
                     self.addWatch(binding.watcher, child, false) catch {};
                 }
             }
@@ -271,16 +286,13 @@ pub const Backend = struct {
         const prefix = binding.path;
         while (it.next()) |entry| {
             const path = entry.key_ptr.*;
-            if (!std.mem.startsWith(u8, path, prefix)) continue;
-            if (path.len == prefix.len) continue;
-            if (path[prefix.len] != std.fs.path.sep) continue;
-            if (std.mem.indexOfScalar(u8, path[prefix.len + 1 ..], std.fs.path.sep) != null) continue;
+            if (std.mem.eql(u8, path, prefix) or !std.mem.eql(u8, std.fs.path.dirname(path) orelse continue, prefix)) continue;
             if (present.contains(path)) continue;
             try to_remove.append(self.allocator, path);
         }
         for (to_remove.items) |path| {
+            self.removeBindingsUnder(binding.watcher, path);
             try binding.watcher.recordDelete(path);
-            self.removeBindingsUnder(path);
         }
         _ = now_ms;
     }
@@ -292,14 +304,14 @@ pub const Backend = struct {
         return null;
     }
 
-    fn removeBindingsUnder(self: *Backend, path: []const u8) void {
+    fn removeBindingsUnder(self: *Backend, watcher: *Watcher, path: []const u8) void {
         var index: usize = 0;
         while (index < self.bindings.items.len) {
             const binding_path = self.bindings.items[index].path;
             const matches = std.mem.eql(u8, binding_path, path) or
                 (std.mem.startsWith(u8, binding_path, path) and
                     binding_path.len > path.len and binding_path[path.len] == std.fs.path.sep);
-            if (matches) {
+            if (matches and self.bindings.items[index].watcher == watcher) {
                 const binding = self.bindings.orderedRemove(index);
                 self.closeBinding(binding);
                 continue;
@@ -329,6 +341,81 @@ pub const Backend = struct {
     }
 };
 
+fn readKqueue(fd: posix.fd_t, events: []std.c.Kevent) c_int {
+    const timeout = posix.timespec{ .sec = 0, .nsec = 0 };
+    var no_changes: [1]std.c.Kevent = undefined;
+    return std.c.kevent(fd, &no_changes, 0, events.ptr, @intCast(events.len), &timeout);
+}
+
+fn readEvents(queue: anytype, events: []std.c.Kevent, comptime read: anytype) !usize {
+    while (true) {
+        const rc = read(queue, events);
+        if (rc >= 0) return @intCast(rc);
+        if (posix.errno(rc) != .INTR) return error.KqueuePollFailed;
+    }
+}
+
+test "kqueue retries an interrupted event read" {
+    const InterruptedRead = struct {
+        calls: usize = 0,
+        fn read(self: *@This(), _: []std.c.Kevent) c_int {
+            self.calls += 1;
+            if (self.calls > 1) return 1;
+            std.c._errno().* = @backingInt(posix.E.INTR);
+            return -1;
+        }
+    };
+    var reader = InterruptedRead{};
+    var events: [1]std.c.Kevent = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try readEvents(&reader, &events, InterruptedRead.read));
+    try std.testing.expectEqual(@as(usize, 2), reader.calls);
+}
+
 fn mtimeNs(timestamp: Io.Timestamp) i64 {
     return @intCast(timestamp.toNanoseconds());
+}
+
+fn matchesTarget(watcher: *const Watcher, name: []const u8) bool {
+    const target = watcher.target_basename orelse return true;
+    return std.ascii.eqlIgnoreCase(target, name);
+}
+
+test "kqueue keeps independent file watches attached across atomic replacement" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "target", .data = "old" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "other", .data = "sibling" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const target = try std.fs.path.join(a, &.{ root, "target" });
+    defer a.free(target);
+    var backend = try Backend.init(a, io);
+    defer backend.deinit();
+    const one = try Watcher.init(a, io, root, &.{}, false);
+    defer one.deinit();
+    const two = try Watcher.init(a, io, root, &.{}, false);
+    defer two.deinit();
+    for ([_]*Watcher{ one, two }) |watcher| {
+        watcher.target_basename = try a.dupe(u8, "target");
+        try backend.subscribe(watcher);
+    }
+    try std.testing.expectEqual(@as(usize, 4), backend.bindings.items.len);
+    try tmp.dir.writeFile(io, .{ .sub_path = "tmp", .data = "new" });
+    try tmp.dir.rename("tmp", tmp.dir, "target", io);
+    _ = try backend.poll(0);
+    for ([_]*Watcher{ one, two }) |watcher| {
+        const events = try watcher.events.getEvents(a);
+        defer a.free(events);
+        for (events) |e| {
+            if (e.type == .update and std.mem.eql(u8, e.path, target)) break;
+        } else return error.MissingAtomicUpdate;
+        watcher.events.clear();
+    }
+    backend.unsubscribe(one);
+    try tmp.dir.writeFile(io, .{ .sub_path = "target", .data = "changed again" });
+    _ = try backend.poll(50);
+    try std.testing.expect(two.hasEvents());
+    backend.unsubscribe(two);
 }

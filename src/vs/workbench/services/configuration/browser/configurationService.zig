@@ -1134,9 +1134,7 @@ fn deinitFolderModels(
 // ---------------------------------------------------------------------------
 
 const files = @import("../../../../platform/files/common/files.zig");
-const watch_service = @import("../../../../platform/files/node/watcher/fileWatcherService.zig");
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
-const FileChange = files.FileChange;
 
 pub const ReloadCallback = struct {
     context: *anyopaque,
@@ -1178,8 +1176,8 @@ pub const SettingsWatcher = struct {
     allocator: Allocator,
     io: Io,
     configuration_service: *ConfigurationService,
-    service: *watch_service.FileWatcherService,
-    subscriptions: std.ArrayList(*watch_service.WatchHandle) = .empty,
+    service: files.IFileService,
+    subscriptions: std.ArrayList(files.FileWatch) = .empty,
     change_listener: usize,
     reload_timer: dispatch.Task,
     reload_ready: dispatch.Task,
@@ -1197,7 +1195,7 @@ pub const SettingsWatcher = struct {
         allocator: Allocator,
         io: Io,
         configuration_service: *ConfigurationService,
-        service: *watch_service.FileWatcherService,
+        service: files.IFileService,
         window: *dispatch.Queue,
     ) !*SettingsWatcher {
         const self = try allocator.create(SettingsWatcher);
@@ -1207,24 +1205,24 @@ pub const SettingsWatcher = struct {
             .io = io,
             .configuration_service = configuration_service,
             .service = service,
-            .change_listener = try service.on_did_change.listen(self, onFileChanges),
+            .change_listener = try service.on_did_files_change.listen(self, onFileChanges),
             .reload_timer = .{ .queue = window, .context = self, .run = reload },
             .reload_ready = .{ .queue = window, .context = self, .run = finishReload, .progress = true },
         };
-        errdefer service.on_did_change.unlisten(self.change_listener);
+        errdefer service.on_did_files_change.unlisten(self.change_listener);
         try self.setExtraPaths(&.{});
         return self;
     }
 
     pub fn deinit(self: *SettingsWatcher) void {
-        self.service.on_did_change.unlisten(self.change_listener);
+        self.service.on_did_files_change.unlisten(self.change_listener);
         self.reload_timer.schedule(null);
         self.cancelReload();
         self.disposeSubscriptions(&self.subscriptions);
         self.allocator.destroy(self);
     }
 
-    fn disposeSubscriptions(self: *SettingsWatcher, subscriptions: *std.ArrayList(*watch_service.WatchHandle)) void {
+    fn disposeSubscriptions(self: *SettingsWatcher, subscriptions: *std.ArrayList(files.FileWatch)) void {
         for (subscriptions.items) |handle| handle.dispose();
         subscriptions.deinit(self.allocator);
     }
@@ -1232,11 +1230,11 @@ pub const SettingsWatcher = struct {
     pub fn setExtraPaths(self: *SettingsWatcher, paths: []const []const u8) !void {
         const settings = try self.configuration_service.settingsFilePaths(self.allocator);
         defer self.configuration_service.freeSettingsFilePaths(self.allocator, settings);
-        var next: std.ArrayList(*watch_service.WatchHandle) = .empty;
+        var next: std.ArrayList(files.FileWatch) = .empty;
         errdefer self.disposeSubscriptions(&next);
         try next.ensureTotalCapacity(self.allocator, settings.len + paths.len);
-        for (settings) |path| next.appendAssumeCapacity(try self.service.watch(path, .{ .recursive = false }));
-        for (paths) |path| next.appendAssumeCapacity(try self.service.watch(path, .{ .recursive = false }));
+        for (settings) |path| next.appendAssumeCapacity(try self.service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }));
+        for (paths) |path| next.appendAssumeCapacity(try self.service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{ .recursive = false }));
         self.disposeSubscriptions(&self.subscriptions);
         self.subscriptions = next;
     }
@@ -1305,11 +1303,9 @@ pub const SettingsWatcher = struct {
         job.deinit(self.allocator);
     }
 
-    fn onFileChanges(changes: []const FileChange, self: *SettingsWatcher) !void {
-        var file_changes = try files.FileChangesEvent.init(self.allocator, changes, @import("builtin").os.tag == .windows);
-        defer file_changes.deinit();
+    fn onFileChanges(file_changes: files.FileChangesEvent, self: *SettingsWatcher) !void {
         for (self.subscriptions.items) |handle| {
-            if (file_changes.contains(handle.path, &.{})) {
+            if (file_changes.contains(handle.resource, &.{})) {
                 self.reload_timer.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.reload_timer.queue.?.io) + 100);
                 return;
             }
@@ -1360,16 +1356,22 @@ test "SettingsWatcher: reloads when a settings file changes" {
     defer service.deinit();
 
     var window = dispatch.Queue{ .io = std.testing.io };
-    const file_service = try watch_service.FileWatcherService.init(allocator, io);
+    var disk = @import("../../../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(allocator, io);
+    defer disk.deinit();
+    disk.attachWindow(&window);
+    var file_service = @import("../../../../platform/files/common/fileService.zig").ProviderFileService.init(allocator);
     defer file_service.deinit();
-    file_service.client.attachWindow(&window);
-    const watcher = try SettingsWatcher.init(allocator, io, service, file_service, &window);
+    const registration = try file_service.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    const watcher = try SettingsWatcher.init(allocator, io, service, file_service.interface(), &window);
     defer watcher.deinit();
 
     const ready_by = std.Io.Timestamp.now(io, .real).toMilliseconds() + 3000;
-    while (!file_service.isReady() and std.Io.Timestamp.now(io, .real).toMilliseconds() < ready_by)
-        io.sleep(.fromMilliseconds(5), .awake) catch {};
-    try std.testing.expect(file_service.isReady());
+    while (!disk.isWatchReady() and std.Io.Timestamp.now(io, .real).toMilliseconds() < ready_by) {
+        _ = window.dispatch(std.Io.Timestamp.now(io, .real).toMilliseconds());
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try std.testing.expect(disk.isWatchReady());
     var file_write = try tmp.dir.createFile(io, ".vscode/settings.json", .{ .truncate = true });
     try file_write.writeStreamingAll(io, "{\"editor.tabSize\": 6}");
     file_write.close(io);

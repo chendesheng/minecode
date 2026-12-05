@@ -70,7 +70,7 @@ fn startsWithIgnoreCaseOrExact(path: []const u8, prefix: []const u8, ignore_case
     return std.mem.startsWith(u8, path, prefix);
 }
 
-fn pathEqual(a: []const u8, b: []const u8, ignore_case: bool) bool {
+pub fn pathEqual(a: []const u8, b: []const u8, ignore_case: bool) bool {
     if (ignore_case) return std.ascii.eqlIgnoreCase(a, b);
     return std.mem.eql(u8, a, b);
 }
@@ -84,6 +84,7 @@ fn isEqualOrParent(path: []const u8, base: []const u8, ignore_case: bool) bool {
 pub const FileChangesEvent = struct {
     allocator: Allocator,
     ignore_path_casing: bool,
+    changes: []const FileChange = &.{},
     raw_added: []const []const u8,
     raw_updated: []const []const u8,
     raw_deleted: []const []const u8,
@@ -137,6 +138,7 @@ pub const FileChangesEvent = struct {
         return .{
             .allocator = allocator,
             .ignore_path_casing = ignore_path_casing,
+            .changes = try allocator.dupe(FileChange, changes),
             .raw_added = raw_added,
             .raw_updated = raw_updated,
             .raw_deleted = raw_deleted,
@@ -146,9 +148,22 @@ pub const FileChangesEvent = struct {
     }
 
     pub fn deinit(self: *FileChangesEvent) void {
+        self.allocator.free(self.changes);
         self.allocator.free(self.raw_added);
         self.allocator.free(self.raw_updated);
         self.allocator.free(self.raw_deleted);
+    }
+
+    /// Terminal consumers operate on native paths. The caller supplies an arena.
+    pub fn nativeFileChanges(self: FileChangesEvent, arena: Allocator) ![]const FileChange {
+        const bridge = @import("../../../base/common/stdUri.zig");
+        var result: std.ArrayList(FileChange) = .empty;
+        for (self.changes) |change| {
+            const uri = std.Uri.parse(change.resource) catch continue;
+            if (!std.ascii.eqlIgnoreCase(uri.scheme, "file")) continue;
+            try result.append(arena, .{ .type = change.type, .resource = try bridge.fsPath(uri, arena), .cId = change.cId });
+        }
+        return result.items;
     }
 
     /// Returns whether the event matches `resource`. Deleting a parent folder
@@ -417,10 +432,7 @@ pub const FileSystemProviderError = error{
 };
 
 /// Mirrors the provider's `onDidChangeFile` payload.
-pub const IFileChange = struct {
-    type: FileChangeType,
-    resource: []const u8,
-};
+pub const IFileChange = FileChange;
 
 pub const IFileDeleteOptions = struct {
     recursive: bool = false,
@@ -449,7 +461,24 @@ pub const IFileOpenOptions = struct {
     unlock: bool = false,
 };
 
+pub const FileWatch = struct {
+    resource: []const u8,
+    disposable: IDisposable,
+    on_did_change: ?*Emitter(FileChangesEvent) = null,
+    pub fn matchesFilePath(self: FileWatch, allocator: Allocator, path: []const u8) bool {
+        const uri = @import("../../../base/common/stdUri.zig").encodedResource(allocator, .{ .scheme = "file", .path = .{ .raw = path } }) catch return false;
+        defer allocator.free(uri);
+        return pathEqual(self.resource, uri, @import("builtin").os.tag != .linux);
+    }
+
+    pub fn dispose(self: FileWatch) void {
+        self.disposable.dispose();
+    }
+};
+
 pub const IWatchOptions = struct {
+    includes: []const @import("watcher.zig").PatternSource = &.{},
+    correlation_id: ?u32 = null,
     recursive: bool = false,
     excludes: []const []const u8 = &.{},
     filter: ?u8 = null,
@@ -497,6 +526,17 @@ pub const IFileService = struct {
     move_uri: *const fn (*anyopaque, std.Uri, std.Uri, bool) anyerror!void,
     copy_uri: *const fn (*anyopaque, std.Uri, std.Uri, bool) anyerror!void,
     on_did_files_change: *Emitter(FileChangesEvent),
+    on_did_watch_error: *Emitter([]const u8),
+    watch_uri: *const fn (*anyopaque, std.Uri, IWatchOptions, bool) anyerror!FileWatch,
+
+    pub fn watch(self: IFileService, resource: std.Uri, options: IWatchOptions) !FileWatch {
+        return self.watch_uri(self.context, resource, options, false);
+    }
+
+    /// Creates a watch with an exclusive event stream, as in FileService.createWatcher.
+    pub fn createWatcher(self: IFileService, resource: std.Uri, options: IWatchOptions) !FileWatch {
+        return self.watch_uri(self.context, resource, options, true);
+    }
 
     pub fn registerProvider(self: IFileService, scheme: []const u8, provider: IFileSystemProvider) !IDisposable {
         return self.register_provider(self.context, scheme, provider);
@@ -570,7 +610,8 @@ pub const IFileSystemProvider = struct {
     close: *const fn (context: *anyopaque, fd: u32) FileSystemProviderError!void,
     read: *const fn (context: *anyopaque, fd: u32, position: usize, data: []u8, offset: usize, length: usize) FileSystemProviderError!usize,
     write: *const fn (context: *anyopaque, fd: u32, position: usize, data: []const u8, offset: usize, length: usize) FileSystemProviderError!usize,
-    watch: *const fn (context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!void,
+    watch: *const fn (context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!IDisposable,
+    on_did_watch_error: ?*Emitter([]const u8) = null,
     add_change_listener: *const fn (context: *anyopaque, listener: IFileChangeListener) void,
     remove_change_listener: *const fn (context: *anyopaque, listener: IFileChangeListener) void,
     capture_read_uri: ?*const fn (*anyopaque, std.Uri) anyerror!FileReadRequest = null,

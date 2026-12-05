@@ -414,18 +414,32 @@ cooperatively, so quitting does not wait for a large tree walk.
 `files.watcherExclude` (upstream defaults plus the user setting) and
 `files.watcherInclude` are wired.
 
-On macOS the recursive side uses the ported FSEvents backend
-(`src/vs/platform/files/node/watcher/parcel/watcherLib/fsevents.zig`), the
-backend VS Code's `@parcel/watcher` uses there. It runs a CFRunLoop thread and
-subscribes in constant time, so recursive watching needs no initial tree walk
-and no per-directory descriptors. FSEvents only watches directories, so
-non-recursive requests (the settings watcher and `NodeJSWatcher`) stay on
-kqueue; kqueue is also used when cross-compiling macOS watcher tests from a
-non-macOS host. FSEvents has no initial directory snapshot, so its first event
-for a pre-existing path can be `ADDED`; open editors treat `ADDED` and
-`UPDATED` the same way for content reloads. Large build caches should still be
-added to `files.watcherExclude`: the patterns are passed to the FSEvents
-stream's exclusion paths and filtered on the worker.
+The worker waits on native filesystem and control handles until the next
+debounce, throttle, snapshot, or suspension deadline. On macOS, CoreServices
+delivers FSEvents on a serial dispatch queue. A pipe wakes the worker and a
+synchronous queue barrier drains callbacks before stream state is freed.
+Recursive subscription takes constant time. The stream compares file birth
+times with the watch start time to classify ambiguous modifications. It passes
+up to eight literal exclusions to CoreServices and applies the full exclude
+list in the worker. Single-file native watches use kqueue on the parent and
+target. Builds targeting macOS from a host without the SDK also use kqueue
+for recursive watching and preserve the native spelling of Unicode paths.
+
+Linux shares inotify descriptors across overlapping watches and releases them
+when the last subscriber detaches. Windows uses 64 KiB overlapped directory
+reads and one-shot thread-pool waits to signal a shared readiness event.
+Teardown waits for cancellation to complete before releasing the buffer.
+
+Unchanged requests retain their subscriptions when workspace folders or
+configuration change. File requests and suspended paths can subscribe to an
+existing recursive watcher. Suspended requests without a covering watcher use
+a 5007 ms stat interval. Explicit recursive polling uses temporary snapshots.
+Changes are reported in the requested path namespace, including symlinked
+roots, and coalesced deletions precede additions and updates. The registered file service
+shares equivalent requests until the last consumer disposes its handle. The
+disk provider owns the native watcher client. Provider registrations forward
+watch errors and URI change events to the service. A private extension watch
+receives only its own correlated events.
 
 ## Node extension host (experimental)
 
@@ -1399,10 +1413,8 @@ in [terminal-ui.md](terminal-ui.md).
   `files.watcherExclude`/`files.watcherInclude` requests and is instantiated in
   the `AfterRestored` phase. The workspace watcher reloads clean open editors
   and marks SCM dirty; Explorer and Search still do not refresh on external
-  changes. The settings watcher remains an in-process non-recursive
-  `UniversalWatcher` owned by
-  `src/vs/workbench/services/configuration/browser/configurationService.zig`,
-  and `src/tui/app.zig` polls its fd alongside stdin.
+  changes. Settings and keybinding file watches use the same registered disk provider.
+  Their owners debounce reloads on the window dispatcher.
   `zig build test-watcher -Dwatcher-only=true` runs the watcher-only suite;
   `zig build check-watcher -Dwatcher-only=true -Dtarget=x86_64-windows` and
   `zig build check-watcher -Dwatcher-only=true -Dtarget=aarch64-macos` type-check the other
@@ -3084,10 +3096,9 @@ a palette item.
   stream case adapted to the synchronous terminal read) is ported. The disk
   provider (`platform/files/node/diskFileSystemProvider.zig`) implements the
   provider contract over `std.Io` (stat/readdir/read/write/append/delete/
-  rename/copy/open-read-write-close and operation change events), records
-  `watch` requests and filters host-forwarded watcher changes through
-  `deliverChanges`, and is tested directly, through `ProviderFileService` and
-  for watcher filtering. Appends write at the end of the existing file rather
+  rename/copy/open-read-write-close and operation change events) and owns
+  the universal watcher client. Native changes reach the registered file
+  service through the provider's normal change event. Appends write at the end of the existing file rather
   than reading and rewriting it; extension log RPC batches preserve message
   order and raw output offsets in a single append.
 

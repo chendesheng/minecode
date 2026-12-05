@@ -153,7 +153,7 @@ pub const SubscriptionCallback = struct {
 };
 
 pub const IRecursiveWatcherWithSubscribe = struct {
-    watcher: IRecursiveWatcher,
+    context: *anyopaque,
     subscribe_path: *const fn (context: *anyopaque, path: []const u8, callback: SubscriptionCallback) anyerror!?ListenerId,
     unsubscribe_path: *const fn (context: *anyopaque, id: ListenerId) void,
 };
@@ -299,6 +299,7 @@ pub fn coalesceEventsWithCase(
         }
     }.lessThan);
 
+    var kept: usize = 0;
     for (deleted.items) |change| {
         var ignored = false;
         for (deleted_paths.items) |deleted_path| {
@@ -309,11 +310,14 @@ pub fn coalesceEventsWithCase(
         }
         if (!ignored) {
             try deleted_paths.append(allocator, change.resource);
-            try add_or_change.append(change);
+            deleted.items[kept] = change;
+            kept += 1;
         }
     }
 
-    return try add_or_change.toOwnedSlice();
+    deleted.items.len = kept;
+    try deleted.appendSlice(add_or_change.items);
+    return try deleted.toOwnedSlice();
 }
 
 fn appendCoalesced(
@@ -411,4 +415,10 @@ test "parseWatcherPatterns: relative and globstar" {
     try std.testing.expect(parsed[0].matches("/users/data/src/foo.js"));
     try std.testing.expect(!parsed[0].matches("/users/data/src/bar/foo.js"));
     try std.testing.expect(parsed[1].matches("/users/data/src/bar/foo.ts"));
+}
+
+pub const pathEqual = files.pathEqual;
+
+pub fn minTimeout(a: ?u32, b: ?u32) ?u32 {
+    return @min(a orelse return b, b orelse return a);
 }

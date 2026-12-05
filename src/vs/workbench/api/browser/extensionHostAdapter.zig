@@ -831,7 +831,7 @@ pub const Extensions = struct {
         self.output_actor = .init(allocator, services.output_service, services.views, .{ .context = self, .set_visible_channel = setVisibleOutputChannel });
         errdefer self.output_actor.?.deinit();
         try self.output_actor.?.attach();
-        self.file_events_actor = .init(allocator, try services.file_watcher(services.common.context), services.file_service, .{ .context = self, .notify = notifyFileEvents });
+        self.file_events_actor = .init(allocator, services.file_service, .{ .context = self, .notify = notifyFileEvents });
         errdefer self.file_events_actor.?.deinit();
         try self.file_events_actor.?.attach();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
@@ -9726,17 +9726,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             // Real RelativePattern outside a workspace must start a native watch.
             try ext.host.executeContributedCommand("fixture.watchStart", &.{});
-            const watcher_service = workbench.file_watcher_service.?;
+            const disk = &workbench.disk_resource_provider;
             const watcher_actor = &ext.file_events_actor.?;
             const watch_channel = "extension-output-minecode.transport-fixture-#2-Watcher Events";
             const watch_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (time_compat.milliTimestamp(std.testing.io) < watch_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                if (watcher_actor.watches.count() == 1 and watcher_service.isReady() and workbench.output_service.getChannel(watch_channel) != null) break;
+                if (watcher_actor.watches.count() == 1 and disk.isWatchReady() and workbench.output_service.getChannel(watch_channel) != null) break;
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             try std.testing.expectEqual(@as(usize, 1), watcher_actor.watches.count());
-            try std.testing.expect(watcher_service.isReady());
+            try std.testing.expect(disk.isWatchReady());
             const watcher_steps = [_][]const u8{ "created example.watch", "changed example.watch", "deleted example.watch" };
             for (watcher_steps, 0..) |expected, index| {
                 switch (index) {

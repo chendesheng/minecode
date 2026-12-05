@@ -435,7 +435,9 @@ pub const GitFileSystemProvider = struct {
     fn unsupportedFdWrite(_: *anyopaque, _: u32, _: usize, _: []const u8, _: usize, _: usize) files.FileSystemProviderError!usize {
         return error.FileReadonly;
     }
-    fn watch(_: *anyopaque, _: []const u8, _: files.IWatchOptions) files.FileSystemProviderError!void {}
+    fn watch(_: *anyopaque, _: []const u8, _: files.IWatchOptions) files.FileSystemProviderError!@import("../../../vs/base/common/lifecycle.zig").IDisposable {
+        return .none;
+    }
 };
 
 test "Git file provider cache retains fresh resources and open working documents" {

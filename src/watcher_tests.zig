@@ -87,9 +87,14 @@ test "UniversalWatcher: recursive and non-recursive inotify events" {
 }
 
 fn common_now() i64 {
-    return std.Io.Timestamp.now(std.testing.io, .real).toMilliseconds();
+    return std.Io.Timestamp.now(std.testing.io, .awake).toMilliseconds();
 }
 comptime {
     _ = @import("./vs/platform/files/node/watcher/watcherStats.zig");
 }
-comptime {}
+comptime {
+    _ = @import("./vs/platform/files/test/common/watcher.test.zig");
+    _ = @import("./vs/platform/files/test/node/parcelWatcher.test.zig");
+    _ = @import("./vs/platform/files/test/node/nodejsWatcher.test.zig");
+    _ = @import("./vs/platform/files/test/node/watcherStats.test.zig");
+}
