@@ -320,7 +320,7 @@ pub const EditorService = struct {
                 break :blk_side try self.resolveDiffSide(io, resources.modified, modified_text, &created_modified);
             } else try self.resolveDiffSide(io, resources.modified, modified_text, &created_modified);
             const view = try editor_pane.DiffView.createWithSources(
-                factory,
+                .{ .view_factory = factory, .window = self.part.window },
                 self.part.allocator,
                 io,
                 .{

@@ -33,6 +33,27 @@ pub fn Tests(comptime View: type) type {
             }
             return null;
         }
+        test "diffEditorWidget: both inner editors inherit the window before contributions and models" {
+            const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+            const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
+            var window: Queue = .{ .io = testing.io };
+            const Contributions = struct {
+                fn install(editor: *Editor) !void {
+                    try testing.expect(editor.window_queue != null);
+                    try testing.expect(editor.in_diff_editor);
+                    try testing.expect(!editor.hasModel());
+                }
+            };
+            const widget = try DiffEditorWidget.createDetached(.{
+                .window = &window,
+                .view_factory = View.createHandle,
+                .install_contributions = Contributions.install,
+            }, testing.allocator, testing.io, 80, 8, .{});
+            defer widget.destroy();
+            try testing.expectEqual(&window, widget.original_editor.window_queue.?);
+            try testing.expectEqual(&window, widget.modified_editor.window_queue.?);
+        }
+
         test "diffEditorWidget: setDiffModel retains each unchanged code editor View and emits a single model change" {
             const a = testing.allocator;
             const EditorDocument = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
@@ -44,7 +65,7 @@ pub fn Tests(comptime View: type) type {
             defer first.release();
             const second = try EditorDocument.createFromText(a, testing.io, "second.txt", "another\nsecond\nthird", null);
             defer second.release();
-            const widget = try DiffEditorWidget.createDetached(editor_all.installContributions, View.createHandle, a, testing.io, 80, 8, .{});
+            const widget = try DiffEditorWidget.createDetached(.{ .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, a, testing.io, 80, 8, .{});
             defer widget.destroy();
             const original_control = widget.original_editor;
             const modified_control = widget.modified_editor;
@@ -908,7 +929,7 @@ pub fn Tests(comptime View: type) type {
                 source.deinit();
                 testing.allocator.destroy(source);
             }
-            const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "old\nend", "", "HEAD", "Working Tree", 80, 8, .{}, .{ .modified = source.document }, null);
+            const widget = try DiffEditorWidget.createWithModelSources(.{ .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, testing.allocator, testing.io, "old.txt", "working.txt", "old\nend", "", "HEAD", "Working Tree", 80, 8, .{}, .{ .modified = source.document }, null);
             defer widget.destroy();
             try testing.expectEqual(source.model, widget.modifiedModel());
             try testing.expect(widget.modified_editor != source);
@@ -947,7 +968,7 @@ pub fn Tests(comptime View: type) type {
             try model.startListening();
             const sources: DiffEditorWidget.ModelSources = .{ .original = original.document, .modified = modified.document, .view_model = &model };
             {
-                const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
+                const widget = try DiffEditorWidget.createWithModelSources(.{ .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
                 defer widget.destroy();
                 try testing.expectEqual(&model, widget.view_model);
                 try testing.expectEqual(@as(usize, 1), widget.changeCount());
@@ -957,7 +978,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 2), model.stateRef().?.mappings[0].line_range_mapping.modified.length());
             {
-                const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
+                const widget = try DiffEditorWidget.createWithModelSources(.{ .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
                 defer widget.destroy();
                 try testing.expectEqual(&model, widget.view_model);
                 {

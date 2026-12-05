@@ -265,11 +265,11 @@ pub const DiffView = struct {
         options: Options,
         computed: ?IDocumentDiff,
     ) !*Self {
-        return createWithSources(factory, allocator, io, model, original_text, modified_text, width, height, options, .{}, computed);
+        return createWithSources(.{ .view_factory = factory }, allocator, io, model, original_text, modified_text, width, height, options, .{}, computed);
     }
 
     pub fn createWithSources(
-        factory: *const fn (Allocator, *Editor) anyerror!*View,
+        host: DiffEditorWidget.Host,
         allocator: Allocator,
         io: Io,
         model: DiffEditorModel,
@@ -289,13 +289,13 @@ pub const DiffView = struct {
         defer allocator.free(title);
         const diff_input = try diff_editor_input.DiffEditorInput.init(allocator, title, null, original_input.interface(), modified_input.interface());
         errdefer diff_input.destroy();
-        return createResolved(factory, allocator, io, model, original_text, modified_text, width, height, options, original_input, modified_input, diff_input, computed);
+        return createResolved(host, allocator, io, model, original_text, modified_text, width, height, options, original_input, modified_input, diff_input, computed);
     }
 
     /// Mount the same TextDiffEditor pane for a deserialized DiffEditorInput.
     /// Both side inputs already belong to the composite and are adopted on
     /// success; no replacement model or synthetic resource is created.
-    pub fn createFromInput(factory: *const fn (Allocator, *Editor) anyerror!*View, allocator: Allocator, io: Io, composite: *diff_editor_input.DiffEditorInput, width: usize, height: usize, options: Options) !*Self {
+    pub fn createFromInput(host: DiffEditorWidget.Host, allocator: Allocator, io: Io, composite: *diff_editor_input.DiffEditorInput, width: usize, height: usize, options: Options) !*Self {
         const original = SideInput.fromInput(composite.original) orelse return error.UnsupportedDiffInput;
         const modified = SideInput.fromInput(composite.modified) orelse return error.UnsupportedDiffInput;
         const original_doc = original.resolve();
@@ -304,7 +304,7 @@ pub const DiffView = struct {
         defer original_text.deinit();
         var modified_text = try modified_doc.model.getValue(null, true);
         defer modified_text.deinit();
-        return createResolved(factory, allocator, io, .{
+        return createResolved(host, allocator, io, .{
             .original_path = original_doc.path,
             .modified_path = modified_doc.path,
             .original_label = composite.original.getName(),
@@ -312,7 +312,7 @@ pub const DiffView = struct {
         }, original_text.items, modified_text.items, width, height, options, original, modified, composite, null);
     }
 
-    fn createResolved(factory: *const fn (Allocator, *Editor) anyerror!*View, allocator: Allocator, io: Io, model: DiffEditorModel, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, original_input: SideInput, modified_input: SideInput, diff_input: *diff_editor_input.DiffEditorInput, computed: ?IDocumentDiff) !*Self {
+    fn createResolved(host: DiffEditorWidget.Host, allocator: Allocator, io: Io, model: DiffEditorModel, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, original_input: SideInput, modified_input: SideInput, diff_input: *diff_editor_input.DiffEditorInput, computed: ?IDocumentDiff) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
         const original_path = try allocator.dupe(u8, model.original_path);
@@ -324,10 +324,10 @@ pub const DiffView = struct {
         const modified_label = try allocator.dupe(u8, model.modified_label);
         errdefer allocator.free(modified_label);
         const valid_computed = if (computed != null and snapshotLinesEqual(allocator, original_input.resolve().model, original_text) and snapshotLinesEqual(allocator, modified_input.resolve().model, modified_text)) computed else null;
-        const widget = try DiffEditorWidget.createWithModelSources(null, factory, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
+        const widget = try DiffEditorWidget.createWithModelSources(host, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
         errdefer widget.destroy();
         self.* = .{
-            .factory = factory,
+            .factory = host.view_factory,
             .allocator = allocator,
             .io = io,
             .model = .{ .original_path = original_path, .modified_path = modified_path, .original_label = original_label, .modified_label = modified_label },

@@ -1725,6 +1725,11 @@ in [terminal-ui.md](terminal-ui.md).
 
 ### Diff editor
 
+VS Code constructs the original and modified code editors in sibling elements of
+one document. Minecode passes the owning terminal window’s dispatcher to both
+constructors before contributions are installed or models are attached. This
+applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
+
 - The diff editor view (`src/vs/editor/browser/widget/diffEditor/` plus
   `src/vs/workbench/browser/parts/editor/textDiffEditor.zig`) opens a
   side-by-side comparison from a changed SCM resource. Both sides retain

@@ -1697,6 +1697,7 @@ pub const TerminalWorkbench = struct {
         } else &.{} else &.{};
         self.previous_state = null;
         const panes = @import("../vs/workbench/browser/parts/editor/editorRestoration.zig").RestoredEditorPanes{
+            .window = &self.window_events,
             .view_factory = self.view_factory,
             .io = self.io,
             .width = self.cols,

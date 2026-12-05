@@ -2579,6 +2579,8 @@ but the sticky-header state remains. Child editor views paint through the
 normal diff renderer into clipped viewports; the shared CellGrid copies only
 intersecting rows without changing the child's layout or scroll coordinates.
 Each retained template owns its diff widget and both code editor widgets.
+Both editors inherit the template’s window dispatcher at construction, so
+contributions can schedule work before the template binds its first model.
 On unbind, the model-bound Views, cursor and feature registrations detach
 through the set-model lifecycle; on direct replacement, existing Views for
 unchanged sides remain attached. The URI model resolver owns shared model

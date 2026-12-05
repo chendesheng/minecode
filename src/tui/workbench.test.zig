@@ -1940,7 +1940,7 @@ test "Workbench: serialize and restore multiple editor inputs including a real f
     const original_file = pane.tabs.items[0].file_input.?;
     const modified_file = pane.tabs.items[1].file_input.?;
     const dimensions = pane.contentDimensions();
-    const diff = try DiffView.createWithSources(wb.view_factory, allocator, io, .{ .original_path = path_a, .modified_path = path_b, .original_label = "A", .modified_label = "B" }, original.items, modified.items, dimensions.width, dimensions.height, .{}, .{ .original = .{ .file = original_file }, .modified = .{ .file = modified_file } }, null);
+    const diff = try DiffView.createWithSources(.{ .view_factory = wb.view_factory, .window = &wb.window_events }, allocator, io, .{ .original_path = path_a, .modified_path = path_b, .original_label = "A", .modified_label = "B" }, original.items, modified.items, dimensions.width, dimensions.height, .{}, .{ .original = .{ .file = original_file }, .modified = .{ .file = modified_file } }, null);
     const tab = try Tab.initDiff(allocator, diff);
     _ = try wb.service.openEditor(tab.input, pane.group, .{ .open = .{ .pinned = true, .active = true } });
     try pane.addTab(tab);

@@ -22,12 +22,11 @@ pub const EmbeddedDiffEditorWidget = struct {
         var opts = options;
         opts.is_in_embedded_editor = true;
         const editor = parent.editor;
-        const widget = try Widget.createWithModelSources(editor.install_contributions, factory, allocator, editor.io, editor.path, editor.path, "", "", label, "Working Tree", editor.screen_width, 1, opts, .{ .original = original, .modified = editor.document }, computed);
+        const widget = try Widget.createWithModelSources(.{ .install_contributions = editor.install_contributions, .view_factory = factory, .window = queue }, allocator, editor.io, editor.path, editor.path, "", "", label, "Working Tree", editor.screen_width, 1, opts, .{ .original = original, .modified = editor.document }, computed);
         errdefer widget.destroy();
         self.* = .{ .allocator = allocator, .parent = parent, .widget = widget };
         if (editor.code_editor_service) |service| try widget.attachCodeEditorService(service);
         for ([_]*@import("../codeEditor/codeEditorWidgetTerminal.zig").Editor{ widget.original_editor, widget.modified_editor }) |child| {
-            child.attachWindow(queue);
             if (editor.code_editor_service) |service| try child.attachCodeEditorService(service, editor.contribution_services);
             child.attachLanguageServices(editor.language_features, editor.marker_service, editor.marker_decorations);
         }

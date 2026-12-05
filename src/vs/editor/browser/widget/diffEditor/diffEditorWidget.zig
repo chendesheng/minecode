@@ -9,7 +9,9 @@
 // moved-block connectors and overview ruler are DOM nodes on the widget's
 // dedicated retained chrome surface (`diffEditorChromeSurface.zig`); only the
 // two editor line grids and the accessible viewer remain cell content.
-// True-inline text uses shared injected-text projection.
+// True-inline text uses shared injected-text projection. The two sibling DOM
+// containers upstream share an owning window. The terminal supplies that
+// window’s dispatcher when constructing each inner editor.
 const ICodeEditor = @import("../../editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
@@ -435,7 +437,7 @@ pub const DiffEditorWidget = struct {
         options: Options,
         computed: ?IDocumentDiff,
     ) !*Self {
-        return createWithModelSources(install, factory, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, .{}, computed);
+        return createWithModelSources(.{ .install_contributions = install, .view_factory = factory }, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, .{}, computed);
     }
 
     /// Create independently owned inner editor views over resolved model
@@ -448,9 +450,14 @@ pub const DiffEditorWidget = struct {
         view_model: ?*DiffEditorViewModel = null,
     };
 
+    pub const Host = struct {
+        view_factory: editor_view.EditorViewFactory,
+        window: ?*window_dispatch.Queue = null,
+        install_contributions: ?Editor.InstallContributions = null,
+    };
+
     pub fn createWithModelSources(
-        install: ?Editor.InstallContributions,
-        factory: *const fn (Allocator, *Editor) anyerror!*View,
+        host: Host,
         allocator: Allocator,
         io: Io,
         original_path: []const u8,
@@ -469,7 +476,7 @@ pub const DiffEditorWidget = struct {
         defer if (sources.original == null) original_document.release();
         const modified_document = sources.modified orelse try EditorDocument.createFromText(allocator, io, modified_path, modified_text, null);
         defer if (sources.modified == null) modified_document.release();
-        const self = try createDetached(install, factory, allocator, io, width, height, options);
+        const self = try createDetached(host, allocator, io, width, height, options);
         errdefer self.destroy();
         try self.setDiffModel(.{
             .original = original_document,
@@ -491,8 +498,7 @@ pub const DiffEditorWidget = struct {
     /// the currently attached diff model. The native View/feature
     /// registrations have the shorter model attachment lifetime.
     pub fn createDetached(
-        install: ?Editor.InstallContributions,
-        factory: *const fn (Allocator, *Editor) anyerror!*View,
+        host: Host,
         allocator: Allocator,
         io: Io,
         width: usize,
@@ -501,11 +507,14 @@ pub const DiffEditorWidget = struct {
     ) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
-        const original = try Editor.createDetached(allocator, io, width, height, .{ .contributions = if (install) |callback| .{ .custom = callback } else .registered });
+        const inner_options: Editor.CreateOptions = .{
+            .in_diff_editor = true,
+            .window = host.window,
+            .contributions = if (host.install_contributions) |callback| .{ .custom = callback } else .registered,
+        };
+        const original = try Editor.createDetached(allocator, io, width, height, inner_options);
         errdefer destroyEditor(original);
-        const modified = try Editor.createDetached(allocator, io, width, height, .{ .contributions = if (install) |callback| .{ .custom = callback } else .registered });
-        original.in_diff_editor = true;
-        modified.in_diff_editor = true;
+        const modified = try Editor.createDetached(allocator, io, width, height, inner_options);
         errdefer destroyEditor(modified);
         const options_observable = try observableModule.observableValue(Options, void, allocator, "DiffEditorWidget.options", options.normalize(), null);
         errdefer options_observable.destroy();
@@ -526,7 +535,7 @@ pub const DiffEditorWidget = struct {
         self.* = .{
             .allocator = allocator,
             .io = io,
-            .view_factory = factory,
+            .view_factory = host.view_factory,
             .original_path = &.{},
             .modified_path = &.{},
             .original_label = &.{},
@@ -554,6 +563,7 @@ pub const DiffEditorWidget = struct {
             .show_moves_observable = show_moves_observable,
             .use_true_inline_view_observable = use_true_inline_view_observable,
         };
+        if (host.window) |window| self.bindWindowFeatures(window);
         return self;
     }
 
@@ -748,7 +758,7 @@ pub const DiffEditorWidget = struct {
         errdefer self.overview.deinit(original_editor, modified_editor);
         try self.hide_unchanged.init(allocator, self.view_model, &self.zones, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), normalized_options);
         errdefer self.hide_unchanged.deinit();
-        if (self.smooth_resize.scheduler.queue) |window| self.attachModelPointerCapture(window);
+        if (self.original_editor.window_queue) |window| self.attachModelPointerCapture(window);
         try self.revert_buttons.init(allocator, self.view_model, modified_editor, modified_view.terminal_view_host, .{ .context = self, .revert = revertMarginChange });
         errdefer self.revert_buttons.deinit();
         try self.moved_blocks.init(allocator, self.view_model, &self.zones, original_editor, original_view.viewZones(), modified_editor, modified_view.viewZones(), self, onMoveWidthChanged, onCompareMove);
@@ -1093,8 +1103,13 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn attachWindow(self: *Self, window: *window_dispatch.Queue) void {
+        if (self.sash.capture_window == window) return;
         self.original_editor.attachWindow(window);
         self.modified_editor.attachWindow(window);
+        self.bindWindowFeatures(window);
+    }
+
+    fn bindWindowFeatures(self: *Self, window: *window_dispatch.Queue) void {
         self.smooth_resize.attach(window) catch {};
         self.sash.attachWindow(window, .{ .context = self, .layout = &self.sash_layout, .geometry = captureSashGeometry, .changed = capturedSashChanged });
         if (self.hasModel()) self.attachModelPointerCapture(window);
@@ -1404,7 +1419,7 @@ pub const DiffEditorWidget = struct {
         self.zones.init(self.allocator, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.modified_view.terminal_view_host, self.modified_view.lineStyleFunction(), self.modified_view.decorationBitsFunction(), self.currentOptions().render_indicators, diff_state.mappings);
         self.zones.setRevertHandler(self, revertZoneArrow);
         try self.hide_unchanged.init(self.allocator, self.view_model, &self.zones, self.original_editor, self.original_view.viewZones(), self.modified_editor, self.modified_view.viewZones(), self.currentOptions());
-        if (self.smooth_resize.scheduler.queue) |window| self.attachModelPointerCapture(window);
+        if (self.original_editor.window_queue) |window| self.attachModelPointerCapture(window);
         self.hide_unchanged.setScrollAnchors(self.original_scroll_anchor, self.modified_scroll_anchor);
         if (self.breadcrumbs_factory) |factory| try self.hide_unchanged.attachBreadcrumbs(factory);
         try self.revert_buttons.init(self.allocator, self.view_model, self.modified_editor, self.modified_view.terminal_view_host, .{ .context = self, .revert = revertMarginChange });

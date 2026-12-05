@@ -712,8 +712,7 @@ pub const DiffEditorItemTemplate = struct {
         errdefer self.header.deinit();
         errdefer self.virtualized_template.deinit();
         try self.buildHeader();
-        self.editor = try Widget.createDetached(host.install_contributions, host.view_factory, allocator, io, config.width, 1, .{});
-        self.editor.attachWindow(queue);
+        self.editor = try Widget.createDetached(.{ .install_contributions = host.install_contributions, .view_factory = host.view_factory, .window = queue }, allocator, io, config.width, 1, .{});
         return self;
     }
     pub fn destroy(self: *Self) void {

@@ -493,6 +493,8 @@ pub const Editor = struct {
     };
 
     pub const CreateOptions = struct {
+        in_diff_editor: bool = false,
+        window: ?*window_dispatch.Queue = null,
         contributions: ContributionsMode = .registered,
         reserve_scrollbar: bool = false,
         resource: ?std.Uri = null,
@@ -642,6 +644,8 @@ pub const Editor = struct {
             .scroll_listeners = .empty,
             .working_copy_save_listeners = .empty,
             .on_did_change_color_theme = .init(allocator),
+            .in_diff_editor = options.in_diff_editor,
+            .window_queue = options.window,
             .on_did_change_window = .init(allocator),
             .on_will_change_model = .init(allocator),
             .on_did_change_contribution_services = .init(allocator),

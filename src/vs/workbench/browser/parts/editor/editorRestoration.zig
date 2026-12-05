@@ -17,6 +17,7 @@ const EditorViewFactory = @import("editorPane.zig").EditorViewFactory;
 /// active, pinned, sticky and preview selections.
 pub const RestoredEditorPanes = struct {
     view_factory: EditorViewFactory,
+    window: *@import("../../../../base/common/windowDispatch.zig").Queue,
     io: Io,
     width: usize,
     height: usize,
@@ -34,7 +35,7 @@ pub const RestoredEditorPanes = struct {
             return try descriptor.createPane(input, .{ .width = self.width, .height = self.height, .restoring = true, .preserve_focus = true });
         }
         if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff_input| {
-            const diff = try DiffView.createFromInput(self.view_factory, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
+            const diff = try DiffView.createFromInput(.{ .view_factory = self.view_factory, .window = self.window }, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
             return try Tab.initDiff(allocator, diff);
         }
         if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return null;

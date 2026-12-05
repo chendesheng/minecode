@@ -37,7 +37,7 @@ pub fn Tests(comptime View: type) type {
             }
             const file = try FileInput.init(allocator, source.document);
             defer file.deinit();
-            const view = try DiffView.createWithSources(View.createHandle, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);
+            const view = try DiffView.createWithSources(.{ .view_factory = View.createHandle }, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);
             defer view.destroy();
             try testing.expectEqual(source.model, view.widget.modifiedModel());
             try testing.expect(!view.widget.modified_editor.isReadOnly());
