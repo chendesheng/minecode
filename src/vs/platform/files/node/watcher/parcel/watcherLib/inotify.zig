@@ -325,3 +325,38 @@ test "inotify shares kernel watches, prunes exclusions, and watches moved-in chi
     defer a.free(info);
     try std.testing.expect(std.mem.indexOf(u8, info, "inotify wd:") == null);
 }
+
+test "inotify skips an unreadable descendant and keeps watching its sibling" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "unreadable/nested");
+    try tmp.dir.createDirPath(io, "sibling");
+    var denied = try tmp.dir.openDir(io, "unreadable", .{ .iterate = true });
+    defer denied.close(io);
+    try denied.setPermissions(io, .fromMode(0));
+    defer denied.setPermissions(io, .fromMode(0o700)) catch {};
+    // Privileged test runners may traverse directories irrespective of mode.
+    if (tmp.dir.openDir(io, "unreadable", .{ .iterate = true })) |opened| {
+        var accessible = opened;
+        accessible.close(io);
+        return error.SkipZigTest;
+    } else |err| switch (err) {
+        error.AccessDenied, error.PermissionDenied => {},
+        else => return err,
+    }
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    var backend = try Backend.init(a, io);
+    defer backend.deinit();
+    const watcher = try Watcher.init(a, io, root, &.{}, true);
+    defer watcher.deinit();
+    try backend.subscribe(watcher);
+    defer backend.unsubscribe(watcher);
+    try tmp.dir.writeFile(io, .{ .sub_path = "sibling/change", .data = "" });
+    _ = try backend.poll(100);
+    const path = try tmp.dir.realPathFileAlloc(io, "sibling/change", a);
+    defer a.free(path);
+    try std.testing.expect(!watcher.failed and watcher.tree.find(path) != null);
+}

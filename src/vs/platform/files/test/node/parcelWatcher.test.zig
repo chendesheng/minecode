@@ -211,3 +211,29 @@ test "recursive root deletion enters polling suspension and resumes on recreatio
     try std.testing.expectEqual(files.FileChangeType.ADDED, probe.last.?);
     try std.testing.expectEqual(.active, w.isSuspended(&req));
 }
+
+test "native recursive watcher suspends on root deletion and restarts after recreation" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "root");
+    const root = try tmp.dir.realPathFileAlloc(io, "root", a);
+    defer a.free(root);
+    const watcher = try parcel.ParcelWatcher.init(a, io, .{});
+    defer watcher.deinit();
+    const req = request(root);
+    try watcher.watch(&.{req});
+    try tmp.dir.deleteDir(io, "root");
+    const deadline = nowMs() + 5000;
+    while (watcher.isSuspended(&req) == .active and nowMs() < deadline) {
+        _ = try watcher.poll(nowMs());
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try std.testing.expectEqual(.suspended_polling, watcher.isSuspended(&req));
+    _ = try watcher.poll(nowMs() + 1000);
+    try tmp.dir.createDirPath(io, "root");
+    _ = try watcher.poll(nowMs() + 6000);
+    try std.testing.expectEqual(.active, watcher.isSuspended(&req));
+    try std.testing.expectEqual(@as(usize, 1), watcher.instances.items.len);
+}

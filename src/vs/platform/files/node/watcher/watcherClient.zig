@@ -516,3 +516,34 @@ test "watcher client keeps long errors, logs failures and rejects watches after 
     client.stop();
     try std.testing.expectError(error.WatcherStopped, client.watch(&.{}));
 }
+
+test "watcher client retains verbose traces after restarting an active watcher" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const client = try UniversalWatcherClient.init(a);
+    defer client.deinit();
+    const Probe = struct {
+        starts: usize = 0,
+        fn log(message: ILogMessage, self: *@This()) !void {
+            if (message.type == .trace and std.mem.indexOf(u8, message.message, "[File Watcher (node.js)] Started watching") != null) self.starts += 1;
+        }
+    };
+    var probe = Probe{};
+    _ = try client.on_log.listen(&probe, Probe.log);
+    client.setVerboseLogging(true);
+    try client.watch(&.{.{ .path = root, .recursive = false }});
+    for (1..3) |expected| {
+        const deadline = nowMs(io) + 5000;
+        while (probe.starts < expected and nowMs(io) < deadline) {
+            _ = client.poll();
+            try io.sleep(.fromMilliseconds(5), .awake);
+        }
+        try std.testing.expectEqual(expected, probe.starts);
+        if (expected == 1) client.pushError("unexpected watcher failure (EUNKNOWN)", .{}, false);
+    }
+    try std.testing.expectEqual(@as(usize, 1), client.restart_count);
+}

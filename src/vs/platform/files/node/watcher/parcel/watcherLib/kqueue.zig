@@ -182,17 +182,11 @@ pub const Backend = struct {
 
     pub fn poll(self: *Backend, now_ms: i64) !bool {
         var events: [128]std.posix.Kevent = undefined;
-        var timeout = std.posix.timespec{ .sec = 0, .nsec = 0 };
-        var no_changes: [1]std.c.Kevent = undefined;
-        const count = while (true) {
-            const rc = std.c.kevent(self.kq, &no_changes, 0, &events, events.len, &timeout);
-            if (rc >= 0) break rc;
-            if (std.posix.errno(rc) != .INTR) return error.KqueuePollFailed;
-        };
+        const count = try readEvents(self.kq, &events, readKqueue);
 
         var changed = false;
         var index: usize = 0;
-        while (index < @as(usize, @intCast(count))) : (index += 1) {
+        while (index < count) : (index += 1) {
             const event = events[index];
             const binding_index = self.findBinding(@intCast(event.ident)) orelse continue;
             const binding = self.bindings.items[binding_index];
@@ -346,6 +340,36 @@ pub const Backend = struct {
         self.allocator.free(binding.path);
     }
 };
+
+fn readKqueue(fd: posix.fd_t, events: []std.c.Kevent) c_int {
+    const timeout = posix.timespec{ .sec = 0, .nsec = 0 };
+    var no_changes: [1]std.c.Kevent = undefined;
+    return std.c.kevent(fd, &no_changes, 0, events.ptr, @intCast(events.len), &timeout);
+}
+
+fn readEvents(queue: anytype, events: []std.c.Kevent, comptime read: anytype) !usize {
+    while (true) {
+        const rc = read(queue, events);
+        if (rc >= 0) return @intCast(rc);
+        if (posix.errno(rc) != .INTR) return error.KqueuePollFailed;
+    }
+}
+
+test "kqueue retries an interrupted event read" {
+    const InterruptedRead = struct {
+        calls: usize = 0,
+        fn read(self: *@This(), _: []std.c.Kevent) c_int {
+            self.calls += 1;
+            if (self.calls > 1) return 1;
+            std.c._errno().* = @backingInt(posix.E.INTR);
+            return -1;
+        }
+    };
+    var reader = InterruptedRead{};
+    var events: [1]std.c.Kevent = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try readEvents(&reader, &events, InterruptedRead.read));
+    try std.testing.expectEqual(@as(usize, 2), reader.calls);
+}
 
 fn mtimeNs(timestamp: Io.Timestamp) i64 {
     return @intCast(timestamp.toNanoseconds());
