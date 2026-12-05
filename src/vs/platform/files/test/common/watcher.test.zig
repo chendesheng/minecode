@@ -153,3 +153,15 @@ fn hasChange(changes: []const files.FileChange, path: []const u8, kind: files.Fi
     }
     return false;
 }
+
+test "event coalescer emits top-level deletes before additions and updates" {
+    const result = try common.coalesceEventsWithCase(std.testing.allocator, &.{
+        .{ .type = .ADDED, .resource = "/new" },      .{ .type = .DELETED, .resource = "/gone/child" },
+        .{ .type = .UPDATED, .resource = "/edited" }, .{ .type = .DELETED, .resource = "/gone" },
+    }, false);
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqual(@as(usize, 3), result.len);
+    try std.testing.expectEqualStrings("/gone", result[0].resource);
+    try std.testing.expectEqualStrings("/new", result[1].resource);
+    try std.testing.expectEqualStrings("/edited", result[2].resource);
+}

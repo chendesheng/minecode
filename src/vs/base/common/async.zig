@@ -14,6 +14,12 @@ pub fn nowMs(io: std.Io) i64 {
     return std.Io.Timestamp.now(io, .real).toMilliseconds();
 }
 
+/// Watcher deadlines run on elapsed awake time. Window deadlines use the
+/// window dispatcher clock supplied by nowMs.
+pub fn monotonicNowMs(io: std.Io) i64 {
+    return std.Io.Timestamp.now(io, .awake).toMilliseconds();
+}
+
 pub const Continuation = struct {
     context: *anyopaque,
     run: *const fn (*anyopaque) anyerror!void,

@@ -25,17 +25,28 @@ pub fn computeStats(
     defer output.deinit();
     const writer = &output.writer;
 
+    const sorted = try allocator.dupe(WatchRequest, requests);
+    defer allocator.free(sorted);
+    std.mem.sort(WatchRequest, sorted, {}, struct {
+        fn less(_: void, a: WatchRequest, b: WatchRequest) bool {
+            return std.mem.lessThan(u8, a.path, b.path);
+        }
+    }.less);
+    var recursive_polling: usize = 0;
+    var non_recursive_polling: usize = 0;
     var recursive_total: usize = 0;
     var recursive_suspended: usize = 0;
     var non_recursive_total: usize = 0;
     var non_recursive_suspended: usize = 0;
 
-    for (requests) |request| {
+    for (sorted) |request| {
         if (request.recursive) {
             recursive_total += 1;
+            if (recursive.isSuspended(&request) == .suspended_polling) recursive_polling += 1;
             if (recursive.isSuspended(&request) != .active) recursive_suspended += 1;
         } else {
             non_recursive_total += 1;
+            if (non_recursive.isSuspended(&request) == .suspended_polling) non_recursive_polling += 1;
             if (non_recursive.isSuspended(&request) != .active) non_recursive_suspended += 1;
         }
     }
@@ -49,10 +60,11 @@ pub fn computeStats(
         if (instance.stopped) recursive_stopped += 1;
     }
 
+    var reused: usize = 0;
     var non_recursive_active: usize = 0;
     var non_recursive_failed: usize = 0;
     for (non_recursive.instances.items) |instance| {
-        if (!instance.failed) non_recursive_active += 1;
+        if (instance.reused != null) reused += 1 else if (!instance.failed) non_recursive_active += 1;
         if (instance.failed) non_recursive_failed += 1;
     }
 
@@ -60,29 +72,45 @@ pub fn computeStats(
         \\[File Watcher] request stats:
         \\
         \\[Summary]
-        \\- Recursive Requests:     total: {d}, suspended: {d}, failed: {d}
-        \\- Non-Recursive Requests: total: {d}, suspended: {d}
+        \\- Recursive Requests:     total: {d}, suspended: {d}, polling: {d}, failed: {d}
+        \\- Non-Recursive Requests: total: {d}, suspended: {d}, polling: {d}
         \\- Recursive Watchers:     total: {d}, active: {d}, failed: {d}, stopped: {d}
-        \\- Non-Recursive Watchers: total: {d}, active: {d}, failed: {d}
+        \\- Non-Recursive Watchers: total: {d}, active: {d}, failed: {d}, reusing: {d}
+        \\- I/O Handles Impact:     total: {d}
         \\
     , .{
-        recursive_total,                   recursive_suspended,     failed_recursive_requests,
-        non_recursive_total,               non_recursive_suspended, recursive.instances.items.len,
-        recursive_active,                  recursive_failed,        recursive_stopped,
-        non_recursive.instances.items.len, non_recursive_active,    non_recursive_failed,
+        recursive_total,      recursive_suspended,     recursive_polling,     failed_recursive_requests,
+        non_recursive_total,  non_recursive_suspended, non_recursive_polling, recursive.instances.items.len,
+        recursive_active,     recursive_failed,        recursive_stopped,     non_recursive.instances.items.len,
+        non_recursive_active, non_recursive_failed,    reused,                recursive_polling + non_recursive_polling + recursive_active + non_recursive_active,
     });
 
     try writer.writeAll("\n[Recursive Requests]\n");
-    for (requests) |request| {
+    for (sorted) |request| {
         if (!request.recursive) continue;
         try writeRequest(writer, &request, recursive.isSuspended(&request));
     }
     try writer.writeAll("\n[Non-Recursive Requests]\n");
-    for (requests) |request| {
+    for (sorted) |request| {
         if (request.recursive) continue;
         try writeRequest(writer, &request, non_recursive.isSuspended(&request));
     }
-    try writer.writeAll("\n");
+    inline for (.{ recursive, non_recursive }, .{ true, false }) |watcher, is_recursive| {
+        try writer.writeAll(if (is_recursive) "\n[Recursive Watchers]\n" else "\n[Non-Recursive Watchers]\n");
+        const Instance = @TypeOf(watcher.instances.items[0]);
+        const ordered = try allocator.dupe(Instance, watcher.instances.items);
+        defer allocator.free(ordered);
+        std.mem.sort(Instance, ordered, {}, struct {
+            fn less(_: void, a: Instance, b: Instance) bool {
+                return std.mem.lessThan(u8, a.request.path, b.request.path);
+            }
+        }.less);
+        for (ordered) |instance| {
+            if (instance.failed) try writer.writeAll(" [FAILED]");
+            if (!is_recursive and instance.reused != null) try writer.writeAll(" [REUSING]");
+            try writeRequest(writer, instance.request, watcher.isSuspended(instance.request));
+        }
+    }
     return try output.toOwnedSlice();
 }
 

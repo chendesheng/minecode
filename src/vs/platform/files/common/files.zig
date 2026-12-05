@@ -70,7 +70,7 @@ fn startsWithIgnoreCaseOrExact(path: []const u8, prefix: []const u8, ignore_case
     return std.mem.startsWith(u8, path, prefix);
 }
 
-fn pathEqual(a: []const u8, b: []const u8, ignore_case: bool) bool {
+pub fn pathEqual(a: []const u8, b: []const u8, ignore_case: bool) bool {
     if (ignore_case) return std.ascii.eqlIgnoreCase(a, b);
     return std.mem.eql(u8, a, b);
 }
