@@ -116,6 +116,10 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "scripts/check-workbench.zig",
+        "scripts/check-workbench-fixtures.zig",
+        "scripts/workbench-imports.txt",
+        "scripts/workbench-sub-layer-imports.txt",
         // For example...
         //"LICENSE",
         //"README.md",

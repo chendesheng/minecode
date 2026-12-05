@@ -18,6 +18,14 @@ Production imports between different top-level folders at port revision `26b69d0
 
 The Zig `code` folder currently contains the CLI. Upstream’s `code → workbench` imports belong to browser and Electron entry points. Compare dependencies as their corresponding features are ported. Audit test edges separately: upstream’s base action-bar test imports a platform quick-input helper, and workbench component fixtures import sessions. [Upstream browser entry point](../vscode/src/vs/code/browser/workbench/workbench.ts) · [Action-bar test](../vscode/src/vs/base/test/browser/actionbar.test.ts) · [Workbench fixture](../vscode/src/vs/workbench/test/browser/componentFixtures/sessions/accountMenu.fixture.ts)
 
+Both `zig build test` and `zig build check-workbench` scan literal Zig
+file imports and test all 49 directions in the table. The port enforces
+the upstream directions for production files, test files and inline tests.
+Platform can depend on base. The agent-host diff worker is absent.
+Base, platform and editor may also use the shared Zig helpers in
+`src/support/`. Those helpers can import files only within that folder.
+Named package dependencies such as `std` and `ui` are outside this file-import matrix.
+
 ## Editor baseline
 
 At port revision `c01640a0`, a scan of literal Zig imports found 30 workbench references in 16 editor files outside test and fixture paths. Of those references, 28 are in production code and two are in inline test blocks. Five additional test and harness files contain ten references, for 40 references across 21 files in total. The corresponding production TypeScript scan at VS Code revision `e31c2e52` found zero direct references.

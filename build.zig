@@ -107,7 +107,13 @@ pub fn build(b: *std.Build) void {
     });
     const check = b.addRunArtifact(boundary_check);
     check.setCwd(b.path("."));
-    b.step("check-workbench", "Check workbench composition and import boundaries").dependOn(&check.step);
+    // The checker reads the worktree at runtime, including unregistered files.
+    check.has_side_effects = true;
+    const boundaries = b.step("check-workbench", "Check workbench composition and import boundaries");
+    boundaries.dependOn(&check.step);
+    const policy_tests = b.addTest(.{ .root_module = boundary_check.root_module });
+    boundaries.dependOn(&b.addRunArtifact(policy_tests).step);
+    @import("scripts/check-workbench-fixtures.zig").addTests(b, boundaries, boundary_check);
 
     const target = @import("ui").windowTarget(b);
 
@@ -288,7 +294,8 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        const tests = setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        tests.dependOn(boundaries);
     }
 
     setupWatcherTests(b, target, optimize, codegen, ui);
@@ -1127,7 +1134,7 @@ fn addFocusedTestRuns(
     }
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) void {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
         []const u8,
@@ -1776,4 +1783,5 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const textmate_bench_step = b.step("bench-textmate", "Run the vscode-textmate tokenization benchmarks");
     textmate_bench_step.dependOn(&run_textmate_bench.step);
     test_step.dependOn(&textmate_bench_exe.step);
+    return test_step;
 }
