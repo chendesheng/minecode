@@ -18,6 +18,7 @@
 // reader then waits for the rest of the wrapper instead of cancelling.
 
 const std = @import("std");
+const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -26,24 +27,8 @@ const search = @import("../common/search.zig");
 
 pub const rg_executable = "rg";
 
-/// Spawn option that puts ripgrep in its own process group on POSIX. Zero is
-/// `setpgid(0, 0)` / `POSIX_SPAWN_SETPGROUP`, making the child the group
-/// leader. Windows has no equivalent here, so the child is killed directly.
+/// Ripgrep runs in a private process group on POSIX and an owned job on Windows.
 pub const child_process_group: ?std.posix.pid_t = if (builtin.os.tag == .windows) null else 0;
-
-/// Kills a ripgrep child spawned with `child_process_group` and reaps it.
-pub fn killChild(child: *std.process.Child, io: Io) void {
-    switch (builtin.os.tag) {
-        .windows => {},
-        else => {
-            if (child.id) |id| {
-                const pid: std.posix.pid_t = @intCast(id);
-                std.posix.kill(-pid, .TERM) catch {};
-            }
-        },
-    }
-    child.kill(io);
-}
 
 /// The number of symbolic link loops a single ripgrep run may report before we
 /// stop following symbolic links, mirroring upstream.
@@ -80,12 +65,12 @@ pub const Args = struct {
 pub const Spawned = struct {
     allocator: Allocator,
     io: Io,
-    child: std.process.Child,
+    child: processes.ChildProcess,
     args: Args,
     cwd: []u8,
 
     pub fn deinit(self: *Spawned) void {
-        if (self.child.id != null) killChild(&self.child, self.io);
+        self.child.killAndWait(self.io);
         self.args.deinit();
         self.allocator.free(self.cwd);
     }
@@ -204,7 +189,7 @@ pub fn spawn(
     try argv.append(allocator, rg_path);
     try argv.appendSlice(allocator, args.args);
 
-    var child = std.process.spawn(io, .{
+    var child = processes.spawn(io, .{
         .argv = argv.items,
         .cwd = .{ .path = cwd },
         .stdin = .ignore,
@@ -216,7 +201,7 @@ pub fn spawn(
         error.FileNotFound => return error.RipgrepNotFound,
         else => return err,
     };
-    errdefer if (child.id != null) killChild(&child, io);
+    errdefer child.killAndWait(io);
 
     if (child.stdout == null or child.stderr == null) return error.RipgrepPipeFailure;
 

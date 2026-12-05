@@ -33,6 +33,7 @@
 //   repository is not a hard disable: `discover` returns null so another
 //   workspace folder can still be opened.
 const std = @import("std");
+const processes = @import("../../../vs/base/node/processes.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const WorkerIo = @import("ui").WorkerIo;
@@ -201,13 +202,13 @@ const RunFailure = error{
 
 /// Cancellation shared between the window thread and one operation's Git
 /// reader. The operation registers the child process while it reads its pipes;
-/// `cancel` terminates that child directly, which makes the blocked pipe read
-/// finish without cancelling the WorkerIo future itself.
+/// `cancel` signals the running command (its whole job on Windows) while
+/// the WorkerIo reader retains ownership of the pipes and reaps the child.
 pub const ProcessCancellation = struct {
-    /// The critical sections only publish a pointer or signal one process, so
+    /// The critical sections only publish a pointer or request termination, so
     /// a small spin lock avoids pulling a window Io into the Git reader.
     locked: std.atomic.Value(bool) = .init(false),
-    child: ?*std.process.Child = null,
+    child: ?*processes.ChildProcess = null,
     canceled: bool = false,
 
     fn acquire(self: *ProcessCancellation) void {
@@ -223,12 +224,7 @@ pub const ProcessCancellation = struct {
         defer self.release();
         self.canceled = true;
         const child = self.child orelse return;
-        const id = child.id orelse return;
-        if (builtin.os.tag == .windows) {
-            _ = std.os.windows.ntdll.NtTerminateProcess(id, @fromBackingInt(1));
-        } else {
-            std.posix.kill(id, std.posix.SIG.TERM) catch {};
-        }
+        _ = child.kill();
     }
 
     pub fn isCanceled(self: *ProcessCancellation) bool {
@@ -237,7 +233,7 @@ pub const ProcessCancellation = struct {
         return self.canceled;
     }
 
-    fn register(self: *ProcessCancellation, child: *std.process.Child) bool {
+    fn register(self: *ProcessCancellation, child: *processes.ChildProcess) bool {
         self.acquire();
         defer self.release();
         if (self.canceled) return false;
@@ -453,7 +449,7 @@ pub const Git = struct {
     }
 
     /// Same contract as `std.process.run`, with an optional cooperative
-    /// cancellation that can terminate the child directly. The spawn also
+    /// cancellation that can signal the running command. The spawn also
     /// suspends this process's unrelated handle inheritance on Windows.
     fn runCancelable(
         self: *Git,
@@ -479,7 +475,7 @@ pub const Git = struct {
         cwd: []const u8,
         stdout_limit: usize,
     ) !std.process.RunResult {
-        var child = try std.process.spawn(io, .{
+        var child = try processes.spawn(io, .{
             .argv = argv,
             .cwd = .{ .path = cwd },
             .progress_node = std.Progress.Node.none,
@@ -488,7 +484,7 @@ pub const Git = struct {
             .stdout = .pipe,
             .stderr = .pipe,
         });
-        defer child.kill(io);
+        defer child.killAndWait(io);
         if (cancellation) |state| {
             if (!state.register(&child)) return error.Canceled;
         }
@@ -1609,12 +1605,12 @@ pub const Git = struct {
     }
 
     fn runWithInputOnBackend(allocator: Allocator, io: std.Io, timeout: std.Io.Timeout, argv: []const []const u8, cwd: []const u8, data: []const u8) !std.process.RunResult {
-        var child = try std.process.spawn(io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
-        defer child.kill(io);
+        var child = try processes.spawn(io, .{ .argv = argv, .cwd = .{ .path = cwd }, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe });
+        defer child.killAndWait(io);
         var writer = try io.concurrent(writeChildInput, .{ io, child.stdin.?, data });
         child.stdin = null; // writer owns and closes its end
         defer writer.cancel(io) catch {};
-        errdefer child.kill(io);
+        errdefer child.killAndWait(io);
         var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
         var reader: std.Io.File.MultiReader = undefined;
         reader.init(allocator, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });

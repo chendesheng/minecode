@@ -75,6 +75,18 @@ for the real extension host. Upstream files are never modified. Behavior is
 ported into `src/vs/...` at the mirrored upstream path, and built-in
 extension sources into `src/extensions/...` mirroring `vscode/extensions/...`.
 
+Native command owners use `vs/base/node/processes.zig`. As with Node,
+`spawn` returns a `ChildProcess` with piped streams when requested, and
+`kill()` reports whether the termination request succeeded. `wait(io)` reaps
+the child and returns its exit status. `killAndWait(io)` also handles cleanup
+on cancellation and error paths. On Windows, Git, ripgrep, Markdown rendering,
+the extension host, and ConPTY attach each launch to its own Job Object before
+resuming its primary thread. Explicit cancellation terminates the job,
+including descendants launched by wrappers. Normal completion releases the
+job handle so helpers with an independent lifetime can continue. Upstream's
+shared `vs/base/node/processes.ts` uses `taskkill /T` for Windows tree
+termination. The Zig implementation holds the job handle from launch.
+
 The pinned upstream tree is the specification. A similar-looking terminal UI,
 a passing test or a smaller shell file is not fidelity on its own. New feature
 work follows the upstream owner, service, registry, contribution and lifecycle

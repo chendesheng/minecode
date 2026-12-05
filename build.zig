@@ -151,14 +151,15 @@ pub fn build(b: *std.Build) void {
     const process_tests = b.addTest(.{
         .name = "process_tests",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/vs/base/test/node/processes/processes.test.zig"),
+            .root_source_file = b.path("src/process_tests.zig"),
             .target = target,
             .optimize = optimize,
         }),
     });
+    if (target.result.os.tag == .windows) linkWindowsProcessJob(b, process_tests.root_module);
     applyCompileOptions(process_tests, codegen);
-    b.step("test-processes", "Run the Windows process inheritance regression tests").dependOn(&b.addRunArtifact(process_tests).step);
-    b.step("check-processes", "Compile the process inheritance regression tests").dependOn(&process_tests.step);
+    b.step("test-processes", "Run the Windows process regression tests").dependOn(&b.addRunArtifact(process_tests).step);
+    b.step("check-processes", "Compile the process regression tests").dependOn(&process_tests.step);
 
     const dependency_codegen = codegenDependencyArgs(codegen);
     const ui_bench_args = b.option(
@@ -477,8 +478,14 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build
     return host_step;
 }
 
+fn linkWindowsProcessJob(b: *std.Build, module: *std.Build.Module) void {
+    module.link_libc = true;
+    module.addCSourceFile(.{ .file = b.path("src/vs/base/node/processesWindows.c") });
+}
+
 fn linkPtyLibraries(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
     if (target.result.os.tag == .windows) {
+        linkWindowsProcessJob(b, module);
         module.addCSourceFile(.{ .file = b.path("src/vs/platform/terminal/node/ptyWindows.c") });
     } else {
         module.addCSourceFile(.{ .file = b.path("src/vs/platform/terminal/node/processExit.c") });

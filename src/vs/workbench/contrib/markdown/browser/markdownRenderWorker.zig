@@ -1,6 +1,7 @@
 // Renders Markdown preview content in a worker. Cached text belongs to one
 // document version. Each renderer has its own job and executable.
 const std = @import("std");
+const processes = @import("../../../../base/node/processes.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
@@ -106,13 +107,13 @@ pub const Renderer = struct {
 
     fn run(job: *Job) !?[]u8 {
         const io = dispatch.backingIo(job.io);
-        var child = try std.process.spawn(io, .{
+        var child = try processes.spawn(io, .{
             .argv = &.{ "node", job.script },
             .stdin = .pipe,
             .stdout = .pipe,
             .stderr = .ignore,
         });
-        defer child.kill(io);
+        defer child.killAndWait(io);
         try child.stdin.?.writeStreamingAll(io, job.source);
         child.stdin.?.close(io);
         child.stdin = null;

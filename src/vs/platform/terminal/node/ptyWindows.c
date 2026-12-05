@@ -6,7 +6,7 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
-#include <windows.h>
+#include "../../../base/node/processesWindows.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +22,7 @@ typedef struct EnvOverride {
 
 typedef struct Pty {
     HPCON console;
-    HANDLE process, input, output, reader, writer, waiter, exit_event;
+    HANDLE job, process, input, output, reader, writer, waiter, exit_event;
     CRITICAL_SECTION lock;
     CONDITION_VARIABLE changed;
     unsigned char *incoming, *outgoing;
@@ -193,8 +193,13 @@ static void destroy(Pty *pty) {
     WakeAllConditionVariable(&pty->changed);
     LeaveCriticalSection(&pty->lock);
 
-    if (pty->process && WaitForSingleObject(pty->process, 0) == WAIT_TIMEOUT)
+    if (pty->job) {
+        minecode_terminate_job(pty->job);
+        CloseHandle(pty->job);
+    } else if (pty->process) {
+        // Job setup failed before the suspended shell could run.
         TerminateProcess(pty->process, 1);
+    }
     if (pty->waiter) {
         WaitForSingleObject(pty->waiter, INFINITE);
     } else {
@@ -259,7 +264,7 @@ void *minecode_conpty_spawn(const wchar_t *executable, wchar_t *command_line,
     startup.lpAttributeList = attributes;
     PROCESS_INFORMATION info = {0};
     if (!CreateProcessW(executable, command_line, NULL, NULL, FALSE,
-                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                         env, cwd, &startup.StartupInfo, &info)) goto failure;
     // The documented ConPTY lifecycle releases these ends after attaching
     // the child, not before the child has been created.
@@ -267,7 +272,9 @@ void *minecode_conpty_spawn(const wchar_t *executable, wchar_t *command_line,
     CloseHandle(pseudo_output); pseudo_output = NULL;
     pty->process = info.hProcess;
     *pid = info.dwProcessId;
+    pty->job = minecode_start_in_job(info.hProcess, info.hThread, TRUE);
     CloseHandle(info.hThread);
+    if (!pty->job) goto failure;
 
     pty->exit_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!pty->exit_event) goto failure;

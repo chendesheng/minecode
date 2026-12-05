@@ -8,6 +8,7 @@
 // The reader thread only copies complete frames into a queue. `pump()` runs on
 // the TUI thread and is the only place that dispatches RPC messages.
 const std = @import("std");
+const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
 pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
@@ -137,7 +138,7 @@ const SendContext = struct {
 
 /// Port of IPCExtHostConnection's environment contract and the standalone
 /// process-launch boundary. Electron's utility process is not required.
-fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []const u8) !std.process.Child {
+fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []const u8) !processes.ChildProcess {
     var env = try processEnviron().createMap(allocator);
     defer env.deinit();
     _ = env.swapRemove("VSCODE_EXTHOST_WILL_SEND_SOCKET");
@@ -157,7 +158,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
         defer stderr.close(io);
         const stdout = try std.Io.Dir.cwd().createFile(io, stdout_path, .{});
         defer stdout.close(io);
-        return std.process.spawn(io, .{
+        return processes.spawn(io, .{
             // Keep the launcher's legacy argument while installed bundles can
             // predate the upstream IPC environment contract. Both designate
             // the same random endpoint, not a second transport.
@@ -173,7 +174,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
     // Retain the existing POSIX launcher workaround: posix_spawn with
     // .file/.pipe returned EBADF in the live TUI's shared fd table. Only the
     // shell handles stdout/stderr redirection; IPC is independent of it.
-    return std.process.spawn(io, .{
+    return processes.spawn(io, .{
         .argv = &.{ "/bin/sh", "-c", "exec \"$0\" \"$1\" --socket \"$3\" </dev/null >>\"$2\" 2>&1", options.node_path, options.host_script, stderr_path, endpoint },
         .environ_map = &env,
         .stdin = .inherit,
@@ -184,7 +185,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
 
 pub const HostManager = struct {
     allocator: Allocator,
-    child: std.process.Child,
+    child: processes.ChildProcess,
     server: ipc.Server,
     stream: ipc.Connection,
     io_state: std.Io.Threaded,
@@ -245,7 +246,7 @@ pub const HostManager = struct {
         errdefer self.server.deinit(self.io);
 
         self.child = spawnHost(allocator, self.io, options, self.server.path) catch return ExtensionHostError.HostExited;
-        errdefer if (self.child.id != null) self.child.kill(self.io);
+        errdefer self.child.killAndWait(self.io);
 
         // A dead or stalled child cannot hold the workbench at startup.
         self.stream = self.server.acceptCancelable(self.io, startup_timeout_ms, canceled) catch |err| switch (err) {
@@ -313,9 +314,7 @@ pub const HostManager = struct {
             self.stream.close(self.io);
             self.reader = null;
         }
-        if (self.child.id != null) {
-            self.child.kill(self.io);
-        }
+        self.child.killAndWait(self.io);
     }
 
     fn readerLoop(self: *HostManager) void {

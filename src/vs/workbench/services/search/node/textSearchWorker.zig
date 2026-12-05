@@ -11,6 +11,7 @@
 // symlink-loop retries.
 
 const std = @import("std");
+const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
@@ -36,7 +37,7 @@ pub const Item = struct {
 };
 
 const RunningChild = struct {
-    child: std.process.Child,
+    child: processes.ChildProcess,
     io: Io,
     killed: bool = false,
     reaping: bool = false,
@@ -347,7 +348,7 @@ pub const TextSearchWorker = struct {
         try argv.append(self.allocator, self.rg_path);
         try argv.appendSlice(self.allocator, args.args);
 
-        var child = std.process.spawn(self.io, .{
+        var child = processes.spawn(self.io, .{
             .argv = argv.items,
             .cwd = .{ .path = cwd },
             .stdin = .ignore,
@@ -363,12 +364,16 @@ pub const TextSearchWorker = struct {
             },
             else => return err,
         };
-        const stdout = child.stdout orelse return error.RipgrepPipeFailure;
-        const stderr = child.stderr orelse return error.RipgrepPipeFailure;
+        const running = self.allocator.create(RunningChild) catch |err| {
+            child.killAndWait(self.io);
+            return err;
+        };
+        // Both pipes were explicitly requested. The readers own them from
+        // here so cancellation can reap the child without closing their ends.
+        const stdout = child.stdout.?;
+        const stderr = child.stderr.?;
         child.stdout = null;
         child.stderr = null;
-
-        const running = try self.allocator.create(RunningChild);
         running.* = .{ .child = child, .io = self.io };
         self.child_mutex.lockUncancelable(self.io);
         self.active_child = running;
@@ -501,7 +506,7 @@ pub const TextSearchWorker = struct {
         self.child_mutex.lockUncancelable(self.io);
         defer self.child_mutex.unlock(self.io);
         if (!running.killed and !running.reaping) {
-            ripgrep.killChild(&running.child, running.io);
+            running.child.killAndWait(running.io);
             running.killed = true;
         }
     }
@@ -511,7 +516,7 @@ pub const TextSearchWorker = struct {
         defer self.child_mutex.unlock(self.io);
         if (self.active_child) |running| {
             if (!running.killed and !running.reaping) {
-                ripgrep.killChild(&running.child, running.io);
+                running.child.killAndWait(running.io);
                 running.killed = true;
             }
         }
@@ -528,7 +533,10 @@ pub const TextSearchWorker = struct {
         running.reaping = true;
         self.active_child = null;
         self.child_mutex.unlock(self.io);
-        const term = running.child.wait(running.io) catch std.process.Child.Term{ .unknown = 0 };
+        const term = running.child.wait(running.io) catch blk: {
+            running.child.killAndWait(running.io);
+            break :blk std.process.Child.Term{ .unknown = 0 };
+        };
         self.child_mutex.lockUncancelable(self.io);
         running.reaping = false;
         self.child_mutex.unlock(self.io);

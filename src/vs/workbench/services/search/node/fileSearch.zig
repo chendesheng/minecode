@@ -16,6 +16,7 @@
 // partial output before returning `error.Canceled`.
 
 const std = @import("std");
+const processes = @import("../../../../base/node/processes.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const glob = @import("../../../../base/common/glob.zig");
@@ -42,7 +43,7 @@ pub const WalkOutcome = struct {
 };
 
 const RunningChild = struct {
-    child: std.process.Child,
+    child: processes.ChildProcess,
     io: Io,
     killed: bool = false,
     reaping: bool = false,
@@ -143,7 +144,7 @@ pub const FileWalker = struct {
         defer self.child_mutex.unlock(self.io);
         if (self.active_child) |running| {
             if (!running.killed and !running.reaping) {
-                ripgrep.killChild(&running.child, running.io);
+                running.child.killAndWait(running.io);
                 running.killed = true;
             }
         }
@@ -345,30 +346,14 @@ pub const FileWalker = struct {
             .exists = self.query.exists,
         }) catch |err| return err;
 
-        const stdout = spawned.child.stdout orelse {
-            ripgrep.killChild(&spawned.child, self.io);
-            spawned.args.deinit();
-            self.allocator.free(spawned.cwd);
-            return error.RipgrepPipeFailure;
-        };
-        const stderr = spawned.child.stderr orelse {
-            ripgrep.killChild(&spawned.child, self.io);
-            stdout.close(self.io);
-            spawned.args.deinit();
-            self.allocator.free(spawned.cwd);
-            return error.RipgrepPipeFailure;
-        };
-        spawned.child.stdout = null;
-        spawned.child.stderr = null;
-
         const running = self.allocator.create(RunningChild) catch |err| {
-            ripgrep.killChild(&spawned.child, self.io);
-            stdout.close(self.io);
-            stderr.close(self.io);
-            spawned.args.deinit();
-            self.allocator.free(spawned.cwd);
+            spawned.deinit();
             return err;
         };
+        const stdout = spawned.child.stdout.?;
+        const stderr = spawned.child.stderr.?;
+        spawned.child.stdout = null;
+        spawned.child.stderr = null;
         running.* = .{ .child = spawned.child, .io = self.io };
         self.child_mutex.lockUncancelable(self.io);
         self.active_child = running;
@@ -464,7 +449,7 @@ pub const FileWalker = struct {
         self.child_mutex.lockUncancelable(self.io);
         defer self.child_mutex.unlock(self.io);
         if (!running.killed and !running.reaping) {
-            ripgrep.killChild(&running.child, running.io);
+            running.child.killAndWait(running.io);
             running.killed = true;
         }
     }
@@ -478,7 +463,7 @@ pub const FileWalker = struct {
             return .{ .unknown = 0 };
         }
         if (self.cancelled.load(.acquire)) {
-            ripgrep.killChild(&running.child, running.io);
+            running.child.killAndWait(running.io);
             running.killed = true;
             self.active_child = null;
             self.child_mutex.unlock(self.io);
@@ -488,7 +473,10 @@ pub const FileWalker = struct {
         running.reaping = true;
         self.child_mutex.unlock(self.io);
 
-        const term = running.child.wait(running.io) catch std.process.Child.Term{ .unknown = 0 };
+        const term = running.child.wait(running.io) catch blk: {
+            running.child.killAndWait(running.io);
+            break :blk std.process.Child.Term{ .unknown = 0 };
+        };
 
         self.child_mutex.lockUncancelable(self.io);
         running.reaping = false;
