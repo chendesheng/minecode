@@ -132,9 +132,9 @@ pub fn build(b: *std.Build) void {
     };
 
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
-    // The release distribution gets these optional language features from
-    // Open VSX; full development builds retain the pinned CI fixtures.
-    const gallery_extensions = b.option(bool, "gallery-extensions", "Omit optional Open VSX language-feature packages from the install") orelse false;
+    // User installations get these features from Open VSX. The complete pinned
+    // bundles can still be staged in a separate prefix for interoperability tests.
+    const gallery_extensions = b.option(bool, "gallery-extensions", "Omit optional Open VSX language-feature packages from the install") orelse true;
     const enable_fsevents = fseventsEnabled(b, target);
     const onig_paths = OnigPaths{
         .include_dir = b.option([]const u8, "onig-include", "Directory containing oniguruma.h"),
@@ -292,7 +292,20 @@ pub fn build(b: *std.Build) void {
     }
 
     setupWatcherTests(b, target, optimize, codegen, ui);
-    setupExtensionHost(b, gallery_extensions);
+    const host = setupExtensionHost(b, gallery_extensions, target);
+    const native_pty = (target.result.os.tag == .linux or target.result.os.tag == .macos) and
+        target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch;
+    if (!watcher_only and native_pty) {
+        const gallery_pty = b.addSystemCommand(&.{ "python3", "scripts/e2e/run.py", "--package-dir" });
+        gallery_pty.addDirectoryArg(b.graph.path(.install_prefix, ""));
+        gallery_pty.addArg("scripts/e2e/gallery/typescript-server.e2e");
+        gallery_pty.stdio = .inherit;
+        gallery_pty.step.dependOn(b.getInstallStep());
+        gallery_pty.step.dependOn(host);
+        const typescript_step = b.step("test-gallery-typescript", "Exercise the installed TypeScript language server through the terminal");
+        typescript_step.dependOn(&gallery_pty.step);
+        gallery_test_step.dependOn(typescript_step);
+    }
 }
 
 // Keep public-registry downloads out of the deterministic local suites.
@@ -416,7 +429,7 @@ fn isDeferredOrTestExtension(name: []const u8) bool {
 /// needs Node and the `host/` npm dependencies. Keep it behind an explicit step
 /// so `zig build` stays hermetic. The bundle always reads the pinned `vscode/`
 /// submodule, which is the source the generated RPC table comes from.
-fn setupExtensionHost(b: *std.Build, gallery_extensions: bool) void {
+fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build.ResolvedTarget) *std.Build.Step {
     const host_step = b.step("host", "Bundle the Node extension host (host/dist/extensionHost.mjs)");
     const host_build = b.addSystemCommand(&.{ "node", "build.js" });
     host_build.setCwd(b.path("host"));
@@ -440,12 +453,28 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool) void {
     });
     install_extensions.step.dependOn(&extensions_build.step);
     host_step.dependOn(&install_extensions.step);
+    const runtime = b.addSystemCommand(&.{"node"});
+    runtime.addFileArg(b.path("host/runtime/stage.mjs"));
+    runtime.addFileArg(b.path("host/runtime/package.json"));
+    runtime.addFileArg(b.path("host/runtime/package-lock.json"));
+    runtime.addArg(switch (target.result.os.tag) {
+        .macos => "darwin",
+        .windows => "win32",
+        else => @tagName(target.result.os.tag),
+    });
+    runtime.addArg(switch (target.result.cpu.arch) {
+        .aarch64 => "arm64",
+        .x86_64 => "x64",
+        else => @tagName(target.result.cpu.arch),
+    });
+    const staged = runtime.addOutputDirectoryArg2("runtime", .{});
     const modules = b.addInstallDirectory(.{
-        .source_dir = b.path("host/node_modules"),
+        .source_dir = staged.path(b, "node_modules"),
         .install_dir = .prefix,
         .install_subdir = runtime_dir ++ "/node_modules",
     });
     host_step.dependOn(&modules.step);
+    return host_step;
 }
 
 fn linkPtyLibraries(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {

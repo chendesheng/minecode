@@ -126,7 +126,10 @@ SPECS = {
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
                         "no-workspace": None}),
-    "quit": (0, 0, {}), "type": (1, 1, {}), "press": (1, None, {}),
+    "install-extension": (1, 1, TIMEOUT),
+    "quit": (0, 0, {}), "expect-exit": (0, 0, TIMEOUT),
+    "expect-process": (1, 1, TIMEOUT), "expect-no-process": (1, 1, TIMEOUT),
+    "type": (1, 1, {}), "press": (1, None, {}),
     "command": (1, 1, {}), "quick-open": (1, 1, {}),
     "expect-pick": (1, 1, TIMEOUT), "click": (1, 1, {**TIMEOUT, **REGION}),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
@@ -139,9 +142,9 @@ SPECS = {
     "expect-git-staged": (0, None, TIMEOUT), "expect-git-status": (1, 1, TIMEOUT),
 }
 ASSERTIONS = frozenset(name for name in SPECS if name.startswith("expect-")) | {"expect"}
-ASSERTIONS -= {"expect-all"}
+ASSERTIONS -= {"expect-all", "expect-exit", "expect-process", "expect-no-process"}
 FIXTURE_ASSERTIONS = {"expect-file", "expect-log", "expect-git-staged", "expect-git-status"}
-SETUP = {"file", "settings", "git-init", "git-add", "git-commit"}
+SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit"}
 
 
 def parse_step(path, line, source):
@@ -188,6 +191,11 @@ def parse_step(path, line, source):
         if command in {"launch", "git-add", "expect-git-staged"}:
             for arg in step.args:
                 path_name(arg)
+        if command == "install-extension":
+            segment = r"[A-Za-z0-9][A-Za-z0-9-]*"
+            version = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
+            if not re.fullmatch(rf"{segment}\.{segment}(?:@(?:{version}|prerelease))?", step.args[0]):
+                raise ValueError("expected publisher.name or publisher.name@version")
         if command == "press":
             step.args = [key_bytes(arg) for arg in step.args]
         if command == "resize":
@@ -196,6 +204,8 @@ def parse_step(path, line, source):
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", step.args[0]):
                 raise ValueError("invalid remembered row name")
             step.args[1] = row_number(step.args[1])
+        if command in {"expect-process", "expect-no-process"} and not step.args[0]:
+            raise ValueError("process match cannot be empty")
         if command in {"expect", "expect-not", "click", "expect-pick", "expect-indent"} and not all(step.args):
             raise ValueError("screen text cannot be empty")
         return step
@@ -212,6 +222,7 @@ def parse_script(path):
     steps = []
     group = None
     active = False
+    closed = False
     remembered = set()
     i = 0
     while i < len(lines):
@@ -259,6 +270,10 @@ def parse_script(path):
             if not active:
                 raise step.error("no active session")
             active = False
+            closed = True
+        elif cmd == "expect-exit" or (cmd == "expect-no-process" and not active):
+            if active or not closed:
+                raise step.error("command requires a session closed by quit")
         elif cmd in SETUP:
             if active:
                 raise step.error("fixture setup requires a closed session")
@@ -335,6 +350,7 @@ class Interpreter:
         self.fixture = fixture
         self.app = None
         self.remembered = {}
+        self.closed_session = None
 
     def workspace_path(self, name):
         return fixture_path(self.fixture.workspace, name)
@@ -397,17 +413,34 @@ class Interpreter:
         elif cmd == "settings":
             fixture_path(self.fixture.profile, "User/settings.json")
             self.fixture.settings(args[0])
+        elif cmd == "install-extension":
+            self.fixture.install_extension(args[0], options.get("timeout", 120))
         elif cmd == "launch":
+            if self.closed_session is not None:
+                self.closed_session.process_tree.cleanup()
+                self.closed_session = None
             self.app = stack.enter_context(self.fixture.launch(
                 *(self.workspace_path(name) for name in args),
                 cols=options.get("cols", 140), rows=options.get("rows", 40),
                 session=options.get("session", False),
                 no_workspace=options.get("no-workspace", False)))
         elif cmd == "quit":
+            self.app.process_tree.observe()
+            self.closed_session = self.app
             try:
                 stack.close()
             finally:
                 self.app = None
+        elif cmd == "expect-process" or (cmd == "expect-no-process" and self.app is not None):
+            present = cmd == "expect-process"
+            self.app.expect_process(args[0], present, options.get("timeout", 20 if present else 1))
+        elif cmd in {"expect-no-process", "expect-exit"}:
+            try:
+                self.closed_session.process_tree.expect_stopped(
+                    args[0] if args else None, options.get("timeout", 15))
+            except AssertionError:
+                self.closed_session.dump()
+                raise
         elif cmd == "type":
             self.app.send(args[0])
         elif cmd == "press":
@@ -462,6 +495,8 @@ class Interpreter:
                         raise steps[-1].error(f"implicit quit failed: {error}") from error
         finally:
             self.app = None
+            if self.closed_session is not None:
+                self.closed_session.process_tree.cleanup()
 
 
 CASE_DIR = Path(__file__).resolve().parent / "cases"

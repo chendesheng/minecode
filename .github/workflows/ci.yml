@@ -281,6 +281,9 @@ jobs:
           zig build host
           scripts/install.sh --local --output-dir "$prefix"
           "$py" scripts/e2e/run.py --install-dir "$prefix" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          pinned="$RUNNER_TEMP/minecode-pinned-fixture"
+          zig build install host -Doptimize=ReleaseFast -Dgallery-extensions=false --prefix "$pinned"
+          "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
       - name: Preserve installed TUI failure artifacts
         if: ${{ failure() && runner.os != 'Windows' }}
         uses: actions/upload-artifact@v4

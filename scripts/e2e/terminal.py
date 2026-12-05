@@ -14,6 +14,7 @@ import subprocess
 import termios
 import time
 
+import psutil
 import pyte
 
 ENTER = b"\r"
@@ -66,14 +67,15 @@ class TerminalScreen:
 
 
 class Installation:
-    def __init__(self, prefix):
+    def __init__(self, prefix, *, staged=False):
         self.prefix = Path(prefix).resolve(strict=True)
         self.launcher = self.prefix / "bin/minecode"
         self.package = self.launcher.resolve(strict=True).parent.parent
-        if not self.package.is_relative_to(self.prefix / "opt/minecode"):
+        if staged and self.package != self.prefix:
+            raise ValueError(f"Launcher is outside the staged package: {self.launcher}")
+        if not staged and not self.package.is_relative_to(self.prefix / "opt/minecode"):
             raise ValueError(f"Launcher is not inside the requested installation: {self.launcher}")
-        for asset in ("share/minecode/extensions", "lib/minecode/extensionHost.mjs",
-                      "lib/minecode/extensions/node_modules/typescript/lib/tsserver.js"):
+        for asset in ("share/minecode/extensions", "lib/minecode/extensionHost.mjs"):
             if not (self.package / asset).exists():
                 raise ValueError(f"Required installed asset missing: {self.package / asset}")
         if not os.access(self.launcher, os.X_OK):
@@ -131,6 +133,30 @@ class Fixture:
         return subprocess.check_output(["git", *args], cwd=self.workspace,
                                        env=self.env, text=True, stderr=subprocess.STDOUT)
 
+    def cli(self, *args):
+        return [self.installation.launcher, "--user-data-dir", self.profile,
+                "--extensions-dir", self.extensions, *args]
+
+    def install_extension(self, spec, timeout):
+        try:
+            result = subprocess.run(self.cli("--install-extension", spec), cwd=self.workspace,
+                                    env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            output = (error.stdout or b"").decode(errors="replace")
+            raise AssertionError(f"Installation timed out after {timeout}s\n{output}") from error
+        if result.returncode:
+            raise AssertionError(f"Installer exited {result.returncode}\n{result.stdout}")
+        # The CLI can return success for an already bundled extension. Require
+        # the requested user installation in this fixture's actual inventory.
+        inventory = self.extensions / "extensions.json"
+        entries = json.loads(inventory.read_text()) if inventory.is_file() else []
+        identifier, _, version = spec.partition("@")
+        if not any(entry["identifier"]["id"].lower() == identifier.lower() and
+                   (not version or version == "prerelease" or entry["version"] == version)
+                   for entry in entries):
+            raise AssertionError(f"{spec} missing from fixture extensions\n{result.stdout}")
+
     def launch(self, *files, cols=140, rows=40, session=False, no_workspace=False):
         self.session_count += 1
         args = ["--session", self.root / "session.json"] if session else []
@@ -140,6 +166,48 @@ class Fixture:
                    if no_workspace else [self.workspace, *files])
         return Session(self, [*args, *targets], cols, rows,
                        self.artifacts / f"session-{self.session_count}")
+
+
+class ProcessTree:
+    """Track this editor's children by PID and creation time across reparenting."""
+
+    def __init__(self, pid):
+        self.editor = psutil.Process(pid)
+        self.children = {}
+
+    def observe(self):
+        for child in self.editor.children(recursive=True):
+            try:
+                self.children[child] = [child.name(), *child.cmdline()]
+            except psutil.NoSuchProcess:
+                continue
+
+    def running(self, match=None):
+        alive = []
+        for child, args in self.children.items():
+            if match is not None and not any(arg == match or arg.endswith("/" + match) for arg in args):
+                continue
+            try:
+                if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                    alive.append(child)
+            except psutil.NoSuchProcess:
+                continue
+        return alive
+
+    def expect_stopped(self, match, timeout):
+        deadline = time.monotonic() + timeout
+        while alive := self.running(match):
+            if time.monotonic() >= deadline:
+                details = [f"{child.pid} {self.children[child]}" for child in alive]
+                raise AssertionError("Processes survived editor exit: " + ", ".join(details))
+            time.sleep(0.05)
+
+    def cleanup(self):
+        for child in self.running():
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
 
 
 class Session:
@@ -154,8 +222,7 @@ class Session:
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             self.process = subprocess.Popen(
-                [fixture.installation.launcher, "--user-data-dir", fixture.profile,
-                 "--extensions-dir", fixture.extensions, *files],
+                fixture.cli(*files),
                 cwd=fixture.workspace, env=fixture.env, stdin=slave,
                 stdout=slave, stderr=slave, start_new_session=True)
         except BaseException:
@@ -163,6 +230,8 @@ class Session:
             raise
         finally:
             os.close(slave)
+
+        self.process_tree = ProcessTree(self.process.pid)
 
     @property
     def text(self):
@@ -279,6 +348,20 @@ class Session:
         os.kill(self.process.pid, signal.SIGWINCH)
         self.wait(lambda: self.terminal.frames > frames, "repaint after terminal resize")
 
+    def expect_process(self, match, present, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.pump()
+            if self.process.poll() is not None:
+                raise AssertionError("Editor exited while observing child processes")
+            self.process_tree.observe()
+            if self.process_tree.running(match):
+                if present:
+                    return
+                raise AssertionError(f"Unexpected running process {match!r}")
+        if present:
+            raise AssertionError(f"Timed out waiting for child process {match!r}")
+
     def quit(self, timeout=15):
         self.send(CTRL_Q)
         deadline = time.monotonic() + timeout
@@ -341,3 +424,5 @@ class Session:
                 raise AssertionError(f"Minecode exited {self.process.returncode}")
         finally:
             self.close()
+            if exc_type is not None:
+                self.process_tree.cleanup()

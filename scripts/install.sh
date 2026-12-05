@@ -182,14 +182,6 @@ if [ "$mode" = local ]; then
         fail "Missing $missing. Initialize the submodules first: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth"
     fi
 
-    printf 'Building Minecode with ReleaseFast in %s...\n' "$repo_root"
-    (cd "$repo_root" && zig build -Doptimize=ReleaseFast)
-
-    built=$repo_root/zig-out/bin/$executable
-    catalog=$repo_root/zig-out/share/minecode/extensions
-    [ -x "$built" ] || fail "Build did not produce $built"
-    [ -d "$catalog" ] || fail "Build did not stage the built-in extension catalog in $catalog"
-
     version=local
     # A native Linux/arm64 build is glibc, not the musl release target.
     local_target=$target
@@ -198,13 +190,16 @@ if [ "$mode" = local ]; then
     fi
     package=minecode-$version-$local_target
     work=$(mktemp -d "$root/.install.XXXXXXXX")
-    mkdir -p "$work/$package/bin" "$work/$package/share"
-    cp "$built" "$work/$package/bin/$executable"
-    cp -R "$repo_root/zig-out/share/minecode" "$work/$package/share/minecode"
-    if [ -d "$repo_root/zig-out/lib/minecode" ]; then
-        mkdir -p "$work/$package/lib"
-        cp -R "$repo_root/zig-out/lib/minecode" "$work/$package/lib/minecode"
+    # Always stage from scratch. An incremental zig-out may still contain
+    # language servers or build dependencies from an earlier full fixture.
+    set -- install
+    if [ -f "$repo_root/zig-out/lib/minecode/extensionHost.mjs" ]; then
+        set -- "$@" host
     fi
+    printf 'Building Minecode with ReleaseFast in %s...\n' "$repo_root"
+    (cd "$repo_root" && zig build "$@" -Doptimize=ReleaseFast --prefix "$work/$package")
+    [ -x "$work/$package/bin/$executable" ] || fail "Build did not stage the Minecode executable"
+    [ -d "$work/$package/share/minecode/extensions" ] || fail "Build did not stage the built-in extension catalog"
     cd "$work"
 else
     releases=https://github.com/chendesheng/minecode/releases

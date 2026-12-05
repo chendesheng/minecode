@@ -13,7 +13,9 @@ from dsl import CASE_DIR, Interpreter, ScriptError, parse_script
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install-dir", type=Path, help="Prefix passed to install.sh --output-dir")
+    location = parser.add_mutually_exclusive_group()
+    location.add_argument("--package-dir", type=Path, help="Package staged by zig build --prefix")
+    location.add_argument("--install-dir", type=Path, help="Prefix passed to install.sh --output-dir")
     parser.add_argument("--test", action="append", default=[], help="Test name or glob (repeatable)")
     parser.add_argument("--artifacts-dir", type=Path)
     parser.add_argument("--list", action="store_true")
@@ -47,9 +49,9 @@ def main(argv=None):
     if args.check:
         print(f"{len(scripts)} scripts validated")
         return 0
-    if args.install_dir is None:
-        parser.error("--install-dir is required")
-    installation = Installation(args.install_dir)
+    if args.install_dir is None and args.package_dir is None:
+        parser.error("--install-dir or --package-dir is required")
+    installation = Installation(args.install_dir or args.package_dir, staged=args.package_dir is not None)
     artifacts = args.artifacts_dir or Path(tempfile.mkdtemp(prefix="minecode-e2e-artifacts-"))
     artifacts = artifacts.resolve()
     failures = []

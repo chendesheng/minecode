@@ -73,29 +73,21 @@ user extension. All four are npm/Node-based user extensions, not native ports.
 
 ## Build and package
 
-- Full development `zig build`, `zig build host` and CI retain the pinned
-  fixtures in `host/dist/extensions` and their TypeScript SDK. CI does not
-  depend on a live registry to run the native interoperability suite.
-- Releases use `-Dgallery-extensions=true` for both the native install and
-  `zig build host`. The manifest catalog omits the inventory;
-  `node host/build-builtin-extensions.js --gallery-extensions` builds only
-  retained runtime extensions into a separate `host/dist/gallery-release-extensions`
-  tree. The ordinary development output is untouched.
-- `scripts/package-release.sh` excludes those directories and the shared
-  TypeScript SDK from release staging even if an older full install is used.
-  `host/runtime/package.json` no longer includes TypeScript. The TypeScript
-  and HTML gallery packages own their SDKs independently.
-- The release workflow checks that the omitted manifests, bundles and shared
-  SDK are absent before packaging. Retained runtime features and the pinned Node
-  host remain in `lib/minecode`. All release targets use the same policy.
-
-For a local slim install, use a fresh prefix to avoid stale artifacts:
-
-```sh
-zig build -Dgallery-extensions=true --prefix /tmp/minecode-slim
-zig build host -Dgallery-extensions=true --prefix /tmp/minecode-slim
-MINECODE_INSTALL_ROOT=/tmp/minecode-slim scripts/package-release.sh 0.0.0-dev macos-arm64
-```
+- Default builds, local installs and releases omit the four gallery packages from
+  the manifest catalog and the executable extensions directory. TypeScript, HTML
+  and CSS grammars remain available offline.
+- `zig build host` stages the extension host with the dependencies locked in
+  `host/runtime/package-lock.json`. The TypeScript and HTML gallery extensions
+  supply their own SDKs when installed.
+- `scripts/install.sh --local` stages a fresh ReleaseFast package. If the host
+  was previously built in `zig-out`, the installer also stages the slim host.
+- To build the full pinned interoperability fixture, use a separate prefix:
+  `zig build install host -Dgallery-extensions=false --prefix /tmp/minecode-pinned`.
+  The native test harness also reads the pinned bundles in `host/dist/extensions`.
+  Zig installs incrementally, so use separate raw build prefixes for the two
+  inventories. The local installer always creates its own clean package.
+- Release staging excludes the optional packages even if its input prefix came
+  from a full fixture build.
 
 ## Verification
 

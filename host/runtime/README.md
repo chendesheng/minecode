@@ -2,9 +2,9 @@
 
 `host/package.json` installs everything needed to **build** the pinned Node
 extension host and its bundled extensions. `host/runtime/package.json` is the
-smaller set that the released binary installs beside `lib/minecode/extensionHost.mjs`.
+smaller set that local builds and release archives install beside `lib/minecode/extensionHost.mjs`.
 
-Release packaging runs:
+Runtime staging uses:
 
 ```sh
 npm ci --omit=dev --ignore-scripts

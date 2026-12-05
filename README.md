@@ -77,7 +77,9 @@ Run package targets from the repository root to share its Zig cache, e.g.
 JSON/JSONC intelligence, Markdown document symbols/folding/sticky
 sections/links/definitions/rename/completions and syntax highlighting are built in with vendored Oniguruma; other language
 services install via [Open VSX](docs/extension-gallery-plan.md) into
-`~/.minecode/extensions`. Build the optional Node extension host with
+`~/.minecode/extensions`. For TypeScript and JavaScript intelligence, run
+`minecode --install-extension vscode.typescript-language-features`. TypeScript,
+HTML and CSS syntax highlighting works before installing their language servers. Build the optional Node extension host with
 `zig build host`. See [docs/usage.md](docs/usage.md) for keybindings, CLI flags
 and extension setup, and [the command audit](docs/missing-commands.md) for
 implemented and remaining user-facing commands.

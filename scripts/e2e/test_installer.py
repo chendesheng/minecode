@@ -38,11 +38,18 @@ class InstallerTests(unittest.TestCase):
           *) exit 1 ;;
         esac
         """)
-        self.script("zig", """[ "$*" = "build -Doptimize=ReleaseFast" ]
-        mkdir -p zig-out/bin zig-out/share/minecode/extensions zig-out/lib/minecode
-        printf '#!/bin/sh\\nprintf "%%s\\\\n" "%s"\\n' "$FIXTURE_VERSION" > "zig-out/bin/$FIXTURE_EXECUTABLE"
-        chmod +x "zig-out/bin/$FIXTURE_EXECUTABLE"
-        touch zig-out/lib/minecode/extensionHost.mjs
+        self.script("zig", """[ "$1 $2" = "build install" ]
+        shift 2
+        if [ "${1:-}" = host ]; then with_host=yes; shift; else with_host=no; fi
+        [ "$1 $2" = "-Doptimize=ReleaseFast --prefix" ]
+        prefix=$3
+        mkdir -p "$prefix/bin" "$prefix/share/minecode/extensions"
+        if [ "$with_host" = yes ]; then
+            mkdir -p "$prefix/lib/minecode"
+            touch "$prefix/lib/minecode/extensionHost.mjs"
+        fi
+        printf '#!/bin/sh\\nprintf "%%s\\\\n" "%s"\\n' "$FIXTURE_VERSION" > "$prefix/bin/$FIXTURE_EXECUTABLE"
+        chmod +x "$prefix/bin/$FIXTURE_EXECUTABLE"
         """)
         self.script("curl", """echo 'https://github.com/chendesheng/minecode/releases/tag/v1.2.3'""")
 
@@ -63,11 +70,15 @@ class InstallerTests(unittest.TestCase):
 
     def test_relative_custom_dir_reinstall_and_default_isolation(self):
         prefix = self.repo / "install with spaces"
+        stale = self.repo / "zig-out/lib/minecode"
+        (stale / "node_modules/typescript").mkdir(parents=True)
+        (stale / "extensionHost.mjs").touch()
         self.install("--local", "--output-dir", prefix.name)
         self.assertEqual(self.launch(prefix), "first")
         self.assertFalse((self.home / ".local").exists())
         package = prefix / "opt/minecode/minecode-local-macos-arm64"
         self.assertTrue((package / "lib/minecode/extensionHost.mjs").exists())
+        self.assertFalse((package / "lib/minecode/node_modules/typescript").exists())
         self.assertEqual((prefix / "bin/minecode").resolve(), package.resolve() / "bin/minecode")
         self.env["FIXTURE_VERSION"] = "second"
         self.install("--output-dir", str(prefix), "--local")

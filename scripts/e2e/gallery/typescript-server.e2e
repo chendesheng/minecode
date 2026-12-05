@@ -1,0 +1,191 @@
+file tsconfig.json "{\"compilerOptions\":{\"strict\":true}}"
+file catalog.ts <<TS
+export const catalog = { availableUnits: 42 };
+export const unused = 0;
+TS
+file app.ts <<TS
+import { unused } from "./catalog";
+export const stock = catalog;
+TS
+file report.ts <<TS
+import { stock } from "./app";
+export const reportTotal: number = stock;
+TS
+file summary.ts <<TS
+import { stock } from "./app";
+export const summaryTotal = stock;
+export function describe(stock: string) { return stock; }
+TS
+file format.ts <<TS
+export const totals=[1,2];
+export const double=(value:number)=>value*2;
+TS
+# The grammar recognizes TypeScript before the semantic extension is installed.
+launch app.ts --no-workspace
+expect "TypeScript" --row last
+quit
+
+# Opening the folder starts the host. Only opening a TS document starts tsserver.
+install-extension vscode.typescript-language-features@1.95.3
+launch
+expect-host
+expect-process extensionHost.mjs
+expect-no-process tsserver.js --timeout 2
+quick-open app.ts
+expect-pick app.ts
+press Enter
+expect-process vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js --timeout 45
+
+# Resolve the missing name, then remove the unused import.
+expect "✖ 1" --row last --timeout 45
+command "Toggle Problems"
+expect "Cannot find name 'catalog'" --timeout 45
+command "Toggle Problems"
+click "catalog;" --on-row "export const stock"
+command "Quick Fix..."
+click "Update import from \"./catalog\""
+expect "import { catalog, unused }"
+press Ctrl+S
+expect-file app.ts "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
+quick-open ">Organize Imports"
+expect-pick "Organize imports in the current file"
+press Enter
+expect "import { catalog }"
+press Ctrl+S
+expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
+
+# Complete a property declared in the other file and navigate to its definition.
+click "catalog;" --on-row "export const stock"
+press End Left
+type "."
+expect "catalog.;"
+press Ctrl+Space
+expect "availableUnits"
+press Enter
+expect "catalog.availableUnits;"
+press Ctrl+S
+expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
+click "availableUnits;" --on-row "export const stock"
+press F12
+expect-all
+    expect "catalog.ts>" --row 3
+    expect "export const catalog = { availableUnits: 42 };"
+    expect "Ln 1, Col 40 (14 selected)" --row last
+end
+# Rename the property in both documents through the editor widget.
+click "availableUnits:"
+command "Rename Symbol"
+expect "Enter: Rename"
+type "stockCount"
+press Enter
+expect "export const catalog = { stockCount: 42 };"
+press Ctrl+S
+click "app.ts" --row 2
+expect "export const stock = catalog.stockCount;"
+press Ctrl+S
+expect-all
+    expect-file catalog.ts "export const catalog = { stockCount: 42 };\nexport const unused = 0;\n"
+    expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+end
+
+# Convert the named export to a default export and verify its consumer.
+click "catalog.ts" --row 2
+click "export const catalog"
+press Home Shift+End
+quick-open ">Refactor..."
+expect-pick "Refactor..."
+press Enter
+click "Convert named export to default export"
+expect "stockCount:" --on-row "default"
+press Ctrl+S
+click "app.ts" --row 2
+expect "import catalog from"
+press Ctrl+S
+expect-all --timeout 45
+    expect-file catalog.ts "export default { stockCount: 42 };\nexport const unused = 0;\n"
+    expect-file app.ts "import catalog from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+    expect "✖ 0" --row last
+end
+
+# Find both imports and both uses. The parameter on summary.ts line 3 is unrelated.
+click "stock =" --on-row "export const stock"
+press Shift+F12
+expect-all
+    expect-pick "app.ts:2:14"
+    expect-pick "report.ts:1:10"
+    expect-pick "report.ts:2:36"
+    expect-pick "summary.ts:1:10"
+    expect-pick "summary.ts:2:29"
+    expect-not "summary.ts:3:"
+end
+click "report.ts:2:36"
+expect-all
+    expect "report.ts>" --row 3
+    expect "export const reportTotal: number = stock;"
+    expect "Ln 2, Col 41 (5 selected)" --row last
+end
+
+# Hover resolves the imported symbol's inferred type. F12 follows the import to app.ts.
+click "stock;" --on-row "reportTotal"
+quick-open ">Show or Focus Hover"
+expect-pick "Show or focus the editor hover"
+press Enter
+expect "(alias) const stock: number"
+press Escape
+click "stock;" --on-row "reportTotal"
+press F12
+expect-all
+    expect "app.ts>" --row 3
+    expect "export const stock = catalog.stockCount;"
+    expect "Ln 2, Col 19 (5 selected)" --row last
+end
+
+# Introduce an incompatible type in catalog.ts. The error belongs to its consumer.
+click "catalog.ts" --row 2
+click "42" --on-row "stockCount"
+press Shift+Right Shift+Right
+type "true"
+press Ctrl+S
+expect-file catalog.ts "export default { stockCount: true };\nexport const unused = 0;\n"
+click "report.ts" --row 2
+command "Toggle Problems"
+expect-all --timeout 45
+    expect "report.ts (1)"
+    expect "2:14  Type 'boolean' is not assignable to type 'number'." --on-row "(ts)"
+    expect "✖ 1" --row last
+end
+command "Toggle Problems"
+click "catalog.ts" --row 2
+click "true" --on-row "stockCount"
+press Ctrl+Z Ctrl+S
+expect-file catalog.ts "export default { stockCount: 42 };\nexport const unused = 0;\n"
+click "report.ts" --row 2
+command "Toggle Problems"
+expect-all --timeout 45
+    expect "No problems detected"
+    expect "✖ 0" --row last
+    expect-file report.ts "import { stock } from \"./app\";\nexport const reportTotal: number = stock;\n"
+end
+command "Toggle Problems"
+
+# Format one selected line, then format the entire document.
+quick-open format.ts
+expect-pick format.ts
+press Enter
+click "export const double="
+press Home Shift+End
+command "Format Selection"
+expect "format.ts ●" --row 2
+press Ctrl+S
+expect-file format.ts "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
+command "Format Document"
+expect "export const totals = [1, 2];"
+press Ctrl+S
+expect-file format.ts "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
+
+expect-process extensionHost.mjs
+expect-process vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js
+quit
+expect-no-process tsserver.js
+expect-no-process extensionHost.mjs
+expect-exit

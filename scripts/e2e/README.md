@@ -21,7 +21,7 @@ expect "New Hello"
 
 ## Run
 
-Prepare the full local install once (the normal installation is untouched):
+Prepare the slim local install once (the normal installation is untouched):
 
 ```sh
 python3 -m venv /tmp/minecode-e2e-venv
@@ -40,11 +40,20 @@ python scripts/e2e/run.py --check
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e --test editor --test 'terminal*'
 
+# Open VSX qualification: one installed TypeScript workflow, including shutdown.
+python scripts/e2e/run.py --install-dir /tmp/minecode-e2e scripts/e2e/gallery/typescript-server.e2e
+# Or build the staged package and run the same case in one step.
+zig build test-gallery-typescript --prefix /tmp/minecode-slim
+
+# The offline diagnostics regression uses the pinned full fixture.
+zig build install host -Dgallery-extensions=false --prefix /tmp/minecode-pinned
+python scripts/e2e/run.py --package-dir /tmp/minecode-pinned scripts/e2e/pinned/typescript.e2e
+
 # Run a script from any path.
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e ./my-test.e2e
 ```
 
-The runner validates all selected scripts before starting anything. Each
+The runner validates all selected scripts before starting anything. The POSIX `zig build test-gallery-extensions` target includes the TypeScript gallery case and requires the Python dependencies above. Each
 script gets a fresh workspace, HOME, profile, and extensions directory.
 Multiple launches in the same script reuse those directories. A test closes
 the application automatically at completion, even on failure. Failure
@@ -83,6 +92,7 @@ expect "Python"
 | `file path "content"` | Create or overwrite a fixture while the application is closed. |
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
+| `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
 | `quit` | Close the current app cleanly; required before launching again. |
 | `type "text"` | Send literal UTF-8 text. |
 | `press keys...` | Send named keys in order. Examples: `press Home Ctrl+S`, `press Ctrl+Z Ctrl+S`. |
@@ -104,6 +114,19 @@ terminal chords are rejected; use the available terminal shortcut or
 no arbitrary host-shell execution or Python-evaluation command.
 
 ### Assertions
+
+Process assertions match a child process name, an exact argument, or a path
+suffix in an argument. They follow only descendants of this editor instance,
+including servers in their own process group.
+
+- `expect-process tsserver.js [--timeout seconds]` waits for a running match.
+- `expect-no-process tsserver.js [--timeout seconds]` observes absence for the
+  whole interval while the editor runs (default one second). After `quit`, it
+  waits for previously observed matching processes to exit (default 15 seconds).
+- `expect-exit [--timeout seconds]` follows `quit` and checks that every
+  observed descendant has stopped. The editor itself must exit successfully
+  on `quit`. Put these process assertions on separate lines outside `expect-all`.
+
 
 Assertions wait against the current completed terminal frame (or the
 associated filesystem/log state) rather than old terminal output. The

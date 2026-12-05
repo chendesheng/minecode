@@ -110,17 +110,10 @@ if [ -d "$lib_src" ]; then
         macos-arm64) npm_os=darwin; npm_cpu=arm64 ;;
         windows-x86_64) npm_os=win32; npm_cpu=x64 ;;
     esac
-    npm_args=(ci --omit=dev --ignore-scripts --no-audit --no-fund)
-    if [ -n "$npm_os" ]; then npm_args+=("--os=$npm_os"); fi
-    if [ -n "$npm_cpu" ]; then npm_args+=("--cpu=$npm_cpu"); fi
     runtime_tmp=$(mktemp -d)
-    cp "$root/host/runtime/package.json" "$root/host/runtime/package-lock.json" "$runtime_tmp/"
-    (cd "$runtime_tmp" && npm "${npm_args[@]}")
-    # The pinned upstream Git file-copy package uses its native implementation
-    # on Darwin and Node's own fs implementation on other platforms.
-    if [ "$npm_os" = darwin ]; then
-        (cd "$runtime_tmp" && npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile)
-    fi
+    node "$root/host/runtime/stage.mjs" "$root/host/runtime/package.json" \
+        "$root/host/runtime/package-lock.json" "${npm_os:-$(node -p process.platform)}" \
+        "${npm_cpu:-$(node -p process.arch)}" "$runtime_tmp"
     mv "$runtime_tmp/node_modules" "$stage/lib/minecode/node_modules"
     rm -rf "$runtime_tmp"
 fi

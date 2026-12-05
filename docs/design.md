@@ -893,9 +893,9 @@ sibling directories relative to its own location:
   Without it the editor still opens files with the embedded fallbacks, but the
   full built-in language/theme catalog and its contributions are missing.
 - `lib/minecode` — the optional Node extension host and retained executable
-  extensions. Default releases omit TypeScript, HTML, CSS and Emmet
+  extensions. Default local installs and releases omit TypeScript, HTML, CSS and Emmet
   language-feature packages and their shared SDK; install them from Open VSX
-  as user extensions. Full development builds retain the pinned fixtures.
+  as user extensions. Full interoperability fixtures use `-Dgallery-extensions=false`.
   Without the host, Node-backed features stay disabled (native JSON/JSONC/snippets
   support remains built into the binary); Node must also be on `PATH` when this
   directory is present.

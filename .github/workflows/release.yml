@@ -148,6 +148,10 @@ jobs:
             test ! -e "zig-out/lib/minecode/extensions/$name"
           done < src/vs/platform/product/common/galleryExtensions.txt
           test ! -e zig-out/lib/minecode/extensions/node_modules/typescript
+          test ! -e zig-out/lib/minecode/node_modules/typescript
+          for grammar in typescript-basics/syntaxes/TypeScript html/syntaxes/html css/syntaxes/css; do
+            test -s "zig-out/share/minecode/extensions/$grammar.tmLanguage.json"
+          done
           if command -v ldd >/dev/null 2>&1; then
             if ldd "$bin" | grep -qi onig; then
               echo "release binary still depends on a system Oniguruma" >&2

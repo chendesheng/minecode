@@ -216,9 +216,9 @@ sibling directories relative to its own location:
   Without it the editor still opens files with the embedded fallbacks, but the
   full built-in language/theme catalog and its contributions are missing.
 - `lib/minecode` — the optional Node extension host and retained executable
-  extensions. Default releases omit TypeScript, HTML, CSS and Emmet
+  extensions. Default installs omit TypeScript, HTML, CSS and Emmet
   language-feature packages and their shared SDK; install them from Open VSX
-  as user extensions. Full development builds retain the pinned fixtures.
+  as user extensions. The explicit full test build retains the pinned fixtures.
   Without the host, Node-backed features stay disabled (native JSON/JSONC/snippets
   support remains built into the binary); Node must also be on `PATH` when this
   directory is present.
@@ -296,7 +296,7 @@ scripts/install.sh --local --output-dir /tmp/minecode-e2e
 `--output-dir` works in both installer modes and defaults to `~/.local`.
 The launcher is at `<output-dir>/bin/minecode`; runtime assets remain beside
 the installed executable under `<output-dir>/opt/minecode/`.
-The test runner requires the full installed Node host and TypeScript SDK.
+The test runner requires the installed Node host. The TypeScript gallery case installs its own server.
 It creates a fresh workspace, HOME, profile, and extensions directory for
 each workflow; it never edits the normal installation or user configuration.
 
@@ -481,7 +481,7 @@ zig build test-e2e                        # boots the Node host and runs TypeScr
 ```
 
 The native binary resolves executable extensions from its install prefix.
-The full development `zig build host` builds the launcher and executable
+The full test fixture (`zig build host -Dgallery-extensions=false`) builds the launcher and executable
 extensions from the pinned checkout. These provide TypeScript/JavaScript, HTML, CSS/Less/SCSS, Emmet,
 PHP, Git Base, Search Result, configuration and manifest authoring, Merge Conflict,
 Simple Browser, Terminal Suggest, GitHub and Microsoft authentication, and the
@@ -489,7 +489,7 @@ npm, Grunt, Gulp and Jake task providers. Extension tasks can launch native
 shell/process executions and extension-owned custom pseudoterminals; full
 workspace task configuration, problem matching and dependency graphs remain open. The build installs their bundles, language
 servers and TypeScript SDK under `lib/minecode` in the same prefix
-as `zig build` (including `--prefix`). Default releases use `-Dgallery-extensions=true` to omit the four optional
+as `zig build` (including `--prefix`). Default local builds and releases omit the four optional
 language-feature packages and shared SDK. The ordinary native build requires
 no Node installation. The host receives the same enabled, deduplicated installed
 inventory as the declarative registry, including user and declarative-only

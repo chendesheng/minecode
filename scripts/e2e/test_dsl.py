@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from dsl import CASE_DIR, Interpreter, ScriptError, key_bytes, locate, parse_script, screen_rows
 from terminal import Fixture, ENTER, HOME
@@ -17,6 +17,7 @@ class FakeSession:
         self.screen = SimpleNamespace(display=[
             "Parent", "  ▸ Child", "same same", "Trace Ready", "status 0",
         ])
+        self.process_tree = Mock()
         self.events = []
         self.closed = False
         self.error = None
@@ -101,6 +102,32 @@ class DSLTests(unittest.TestCase):
         self.assertTrue(self.fixture.sessions[0].closed)
         self.assertIn('"editor.tabSize": 2', (self.fixture.profile / "User/settings.json").read_text())
 
+    def test_install_extension_uses_isolated_cli_and_verifies_inventory(self):
+        self.fixture.installation = SimpleNamespace(launcher="/installed/minecode")
+        spec = "vscode.typescript-language-features@1.95.3"
+        manifest = self.fixture.extensions / "extensions.json"
+        manifest.write_text('[{"identifier":{"id":"vscode.typescript-language-features"},"version":"1.95.3"}]')
+        with patch("terminal.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="ok")) as run:
+            self.run_script(f'install-extension {spec} --timeout 5\nlaunch\n')
+        argv, = run.call_args.args
+        self.assertEqual(argv, [self.fixture.installation.launcher, "--user-data-dir", self.fixture.profile,
+                                "--extensions-dir", self.fixture.extensions, "--install-extension", spec])
+        self.assertEqual(run.call_args.kwargs["env"], self.fixture.env)
+        self.assertEqual(run.call_args.kwargs["cwd"], self.fixture.workspace)
+        self.assertEqual(run.call_args.kwargs["timeout"], 5)
+        manifest.unlink()
+        for status in (0, 1):
+            with patch("terminal.subprocess.run", return_value=SimpleNamespace(returncode=status, stdout="CLI output")):
+                with self.assertRaisesRegex(ScriptError, r"(?s)test\.e2e:1: install-extension .*CLI output"):
+                    self.run_script(f'install-extension {spec}\nlaunch\n')
+
+    def test_quit_then_expect_children_to_exit(self):
+        self.run_script("launch\nquit\nexpect-no-process tsserver.js\nexpect-exit\n")
+        tree = self.fixture.sessions[0].process_tree
+        tree.observe.assert_called_once()
+        self.assertEqual([call.args for call in tree.expect_stopped.call_args_list],
+                         [("tsserver.js", 15), (None, 15)])
+
     def test_no_workspace_launch(self):
         self.run_script('file README.md "# Example\\n"\nlaunch README.md --no-workspace\n')
         files, options = self.fixture.launches[0]
@@ -172,6 +199,11 @@ class DSLTests(unittest.TestCase):
 
     def test_invalid_scripts(self):
         examples = [
+            ('launch\ninstall-extension pub.name\n', "closed session"),
+            ('install-extension ../evil.vsix\nlaunch\n', "expected publisher.name"),
+            ('install-extension pub.name@\nlaunch\n', "expected publisher.name"),
+            ('launch\nexpect-exit\n', "closed by quit"),
+            ('expect-no-process tsserver.js\nlaunch\n', "closed by quit"),
             ('launch\nunknown-command\n', "unknown command"),
             ('launch\npress Ctrl+Unsupported\n', "unknown key"),
             ('launch\nexpect "unterminated\n', "Unterminated string"),
@@ -229,7 +261,7 @@ class DSLTests(unittest.TestCase):
         self.assertIn("1 scripts validated", output.getvalue())
 
     def test_all_builtin_cases_parse(self):
-        paths = list(CASE_DIR.glob("*.e2e"))
+        paths = list(CASE_DIR.parent.glob("*/*.e2e"))
         self.assertTrue(paths)
         for path in paths:
             with self.subTest(path=path):

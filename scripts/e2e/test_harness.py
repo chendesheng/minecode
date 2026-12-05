@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from terminal import Fixture, Session, TerminalScreen
+from terminal import Fixture, ProcessTree, Session, TerminalScreen
 
 
 class TerminalScreenTests(unittest.TestCase):
@@ -62,6 +62,39 @@ class TerminalScreenTests(unittest.TestCase):
         session.command("Close Editor Group")
         session.quick_open.assert_called_once_with(">Close Editor Group")
         session.click.assert_called_once_with(4, 17)
+
+
+class ProcessTreeTests(unittest.TestCase):
+    def test_reparented_server_is_still_checked_after_quit(self):
+        with patch("terminal.psutil.Process") as editor:
+            tree = ProcessTree(41)
+        server = Mock(pid=42)
+        server.name.return_value = "node"
+        server.cmdline.return_value = ["node", "/fixture/deps/typescript/lib/tsserver.js", "--syntaxOnly"]
+        editor.return_value.children.side_effect = [[server], []]
+        tree.observe()
+        tree.observe()
+        for match in ("node", "tsserver.js", "typescript/lib/tsserver.js", "--syntaxOnly"):
+            self.assertEqual(tree.running(match), [server])
+        self.assertFalse(tree.running("server.js"))
+        with self.assertRaisesRegex(AssertionError, "survived editor exit: 42"):
+            tree.expect_stopped(None, timeout=0)
+        server.kill.assert_not_called()
+        server.is_running.return_value = False
+        tree.expect_stopped("tsserver.js", timeout=0)
+        tree.cleanup()
+        server.kill.assert_not_called()
+
+    def test_absence_fails_if_a_server_starts_during_observation(self):
+        session = Session.__new__(Session)
+        session.pump = Mock()
+        session.process = Mock()
+        session.process.poll.return_value = None
+        session.process_tree = Mock()
+        session.process_tree.running.side_effect = [[], [Mock()]]
+        with self.assertRaisesRegex(AssertionError, "Unexpected running process"):
+            session.expect_process("tsserver.js", False, timeout=1)
+        self.assertEqual(session.process_tree.observe.call_count, 2)
 
 
 class FixtureLaunchTests(unittest.TestCase):
