@@ -3,4 +3,5 @@ launch installed.py
 expect screen() "InstalledCatalogMarker"
 expect screen() "Python"
 expect extension-host() ready
-quit
+type Alt+Q
+expect app() stopped

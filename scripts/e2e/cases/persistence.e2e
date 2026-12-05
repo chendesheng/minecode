@@ -2,7 +2,8 @@ file persist-first.txt "FirstPersistText\n"
 file persist-second.txt "SecondPersistText\n"
 launch persist-first.txt persist-second.txt --session
 expect screen() "SecondPersistText"
-quit
+type Alt+Q
+expect app() stopped
 
 launch --session
 expect screen() "persist-first.txt"

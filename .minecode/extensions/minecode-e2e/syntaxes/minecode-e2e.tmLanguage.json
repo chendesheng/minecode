@@ -49,7 +49,7 @@
     },
     {
       "name": "keyword.control.minecode-e2e",
-      "match": "^\\s*\\K(?:file|launch|install-extension|quit|click|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
+      "match": "^\\s*\\K(?:file|launch|install-extension|click|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",

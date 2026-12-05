@@ -4657,7 +4657,7 @@ test "Workbench: status bar spans the window and shows editor state" {
     const status = try workbench.frame.prev.rowText(allocator, 9);
     defer allocator.free(status);
     // The status bar mirrors VS Code: no quit hint is rendered.
-    try std.testing.expect(std.mem.indexOf(u8, status, "Ctrl-Q") == null);
+    try std.testing.expect(std.mem.indexOf(u8, status, "Alt-Q") == null);
     try std.testing.expect(std.mem.indexOf(u8, status, "status.txt") == null);
     try std.testing.expect(std.mem.indexOf(u8, status, "Ln 1, Col 1") != null);
     try std.testing.expect(std.mem.indexOf(u8, status, "Spaces: 4") != null);
@@ -5622,7 +5622,7 @@ test "Workbench: Ctrl-W on a dirty tab opens the save confirmation" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
-test "Workbench: Ctrl-Q quits clean through the lifecycle" {
+test "Workbench: Alt-Q quits clean through the lifecycle" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5644,8 +5644,11 @@ test "Workbench: Ctrl-Q quits clean through the lifecycle" {
     };
     _ = try workbench.core.on_did_shutdown.listen(&did_shutdown, Listener.onDidShutdown);
 
-    // A clean workbench completes the lifecycle without a dialog.
-    workbench.requestQuit();
+    const ctrl_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(!(try terminal_workbench.handleQuitKeybinding(workbench, &ctrl_q)));
+    try std.testing.expect(!did_shutdown);
+    const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
+    try std.testing.expect(try terminal_workbench.handleQuitKeybinding(workbench, &alt_q));
     try std.testing.expect(!workbench.isDialogOpen());
     try std.testing.expect(workbench.lifecycle.will_shutdown);
     try std.testing.expect(did_shutdown);
@@ -5653,7 +5656,32 @@ test "Workbench: Ctrl-Q quits clean through the lifecycle" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
-test "Workbench: Ctrl-Q confirms one dirty tab and saves on shutdown" {
+test "Workbench: quit binding respects user overrides while quick access is open" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "keybindings.json",
+        \\[
+        \\  { "key": "alt+q", "command": "-workbench.action.quit" },
+        \\  { "key": "alt+x", "command": "workbench.action.quit" }
+        \\]
+    );
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+    defer window.deinit();
+    const workbench = window.workbench;
+    try workbench.setKeybindingsPaths(&.{path});
+    try workbench.commands.execute("workbench.action.showCommands");
+    try std.testing.expect(workbench.isQuickAccessOpen());
+    const alt_q = ui.KeyEvent{ .key = .{ .char = 'q' }, .mods = .{ .alt = true } };
+    try std.testing.expect(!(try terminal_workbench.handleQuitKeybinding(workbench, &alt_q)));
+    const alt_x = ui.KeyEvent{ .key = .{ .char = 'x' }, .mods = .{ .alt = true } };
+    try std.testing.expect(try terminal_workbench.handleQuitKeybinding(workbench, &alt_x));
+    try std.testing.expect(workbench.lifecycle.will_shutdown);
+}
+
+test "Workbench: Quit Minecode confirms one dirty tab and saves on shutdown" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5668,7 +5696,7 @@ test "Workbench: Ctrl-Q confirms one dirty tab and saves on shutdown" {
     try workbench.activeTab().?.ensureControllers();
 
     try workbench.activeTab().?.editor.insertText("x");
-    workbench.requestQuit();
+    try workbench.commands.execute("workbench.action.quit");
     try std.testing.expect(workbench.isDialogOpen());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -5687,7 +5715,7 @@ test "Workbench: Ctrl-Q confirms one dirty tab and saves on shutdown" {
     try std.testing.expect(workbench.activeTab().?.editor.isDirty());
 
     // Save All resolves the lifecycle's final before-shutdown veto.
-    workbench.requestQuit();
+    try workbench.commands.execute("workbench.action.quit");
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
@@ -5702,7 +5730,7 @@ test "Workbench: Ctrl-Q confirms one dirty tab and saves on shutdown" {
     try std.testing.expectEqualStrings("xalpha", saved);
 }
 
-test "Workbench: Ctrl-Q lists every dirty tab and Don't Save reverts on shutdown" {
+test "Workbench: Quit Minecode lists every dirty tab and Don't Save reverts on shutdown" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5721,7 +5749,7 @@ test "Workbench: Ctrl-Q lists every dirty tab and Don't Save reverts on shutdown
     try workbench.activateIndex(1);
     try workbench.activeTab().?.editor.insertText("b");
 
-    workbench.requestQuit();
+    try workbench.commands.execute("workbench.action.quit");
     try std.testing.expect(workbench.isDialogOpen());
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();

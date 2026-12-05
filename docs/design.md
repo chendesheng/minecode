@@ -1052,7 +1052,7 @@ in [terminal-ui.md](terminal-ui.md).
   Explorer single clicks open a preview editor, while Enter, quick open, CLI
   paths and session restore open pinned; editing a preview pins it.
   `Ctrl-W` closes the active tab, `Ctrl-PgUp`/`Ctrl-PgDn` switch tabs, `Alt-1..9`
-  activates a tab by position, `Ctrl-S` saves and `Ctrl-Q` starts the lifecycle
+  activates a tab by position, `Ctrl-S` saves and `Alt-Q` starts the lifecycle
   shutdown. The ported native `WorkingCopyBackupTracker` registers upstream's
   final before-shutdown veto and shows the save confirmation for all modified
   copies (Save All / Don't Save / Cancel); Cancel or a failed save vetoes the
@@ -1998,7 +1998,7 @@ in [terminal-ui.md](terminal-ui.md).
   offer Manage Extension. The
   `zig build run -- --preview <file>` read-only mode uses the same token
   renderer and adds Up/Down, PageUp/PageDown, Home, End and mouse-wheel
-  scrolling; Ctrl-Q quits. Overlay widgets and a single-line terminal input box
+  scrolling; Alt-Q quits. Overlay widgets and a single-line terminal input box
   (`ui/src/widgets/inputbox.zig`) are in place, and the find bar is wired: Ctrl-F opens
   find (a single-line selection seeds the query), Ctrl-R opens the replace row,
   Enter/Shift-Enter go to the next/previous match, Escape closes, Tab switches
@@ -2458,8 +2458,7 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `ui` text engine (UAX #14, `white-space`, line fragments) wraps widget and
   prose text; editor line boxes stay `pre` so the view-model wrapping is not
   applied twice.
-- `q` is ordinary text. Quit with `Ctrl-Q`; unsaved tabs open the save
-  confirmation first. Save with `Ctrl-S`; undo/redo with `Ctrl-Z`/`Ctrl-Y`.
+- `q` is ordinary text. The **Quit Minecode** palette command (`workbench.action.quit`, default `Alt-Q`) opens the save confirmation for unsaved tabs. Save with `Ctrl-S`; undo/redo with `Ctrl-Z`/`Ctrl-Y`.
 - Navigation: arrows, `Shift`+arrows for selection, `Ctrl`+left/right for words,
   `Home`/`End`, `Ctrl`+`Home`/`End` for buffer edges, `PageUp`/`PageDown`.
 - Mouse: left-click places the caret, `Shift`-click extends, drag selects, and

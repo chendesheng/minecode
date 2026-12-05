@@ -18,6 +18,7 @@ expect-all
     expect file("edit.txt") equals "NewOriginalText\n"
     expect screen(:2) "edit.txt ×"
 end
-quit
+type Alt+Q
+expect app() stopped
 launch edit.txt
 expect screen() "NewOriginalText"

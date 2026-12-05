@@ -1725,7 +1725,7 @@ pub const TerminalWorkbench = struct {
         self.lists = .init(self.allocator);
         errdefer self.lists.deinit();
         self.list_search = .{};
-        self.host_service = .init(self.allocator);
+        self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
         errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
         errdefer self.dialog_service.deinit();
@@ -2127,6 +2127,7 @@ pub const TerminalWorkbench = struct {
             .git_diff = &(self.git_commands.diffActions() ++ self.git_commands.multiDiffActions()),
             .markdown = &self.markdown_previews.actionDescriptors(),
         });
+        try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_action);
         try self.builtin_host.registerPortActions();
         try self.references_view.init(&self.builtin_host.context, self.quick_access.inputService());
         self.references_view_registered = true;
@@ -5983,7 +5984,8 @@ pub const TerminalWorkbench = struct {
     /// Port of the window close request: start the lifecycle shutdown. The
     /// host leaves only after `onDidShutdown`; a before-shutdown veto (for
     /// example the working-copy save confirmation) leaves the window open.
-    pub fn requestQuit(self: *TerminalWorkbench) void {
+    fn requestQuit(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (self.isDialogOpen()) return;
         self.lifecycle.shutdown(.quit);
     }

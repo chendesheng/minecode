@@ -37,7 +37,8 @@ expect screen(.picker) "Go to Bracket"
 type Enter
 type Home "matched" Ctrl+S
 expect file("example.fixture-brackets") equals "(\n# ignored )\nmatched)\n"
-quit
+type Alt+Q
+expect app() stopped
 
 # The same file and profile have no contribution in a file-only window.
 launch example.fixture-brackets --no-workspace

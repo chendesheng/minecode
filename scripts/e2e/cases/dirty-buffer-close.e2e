@@ -56,3 +56,17 @@ expect-all
     expect screen(:4) "RemainingUniqueContents"
     expect file("discard.txt") equals "DiscardUniqueContents\n"
 end
+
+# Both quit entry points go through the working-copy save confirmation.
+type Home "edited "
+type Alt+Q
+expect screen() "Do you want to save the changes"
+type Escape
+expect screen(:4) "edited RemainingUniqueContents"
+type Ctrl+P ">Quit Minecode"
+expect screen(.picker:1) "Quit Minecode"
+type Enter
+expect screen() "Don't Save"
+type Down Enter
+expect app() stopped
+expect file("remaining.txt") equals "RemainingUniqueContents\n"

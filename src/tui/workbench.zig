@@ -1649,6 +1649,15 @@ fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.Terminal
     return true;
 }
 
+/// Resolve the window quit binding before a picker, shell, or modal editing
+/// extension consumes the event. The save dialog receives input first.
+pub fn handleQuitKeybinding(self: *Workbench, event: *const ui.KeyEvent) !bool {
+    const service = try self.ensureGlobalService();
+    const command = service.softDispatch(event.*).commandId orelse return false;
+    if (!std.mem.eql(u8, command, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_id)) return false;
+    return service.dispatch(event.*);
+}
+
 /// Workbench-global shortcuts through the abstract keybinding service.
 /// Skipped while quick access owns the keyboard so Ctrl+P keeps cycling
 /// the open picker.

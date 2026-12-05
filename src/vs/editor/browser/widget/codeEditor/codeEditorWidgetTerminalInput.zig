@@ -12,11 +12,6 @@ const Editor = @import("codeEditorWidgetTerminal.zig").Editor;
 const input = @import("ui").input;
 const IEditorKeyTarget = @import("../../editorBrowser.zig").IEditorKeyTarget;
 
-/// Host shortcut identity; the host alone decides whether to quit.
-pub fn isCtrlQ(event: input.KeyEvent) bool {
-    return isCtrlChar(event, 'q');
-}
-
 pub fn isCtrlChar(event: input.KeyEvent, wanted: u21) bool {
     if (!event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
     return switch (event.key) {
@@ -29,7 +24,7 @@ pub fn isCtrlChar(event: input.KeyEvent, wanted: u21) bool {
 /// host-level actions have already been handled by the caller.
 pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool {
     editor.onBeforeInteractionEvent();
-    if (!isCtrlQ(event)) editor.clearMessage();
+    editor.clearMessage();
 
     if (is_pasting.*) {
         switch (event.key) {

@@ -24,7 +24,8 @@ type Enter
 expect-not screen() "EXPLORER"
 
 # Explicitly restored empty-workspace sessions retain the user's selection.
-quit
+type Alt+Q
+expect app() stopped
 launch startup-test.md --no-workspace --session
 expect-all
     expect screen() "SingleFileStartupMarker"
@@ -34,7 +35,8 @@ type Ctrl+P ">Toggle Primary Side Bar Visibility"
 expect screen(.picker) "Toggle Primary Side Bar Visibility"
 type Enter
 expect screen() "EXPLORER"
-quit
+type Alt+Q
+expect app() stopped
 launch --no-workspace --session
 expect-all
     expect screen() "SingleFileStartupMarker"

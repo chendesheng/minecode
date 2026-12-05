@@ -10,6 +10,8 @@ const ui = @import("ui");
 const input = ui.input;
 const terminal_input = @import("../vs/workbench/contrib/terminal/browser/terminalInput.zig");
 const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const desktop = @import("../vs/workbench/electron-browser/desktop.contribution.zig");
+const KeybindingService = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService;
 const editorInputDispatch = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
 const handleKeyEvent = @import("../vs/editor/contrib/editorInputActions.zig").handleKeyEvent;
 const View = @import("./editorView.zig").View;
@@ -631,7 +633,7 @@ pub fn main(init: std.process.Init) !u8 {
             editor.deinit();
             allocator.destroy(editor);
         }
-        try runPreview(allocator, io, out, editor, size, json_features);
+        try runPreview(allocator, io, out, editor, size, json_features, profile.keybindings_paths);
         return 0;
     }
 
@@ -1088,10 +1090,7 @@ pub fn main(init: std.process.Init) !u8 {
                         if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) continue;
                         if (try workbench.accessible_view.handleKey(event)) continue;
                     }
-                    if (isCtrlQ(event.*)) {
-                        workbench.requestQuit();
-                        continue;
-                    }
+                    if (try terminal_workbench.handleQuitKeybinding(workbench, event)) continue;
                     workbench.statusbar.main_part.clearHover();
                     const inline_completions = if (extension_host) |ext| &ext.inline_completions else null;
                     if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, &needs_render)) continue;
@@ -1423,7 +1422,20 @@ fn isJsonPath(path: []const u8) bool {
         std.ascii.endsWithIgnoreCase(path, ".code-snippets");
 }
 
-fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Editor, initial_size: tui.Size, json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures) !void {
+fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Editor, initial_size: tui.Size, json_features: ?*@import("../vs/workbench/services/language/common/jsonLanguageFeatures.zig").JsonLanguageFeatures, keybindings_paths: []const []const u8) !void {
+    const overrides = try @import("../vs/workbench/services/keybinding/browser/userKeybindings.zig").UserKeybindings.load(allocator, io, keybindings_paths);
+    defer overrides.deinit();
+    const items = try std.mem.concat(allocator, *const @import("../vs/platform/keybinding/common/resolvedKeybindingItem.zig").ResolvedKeybindingItem, &.{ overrides.userItems(), overrides.removals() });
+    defer allocator.free(items);
+    var quit_requested = false;
+    const bindings = try KeybindingService.initWithOptions(allocator, .{
+        .rules = desktop.quit_action.keybindings,
+        .overrides = items,
+        .executor = .{ .context = &quit_requested, .execute = executePreviewCommand },
+    });
+    defer bindings.deinit();
+    const quit_binding = try bindings.service.lookupKeybinding(allocator, desktop.quit_id, true);
+    const quit_label = if (quit_binding) |binding| binding.getLabel() else null;
     var size = initial_size;
     try tui.hideCursor(out);
     defer tui.showCursor(out) catch {};
@@ -1434,7 +1446,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
     // The preview is its own focused editor surface; without the focus event
     // the view cursors stay hidden and `--preview` never shows a caret.
     _ = view.setFocused(true);
-    try setPreviewStatus(editor, view);
+    try setPreviewStatus(editor, view, quit_label);
     // The preview owns the whole terminal surface, so it can emit OSC 22
     // directly from `View.render`.
     view.setPointerShapes(true);
@@ -1450,7 +1462,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
         const ready = try tui.pollInput(250);
         if (json_features) |features| {
             if (features.dispatchResponses(false)) {
-                try setPreviewStatus(editor, view);
+                try setPreviewStatus(editor, view, quit_label);
                 try view.renderAnsi(out);
                 try syncCursor(out, view);
                 try out.flush();
@@ -1481,9 +1493,9 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
             switch (item.*) {
                 .focus => {},
                 .key => |event| {
-                    if (handlePreviewKey(editor, view, event)) |changed| {
-                        if (changed) redraw = true;
-                    } else return;
+                    _ = bindings.dispatch(event);
+                    if (quit_requested) return;
+                    if (handlePreviewKey(editor, view, event)) redraw = true;
                 },
                 .mouse => |event| {
                     if (event.kind == .move) {
@@ -1510,18 +1522,21 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
 }
 
 /// Fills the view's fallback status row with the read-only preview text.
-fn setPreviewStatus(editor: *Editor, view: *View) !void {
+fn setPreviewStatus(editor: *Editor, view: *View, quit_label: ?[]const u8) !void {
     const position = editor.modelCursorPosition();
     var status_buf: [1024]u8 = undefined;
     const status = std.fmt.bufPrint(
         &status_buf,
-        " {s}{s}  Ln {d}, Col {d}  {s}  PREVIEW  wheel/Up/Down scroll  Ctrl-Q quit{s}{s}",
+        " {s}{s}  Ln {d}, Col {d}  {s}  PREVIEW  wheel/Up/Down scroll{s}{s}{s}{s}{s}",
         .{
             editor.path,
             if (editor.isDirty()) "*" else "",
             position.lineNumber,
             position.column,
             editor.languageId(),
+            if (quit_label != null) "  " else "",
+            quit_label orelse "",
+            if (quit_label != null) " quit" else "",
             if (editor.message().len > 0) "  " else "",
             editor.message(),
         },
@@ -1530,13 +1545,14 @@ fn setPreviewStatus(editor: *Editor, view: *View) !void {
     try view.refresh();
 }
 
-/// Returns null when the key asked to quit, otherwise whether the view moved.
-fn handlePreviewKey(editor: *Editor, view: *View, event: input.KeyEvent) ?bool {
-    const ctrl_q = event.mods.ctrl and switch (event.key) {
-        .char => |ch| ch == 'q',
-        else => false,
-    };
-    if (ctrl_q) return null;
+fn executePreviewCommand(context: *anyopaque, command: []const u8) !void {
+    if (std.mem.eql(u8, command, desktop.quit_id)) {
+        const requested: *bool = @ptrCast(@alignCast(context));
+        requested.* = true;
+    }
+}
+
+fn handlePreviewKey(editor: *Editor, view: *View, event: input.KeyEvent) bool {
     if (event.mods.ctrl or event.mods.alt) return false;
 
     const page = editor.textHeight();
@@ -1615,10 +1631,6 @@ fn handleMergeKey(merge: *MergeEditorSession, workbench: *Workbench, event: inpu
         workbench.setStatusHint("{s}", .{merge.stateText(&status_buffer)});
     }
     return changed;
-}
-
-fn isCtrlQ(event: input.KeyEvent) bool {
-    return editorInputDispatch.isCtrlQ(event);
 }
 
 fn requestViewRender(context: ?*anyopaque) void {
@@ -2874,7 +2886,7 @@ test "app: shutdown completion exits the host after Save All" {
     // The lifecycle veto accepts Save All; the dialog closes before the save
     // completes on the worker, so the host only sees the shutdown after the
     // completion is dispatched.
-    workbench.requestQuit();
+    try workbench.commands.execute(desktop.quit_id);
     try std.testing.expect(workbench.isDialogOpen());
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(terminal_workbench.handleDialogKey(workbench, &enter));
