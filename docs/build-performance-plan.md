@@ -519,23 +519,34 @@ the extension host manager receives its two concrete proxy identifiers and
 RPC fallback through options, so `workbench/services` no longer imports
 `workbench/api`.
 
-### Branch integration status
+### Integration status and remaining work
 
-`build-performance` is currently 113 commits ahead of `origin/main`, while
-`origin/main` advanced 127 commits (observable-driven diff/multi-diff and
-worker-runtime refactors, 303 files). Merging main into the branch conflicts
-in 11 files (69 hunks), concentrated in the diff/multi-diff widgets where this
-branch made the panes concrete over `IEditorView` and main reworked the same
-widgets around observables. Landing therefore needs a dedicated integration
-change that keeps both refactors; the branch is pushed separately so the work
-is preserved.
+The branch has been rebased onto `main`, fast-forwarded, and pushed. The
+temporary worktree and branch are removed after this change. The tree is
+verified with `zig build`, `zig build test`, `test-e2e` and
+`check-workbench` (36 enforced production exceptions). The Debug binary's
+`AlignedManaged` count is 3,993, down from 6,017.
 
-Remaining production edges (**36 exception lines** at the last measurement)
-are concentrated in three hubs that need the upstream pane/contribution
-registries: `editorPane.zig` (17 workbench-contrib input/pane types),
-`codeEditorWidgetTerminal.zig` (17 editor-contrib contribution/command types),
-`editorService.zig` (4 extension/multi-diff types), and
-`terminalEditorView.zig` (2 sticky-scroll/ghost-text adapters). Fully breaking
-them is the multi-PR ownership change the plan anticipated; each hub needs its
-pane factories or editor contributions moved to the owning contribution and a
-registry seam in the browser layer.
+Unfinished work:
+
+- **Phase 3 large shared types.** Whole-type families remain for `[]const u8`
+  (~85 symbols), `usize` (~70), `u8` (~31), `[]u8` (~22) and std-owned
+  `json.Value` (16). Each requires migrating every `Managed` site (hundreds
+  for `[]const u8`/`u8`) before the duplicate family disappears.
+- **Phase 3 central APIs.** `ModelContentChange` (raw/content change event
+  lists) and `FindMatch` (find, text-model, piece-tree, vim, helix and
+  multicursor callers) remain. A full `FindMatch` migration passed
+  `check`/`check-tests` but leaked one list per word-highlighter query, so it
+  was reverted; it needs a leak-audited change.
+- **Phase 4a `libghostty-vt.a` boundary.** The C ABI exposes terminal,
+  stream, render-state and snapshot APIs, but the port drives the Zig
+  stream/handler API for device attributes, size reports and color schemes,
+  and the renderer reads Zig `RenderState` rows/cells. It needs a flattened
+  snapshot boundary plus the stream/renderer rewrite; linking the archive
+  alone is not sufficient.
+- **Phase 5 remaining hubs (36 exceptions).** All are pane/contribution
+  identifiers: `codeEditorWidgetTerminal` (18 editor-contrib command and
+  folding imports), `editorPane` (14 workbench-contrib pane/input
+  factories), and `editorService` (4 extension/multi-diff types). Removing
+  them needs the upstream pane/contribution registries, with each factory
+  moved into its owning contribution rather than more one-off callbacks.
