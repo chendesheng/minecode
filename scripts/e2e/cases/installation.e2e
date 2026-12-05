@@ -1,6 +1,6 @@
 file installed.py "# InstalledCatalogMarker\n"
 launch installed.py
-expect "InstalledCatalogMarker"
-expect "Python"
-expect-host
+expect screen() "InstalledCatalogMarker"
+expect screen() "Python"
+expect extension-host() ready
 quit

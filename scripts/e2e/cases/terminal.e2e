@@ -1,11 +1,13 @@
 file terminal.txt "TerminalFixtureText\n"
 launch terminal.txt
-expect "TerminalFixtureText"
-command "New Terminal"
-expect "$"
+expect screen() "TerminalFixtureText"
+type Ctrl+P ">New Terminal"
+expect screen(.picker) "New Terminal"
+type Enter
+expect screen() "$"
 
 # The output is deliberately distinct from the typed command.
 type "printf 'Terminal%sResult\\n' Unique; printf done > terminal-output"
-press Enter
-expect "TerminalUniqueResult"
-expect-file terminal-output "done"
+type Enter
+expect screen() "TerminalUniqueResult"
+expect file("terminal-output") equals "done"

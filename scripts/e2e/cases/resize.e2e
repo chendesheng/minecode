@@ -1,14 +1,14 @@
 file resize.txt "ResizeUniqueContents\n"
 launch resize.txt
-expect "ResizeUniqueContents"
+expect screen() "ResizeUniqueContents"
 resize 90 24
-expect "ResizeUniqueContents"
+expect screen() "ResizeUniqueContents"
 remember-row tabs 2
-quick-open resize.txt
-expect-pick resize.txt
-press Escape
-expect-same-row tabs 2
-press Home
+type Ctrl+P "resize.txt"
+expect screen(.picker) resize.txt
+type Escape
+expect row(:2) equals tabs
+type Home
 type "Resized"
-press Ctrl+S
-expect-file resize.txt "ResizedResizeUniqueContents\n"
+type Ctrl+S
+expect file("resize.txt") equals "ResizedResizeUniqueContents\n"

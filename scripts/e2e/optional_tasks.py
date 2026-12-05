@@ -1,7 +1,7 @@
 """Opt-in task runners requiring an existing external node_modules tree."""
 import json
 
-from terminal import ENTER
+from terminal import CTRL_P, ENTER
 
 
 def task_provider(fixture, kind, dependencies):
@@ -19,7 +19,9 @@ def task_provider(fixture, kind, dependencies):
     with fixture.launch(source) as app:
         app.expect("TaskFixtureText")
         app.wait_host()
-        app.command("Tasks: Run Task")
+        app.send(CTRL_P, ">Tasks: Run Task")
+        app.pick_result("Tasks: Run Task")
+        app.send(ENTER)
         app.expect("Select a task type")
         app.send(kind)
         app.pick_result(kind)

@@ -1,9 +1,9 @@
 file persist-first.txt "FirstPersistText\n"
 file persist-second.txt "SecondPersistText\n"
 launch persist-first.txt persist-second.txt --session
-expect "SecondPersistText"
+expect screen() "SecondPersistText"
 quit
 
 launch --session
-expect "persist-first.txt"
-expect "SecondPersistText"
+expect screen() "persist-first.txt"
+expect screen() "SecondPersistText"

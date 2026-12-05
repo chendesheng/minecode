@@ -3,35 +3,41 @@ file startup-test.md "# SingleFileStartupMarker\n"
 file sibling.txt "UnopenedSibling\n"
 launch startup-test.md --no-workspace
 expect-all
-    expect "startup-test.md"
-    expect "SingleFileStartupMarker"
-    expect-not "EXPLORER"
-    expect-not "sibling.txt"
+    expect screen() "startup-test.md"
+    expect screen() "SingleFileStartupMarker"
+    expect-not screen() "EXPLORER"
+    expect-not screen() "sibling.txt"
 end
 
 # An empty workspace still allows the user to open and close Explorer.
-command "Toggle Primary Side Bar Visibility"
+type Ctrl+P ">Toggle Primary Side Bar Visibility"
+expect screen(.picker) "Toggle Primary Side Bar Visibility"
+type Enter
 expect-all
-    expect "EXPLORER"
-    expect "SingleFileStartupMarker"
-    expect-not "sibling.txt"
+    expect screen() "EXPLORER"
+    expect screen() "SingleFileStartupMarker"
+    expect-not screen() "sibling.txt"
 end
-command "Toggle Primary Side Bar Visibility"
-expect-not "EXPLORER"
+type Ctrl+P ">Toggle Primary Side Bar Visibility"
+expect screen(.picker) "Toggle Primary Side Bar Visibility"
+type Enter
+expect-not screen() "EXPLORER"
 
 # Explicitly restored empty-workspace sessions retain the user's selection.
 quit
 launch startup-test.md --no-workspace --session
 expect-all
-    expect "SingleFileStartupMarker"
-    expect-not "EXPLORER"
+    expect screen() "SingleFileStartupMarker"
+    expect-not screen() "EXPLORER"
 end
-command "Toggle Primary Side Bar Visibility"
-expect "EXPLORER"
+type Ctrl+P ">Toggle Primary Side Bar Visibility"
+expect screen(.picker) "Toggle Primary Side Bar Visibility"
+type Enter
+expect screen() "EXPLORER"
 quit
 launch --no-workspace --session
 expect-all
-    expect "SingleFileStartupMarker"
-    expect "EXPLORER"
-    expect-not "sibling.txt"
+    expect screen() "SingleFileStartupMarker"
+    expect screen() "EXPLORER"
+    expect-not screen() "sibling.txt"
 end

@@ -1,31 +1,36 @@
 file groups.txt "SplitUniqueContents\n"
 file other.txt "OtherGroupContents\n"
 launch groups.txt
-expect "SplitUniqueContents"
-expect-host
-command "Split Editor Right"
-expect "SplitUniqueContents" --row 4 --count 2
+expect screen() "SplitUniqueContents"
+expect extension-host() ready
+type Ctrl+P ">Split Editor Right"
+expect screen(.picker) "Split Editor Right"
+type Enter
+expect screen(:4) "SplitUniqueContents" --count 2
 
-quick-open other.txt
-expect-pick other.txt
-press Enter
+type Ctrl+P "other.txt"
+expect screen(.picker) other.txt
+type Enter
 expect-all
-    expect "SplitUniqueContents" --row 4
-    expect "OtherGroupContents" --row 4
+    expect screen(:4) "SplitUniqueContents"
+    expect screen(:4) "OtherGroupContents"
 end
 
-command "Focus Next Editor Group"
-press Home
+type Ctrl+P ">Focus Next Editor Group"
+expect screen(.picker) "Focus Next Editor Group"
+type Enter
+type Home
 type "Focused"
-press Ctrl+S
+type Ctrl+S
 expect-all
-    expect-file groups.txt "FocusedSplitUniqueContents\n"
-    expect-file other.txt "OtherGroupContents\n"
+    expect file("groups.txt") equals "FocusedSplitUniqueContents\n"
+    expect file("other.txt") equals "OtherGroupContents\n"
 end
 
-command "Close Editor Group"
+type Ctrl+P ">Close Editor Group"
+click .picker "View: Close Editor Group"
 expect-all
-    expect "groups.txt" --row 2 --count 1
-    expect "OtherGroupContents" --row 4
-    expect-not "FocusedSplitUniqueContents" --row 4
+    expect screen(:2) "groups.txt" --count 1
+    expect screen(:4) "OtherGroupContents"
+    expect-not screen(:4) "FocusedSplitUniqueContents"
 end

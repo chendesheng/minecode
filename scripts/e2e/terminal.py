@@ -296,50 +296,27 @@ class Session:
                 return row, col
         raise AssertionError(f"Missing {text!r}")
 
-    def quick_open(self, query):
-        self.send(CTRL_P)
-        self.expect("Search files by name")
-        self.send(query)
-
     def picker_rows(self):
-        # Quick input is centered over the workbench; only inspect its result
-        # rows, not the query text, underlying editor, or Explorer.
-        top = self.screen.display[0]
+        # Quick Access is centered on the top row. Return result text with its
+        # screen coordinates so assertions and mouse input use the same cells.
+        top = self.screen.buffer[0]
         center = self.screen.columns // 2
-        left, right = top.rfind("╭", 0, center), top.find("╮", center)
-        if left < 0 or right < 0:
+        left = next((x for x in range(center - 1, -1, -1) if top[x].data == "╭"), None)
+        right = next((x for x in range(center, self.screen.columns) if top[x].data == "╮"), None)
+        if left is None or right is None:
             return []
         rows = []
-        for row in self.screen.display[2:]:
-            if row[left:right + 1].startswith("╰"):
+        for y in range(2, self.screen.lines):
+            cells = self.screen.buffer[y]
+            if cells[left].data == "╰":
                 return rows
-            rows.append(row[left:right + 1])
+            text = "".join(cells[x].data for x in range(left + 1, right))
+            rows.append((y, left + 1, text))
         return []
 
     def pick_result(self, label, timeout=20):
-        self.wait(lambda: any(label in row for row in self.picker_rows()),
+        self.wait(lambda: any(label in text for _, _, text in self.picker_rows()),
                   f"picker result {label!r}", timeout)
-
-    def command(self, title):
-        self.quick_open(">" + title)
-        # Fuzzy search can rank another command first (for example Close All
-        # Editor Groups above Close Editor Group). Click the exact visible
-        # label rather than accepting whichever row happens to be active.
-        self.wait(lambda: self.command_position(title) is not None,
-                  f"exact command result {title!r}")
-        self.click(*self.command_position(title))
-
-    def command_position(self, title):
-        top = self.screen.display[0]
-        left = top.rfind("╭", 0, self.screen.columns // 2)
-        for index, row in enumerate(self.picker_rows()):
-            # The right-aligned keybinding, if present, is separated from
-            # the label by the list's whitespace padding.
-            label = re.split(r" {2,}", row[1:-1].strip(), maxsplit=1)[0]
-            label = label.removesuffix(" ⚙")
-            if label == title or label.endswith(": " + title):
-                return index + 2, left + row.index(title)
-        return None
 
     def resize(self, cols, rows):
         frames = self.terminal.frames

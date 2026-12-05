@@ -2,55 +2,57 @@
 file discard.txt "DiscardUniqueContents\n"
 file remaining.txt "RemainingUniqueContents\n"
 launch remaining.txt
-expect "RemainingUniqueContents" --row 4
+expect screen(:4) "RemainingUniqueContents"
 
-quick-open discard.txt
-expect-pick discard.txt
-press Enter
-expect "DiscardUniqueContents" --row 4
-press Home
+type Ctrl+P "discard.txt"
+expect screen(.picker) discard.txt
+type Enter
+expect screen(:4) "DiscardUniqueContents"
+type Home
 type "x"
-expect "xDiscardUniqueContents" --row 4
-press Backspace
+expect screen(:4) "xDiscardUniqueContents"
+type Backspace
 expect-all
-    expect "DiscardUniqueContents" --row 4
-    expect-not "xDiscardUniqueContents" --row 4
-    expect "discard.txt ●" --row 2
+    expect screen(:4) "DiscardUniqueContents"
+    expect-not screen(:4) "xDiscardUniqueContents"
+    expect screen(:2) "discard.txt ●"
 end
 
-press Ctrl+W
-expect "Do you want to save the changes"
-expect "Don't Save"
-press Down Enter
+type Ctrl+W
+expect screen() "Do you want to save the changes"
+expect screen() "Don't Save"
+type Down Enter
 expect-all
-    expect-not "Don't Save"
-    expect-not "discard.txt" --row 2
-    expect "RemainingUniqueContents" --row 4
-    expect-file discard.txt "DiscardUniqueContents\n"
+    expect-not screen() "Don't Save"
+    expect-not screen(:2) "discard.txt"
+    expect screen(:4) "RemainingUniqueContents"
+    expect file("discard.txt") equals "DiscardUniqueContents\n"
 end
 
 # Hard revert also updates existing text through the model service, preserving
 # undo history. Undoing the revert makes the restored edit dirty again.
-quick-open discard.txt
-expect-pick discard.txt
-press Enter
-expect "DiscardUniqueContents" --row 4
-press Home
+type Ctrl+P "discard.txt"
+expect screen(.picker) discard.txt
+type Enter
+expect screen(:4) "DiscardUniqueContents"
+type Home
 type "local "
-expect "local DiscardUniqueContents" --row 4
-command "Revert File"
+expect screen(:4) "local DiscardUniqueContents"
+type Ctrl+P ">Revert File"
+expect screen(.picker) "Revert File"
+type Enter
 expect-all
-    expect "DiscardUniqueContents" --row 4
-    expect-not "local DiscardUniqueContents" --row 4
-    expect-not "discard.txt ●" --row 2
+    expect screen(:4) "DiscardUniqueContents"
+    expect-not screen(:4) "local DiscardUniqueContents"
+    expect-not screen(:2) "discard.txt ●"
 end
-press Ctrl+Z
-expect "local DiscardUniqueContents" --row 4
-press Ctrl+W
-expect "Don't Save"
-press Down Enter
+type Ctrl+Z
+expect screen(:4) "local DiscardUniqueContents"
+type Ctrl+W
+expect screen() "Don't Save"
+type Down Enter
 expect-all
-    expect-not "discard.txt" --row 2
-    expect "RemainingUniqueContents" --row 4
-    expect-file discard.txt "DiscardUniqueContents\n"
+    expect-not screen(:2) "discard.txt"
+    expect screen(:4) "RemainingUniqueContents"
+    expect file("discard.txt") equals "DiscardUniqueContents\n"
 end

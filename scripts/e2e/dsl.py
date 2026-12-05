@@ -15,6 +15,57 @@ class ScriptError(ValueError):
     pass
 
 
+@dataclass(frozen=True)
+class Locator:
+    region: str = "screen"
+    row: int | str | None = None
+
+    from_row: int = 1
+    max_col: int | None = None
+    on_row: str | None = None
+    exclude_row: str | None = None
+
+    @classmethod
+    def parse(cls, token=None, **filters):
+        if token is None:
+            return cls(**filters)
+        match = re.fullmatch(r"(?:\.(screen|picker|status))?(?::([0-9]+|last))?", token)
+        if not match or not any(match.groups()):
+            raise ValueError(f"invalid screen locator {token!r}")
+        region, row = match.groups()
+        if row and "from_row" in filters:
+            raise ValueError("row locator and from-row cannot be combined")
+        return cls(region or "screen", row_number(row) if row else None, **filters)
+
+    def rows(self, app):
+        if self.region == "picker":
+            rows = app.picker_rows()
+        elif self.region == "status":
+            # Layout.statusBarRect spans the bottom row of a workbench at least two rows tall.
+            display = app.screen.display
+            rows = [(len(display) - 1, 0, display[-1])] if len(display) >= 2 else []
+        else:
+            rows = [(y, 0, line) for y, line in enumerate(app.screen.display)]
+        exact = len(rows) if self.row == "last" else self.row
+        for index, (y, x, line) in enumerate(rows, 1):
+            if exact is not None and index != exact:
+                continue
+            if index < self.from_row:
+                continue
+            if self.on_row is not None and self.on_row not in line:
+                continue
+            if self.exclude_row is not None and self.exclude_row in line:
+                continue
+            yield y, x, clip_columns(line, self.max_col)
+
+    def find(self, app, text):
+        for y, x, line in self.rows(app):
+            col = line.find(text)
+            if col >= 0:
+                return y, x + cell_width(line[:col])
+        return None
+
+
 @dataclass
 class Step:
     path: Path
@@ -24,6 +75,11 @@ class Step:
     args: list = field(default_factory=list)
     options: dict = field(default_factory=dict)
     children: list = field(default_factory=list)
+    locator: Locator = Locator()
+    negated: bool = False
+
+    def expects_running_process(self):
+        return (self.args[1] == "running") != self.negated
 
     def error(self, message):
         return ScriptError(f"{self.path}:{self.line}: {self.source.strip()}: {message}")
@@ -118,41 +174,119 @@ def path_name(name):
 # Option types and positional arities are checked for the entire script before
 # a fixture or terminal is launched.
 TIMEOUT = {"timeout": number}
-REGION = {"row": row_number, "from-row": integer, "max-col": integer,
+REGION = {"from-row": integer, "max-col": integer,
           "on-row": str, "exclude-row": str}
-SCREEN = {**TIMEOUT, **REGION, "count": lambda value: integer(value, 0)}
+SCREEN = {**TIMEOUT, "right-of": str, "count": lambda value: integer(value, 0)}
 SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
                         "no-workspace": None}),
     "install-extension": (1, 1, TIMEOUT),
-    "quit": (0, 0, {}), "expect-exit": (0, 0, TIMEOUT),
-    "expect-process": (1, 1, TIMEOUT), "expect-no-process": (1, 1, TIMEOUT),
-    "type": (1, 1, {}), "press": (1, None, {}),
-    "command": (1, 1, {}), "quick-open": (1, 1, {}),
-    "expect-pick": (1, 1, TIMEOUT), "click": (1, 1, {**TIMEOUT, **REGION}),
+    "quit": (0, 0, {}), "expect children stopped": (0, 0, TIMEOUT),
+    "expect process": (2, 2, TIMEOUT),
+    "type": (1, None, {}),
+    "click": (1, 1, TIMEOUT),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
-    "expect-not": (1, 1, {**TIMEOUT, **REGION}),
-    "expect-file": (2, 2, TIMEOUT), "expect-host": (0, 0, TIMEOUT),
-    "expect-log": (2, None, TIMEOUT), "expect-indent": (2, 2, TIMEOUT),
-    "remember-row": (2, 2, TIMEOUT), "expect-same-row": (2, 2, TIMEOUT),
+    "expect file": (3, 3, TIMEOUT), "expect extension-host ready": (0, 0, TIMEOUT),
+    "expect log": (3, None, TIMEOUT),
+    "remember-row": (2, 2, TIMEOUT), "expect row": (3, 3, TIMEOUT),
     "expect-all": (0, 0, TIMEOUT), "end": (0, 0, {}),
     "git-init": (0, 0, {}), "git-add": (1, None, {}), "git-commit": (1, 1, {}),
-    "expect-git-staged": (0, None, TIMEOUT), "expect-git-status": (1, 1, TIMEOUT),
+    "expect git staged": (0, None, TIMEOUT), "expect git status": (1, 1, TIMEOUT),
 }
-ASSERTIONS = frozenset(name for name in SPECS if name.startswith("expect-")) | {"expect"}
-ASSERTIONS -= {"expect-all", "expect-exit", "expect-process", "expect-no-process"}
-FIXTURE_ASSERTIONS = {"expect-file", "expect-log", "expect-git-staged", "expect-git-status"}
+ASSERTIONS = {name for name in SPECS if name.startswith("expect ")} | {"expect"}
+ASSERTIONS -= {"expect children stopped", "expect process"}
+FIXTURE_ASSERTIONS = {"expect file", "expect log", "expect git staged", "expect git status"}
 SETUP = {"install-extension", "file", "settings", "git-init", "git-add", "git-commit"}
+
+
+def subject_value(text):
+    if text.startswith('"'):
+        value, end = json.JSONDecoder().raw_decode(text)
+        return value, text[end:]
+    bare = re.match(r'[^\s(),"]+', text)
+    if not bare:
+        raise ValueError("expected a subject argument")
+    return bare[0], text[bare.end():]
+
+
+def screen_locator(text, *, enclosed=False):
+    """Read a region and comma-separated filters, leaving the click target or closing ')'."""
+    region = None
+    filters = {}
+    rest = text
+    while True:
+        keyword = re.match(r"([a-z][a-z-]*)\s*=\s*", rest)
+        if keyword:
+            key = keyword[1]
+            field_name = key.replace("-", "_")
+            if key not in REGION or field_name in filters:
+                raise ValueError(f"unknown or duplicate screen filter {key!r}")
+            value, rest = subject_value(rest[keyword.end():])
+            filters[field_name] = REGION[key](value)
+        elif region is None and not filters:
+            if not (rest.startswith((".", ":")) or (enclosed and not rest.startswith(")"))):
+                break
+            region, rest = subject_value(rest)
+        else:
+            raise ValueError("expected a named screen filter")
+        stripped = rest.lstrip()
+        if not stripped.startswith(","):
+            if not enclosed and rest and not rest[0].isspace():
+                raise ValueError("expected whitespace before click target")
+            rest = stripped
+            break
+        rest = stripped[1:].lstrip()
+    return Locator.parse(region, **filters), rest
+
+
+def subject_tokens(step, text):
+    name = re.match(r"([a-z][a-z-]*)\(", text)
+    if not name:
+        raise ValueError('expected a subject call such as screen() or file("app.ts")')
+    subject = name[1]
+    rest = text[name.end():].lstrip()
+    argument = None
+    if subject == "screen":
+        step.locator, rest = screen_locator(rest, enclosed=True)
+    elif not rest.startswith(")"):
+        argument, rest = subject_value(rest)
+        rest = rest.lstrip()
+    if not rest.startswith(")"):
+        raise ValueError("expected ')' after subject argument")
+    if len(rest) > 1 and not rest[1].isspace():
+        raise ValueError("expected whitespace after subject call")
+    args = tokens(rest[1:])
+    if subject == "screen":
+        return args
+    if subject in {"row", "file", "log", "process"}:
+        if argument is None:
+            raise ValueError(f"{subject}() requires an argument")
+        step.args.append(argument)
+    elif subject in {"extension-host", "children", "git"}:
+        if argument is not None:
+            raise ValueError(f"{subject}() takes no argument")
+    else:
+        raise ValueError(f"unknown assertion subject {subject!r}")
+
+    command = "expect " + subject
+    if command not in SPECS:
+        if args and not args[0].quoted:
+            command += " " + args.pop(0).value
+        if command not in SPECS:
+            raise ValueError(f"unknown assertion {command!r}")
+    step.command = command
+    return args
 
 
 def parse_step(path, line, source):
     # Accept tabs as well as spaces between command and argument.
     words = source.strip().split(None, 1)
-    command = words[0]
+    negated = words[0] == "expect-not"
+    command = "expect" if negated else words[0]
     rest = words[1] if len(words) == 2 else ""
-    step = Step(path, line, command, source)
+    step = Step(path, line, command, source, negated=negated)
     try:
         if command not in SPECS:
             raise ValueError(f"unknown command {command!r}")
@@ -162,8 +296,11 @@ def parse_step(path, line, source):
                 raise ValueError("settings requires a JSON object")
             step.args = [value]
             return step
+        if command == "click":
+            step.locator, rest = screen_locator(rest)
+        args = subject_tokens(step, rest) if command == "expect" else tokens(rest)
+        command = step.command
         minimum, maximum, allowed = SPECS[command]
-        args = tokens(rest)
         index = 0
         while index < len(args):
             token = args[index]
@@ -180,15 +317,19 @@ def parse_step(path, line, source):
                     raise ValueError(f"missing value for --{name}")
                 step.options[name] = convert(args[index].value)
                 index += 1
+            elif command == "type" and not token.quoted:
+                step.args.append(key_bytes(token.value))
             else:
                 step.args.append(token.value)
         if len(step.args) < minimum or (maximum is not None and len(step.args) > maximum):
             raise ValueError("wrong number of arguments")
-        if "row" in step.options and "from-row" in step.options:
-            raise ValueError("--row and --from-row cannot be combined")
-        if command in {"file", "expect-file", "expect-log"}:
+        if command in {"expect file", "expect log", "expect row"}:
+            operator = "contains" if command == "expect log" else "equals"
+            if step.args.pop(1) != operator:
+                raise ValueError(f"{command} requires {operator!r}")
+        if command in {"file", "expect file", "expect log"}:
             path_name(step.args[0])
-        if command in {"launch", "git-add", "expect-git-staged"}:
+        if command in {"launch", "git-add", "expect git staged"}:
             for arg in step.args:
                 path_name(arg)
         if command == "install-extension":
@@ -196,17 +337,25 @@ def parse_step(path, line, source):
             version = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?"
             if not re.fullmatch(rf"{segment}\.{segment}(?:@(?:{version}|prerelease))?", step.args[0]):
                 raise ValueError("expected publisher.name or publisher.name@version")
-        if command == "press":
-            step.args = [key_bytes(arg) for arg in step.args]
         if command == "resize":
             step.args = [integer(arg, 1, 65535) for arg in step.args]
-        if command in {"remember-row", "expect-same-row"}:
+        if command == "expect row":
+            locator, snapshot = step.args
+            step.locator = Locator.parse(locator)
+            if step.locator.row is None and step.locator.region != "status":
+                raise ValueError("expected a single row locator")
+            step.args = [snapshot]
+        if command in {"remember-row", "expect row"}:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", step.args[0]):
                 raise ValueError("invalid remembered row name")
+        if command == "remember-row":
             step.args[1] = row_number(step.args[1])
-        if command in {"expect-process", "expect-no-process"} and not step.args[0]:
-            raise ValueError("process match cannot be empty")
-        if command in {"expect", "expect-not", "click", "expect-pick", "expect-indent"} and not all(step.args):
+        if command == "expect process":
+            if not step.args[0]:
+                raise ValueError("process match cannot be empty")
+            if step.args[1] not in {"running", "absent"}:
+                raise ValueError("expected process state running or absent")
+        if command in {"expect", "click"} and (not all(step.args) or step.options.get("right-of") == ""):
             raise ValueError("screen text cannot be empty")
         return step
     except (ValueError, TypeError) as error:
@@ -256,7 +405,7 @@ def parse_script(path):
                 continue
             if cmd not in ASSERTIONS or "timeout" in step.options:
                 raise step.error("expect-all accepts only assertions without individual timeouts")
-            if cmd == "expect-same-row" and step.args[0] not in remembered:
+            if cmd == "expect row" and step.args[0] not in remembered:
                 raise step.error("unknown remembered row")
             group.children.append(step)
             continue
@@ -271,7 +420,7 @@ def parse_script(path):
                 raise step.error("no active session")
             active = False
             closed = True
-        elif cmd == "expect-exit" or (cmd == "expect-no-process" and not active):
+        elif cmd == "expect children stopped" or (cmd == "expect process" and not active and not step.expects_running_process()):
             if active or not closed:
                 raise step.error("command requires a session closed by quit")
         elif cmd in SETUP:
@@ -281,7 +430,7 @@ def parse_script(path):
             raise step.error("command requires an active session")
         if cmd == "remember-row":
             remembered.add(step.args[0])
-        if cmd == "expect-same-row" and step.args[0] not in remembered:
+        if cmd == "expect row" and step.args[0] not in remembered:
             raise step.error("unknown remembered row")
         if cmd == "expect-all":
             group = step
@@ -320,31 +469,6 @@ def clip_columns(line, limit):
     return line
 
 
-def screen_rows(app, options):
-    rows = app.screen.display
-    exact = options.get("row")
-    if exact == "last":
-        exact = len(rows)
-    for index, line in enumerate(rows, 1):
-        if exact is not None and index != exact:
-            continue
-        if index < options.get("from-row", 1):
-            continue
-        if "on-row" in options and options["on-row"] not in line:
-            continue
-        if "exclude-row" in options and options["exclude-row"] in line:
-            continue
-        yield index - 1, clip_columns(line, options.get("max-col"))
-
-
-def locate(app, text, options):
-    for row, line in screen_rows(app, options):
-        col = line.find(text)
-        if col >= 0:
-            return row, cell_width(line[:col])
-    return None
-
-
 class Interpreter:
     def __init__(self, fixture):
         self.fixture = fixture
@@ -365,36 +489,37 @@ class Interpreter:
         return self.fixture.git(*args)
 
     def predicate(self, step):
+        return self.matches(step) != step.negated
+
+    def matches(self, step):
         cmd, args, options = step.command, step.args, step.options
-        if cmd in {"expect", "expect-not"}:
-            rows = list(screen_rows(self.app, options))
+        if cmd == "expect":
+            rows = list(step.locator.rows(self.app))
             if not rows:
                 return False
-            count = "\n".join(line for _, line in rows).count(args[0])
-            return count == 0 if cmd == "expect-not" else (
-                count == options["count"] if "count" in options else count > 0)
-        if cmd == "expect-pick":
-            return any(args[0] in row for row in self.app.picker_rows())
-        if cmd == "expect-file":
+            count = "\n".join(line for _, _, line in rows).count(args[0])
+            if "right-of" in options:
+                target = step.locator.find(self.app, args[0])
+                anchor = step.locator.find(self.app, options["right-of"])
+                if target is None or anchor is None or target[1] <= anchor[1]:
+                    return False
+            return count == options["count"] if "count" in options else count > 0
+        if cmd == "expect file":
             path = self.workspace_path(args[0])
             return path.is_file() and path.read_bytes() == args[1].encode("utf-8")
-        if cmd in {"expect-host", "expect-log"}:
-            log = self.log_path("main.log" if cmd == "expect-host" else args[0])
-            needles = ["startup: extension-host-ready="] if cmd == "expect-host" else args[1:]
+        if cmd in {"expect extension-host ready", "expect log"}:
+            log = self.log_path("main.log" if cmd == "expect extension-host ready" else args[0])
+            needles = ["startup: extension-host-ready="] if cmd == "expect extension-host ready" else args[1:]
             if not log.is_file():
                 return False
             text = log.read_text(encoding="utf-8", errors="replace")
             return all(needle in text for needle in needles)
-        if cmd == "expect-indent":
-            deeper = locate(self.app, args[0], {})
-            parent = locate(self.app, args[1], {})
-            return deeper is not None and parent is not None and deeper[1] > parent[1]
-        if cmd == "expect-same-row":
-            rows = list(screen_rows(self.app, {"row": args[1]}))
-            return bool(rows) and rows[0][1] == self.remembered[args[0]]
-        if cmd == "expect-git-staged":
+        if cmd == "expect row":
+            rows = list(step.locator.rows(self.app))
+            return bool(rows) and rows[0][2] == self.remembered[args[0]]
+        if cmd == "expect git staged":
             return self.git("diff", "--cached", "--name-only").splitlines() == args
-        if cmd == "expect-git-status":
+        if cmd == "expect git status":
             return self.git("status", "--porcelain") == args[0]
         raise step.error("not an assertion")
 
@@ -431,35 +556,34 @@ class Interpreter:
                 stack.close()
             finally:
                 self.app = None
-        elif cmd == "expect-process" or (cmd == "expect-no-process" and self.app is not None):
-            present = cmd == "expect-process"
+        elif cmd == "expect process" and self.app is not None:
+            present = step.expects_running_process()
             self.app.expect_process(args[0], present, options.get("timeout", 20 if present else 1))
-        elif cmd in {"expect-no-process", "expect-exit"}:
+        elif cmd in {"expect process", "expect children stopped"}:
             try:
-                self.closed_session.process_tree.expect_stopped(
-                    args[0] if args else None, options.get("timeout", 15))
+                tree = self.closed_session.process_tree
+                if cmd == "expect children stopped" and step.negated:
+                    # After quit the tracked set can only lose live processes.
+                    if not tree.running():
+                        raise AssertionError("All observed child processes have stopped")
+                else:
+                    tree.expect_stopped(args[0] if args else None, options.get("timeout", 15))
             except AssertionError:
                 self.closed_session.dump()
                 raise
         elif cmd == "type":
-            self.app.send(args[0])
-        elif cmd == "press":
             self.app.send(*args)
-        elif cmd == "command":
-            self.app.command(args[0])
-        elif cmd == "quick-open":
-            self.app.quick_open(args[0])
         elif cmd == "resize":
             self.app.resize(*args)
         elif cmd == "click":
-            self.wait(step, lambda: locate(self.app, args[0], options) is not None)
-            self.app.click(*locate(self.app, args[0], options))
+            self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
+            self.app.click(*step.locator.find(self.app, args[0]))
         elif cmd == "remember-row":
             def capture():
-                rows = list(screen_rows(self.app, {"row": args[1]}))
+                rows = list(Locator(row=args[1]).rows(self.app))
                 if not rows:
                     return False
-                self.remembered[args[0]] = rows[0][1]
+                self.remembered[args[0]] = rows[0][2]
                 return True
             self.wait(step, capture)
         elif cmd == "git-init":
@@ -476,7 +600,7 @@ class Interpreter:
             details = "\n".join(f"  line {child.line}: {child.source.strip()}" for child in step.children)
             self.wait(step, all_ready, "all assertions:\n" + details)
         elif cmd in ASSERTIONS:
-            self.wait(step, lambda: self.predicate(step), default=45 if cmd == "expect-host" else 20)
+            self.wait(step, lambda: self.predicate(step), default=45 if cmd == "expect extension-host ready" else 20)
         else:
             raise step.error("unsupported command")
 

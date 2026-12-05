@@ -5,14 +5,14 @@ SearchUniqueNeedle
 After
 EOF_FILE
 launch first.txt
-expect "StartingFileText"
-press Alt+F
-expect "SEARCH"
+expect screen() "StartingFileText"
+type Alt+F
+expect screen() "SEARCH"
 type "SearchUniqueNeedle"
-press Enter
-expect "target.txt"
-expect "1 result in 1 file"
+type Enter
+expect screen() "target.txt"
+expect screen() "1 result in 1 file"
 # Click the matching result below the search input, inside the sidebar.
-click "SearchUniqueNeedle" --from-row 6 --max-col 30
-expect "Before"
-expect "After"
+click from-row=6, max-col=30 "SearchUniqueNeedle"
+expect screen() "Before"
+expect screen() "After"

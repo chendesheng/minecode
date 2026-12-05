@@ -22,170 +22,190 @@ export const double=(value:number)=>value*2;
 TS
 # The grammar recognizes TypeScript before the semantic extension is installed.
 launch app.ts --no-workspace
-expect "TypeScript" --row last
+expect screen(.status) "TypeScript"
 quit
 
 # Opening the folder starts the host. Only opening a TS document starts tsserver.
 install-extension vscode.typescript-language-features@1.95.3
 launch
-expect-host
-expect-process extensionHost.mjs
-expect-no-process tsserver.js --timeout 2
-quick-open app.ts
-expect-pick app.ts
-press Enter
-expect-process vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js --timeout 45
+expect extension-host() ready
+expect process("extensionHost.mjs") running
+expect-not process("tsserver.js") running --timeout 2
+type Ctrl+P "app.ts"
+expect screen(.picker) app.ts
+type Enter
+expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running --timeout 45
 
 # Resolve the missing name, then remove the unused import.
-expect "✖ 1" --row last --timeout 45
-command "Toggle Problems"
-expect "Cannot find name 'catalog'" --timeout 45
-command "Toggle Problems"
-click "catalog;" --on-row "export const stock"
-command "Quick Fix..."
+expect screen(.status) "✖ 1" --timeout 45
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect screen() "Cannot find name 'catalog'" --timeout 45
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+click on-row="export const stock" "catalog;"
+type Ctrl+P ">Quick Fix..."
+expect screen(.picker) "Quick Fix..."
+type Enter
 click "Update import from \"./catalog\""
-expect "import { catalog, unused }"
-press Ctrl+S
-expect-file app.ts "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
-quick-open ">Organize Imports"
-expect-pick "Organize imports in the current file"
-press Enter
-expect "import { catalog }"
-press Ctrl+S
-expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
+expect screen() "import { catalog, unused }"
+type Ctrl+S
+expect file("app.ts") equals "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
+type Ctrl+P ">Organize Imports"
+expect screen(.picker) "Organize imports in the current file"
+type Enter
+expect screen() "import { catalog }"
+type Ctrl+S
+expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
 
 # Complete a property declared in the other file and navigate to its definition.
-click "catalog;" --on-row "export const stock"
-press End Left
+click on-row="export const stock" "catalog;"
+type End Left
 type "."
-expect "catalog.;"
-press Ctrl+Space
-expect "availableUnits"
-press Enter
-expect "catalog.availableUnits;"
-press Ctrl+S
-expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
-click "availableUnits;" --on-row "export const stock"
-press F12
+expect screen() "catalog.;"
+type Ctrl+Space
+expect screen() "availableUnits"
+type Enter
+expect screen() "catalog.availableUnits;"
+type Ctrl+S
+expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
+click on-row="export const stock" "availableUnits;"
+type F12
 expect-all
-    expect "catalog.ts>" --row 3
-    expect "export const catalog = { availableUnits: 42 };"
-    expect "Ln 1, Col 40 (14 selected)" --row last
+    expect screen(:3) "catalog.ts>"
+    expect screen() "export const catalog = { availableUnits: 42 };"
+    expect screen(.status) "Ln 1, Col 40 (14 selected)"
 end
 # Rename the property in both documents through the editor widget.
 click "availableUnits:"
-command "Rename Symbol"
-expect "Enter: Rename"
+type Ctrl+P ">Rename Symbol"
+expect screen(.picker) "Rename Symbol"
+type Enter
+expect screen() "Enter: Rename"
 type "stockCount"
-press Enter
-expect "export const catalog = { stockCount: 42 };"
-press Ctrl+S
-click "app.ts" --row 2
-expect "export const stock = catalog.stockCount;"
-press Ctrl+S
+type Enter
+expect screen() "export const catalog = { stockCount: 42 };"
+type Ctrl+S
+click :2 "app.ts"
+expect screen() "export const stock = catalog.stockCount;"
+type Ctrl+S
 expect-all
-    expect-file catalog.ts "export const catalog = { stockCount: 42 };\nexport const unused = 0;\n"
-    expect-file app.ts "import { catalog } from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+    expect file("catalog.ts") equals "export const catalog = { stockCount: 42 };\nexport const unused = 0;\n"
+    expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
 end
 
 # Convert the named export to a default export and verify its consumer.
-click "catalog.ts" --row 2
+click :2 "catalog.ts"
 click "export const catalog"
-press Home Shift+End
-quick-open ">Refactor..."
-expect-pick "Refactor..."
-press Enter
+type Home Shift+End
+type Ctrl+P ">Refactor..."
+expect screen(.picker) "Refactor..."
+type Enter
 click "Convert named export to default export"
-expect "stockCount:" --on-row "default"
-press Ctrl+S
-click "app.ts" --row 2
-expect "import catalog from"
-press Ctrl+S
+expect screen(on-row="default") "stockCount:"
+type Ctrl+S
+click :2 "app.ts"
+expect screen() "import catalog from"
+type Ctrl+S
 expect-all --timeout 45
-    expect-file catalog.ts "export default { stockCount: 42 };\nexport const unused = 0;\n"
-    expect-file app.ts "import catalog from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
-    expect "✖ 0" --row last
+    expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
+    expect file("app.ts") equals "import catalog from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+    expect screen(.status) "✖ 0"
 end
 
 # Find both imports and both uses. The parameter on summary.ts line 3 is unrelated.
-click "stock =" --on-row "export const stock"
-press Shift+F12
+click on-row="export const stock" "stock ="
+type Shift+F12
 expect-all
-    expect-pick "app.ts:2:14"
-    expect-pick "report.ts:1:10"
-    expect-pick "report.ts:2:36"
-    expect-pick "summary.ts:1:10"
-    expect-pick "summary.ts:2:29"
-    expect-not "summary.ts:3:"
+    expect screen(.picker) "app.ts:2:14"
+    expect screen(.picker) "report.ts:1:10"
+    expect screen(.picker) "report.ts:2:36"
+    expect screen(.picker) "summary.ts:1:10"
+    expect screen(.picker) "summary.ts:2:29"
+    expect-not screen(.picker) "summary.ts:3:"
 end
-click "report.ts:2:36"
+click .picker "report.ts:2:36"
 expect-all
-    expect "report.ts>" --row 3
-    expect "export const reportTotal: number = stock;"
-    expect "Ln 2, Col 41 (5 selected)" --row last
+    expect screen(:3) "report.ts>"
+    expect screen() "export const reportTotal: number = stock;"
+    expect screen(.status) "Ln 2, Col 41 (5 selected)"
 end
 
 # Hover resolves the imported symbol's inferred type. F12 follows the import to app.ts.
-click "stock;" --on-row "reportTotal"
-quick-open ">Show or Focus Hover"
-expect-pick "Show or focus the editor hover"
-press Enter
-expect "(alias) const stock: number"
-press Escape
-click "stock;" --on-row "reportTotal"
-press F12
+click on-row="reportTotal" "stock;"
+type Ctrl+P ">Show or Focus Hover"
+expect screen(.picker) "Show or focus the editor hover"
+type Enter
+expect screen() "(alias) const stock: number"
+type Escape
+click on-row="reportTotal" "stock;"
+type F12
 expect-all
-    expect "app.ts>" --row 3
-    expect "export const stock = catalog.stockCount;"
-    expect "Ln 2, Col 19 (5 selected)" --row last
+    expect screen(:3) "app.ts>"
+    expect screen() "export const stock = catalog.stockCount;"
+    expect screen(.status) "Ln 2, Col 19 (5 selected)"
 end
 
 # Introduce an incompatible type in catalog.ts. The error belongs to its consumer.
-click "catalog.ts" --row 2
-click "42" --on-row "stockCount"
-press Shift+Right Shift+Right
+click :2 "catalog.ts"
+click on-row="stockCount" "42"
+type Shift+Right Shift+Right
 type "true"
-press Ctrl+S
-expect-file catalog.ts "export default { stockCount: true };\nexport const unused = 0;\n"
-click "report.ts" --row 2
-command "Toggle Problems"
+type Ctrl+S
+expect file("catalog.ts") equals "export default { stockCount: true };\nexport const unused = 0;\n"
+click :2 "report.ts"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
 expect-all --timeout 45
-    expect "report.ts (1)"
-    expect "2:14  Type 'boolean' is not assignable to type 'number'." --on-row "(ts)"
-    expect "✖ 1" --row last
+    expect screen() "report.ts (1)"
+    expect screen(on-row="(ts)") "2:14  Type 'boolean' is not assignable to type 'number'."
+    expect screen(.status) "✖ 1"
 end
-command "Toggle Problems"
-click "catalog.ts" --row 2
-click "true" --on-row "stockCount"
-press Ctrl+Z Ctrl+S
-expect-file catalog.ts "export default { stockCount: 42 };\nexport const unused = 0;\n"
-click "report.ts" --row 2
-command "Toggle Problems"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+click :2 "catalog.ts"
+click on-row="stockCount" "true"
+type Ctrl+Z Ctrl+S
+expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
+click :2 "report.ts"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
 expect-all --timeout 45
-    expect "No problems detected"
-    expect "✖ 0" --row last
-    expect-file report.ts "import { stock } from \"./app\";\nexport const reportTotal: number = stock;\n"
+    expect screen() "No problems detected"
+    expect screen(.status) "✖ 0"
+    expect file("report.ts") equals "import { stock } from \"./app\";\nexport const reportTotal: number = stock;\n"
 end
-command "Toggle Problems"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
 
 # Format one selected line, then format the entire document.
-quick-open format.ts
-expect-pick format.ts
-press Enter
+type Ctrl+P "format.ts"
+expect screen(.picker) format.ts
+type Enter
 click "export const double="
-press Home Shift+End
-command "Format Selection"
-expect "format.ts ●" --row 2
-press Ctrl+S
-expect-file format.ts "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
-command "Format Document"
-expect "export const totals = [1, 2];"
-press Ctrl+S
-expect-file format.ts "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
+type Home Shift+End
+type Ctrl+P ">Format Selection"
+expect screen(.picker:1) "Format Selection"
+type Enter
+expect screen(:2) "format.ts ●"
+type Ctrl+S
+expect file("format.ts") equals "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
+type Ctrl+P ">Format Document"
+expect screen(.picker:1) "Format Document"
+type Enter
+expect screen() "export const totals = [1, 2];"
+type Ctrl+S
+expect file("format.ts") equals "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
 
-expect-process extensionHost.mjs
-expect-process vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js
+expect process("extensionHost.mjs") running
+expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running
 quit
-expect-no-process tsserver.js
-expect-no-process extensionHost.mjs
-expect-exit
+expect-not process("tsserver.js") running
+expect-not process("extensionHost.mjs") running
+expect children() stopped

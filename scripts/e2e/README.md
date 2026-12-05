@@ -9,14 +9,12 @@ code needed for ordinary tests.
 # edit-example.e2e
 file hello.txt "Hello\n"
 launch hello.txt
-expect "Hello"
-press Home
-type "New "
-press Ctrl+S
-expect-file hello.txt "New Hello\n"
+expect screen() "Hello"
+type Home "New " Ctrl+S
+expect file("hello.txt") equals "New Hello\n"
 quit
 launch hello.txt
-expect "New Hello"
+expect screen() "New Hello"
 ```
 
 ## Run
@@ -67,11 +65,11 @@ E2E and native test suites are separate and unchanged.
 ## Syntax
 
 - Blank lines and lines starting with `#` are ignored.
-- Arguments are whitespace-separated. Use double-quoted JSON strings for
+- A subject call identifies what an assertion observes. Put its argument inside parentheses and its comparison after the closing parenthesis. Other arguments are whitespace-separated. Use double-quoted JSON strings for
   spaces, escapes (such as `\n`, `\t`, `\"`, and `\\`), or values starting
   with `--`. Strings are literal, not shell expressions.
 - Fixture paths are relative to the disposable workspace (or profile logs
-  for `expect-log`). Absolute paths and paths escaping the fixture are rejected.
+  for `log("path")`). Absolute paths and paths escaping the fixture are rejected.
 - `file` also accepts a heredoc. Content is copied literally, including
   newlines and comments, up to a line containing only the delimiter:
 
@@ -82,7 +80,7 @@ def hello():
 PY
 settings {"editor.tabSize": 4}
 launch example.py
-expect "Python"
+expect screen() "Python"
 ```
 
 ### Actions
@@ -94,11 +92,8 @@ expect "Python"
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
 | `quit` | Close the current app cleanly; required before launching again. |
-| `type "text"` | Send literal UTF-8 text. |
-| `press keys...` | Send named keys in order. Examples: `press Home Ctrl+S`, `press Ctrl+Z Ctrl+S`. |
-| `command "title"` | Use the command palette and wait for a matching result before accepting it. |
-| `quick-open "query"` | Open the file picker and type the query. |
-| `click "text" [screen options]` | Wait for the first matching location and click its terminal cell. |
+| `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
+| `click [locator] "text" [--timeout N]` | Wait for the first matching location and click its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
 | `git-init` | Initialize a Git repository in the fixture workspace. |
@@ -108,63 +103,94 @@ expect "Python"
 Supported named keys: Enter, Escape (Esc), Tab, Shift+Tab, Space, Backspace,
 Delete, Insert, Home, End, Up, Down, Left, Right, PageUp, PageDown, F1–F12,
 Ctrl+A–Ctrl+Z, Ctrl+Space, Alt+letter/digit, and Ctrl/Alt/Shift modifiers on
-navigation and function keys. Names are case-insensitive. Unsupported
-terminal chords are rejected; use the available terminal shortcut or
-`command` instead. Use `type` for printable characters. The interpreter has
-no arbitrary host-shell execution or Python-evaluation command.
+navigation and function keys. Names are case-insensitive.
+
+To open a file through Quick Access, type its name and wait for the picker
+result before pressing Enter. Prefix the query with `>` to run an editor command.
+
+```text
+type Ctrl+P ">Format Selection"
+expect screen(.picker) "Format Selection"
+type Enter
+```
 
 ### Assertions
+
+`expect-not` accepts the same subject and comparison as `expect` and succeeds
+when that comparison is false. For example, `expect-not file("app.ts") equals
+"draft"` succeeds if the file is missing or has different contents.
 
 Process assertions match a child process name, an exact argument, or a path
 suffix in an argument. They follow only descendants of this editor instance,
 including servers in their own process group.
 
-- `expect-process tsserver.js [--timeout seconds]` waits for a running match.
-- `expect-no-process tsserver.js [--timeout seconds]` observes absence for the
+- `expect process("tsserver.js") running [--timeout seconds]` waits for a running match.
+- `expect-not process("tsserver.js") running [--timeout seconds]` observes absence for the
   whole interval while the editor runs (default one second). After `quit`, it
   waits for previously observed matching processes to exit (default 15 seconds).
-- `expect-exit [--timeout seconds]` follows `quit` and checks that every
+- `expect children() stopped [--timeout seconds]` follows `quit` and checks that every
   observed descendant has stopped. The editor itself must exit successfully
   on `quit`. Put these process assertions on separate lines outside `expect-all`.
 
 
 Assertions wait against the current completed terminal frame (or the
 associated filesystem/log state) rather than old terminal output. The
-default timeout is 20 seconds; `expect-host` defaults to 45 seconds. Override
+default timeout is 20 seconds; `expect extension-host() ready` defaults to 45 seconds. Override
 with `--timeout seconds`. File, log and Git assertions are immediate if
 there is no active application session.
 
 | Command | Description |
 |---|---|
-| `expect "text" [screen options]` | Wait for a case-sensitive substring on screen. |
-| `expect-not "text" [screen options]` | Wait for a substring to disappear. |
-| `expect-pick "text"` | Wait for the picker result, excluding the input field. |
-| `expect-file path "content"` | Wait for exact UTF-8 file contents. |
-| `expect-host` | Wait for installed Node extension-host readiness. |
-| `expect-log path "text" ["more"...]` | Wait for all substrings in a profile log. |
-| `expect-indent "child" "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
-| `expect-same-row name row` | Wait until a row equals the previously remembered row. |
-| `expect-git-staged [paths...]` | Verify the exact list of staged paths (empty list means none). |
-| `expect-git-status "porcelain output"` | Verify exact Git porcelain status, including newlines. |
+| `expect screen(locator) "text" [screen options]` | Wait for a case-sensitive substring on screen. |
+| `expect-not screen(locator) "text"` | Wait for zero occurrences in the selected region. |
+| `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
+| `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
+| `expect log("path") contains "text" ["more"...]` | Wait for all substrings in a profile log. |
+| `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
+| `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
+| `expect git() staged [paths...]` | Verify the exact list of staged paths (empty list means none). |
+| `expect git() status "porcelain output"` | Verify exact Git porcelain status, including newlines. |
 
-Screen options accepted by `expect`, `expect-not` and `click`:
+### Screen locators
 
-- `--row N` or `--row last`: inspect one row (1-based).
-- `--from-row N`: inspect only row N and below; mutually exclusive with
-  `--row`.
-- `--max-col N`: limit the search to the first N terminal cells of each row.
-- `--on-row "text"` / `--exclude-row "text"`: select or exclude rows
-  containing the specified substring.
-- `--count N` (only `expect`): require exactly N occurrences in the region.
+`expect` and `expect-not` name their subject explicitly. Use `screen()` for
+the whole screen, `screen(:2)` for a row, or `screen(.status)` for the status bar.
+A click takes the locator directly, as in `click :2 "app.ts"` or `click .status "TypeScript"`.
+Use `click "text"` to search the whole screen. Quote literal targets such as `".picker"` or `":2"`.
+
+| Locator | Where it searches |
+|---|---|
+| `.screen` | The whole terminal screen. |
+| `:2` | The second screen row. |
+| `.picker` | The visible Quick Access result rows, excluding the query field. |
+| `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
+| `.status` | The workbench status bar area across the bottom of the terminal. |
+| `:last` or `.picker:last` | The last row of the screen or of the picker results. |
+
+A click waits for a match, then clicks its first terminal cell. For example,
+`click .picker "View: Close Editor Group"` selects that result even when it
+appears below another command.
+
+Row and column filters can follow a region, as in
+`click .picker, on-row="app.ts" "Open"`, or stand alone. Use the same
+locator inside `screen(...)` for assertions.
+
+- `on-row="text"` selects rows containing the substring. `exclude-row="text"` skips them.
+- `from-row=N` starts at row N within the region.
+- `max-col=N` limits the search to the first N terminal cells of each selected row.
+
+Comparison and wait options follow the target text:
+
+- `--count N` compares the number of occurrences to N. With `expect-not`, any other count matches.
 - `--timeout N`: override the wait deadline.
 
 For example:
 
 ```text
-click "▸" --on-row "nested"
-expect "leaf.txt"
-expect-indent "leaf.txt" "nested"
-expect "hello" --row 4 --count 2
+click on-row="nested" "▸"
+expect screen() "leaf.txt"
+expect screen() "leaf.txt" --right-of "nested"
+expect screen(:4) "hello" --count 2
 ```
 
 Use `expect-all [--timeout N]` and `end` to require multiple assertions to
@@ -172,8 +198,8 @@ hold in the same completed frame or poll:
 
 ```text
 expect-all --timeout 45
-    expect-not "is not assignable"
-    expect "✖ 0" --row last
+    expect-not screen() "is not assignable"
+    expect screen(.status) "✖ 0"
 end
 ```
 

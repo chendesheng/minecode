@@ -1,16 +1,16 @@
 settings {"helix.enabled": true}
 file modal.txt "ModalText\n"
 launch modal.txt
-expect "ModalText"
-expect "NORMAL"
+expect screen() "ModalText"
+expect screen(.status) "NORMAL"
 type "iModalEdit"
-expect "ModalEditModalText"
-expect "modal.txt ●" --row 2
-press Escape
-expect "NORMAL"
+expect screen() "ModalEditModalText"
+expect screen(:2) "modal.txt ●"
+type Escape
+expect screen(.status) "NORMAL"
 type ":w"
-press Enter
+type Enter
 expect-all
-    expect-file modal.txt "ModalEditModalText\n"
-    expect "modal.txt ×" --row 2
+    expect file("modal.txt") equals "ModalEditModalText\n"
+    expect screen(:2) "modal.txt ×"
 end

@@ -1,12 +1,12 @@
 settings {"vim.enabled": true}
 file modal.txt "ModalText\n"
 launch modal.txt
-expect "ModalText"
-expect "NORMAL"
+expect screen() "ModalText"
+expect screen(.status) "NORMAL"
 type "iModalEdit"
-expect "ModalEditModalText"
-press Escape
-expect "NORMAL"
+expect screen() "ModalEditModalText"
+type Escape
+expect screen(.status) "NORMAL"
 type ":w"
-press Enter
-expect-file modal.txt "ModalEditModalText\n"
+type Enter
+expect file("modal.txt") equals "ModalEditModalText\n"

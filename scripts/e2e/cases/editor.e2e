@@ -1,23 +1,23 @@
 file edit.txt "OriginalText\n"
 launch edit.txt
-expect "OriginalText"
-press Home
+expect screen() "OriginalText"
+type Home
 type "New"
-press Ctrl+S
+type Ctrl+S
 expect-all
-    expect-file edit.txt "NewOriginalText\n"
-    expect "edit.txt ×" --row 2
+    expect file("edit.txt") equals "NewOriginalText\n"
+    expect screen(:2) "edit.txt ×"
 end
-press Ctrl+Z Ctrl+S
+type Ctrl+Z Ctrl+S
 expect-all
-    expect-file edit.txt "OriginalText\n"
-    expect "edit.txt ×" --row 2
+    expect file("edit.txt") equals "OriginalText\n"
+    expect screen(:2) "edit.txt ×"
 end
-press Ctrl+Y Ctrl+S
+type Ctrl+Y Ctrl+S
 expect-all
-    expect-file edit.txt "NewOriginalText\n"
-    expect "edit.txt ×" --row 2
+    expect file("edit.txt") equals "NewOriginalText\n"
+    expect screen(:2) "edit.txt ×"
 end
 quit
 launch edit.txt
-expect "NewOriginalText"
+expect screen() "NewOriginalText"

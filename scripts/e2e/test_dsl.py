@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from dsl import CASE_DIR, Interpreter, ScriptError, key_bytes, locate, parse_script, screen_rows
-from terminal import Fixture, ENTER, HOME
+from dsl import CASE_DIR, Interpreter, ScriptError, Locator, key_bytes, parse_script
+from terminal import Fixture, Session, TerminalScreen, ENTER, HOME
 from run import main
 
 
@@ -41,13 +41,7 @@ class FakeSession:
         self.events.append(("click", row, col))
 
     def picker_rows(self):
-        return ["pick result"]
-
-    def command(self, title):
-        self.events.append(("command", title))
-
-    def quick_open(self, query):
-        self.events.append(("quick-open", query))
+        return [(2, 12, "first"), (3, 12, "界pick result")]
 
     def resize(self, cols, rows):
         self.events.append(("resize", cols, rows))
@@ -90,7 +84,7 @@ class DSLTests(unittest.TestCase):
             'file source.py <<PYTHON\n# literal comment\nprint("hi")\n\nPYTHON\n'
             'settings {"editor.tabSize": 2, "vim.enabled": true}\n'
             'launch "folder/my file.txt" --cols 100 --rows 30 --session\n'
-            'expect "Parent"\n')
+            'expect screen() "Parent"\n')
         self.assertEqual((self.fixture.workspace / "folder/my file.txt").read_text(),
                          'line one\n"quote" \\ unicode 界\n')
         self.assertEqual((self.fixture.workspace / "source.py").read_text(),
@@ -122,7 +116,7 @@ class DSLTests(unittest.TestCase):
                     self.run_script(f'install-extension {spec}\nlaunch\n')
 
     def test_quit_then_expect_children_to_exit(self):
-        self.run_script("launch\nquit\nexpect-no-process tsserver.js\nexpect-exit\n")
+        self.run_script('launch\nquit\nexpect-not process("tsserver.js") running\nexpect children() stopped\n')
         tree = self.fixture.sessions[0].process_tree
         tree.observe.assert_called_once()
         self.assertEqual([call.args for call in tree.expect_stopped.call_args_list],
@@ -138,22 +132,24 @@ class DSLTests(unittest.TestCase):
         interpreter = self.run_script(
             'launch\n'
             'type "--version"\n'
-            'press Home Ctrl+S Alt+F Ctrl+Space Enter\n'
-            'expect "same" --row 3 --count 2\n'
-            'expect "Ready" --from-row 4 --max-col 11 --exclude-row "PS1="\n'
-            'expect-not "missing" --row last\n'
-            'click "▸" --on-row "Child"\n'
-            'expect-indent Child Parent\n'
+            'type Home "Enter" Ctrl+S Alt+F "界" Ctrl+Space Enter\n'
+            'expect screen(:3) "same" --count 2\n'
+            'expect screen(from-row=4, max-col=11, exclude-row="PS1=") "Ready"\n'
+            'expect-not screen(.status) "missing"\n'
+            'click .status "status"\n'
+            'click on-row="Child" "▸"\n'
+            'expect screen() Child --right-of Parent\n'
             'remember-row status last\n'
-            'expect-same-row status last\n'
-            'quick-open "a b"\n'
-            'expect-pick "pick result" --timeout 3\n'
-            'command "Save"\n'
+            'expect row(.status) equals status\n'
+            'expect screen(.picker:2) "pick result" --timeout 3\n'
+            'click .picker:2 "pick result"\n'
             'resize 90 24\n')
         session = self.fixture.sessions[0]
         self.assertIn(("send", ("--version",)), session.events)
-        self.assertIn(("send", (HOME, b"\x13", b"\x1bf", b"\x00", ENTER)), session.events)
+        self.assertIn(("send", (HOME, "Enter", b"\x13", b"\x1bf", "界", b"\x00", ENTER)), session.events)
         self.assertIn(("click", 1, 2), session.events)
+        self.assertIn(("click", 4, 0), session.events)
+        self.assertIn(("click", 3, 14), session.events)
         self.assertIn(("wait", 3.0), session.events)
         self.assertIn(("resize", 90, 24), session.events)
         self.assertIsNone(interpreter.app)
@@ -163,19 +159,85 @@ class DSLTests(unittest.TestCase):
             'file example.txt "hello\\n"\n'
             'launch example.txt --session\n'
             'expect-all --timeout 45\n'
-            '  expect "Parent"\n'
-            '  expect-not "other"\n'
-            '  expect-file example.txt "hello\\n"\n'
+            '  expect screen() "Parent"\n'
+            '  expect-not screen() "other"\n'
+            '  expect file("example.txt") equals "hello\\n"\n'
             'end\n'
-            'quit\nlaunch --session\nexpect "Parent"\n')
+            'quit\nlaunch --session\nexpect screen() "Parent"\n')
         self.assertEqual(len(self.fixture.sessions), 2)
         self.assertTrue(all(s.closed for s in self.fixture.sessions))
         self.assertIn(("wait", 45.0), self.fixture.sessions[0].events)
 
+    def test_expect_not_inverts_the_whole_comparison(self):
+        self.run_script(
+            'file example.txt "saved"\nlaunch\n'
+            'expect-all\n'
+            '  expect-not screen(:3) "same" --count 1\n'
+            '  expect-not file("example.txt") equals "changed"\n'
+            'end\n')
+        with self.assertRaisesRegex(ScriptError, 'expect-not file'):
+            self.run_script('launch\nexpect-not file("example.txt") equals "saved"\n')
+
+    def test_expect_not_process_uses_the_absence_observation_window(self):
+        with patch.object(FakeSession, "expect_process", create=True) as observe:
+            self.run_script('launch\nexpect-not process("tsserver.js") running --timeout 2\n')
+            observe.assert_called_once_with("tsserver.js", False, 2)
+
     def test_mouse_and_region_use_terminal_cells(self):
         app = SimpleNamespace(screen=SimpleNamespace(display=["界abc"]))
-        self.assertEqual(locate(app, "a", {}), (0, 2))
-        self.assertEqual(list(screen_rows(app, {"max-col": 3})), [(0, "界a")])
+        self.assertEqual(Locator().find(app, "a"), (0, 2))
+        self.assertEqual(list(Locator(max_col=3).rows(app)), [(0, 0, "界a")])
+
+    def test_picker_locator_uses_visible_result_cells(self):
+        terminal = TerminalScreen(32, 6)
+        for y, line in enumerate([
+            "界    ╭────────────╮",
+            "      │query       │",
+            "query │界Save      │Save",
+            "      │Save As     │",
+            "      ╰────────────╯",
+            "editor Save",
+        ], 1):
+            terminal.feed(f"\x1b[{y};1H{line}".encode())
+        session = Session.__new__(Session)
+        session.screen = terminal.screen
+        picker = Locator.parse(".picker")
+        self.assertIsNone(picker.find(session, "query"))
+        self.assertIsNone(picker.find(session, "editor"))
+        self.assertEqual(picker.find(session, "Save"), (2, 9))
+        self.assertEqual(Locator.parse(".picker:last").find(session, "Save"), (3, 7))
+        self.assertIsNone(Locator.parse(".picker:3").find(session, "Save"))
+        self.assertEqual(Locator.parse(":2").find(session, "query"), (1, 7))
+        _, step = self.parse('launch\nexpect screen() ".picker"\n')
+        self.assertEqual((step.locator, step.args), (Locator(), [".picker"]))
+
+    def test_status_region_follows_terminal_height(self):
+        app = SimpleNamespace(screen=SimpleNamespace(display=["Ln 1 in editor", "Ln 1, Col 1"]))
+        status = Locator.parse(".status")
+        self.assertEqual(status.find(app, "Ln 1"), (1, 0))
+        self.assertIsNone(status.find(app, "editor"))
+        app.screen.display.insert(1, "another editor row")
+        self.assertEqual(status.find(app, "Col 1"), (2, 6))
+        app.screen.display = ["Ln 1 in editor"]
+        self.assertIsNone(status.find(app, "Ln 1"))
+
+    def test_click_defaults_to_the_screen_and_preserves_quoted_targets(self):
+        self.run_script('launch\nclick "Ready"\n')
+        self.assertIn(("click", 3, 6), self.fixture.sessions[0].events)
+        for target in (".picker", ":2", "on-row=stockCount"):
+            with self.subTest(target=target):
+                _, step = self.parse(f'launch\nclick "{target}"\n')
+                self.assertEqual((step.locator, step.args), (Locator(), [target]))
+
+    def test_row_filter_selects_the_same_match_for_assertions_and_clicks(self):
+        with patch.object(FakeSession, "picker_rows", return_value=[
+                (2, 8, "other: 42"), (3, 8, 'stock, "count" (left): 42')]):
+            self.run_script(
+                'launch\n'
+                'expect screen(.picker, on-row="stock, \\"count\\" (left)") "42" --count 1\n'
+                'expect-not screen(.picker, on-row="stock, \\"count\\" (left)") "other"\n'
+                'click .picker, on-row="stock, \\"count\\" (left)" "42"\n')
+        self.assertIn(("click", 3, 8 + len('stock, "count" (left): ')), self.fixture.sessions[0].events)
 
     def test_named_terminal_keys(self):
         self.assertEqual(key_bytes("F1"), b"\x1b[11~")
@@ -185,16 +247,28 @@ class DSLTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             key_bytes("Ctrl+Shift+A")
 
+    def test_quoted_assertion_subjects_are_literal_text(self):
+        for name in ("file", "git", "all", "row", "extension-host", "log", "process", "children"):
+            with self.subTest(name=name):
+                _, step = self.parse(f'launch\nexpect screen() "{name}"\n')
+                self.assertEqual((step.command, step.args), ("expect", [name]))
+
+    def test_file_subject_preserves_the_quoted_argument(self):
+        self.run_script(
+            'file "--a (b), \\"c\\".ts" "value\\n"\n'
+            'launch\n'
+            'expect file( "--a (b), \\"c\\".ts" ) equals "value\\n"\n')
+
     def test_failure_has_source_location_and_closes_session(self):
         with self.assertRaisesRegex(ScriptError, r"test\.e2e:3: expect .*missing"):
-            self.run_script('launch\nexpect "Parent"\nexpect "missing"\n')
+            self.run_script('launch\nexpect screen() "Parent"\nexpect screen() "missing"\n')
         session = self.fixture.sessions[0]
         self.assertTrue(session.closed)
         self.assertIsInstance(session.error, ScriptError)
 
     def test_group_failure_reports_child_lines(self):
-        with self.assertRaisesRegex(ScriptError, r"line 4: expect .missing."):
-            self.run_script('launch\nexpect-all\nexpect "Parent"\nexpect "missing"\nend\n')
+        with self.assertRaisesRegex(ScriptError, r"line 4: expect screen\(\) .missing."):
+            self.run_script('launch\nexpect-all\nexpect screen() "Parent"\nexpect screen() "missing"\nend\n')
         self.assertTrue(self.fixture.sessions[0].closed)
 
     def test_invalid_scripts(self):
@@ -202,33 +276,59 @@ class DSLTests(unittest.TestCase):
             ('launch\ninstall-extension pub.name\n', "closed session"),
             ('install-extension ../evil.vsix\nlaunch\n', "expected publisher.name"),
             ('install-extension pub.name@\nlaunch\n', "expected publisher.name"),
-            ('launch\nexpect-exit\n', "closed by quit"),
-            ('expect-no-process tsserver.js\nlaunch\n', "closed by quit"),
+            ('launch\nexpect children() stopped\n', "closed by quit"),
+            ('launch\nexpect all()\n', "unknown assertion subject"),
+            ('expect-not process("tsserver.js") running\nlaunch\n', "closed by quit"),
             ('launch\nunknown-command\n', "unknown command"),
-            ('launch\npress Ctrl+Unsupported\n', "unknown key"),
-            ('launch\nexpect "unterminated\n', "Unterminated string"),
-            ('launch\nexpect "x" --timeout nan\n', "finite and positive"),
+            ('launch\nexpect file "x" equals "text"\n', "expected a subject call"),
+            ('launch\nexpect .status "TypeScript"\n', "expected a subject call"),
+            ('launch\nexpect-not "error"\n', "expected a subject call"),
+            ('launch\nclick on-row="stockCount""42"\n', "whitespace before click target"),
+            ('launch\nexpect file() equals "text"\n', "requires an argument"),
+            ('launch\nexpect file("x" equals "text"\n', "after subject argument"),
+            ('launch\nexpect file("x", "y") equals "text"\n', "after subject argument"),
+            ('launch\nexpect file("x")equals "text"\n', "whitespace after subject call"),
+            ('launch\nexpect children("x") stopped\n', "takes no argument"),
+            ('launch\nexpect unknown() "text"\n', "unknown assertion subject"),
+            ('launch\nclick file("x") "text"\n', "quote an entire argument"),
+            ('launch\nexpect-file x "text"\n', "unknown command"),
+            ('launch\nexpect file("x") contains "text"\n', "requires 'equals'"),
+            ('launch\nexpect log("x") equals "text"\n', "requires 'contains'"),
+            ('launch\nexpect git() push\n', "unknown assertion"),
+            ('launch\nexpect process("tsserver.js") idle\n', "expected process state"),
+            ('launch\nexpect row(.picker) equals saved\n', "single row locator"),
+            ('launch\npress Enter\n', "unknown command"),
+            ('launch\ncommand "Save"\n', "unknown command"),
+            ('launch\nquick-open file.txt\n', "unknown command"),
+            ('launch\ntype "text" Ctrl+Unsupported\n', "unknown key"),
+            ('launch\nexpect screen() "unterminated\n', "Unterminated string"),
+            ('launch\nexpect screen() "x" --timeout nan\n', "finite and positive"),
             ('launch --cols 0\n', "expected integer"),
-            ('launch\nexpect x --row 0\n', "expected integer"),
-            ('launch\nexpect x --count -1\n', "expected integer"),
-            ('launch\nexpect x --row 1 --from-row 2\n', "cannot be combined"),
-            ('launch\nexpect x --unknown 1\n', "unknown or duplicate option"),
-            ('launch\nexpect x --timeout\n', "missing value"),
-            ('launch\nexpect x --timeout 1 --timeout 2\n', "duplicate option"),
+            ('launch\nexpect screen(:0) x\n', "expected integer"),
+            ('launch\nclick .unknown x\n', "invalid screen locator"),
+            ('launch\nexpect screen(.picker:abc) x\n', "invalid screen locator"),
+            ('launch\nexpect screen() x --count -1\n', "expected integer"),
+            ('launch\nexpect screen(:1, from-row=2) x\n', "cannot be combined"),
+            ('launch\nclick on-row="a", on-row="b" x\n', "duplicate screen filter"),
+            ('launch\nexpect screen(unknown="a") x\n', "unknown or duplicate screen filter"),
+            ('launch\nclick x --on-row "a"\n', "unknown or duplicate option"),
+            ('launch\nexpect screen() x --unknown 1\n', "unknown or duplicate option"),
+            ('launch\nexpect screen() x --timeout\n', "missing value"),
+            ('launch\nexpect screen() x --timeout 1 --timeout 2\n', "duplicate option"),
             ('file ../outside "bad"\nlaunch\n', "relative fixture path"),
             ('launch /tmp/outside\n', "relative fixture path"),
             ('file x <<EOF\nabc\nlaunch\n', "missing heredoc terminator"),
             ('settings []\nlaunch\n', "JSON object"),
-            ('press Enter\nlaunch\n', "active session"),
+            ('type Enter\nlaunch\n', "active session"),
             ('launch\nlaunch\n', "quit the active session"),
             ('quit\nlaunch\n', "no active session"),
             ('launch\nfile x "data"\n', "closed session"),
             ('launch\nend\n', "unexpected end"),
             ('launch\nexpect-all\nend\n', "empty expect-all"),
-            ('launch\nexpect-all\nexpect x\n', "missing end"),
-            ('launch\nexpect-all\npress Enter\nend\n', "only assertions"),
-            ('launch\nexpect-all\nexpect x --timeout 1\nend\n', "individual timeouts"),
-            ('launch\nexpect-same-row unknown 2\n', "unknown remembered row"),
+            ('launch\nexpect-all\nexpect screen() x\n', "missing end"),
+            ('launch\nexpect-all\ntype Enter\nend\n', "only assertions"),
+            ('launch\nexpect-all\nexpect screen() x --timeout 1\nend\n', "individual timeouts"),
+            ('launch\nexpect row(:2) equals unknown\n', "unknown remembered row"),
             ('file x "data"\n', "must launch Minecode"),
         ]
         for source, message in examples:
@@ -249,7 +349,7 @@ class DSLTests(unittest.TestCase):
     def test_check_validates_all_selected_scripts_without_installation(self):
         valid = self.root / "valid.e2e"
         invalid = self.root / "invalid.e2e"
-        valid.write_text("launch\nexpect Parent\n")
+        valid.write_text('launch\nexpect screen() Parent\n')
         invalid.write_text("launch\nunknown\n")
         with patch("run.Installation") as install, redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as raised:

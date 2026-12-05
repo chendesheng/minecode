@@ -3,16 +3,18 @@ file tsconfig.json <<JSON
 {"compilerOptions": {"strict": true}, "files": ["diagnostic.ts"]}
 JSON
 launch diagnostic.ts
-expect "TypeScript"
-command "Toggle Problems"
-expect "is not assignable" --timeout 45
+expect screen(.status) "TypeScript"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect screen() "is not assignable" --timeout 45
 
 click "const value: number"
-press Ctrl+A
+type Ctrl+A
 type "const value: number = 42;"
-press Enter Ctrl+S
-expect-file diagnostic.ts "const value: number = 42;\n"
+type Enter Ctrl+S
+expect file("diagnostic.ts") equals "const value: number = 42;\n"
 expect-all --timeout 45
-    expect-not "is not assignable"
-    expect "✖ 0" --row last
+    expect-not screen() "is not assignable"
+    expect screen(.status) "✖ 0"
 end

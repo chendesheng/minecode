@@ -1,19 +1,21 @@
 file first.txt "FirstUniqueContents\n"
 file second.txt "SecondUniqueContents\n"
 launch first.txt
-expect "FirstUniqueContents"
-quick-open second.txt
-expect-pick second.txt
-press Enter
-expect "SecondUniqueContents"
+expect screen() "FirstUniqueContents"
+type Ctrl+P "second.txt"
+expect screen(.picker) second.txt
+type Enter
+expect screen() "SecondUniqueContents"
 
-quick-open not-a-real-file
-expect "not-a-real-file"
-press Escape
-expect-not "not-a-real-file"
-press Home
+type Ctrl+P "not-a-real-file"
+expect screen() "not-a-real-file"
+type Escape
+expect-not screen() "not-a-real-file"
+type Home
 type "Focus"
-press Ctrl+S
-expect-file second.txt "FocusSecondUniqueContents\n"
-command "Toggle Primary Side Bar Visibility"
-expect-not "EXPLORER"
+type Ctrl+S
+expect file("second.txt") equals "FocusSecondUniqueContents\n"
+type Ctrl+P ">Toggle Primary Side Bar Visibility"
+expect screen(.picker) "Toggle Primary Side Bar Visibility"
+type Enter
+expect-not screen() "EXPLORER"

@@ -48,21 +48,6 @@ class TerminalScreenTests(unittest.TestCase):
             kill_group.assert_not_called()
             close.assert_called_once_with(123)
 
-    def test_command_selects_exact_result_instead_of_first_fuzzy_match(self):
-        session = Session.__new__(Session)
-        session.screen = Mock(columns=80, display=[" " * 10 + "╭" + "─" * 58 + "╮"])
-        session.picker_rows = Mock(return_value=[
-            "│View: Close All Editor Groups  Ctrl K Ctrl Shift W│",
-            "│View: Close All Editors in Group                  │",
-            "│View: Close Editor Group ⚙                         │",
-        ])
-        session.quick_open = Mock()
-        session.wait = lambda predicate, _: self.assertTrue(predicate())
-        session.click = Mock()
-        session.command("Close Editor Group")
-        session.quick_open.assert_called_once_with(">Close Editor Group")
-        session.click.assert_called_once_with(4, 17)
-
 
 class ProcessTreeTests(unittest.TestCase):
     def test_reparented_server_is_still_checked_after_quit(self):
