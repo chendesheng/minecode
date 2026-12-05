@@ -161,9 +161,6 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn get(context: *anyopaque) *Host {
             return @ptrCast(@alignCast(context));
         }
-        fn watcher(context: *anyopaque) !*@import("../vs/platform/files/node/watcher/fileWatcherService.zig").FileWatcherService {
-            return get(context).ensureFileService();
-        }
         fn registerExtensionConfigurations(context: *anyopaque, descriptions: []const @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription) void {
             get(context).registerExtensionConfigurations(descriptions);
         }
@@ -227,7 +224,6 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .common = common,
         .window = &host.window_events,
         .file_service = host.file_service_api,
-        .file_watcher = Adapter.watcher,
         .progress_service = &host.progress_service,
         .logger_service = &host.extension_logger_service,
         .output_service = &host.output_service,

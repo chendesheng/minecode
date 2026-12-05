@@ -582,12 +582,14 @@ const FakeWorkingCopyFile = struct {
 const FakeFileService = struct {
     directory: bool = false,
     changes: Emitter(files.FileChangesEvent),
+    errors: Emitter([]const u8),
 
     fn init(allocator: Allocator) FakeFileService {
-        return .{ .changes = .init(allocator) };
+        return .{ .changes = .init(allocator), .errors = .init(allocator) };
     }
     fn deinit(self: *FakeFileService) void {
         self.changes.deinit();
+        self.errors.deinit();
     }
     fn interface(self: *FakeFileService) files.IFileService {
         return .{
@@ -603,6 +605,12 @@ const FakeFileService = struct {
             .move_uri = move,
             .copy_uri = copy,
             .on_did_files_change = &self.changes,
+            .on_did_watch_error = &self.errors,
+            .watch_uri = struct {
+                fn watch(_: *anyopaque, _: std.Uri, _: files.IWatchOptions, _: bool) anyerror!files.FileWatch {
+                    return error.Unsupported;
+                }
+            }.watch,
         };
     }
     fn unsupportedProvider(_: *anyopaque, _: []const u8, _: files.IFileSystemProvider) anyerror!IDisposable {

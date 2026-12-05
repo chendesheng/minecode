@@ -10,16 +10,12 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const files = @import("../../../../platform/files/common/files.zig");
-const file_watcher_service = @import("../../../../platform/files/node/watcher/fileWatcherService.zig");
 const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
-const FileWatcherService = file_watcher_service.FileWatcherService;
-const WatchHandle = file_watcher_service.WatchHandle;
-const WatcherError = @import("../../../../platform/files/node/watcher/watcherClient.zig").WatcherError;
 
 const WatchedFolder = struct {
-    handles: std.array_list.Managed(*WatchHandle),
+    handles: std.array_list.Managed(files.FileWatch),
 
     fn deinit(self: *WatchedFolder) void {
         for (self.handles.items) |handle| handle.dispose();
@@ -31,11 +27,11 @@ pub const WorkspaceWatcher = struct {
     allocator: Allocator,
     configuration: *ConfigurationService,
     workspace: *WorkspaceContextService,
-    file_service: *FileWatcherService,
+    file_service: files.IFileService,
     watched: std.StringHashMap(WatchedFolder),
     folder_listener: ?usize = null,
     config_listener: ?usize = null,
-    error_listener: ?@import("../../../../base/common/event.zig").Emitter(WatcherError).ListenerId = null,
+    error_listener: ?@import("../../../../base/common/event.zig").Emitter([]const u8).ListenerId = null,
     report: ReportFn,
     report_context: *anyopaque,
 
@@ -48,7 +44,7 @@ pub const WorkspaceWatcher = struct {
         allocator: Allocator,
         configuration: *ConfigurationService,
         workspace: *WorkspaceContextService,
-        file_service: *FileWatcherService,
+        file_service: files.IFileService,
         report: ReportFn,
     ) !*WorkspaceWatcher {
         const self = try allocator.create(WorkspaceWatcher);
@@ -67,7 +63,7 @@ pub const WorkspaceWatcher = struct {
         };
         errdefer {
             if (self.config_listener) |listener| self.configuration.unlistenConfigurationChange(listener);
-            if (self.error_listener) |listener| self.file_service.on_did_error.unlisten(listener);
+            if (self.error_listener) |listener| self.file_service.on_did_watch_error.unlisten(listener);
             if (self.folder_listener) |id| workspace.on_did_change_workspace_folders.unlisten(id);
             self.unwatchAll();
             self.watched.deinit();
@@ -75,7 +71,7 @@ pub const WorkspaceWatcher = struct {
 
         self.folder_listener = try workspace.on_did_change_workspace_folders.listen(self, onFoldersChanged);
         self.config_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
-        self.error_listener = try file_service.on_did_error.listen(self, onWatchError);
+        self.error_listener = try file_service.on_did_watch_error.listen(self, onWatchError);
         try self.refresh();
         return self;
     }
@@ -87,7 +83,7 @@ pub const WorkspaceWatcher = struct {
             self.config_listener = null;
         }
         if (self.error_listener) |listener| {
-            self.file_service.on_did_error.unlisten(listener);
+            self.file_service.on_did_watch_error.unlisten(listener);
             self.error_listener = null;
         }
         self.unwatchAll();
@@ -131,13 +127,13 @@ pub const WorkspaceWatcher = struct {
         }
         try self.collectPaths(folder, &paths);
 
-        var handles = std.array_list.Managed(*WatchHandle).init(self.allocator);
+        var handles = std.array_list.Managed(files.FileWatch).init(self.allocator);
         errdefer {
             for (handles.items) |handle| handle.dispose();
             handles.deinit();
         }
         for (paths.items) |path| {
-            const handle = try self.file_service.watch(path, .{
+            const handle = try self.file_service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{
                 .recursive = true,
                 .excludes = excludes.items,
             });
@@ -240,8 +236,7 @@ pub const WorkspaceWatcher = struct {
         }
     }
 
-    fn onWatchError(watcher_error: WatcherError, self: *WorkspaceWatcher) !void {
-        const message = watcher_error.message;
+    fn onWatchError(message: []const u8, self: *WorkspaceWatcher) !void {
         if (std.mem.indexOf(u8, message, "ENOSPC") != null) {
             self.reportMessage("Unable to watch for file changes. Please exclude large folders with files.watcherExclude.");
         } else if (std.mem.indexOf(u8, message, "EUNKNOWN") != null) {
@@ -257,3 +252,39 @@ pub const WorkspaceWatcher = struct {
         self.report.callback(self.report.context, message);
     }
 };
+
+test "workspace watcher reports registered provider failures and detaches on disposal" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const workspace = try WorkspaceContextService.initWithFolders(a, "test", &.{});
+    defer workspace.deinit();
+    const config = try ConfigurationService.init(a, io, workspace, .{});
+    defer config.deinit();
+    var disk = @import("../../../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(a, io);
+    defer disk.deinit();
+    var service = @import("../../../../platform/files/common/fileService.zig").ProviderFileService.init(a);
+    defer service.deinit();
+    const registration = try service.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    const Sink = struct {
+        last: []const u8 = "",
+        fn report(ctx: *anyopaque, message: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.last = message;
+        }
+    };
+    var sink = Sink{};
+    const watcher = try WorkspaceWatcher.init(a, config, workspace, service.interface(), .{ .context = &sink, .callback = Sink.report });
+    {
+        defer watcher.deinit();
+        try disk.on_did_watch_error.fire("Inotify limit reached (ENOSPC)");
+        try std.testing.expect(std.mem.indexOf(u8, sink.last, "files.watcherExclude") != null);
+        try disk.on_did_watch_error.fire("read failed (EUNKNOWN)");
+        try std.testing.expect(std.mem.indexOf(u8, sink.last, "reload") != null);
+        try disk.on_did_watch_error.fire("worker failed (ETERM)");
+        try std.testing.expectEqualStrings("File watcher terminated unexpectedly.", sink.last);
+    }
+    sink.last = "";
+    try disk.on_did_watch_error.fire("worker failed (ETERM)");
+    try std.testing.expectEqualStrings("", sink.last);
+}

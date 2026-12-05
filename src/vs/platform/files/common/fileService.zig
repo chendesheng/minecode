@@ -337,10 +337,63 @@ pub const ProviderFileService = struct {
     on_did_files_change: @import("../../../base/common/event.zig").Emitter(files.FileChangesEvent),
     on_did_run_operation: @import("../../../base/common/event.zig").Emitter(FileOperationEvent),
 
+    active_watchers: std.StringHashMap(*ActiveWatch),
+    on_did_watch_error: Emitter([]const u8),
+    internal_changes: Emitter(files.FileChangesEvent),
+    next_correlation: u32 = 0,
+
+    const Emitter = @import("../../../base/common/event.zig").Emitter;
+    const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
+    const ActiveWatch = struct {
+        allocator: Allocator,
+        service: ?*ProviderFileService,
+        registration: *ProviderRegistration,
+        key: []const u8,
+        resource: []const u8,
+        disposable: IDisposable,
+        count: usize = 0,
+        correlation: ?u32,
+        listener: ?usize = null,
+        changes: Emitter(files.FileChangesEvent),
+
+        fn forward(event: files.FileChangesEvent, self: *ActiveWatch) !void {
+            if (!event.correlates(self.correlation.?)) return;
+            // A subscriber can dispose its watch while receiving its last event.
+            self.count += 1;
+            defer self.release();
+            try self.changes.fire(event);
+        }
+
+        fn detach(self: *ActiveWatch) void {
+            const service = self.service orelse return;
+            if (self.listener) |id| service.internal_changes.unlisten(id);
+            self.service = null;
+            _ = service.active_watchers.remove(self.key);
+            self.disposable.dispose();
+        }
+
+        fn release(self: *ActiveWatch) void {
+            self.count -= 1;
+            if (self.count != 0) return;
+            self.detach();
+            const a = self.allocator;
+            a.free(self.key);
+            self.changes.deinit();
+            a.free(self.resource);
+            a.destroy(self);
+        }
+    };
+
     const ProviderRegistration = struct {
+        error_listener: ?usize = null,
+
         service: *ProviderFileService,
         scheme: []u8,
         provider: files.IFileSystemProvider,
+
+        fn watchError(message: []const u8, self: *ProviderRegistration) !void {
+            try self.service.on_did_watch_error.fire(message);
+        }
 
         fn dispose(self: *ProviderRegistration) void {
             const service = self.service;
@@ -356,6 +409,14 @@ pub const ProviderFileService = struct {
 
         fn destroy(self: *ProviderRegistration) void {
             const a = self.service.allocator;
+            if (self.error_listener) |id| self.provider.on_did_watch_error.?.unlisten(id);
+            var it = self.service.active_watchers.valueIterator();
+            while (it.next()) |entry| {
+                if (entry.*.registration == self) {
+                    entry.*.detach();
+                    it = self.service.active_watchers.valueIterator();
+                }
+            }
             self.provider.removeChangeListener(.{ .context = self, .callback = providerChanged });
             a.free(self.scheme);
             a.destroy(self);
@@ -367,6 +428,9 @@ pub const ProviderFileService = struct {
             .allocator = allocator,
             .providers = std.StringHashMap(files.IFileSystemProvider).init(allocator),
             .registrations = std.array_list.Managed(*ProviderRegistration).init(allocator),
+            .active_watchers = .init(allocator),
+            .on_did_watch_error = .init(allocator),
+            .internal_changes = .init(allocator),
             .on_did_files_change = @import("../../../base/common/event.zig").Emitter(files.FileChangesEvent).init(allocator),
             .on_did_run_operation = @import("../../../base/common/event.zig").Emitter(FileOperationEvent).init(allocator),
         };
@@ -374,6 +438,9 @@ pub const ProviderFileService = struct {
 
     pub fn deinit(self: *ProviderFileService) void {
         for (self.registrations.items) |registration| registration.destroy();
+        self.active_watchers.deinit();
+        self.internal_changes.deinit();
+        self.on_did_watch_error.deinit();
         self.registrations.deinit();
         self.providers.deinit();
         self.on_did_files_change.deinit();
@@ -392,9 +459,52 @@ pub const ProviderFileService = struct {
         errdefer self.allocator.free(registration.scheme);
         try self.providers.put(registration.scheme, provider);
         errdefer _ = self.providers.remove(registration.scheme);
+        if (provider.on_did_watch_error) |errors| registration.error_listener = try errors.listen(registration, ProviderRegistration.watchError);
+        errdefer if (registration.error_listener) |id| provider.on_did_watch_error.?.unlisten(id);
         try self.registrations.append(registration);
         provider.addChangeListener(.{ .context = registration, .callback = providerChanged });
         return @import("../../../base/common/lifecycle.zig").IDisposable.from(ProviderRegistration, registration, ProviderRegistration.dispose);
+    }
+
+    fn doWatch(context: *anyopaque, resource: std.Uri, requested: files.IWatchOptions, private: bool) !files.FileWatch {
+        const self: *ProviderFileService = @ptrCast(@alignCast(context));
+        const provider = self.providers.get(resource.scheme) orelse return error.ProviderUnavailable;
+        var options = requested;
+        if (private) {
+            options.correlation_id = self.next_correlation;
+            self.next_correlation +%= 1;
+        }
+        const a = self.allocator;
+        var scratch = std.heap.ArenaAllocator.init(a);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        const encoded = try uri_util.encodedResource(arena, resource);
+        var comparison = if (std.ascii.eqlIgnoreCase(resource.scheme, "file")) try uri_util.fileUriComponents(arena, resource, .serialized) else resource;
+        if (provider.getCapabilities() & files.FileSystemProviderCapabilities.PathCaseSensitive == 0) {
+            comparison.path = .{ .raw = try std.ascii.allocLowerString(arena, try uri_util.path(comparison, arena)) };
+        }
+        const key = try std.json.Stringify.valueAlloc(arena, .{ try uri_util.resourceKey(arena, comparison), options }, .{});
+        const entry = self.active_watchers.get(key) orelse blk: {
+            const registration = for (self.registrations.items) |registered| {
+                if (std.mem.eql(u8, registered.scheme, resource.scheme)) break registered;
+            } else return error.ProviderUnavailable;
+            const active = try a.create(ActiveWatch);
+            errdefer a.destroy(active);
+            const owned_key = try a.dupe(u8, key);
+            errdefer a.free(owned_key);
+            const owned_resource = try a.dupe(u8, encoded);
+            errdefer a.free(owned_resource);
+            try self.active_watchers.ensureUnusedCapacity(1);
+            const path = if (provider.change_resources_are_uris) encoded else try uri_util.fsPath(resource, arena);
+            const disposable = try provider.watch(provider.context, path, options);
+            active.* = .{ .service = self, .allocator = a, .registration = registration, .key = owned_key, .resource = owned_resource, .disposable = disposable, .correlation = options.correlation_id, .changes = .init(a) };
+            errdefer disposable.dispose();
+            if (options.correlation_id != null) active.listener = try self.internal_changes.listen(active, ActiveWatch.forward);
+            self.active_watchers.putAssumeCapacity(owned_key, active);
+            break :blk active;
+        };
+        entry.count += 1;
+        return .{ .resource = entry.resource, .disposable = .from(ActiveWatch, entry, ActiveWatch.release), .on_did_change = if (entry.correlation != null) &entry.changes else null };
     }
 
     pub fn interface(self: *ProviderFileService) files.IFileService {
@@ -464,6 +574,8 @@ pub const ProviderFileService = struct {
             .move_uri = Adapter.move,
             .copy_uri = Adapter.copy,
             .on_did_files_change = &self.on_did_files_change,
+            .on_did_watch_error = &self.on_did_watch_error,
+            .watch_uri = doWatch,
         };
     }
 
@@ -919,25 +1031,28 @@ pub const ProviderFileService = struct {
     fn providerChanged(context: *anyopaque, changes: []const files.IFileChange) void {
         const registration: *ProviderRegistration = @ptrCast(@alignCast(context));
         const service = registration.service;
-        const changes_alloc = service.allocator;
-        var converted = std.array_list.Managed(files.FileChange).init(changes_alloc);
-        defer {
-            for (converted.items) |change| changes_alloc.free(@constCast(change.resource));
-            converted.deinit();
-        }
+        var scratch = std.heap.ArenaAllocator.init(service.allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        // Native watcher batches can contain several correlations. Preserve the
+        // event order within each correlation and keep private watches isolated.
+        var batches = std.AutoArrayHashMapUnmanaged(?u32, std.ArrayList(files.FileChange)).empty;
         for (changes) |change| {
-            const resource = if (registration.provider.change_resources_are_uris)
-                changes_alloc.dupe(u8, change.resource) catch continue
+            const resource = if (registration.provider.change_resources_are_uris) change.resource else if (std.mem.eql(u8, registration.scheme, "file"))
+                uri_util.encodedResource(arena, .{ .scheme = "file", .path = .{ .raw = change.resource } }) catch return
             else
-                std.fmt.allocPrint(changes_alloc, "{s}:{s}", .{ registration.scheme, change.resource }) catch continue;
-            converted.append(.{ .type = change.type, .resource = resource }) catch {
-                changes_alloc.free(resource);
-                continue;
-            };
+                std.fmt.allocPrint(arena, "{s}:{s}", .{ registration.scheme, change.resource }) catch return;
+            const slot = batches.getOrPut(arena, change.cId) catch return;
+            if (!slot.found_existing) slot.value_ptr.* = .empty;
+            slot.value_ptr.append(arena, .{ .type = change.type, .resource = resource, .cId = change.cId }) catch return;
         }
-        var event = files.FileChangesEvent.init(changes_alloc, converted.items, false) catch return;
-        defer event.deinit();
-        service.on_did_files_change.fire(event) catch {};
+        const ignore_case = registration.provider.getCapabilities() & files.FileSystemProviderCapabilities.PathCaseSensitive == 0;
+        for (batches.values()) |batch| {
+            var event = files.FileChangesEvent.init(arena, batch.items, ignore_case) catch return;
+            defer event.deinit();
+            const emitter = if (event.hasCorrelation()) &service.internal_changes else &service.on_did_files_change;
+            emitter.fire(event) catch {};
+        }
     }
 };
 
@@ -1025,4 +1140,80 @@ test "ProviderFileService: capture full URI and retain independent read after un
     const bytes = try captured.read(captured.context, a);
     defer a.free(bytes);
     try std.testing.expectEqualStrings("revision=one two", bytes);
+}
+
+test "registered watches isolate provider lifetimes, private changes and errors" {
+    const a = std.testing.allocator;
+    const Memory = @import("inMemoryFilesystemProvider.zig").InMemoryFileSystemProvider;
+    const Counts = struct {
+        memory: Memory,
+        starts: usize = 0,
+        stops: usize = 0,
+        public: usize = 0,
+        private: usize = 0,
+        errors: usize = 0,
+        fn watch(ctx: *anyopaque, _: []const u8, _: files.IWatchOptions) files.FileSystemProviderError!ProviderFileService.IDisposable {
+            const memory: *Memory = @ptrCast(@alignCast(ctx));
+            const self: *@This() = @fieldParentPtr("memory", memory);
+            self.starts += 1;
+            return .from(@This(), self, stop);
+        }
+        fn stop(self: *@This()) void {
+            self.stops += 1;
+        }
+        fn global(event: files.FileChangesEvent, self: *@This()) !void {
+            try std.testing.expect(!event.hasCorrelation());
+            try std.testing.expect(event.contains("mem:/visible", &.{}));
+            self.public += event.changes.len;
+        }
+        fn correlated(event: files.FileChangesEvent, self: *@This()) !void {
+            try std.testing.expect(event.correlates(17));
+            try std.testing.expect(event.contains("mem:/private", &.{}));
+            self.private += event.changes.len;
+        }
+        fn onError(message: []const u8, self: *@This()) !void {
+            try std.testing.expectEqualStrings("ETERM", message);
+            self.errors += 1;
+        }
+    };
+    var counts = Counts{ .memory = try Memory.init(a, std.testing.io) };
+    defer counts.memory.deinit();
+    var errors = ProviderFileService.Emitter([]const u8).init(a);
+    defer errors.deinit();
+    var provider = counts.memory.interface();
+    provider.watch = Counts.watch;
+    provider.on_did_watch_error = &errors;
+    counts.memory.capabilities &= ~files.FileSystemProviderCapabilities.PathCaseSensitive;
+    var service = ProviderFileService.init(a);
+    defer service.deinit();
+    const api = service.interface();
+    const registration = try api.registerProvider("mem", provider);
+    const first = try api.watch(try std.Uri.parse("mem:/root"), .{});
+    const second = try api.watch(try std.Uri.parse("mem:/ROOT"), .{});
+    try std.testing.expectEqual(@as(usize, 1), counts.starts);
+    first.dispose();
+    try std.testing.expectEqual(@as(usize, 0), counts.stops);
+    _ = try api.on_did_files_change.listen(&counts, Counts.global);
+    const private = try api.watch(try std.Uri.parse("mem:/private"), .{ .correlation_id = 17 });
+    _ = try private.on_did_change.?.listen(&counts, Counts.correlated);
+    _ = try api.on_did_watch_error.listen(&counts, Counts.onError);
+    ProviderFileService.providerChanged(service.registrations.items[0], &.{
+        .{ .resource = "/private", .type = .ADDED, .cId = 17 }, .{ .resource = "/visible", .type = .UPDATED },
+    });
+    try errors.fire("ETERM");
+    try std.testing.expectEqual(@as(usize, 1), counts.public);
+    try std.testing.expectEqual(@as(usize, 1), counts.private);
+    try std.testing.expectEqual(@as(usize, 1), counts.errors);
+    private.dispose();
+    registration.dispose();
+    try errors.fire("ETERM");
+    try std.testing.expectEqual(@as(usize, 1), counts.errors);
+    try std.testing.expectEqual(@as(usize, 2), counts.stops);
+    const replacement = try api.registerProvider("mem", provider);
+    defer replacement.dispose();
+    const third = try api.watch(try std.Uri.parse("mem:/root"), .{});
+    second.dispose();
+    try std.testing.expectEqual(@as(usize, 2), counts.stops);
+    third.dispose();
+    try std.testing.expectEqual(@as(usize, 3), counts.stops);
 }

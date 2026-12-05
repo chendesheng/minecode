@@ -3193,11 +3193,7 @@ test "Workbench: list keybindings route to the focused sidebar" {
     // File-service notifications schedule the user-keybinding owner's reload
     // independently of settings.json, even while the editor is idle.
     const old = workbench.user_keybindings.current;
-    try std.Io.Dir.cwd().writeFile(io, .{
-        .sub_path = keybindings_path,
-        .data = "[{ \"key\": \"z\", \"command\": \"list.focusDown\", \"when\": \"listFocus\" }]",
-    });
-    try workbench.file_watcher_service.?.on_did_change.fire(&.{.{ .type = .UPDATED, .resource = keybindings_path }});
+    try workbench.file_service_api.writeFile(.{ .scheme = "file", .path = .{ .raw = keybindings_path } }, "[{ \"key\": \"z\", \"command\": \"list.focusDown\", \"when\": \"listFocus\" }]", .{ .create = true, .overwrite = true });
     var guard: usize = 0;
     while (old == workbench.user_keybindings.current and guard < 1000) : (guard += 1) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -4938,7 +4934,7 @@ test "Workbench: starts a workspace file watcher for absolute folders" {
     try std.testing.expect(workbench.workspace_watcher == null);
     try workbench.lifecycle.setPhase(.Restored);
     try std.testing.expect(workbench.workspace_watcher != null);
-    try std.testing.expect(workbench.file_watcher_service != null);
+    try std.testing.expect(workbench.disk_resource_provider.client != null);
 }
 
 test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
@@ -4967,18 +4963,18 @@ test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
     try workbench.setWorkspaceFolders(&.{root});
     try workbench.lifecycle.setPhase(.Restored);
 
-    const service = workbench.file_watcher_service.?;
+    const disk = &workbench.disk_resource_provider;
     const included = try std.fs.path.join(allocator, &.{ root, "included" });
     defer allocator.free(included);
 
     var found_root = false;
     var found_included = false;
-    var index: usize = 0;
-    while (index < service.watchedCount()) : (index += 1) {
-        const path = service.watchedPathAt(index) orelse continue;
+    for (disk.watches.items) |entry| {
+        const request = entry.owned.requests[0];
+        const path = request.path;
         if (std.mem.eql(u8, path, root)) {
             found_root = true;
-            const excludes = service.watchedExcludesAt(index) orelse &.{};
+            const excludes = request.excludes;
             var has_custom = false;
             var has_default = false;
             for (excludes) |exclude| {
@@ -5013,14 +5009,14 @@ test "Workbench: AfterRestored watcher reloads a clean editor" {
 
     try workbench.setWorkspaceFolders(&.{root});
     try workbench.lifecycle.setPhase(.Restored);
-    const service = workbench.file_watcher_service.?;
+    const disk = &workbench.disk_resource_provider;
 
     const ready_deadline = time_compat.milliTimestamp(std.testing.io) + 3000;
-    while (time_compat.milliTimestamp(std.testing.io) < ready_deadline and !service.isReady()) {
+    while (time_compat.milliTimestamp(std.testing.io) < ready_deadline and !disk.isWatchReady()) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         io.sleep(.fromMilliseconds(10), .awake) catch {};
     }
-    try std.testing.expect(service.isReady());
+    try std.testing.expect(disk.isWatchReady());
 
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "after" });
 

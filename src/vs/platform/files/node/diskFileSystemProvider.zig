@@ -24,6 +24,10 @@ const IFileDeleteOptions = files.IFileDeleteOptions;
 const IFileOverwriteOptions = files.IFileOverwriteOptions;
 const IFileWriteOptions = files.IFileWriteOptions;
 const IFileOpenOptions = files.IFileOpenOptions;
+const client_mod = @import("watcher/watcherClient.zig");
+const watcher = @import("../common/watcher.zig");
+const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
+const Emitter = @import("../../../base/common/event.zig").Emitter;
 const IWatchOptions = files.IWatchOptions;
 const IFileSystemProvider = files.IFileSystemProvider;
 
@@ -35,15 +39,25 @@ pub const DiskFileSystemProvider = struct {
     fds: std.AutoHashMap(u32, Fd),
     next_fd: u32 = 0,
     listeners: std.ArrayList(IFileChangeListener),
-    /// Watch requests registered through `watch`, filtered by
-    /// `deliverChanges` when the host forwards watcher events.
-    watches: std.array_list.Managed(WatchEntry),
+    client: ?*client_mod.UniversalWatcherClient = null,
+    refresh_task: dispatch.Task = .{},
+    watches: std.ArrayList(*WatchEntry) = .empty,
+    on_did_watch_error: Emitter([]const u8),
     /// Names returned by the most recent `readdir`; valid until the next call.
     names_arena: std.heap.ArenaAllocator,
 
     const WatchEntry = struct {
-        resource: []u8,
-        recursive: bool,
+        provider: *DiskFileSystemProvider,
+        owned: *watcher.OwnedRequests,
+
+        fn dispose(self: *WatchEntry) void {
+            const provider = self.provider;
+            const index = std.mem.indexOfScalar(*WatchEntry, provider.watches.items, self) orelse return;
+            _ = provider.watches.orderedRemove(index);
+            self.owned.deinit();
+            provider.allocator.destroy(self);
+            provider.refreshWatchers() catch |err| provider.on_did_watch_error.fire(@errorName(err)) catch {};
+        }
     };
 
     const Fd = struct {
@@ -60,7 +74,7 @@ pub const DiskFileSystemProvider = struct {
             .files = DiskFileService.init(allocator, io),
             .fds = std.AutoHashMap(u32, Fd).init(allocator),
             .listeners = .empty,
-            .watches = std.array_list.Managed(WatchEntry).init(allocator),
+            .on_did_watch_error = .init(allocator),
             .names_arena = std.heap.ArenaAllocator.init(allocator),
         };
     }
@@ -73,14 +87,25 @@ pub const DiskFileSystemProvider = struct {
         }
         self.fds.deinit();
         self.listeners.deinit(self.allocator);
-        for (self.watches.items) |entry| self.allocator.free(entry.resource);
-        self.watches.deinit();
+        self.refresh_task.cancel();
+        if (self.client) |client| client.deinit();
+        for (self.watches.items) |entry| {
+            entry.owned.deinit();
+            self.allocator.destroy(entry);
+        }
+        self.watches.deinit(self.allocator);
+        self.on_did_watch_error.deinit();
         self.names_arena.deinit();
         self.files.deinit();
     }
 
     pub fn attachWindow(self: *DiskFileSystemProvider, window: *dispatch.Queue) void {
+        const pending = self.refresh_task.at != null;
+        self.refresh_task.cancel();
         self.window = window;
+        self.refresh_task = .{ .queue = window, .context = self, .run = refreshOnWindow };
+        if (pending) self.refresh_task.post();
+        if (self.client) |client| client.attachWindow(window);
     }
 
     /// Only the copied allocator, backing Io and operation arguments enter the
@@ -117,6 +142,7 @@ pub const DiskFileSystemProvider = struct {
             .read = readFn,
             .write = writeFn,
             .watch = watchFn,
+            .on_did_watch_error = &self.on_did_watch_error,
             .add_change_listener = addChangeListenerFn,
             .remove_change_listener = removeChangeListenerFn,
         };
@@ -269,48 +295,75 @@ pub const DiskFileSystemProvider = struct {
         return length;
     }
 
-    pub fn watch(self: *DiskFileSystemProvider, resource: []const u8, options: IWatchOptions) FileSystemProviderError!void {
-        for (self.watches.items) |entry| {
-            if (std.mem.eql(u8, entry.resource, resource) and entry.recursive == options.recursive) return;
+    pub fn watch(self: *DiskFileSystemProvider, resource: []const u8, options: IWatchOptions) !IDisposable {
+        if (self.client == null) {
+            const client = try client_mod.UniversalWatcherClient.init(self.allocator);
+            errdefer client.deinit();
+            _ = try client.on_change.listen(self, onWatcherChanges);
+            _ = try client.on_log.listen(self, onWatcherLog);
+            if (self.window) |window| client.attachWindow(window);
+            self.client = client;
         }
-        self.watches.append(.{
-            .resource = self.allocator.dupe(u8, resource) catch return error.OutOfMemory,
+        const owned = try watcher.copyRequests(self.allocator, &.{.{
+            .path = resource,
             .recursive = options.recursive,
-        }) catch return error.OutOfMemory;
+            .excludes = options.excludes,
+            .includes = options.includes,
+            .filter = options.filter,
+            .correlationId = options.correlation_id,
+        }});
+        errdefer owned.deinit();
+        const entry = try self.allocator.create(WatchEntry);
+        errdefer self.allocator.destroy(entry);
+        entry.* = .{ .provider = self, .owned = owned };
+        try self.watches.append(self.allocator, entry);
+        errdefer _ = self.watches.pop();
+        try self.refreshWatchers();
+        return .from(WatchEntry, entry, WatchEntry.dispose);
     }
 
-    pub fn unwatch(self: *DiskFileSystemProvider, resource: []const u8) void {
-        var index: usize = 0;
-        while (index < self.watches.items.len) : (index += 1) {
-            if (std.mem.eql(u8, self.watches.items[index].resource, resource)) {
-                self.allocator.free(self.watches.items[index].resource);
-                _ = self.watches.orderedRemove(index);
-                return;
-            }
-        }
+    fn refreshWatchers(self: *DiskFileSystemProvider) !void {
+        if (self.window) |window| {
+            // AbstractDiskFileSystemProvider batches each turn, with a longer
+            // delay while a large set of requests is still changing.
+            const delay: i64 = if (self.watches.items.len > 200) 500 else 0;
+            const now = @import("../../../base/common/timeCompat.zig").milliTimestamp(window.workerIo());
+            self.refresh_task.schedule(now + delay);
+        } else try self.doRefreshWatchers();
     }
 
-    /// Delivers externally observed changes (for example from
-    /// `UniversalWatcher.on_change`) to this provider's listeners, filtered by
-    /// the registered watch requests.
-    pub fn deliverChanges(self: *DiskFileSystemProvider, changes: []const files.FileChange) void {
-        if (self.watches.items.len == 0) return;
-        var converted = std.array_list.Managed(IFileChange).init(self.allocator);
-        defer converted.deinit();
-        for (changes) |change| {
-            const watched = blk: {
-                for (self.watches.items) |entry| {
-                    if (std.mem.eql(u8, entry.resource, change.resource) or
-                        (entry.recursive and files.isParent(change.resource, entry.resource, false)))
-                    {
-                        break :blk true;
-                    }
-                }
-                break :blk false;
-            };
-            if (watched) converted.append(.{ .type = change.type, .resource = change.resource }) catch continue;
+    fn refreshOnWindow(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *DiskFileSystemProvider = @ptrCast(@alignCast(context));
+        self.doRefreshWatchers() catch |err| self.on_did_watch_error.fire(@errorName(err)) catch {};
+        return true;
+    }
+
+    pub fn isWatchReady(self: *DiskFileSystemProvider) bool {
+        return self.refresh_task.at == null and self.client != null and self.client.?.isReady();
+    }
+
+    fn doRefreshWatchers(self: *DiskFileSystemProvider) !void {
+        const requests = try self.allocator.alloc(watcher.WatchRequest, self.watches.items.len);
+        defer self.allocator.free(requests);
+        for (self.watches.items, requests) |entry, *request| request.* = entry.owned.requests[0];
+        try self.client.?.watch(requests);
+    }
+
+    fn onWatcherChanges(changes: []const IFileChange, self: *DiskFileSystemProvider) !void {
+        self.fire(changes);
+    }
+
+    fn onWatcherLog(message: watcher.ILogMessage, self: *DiskFileSystemProvider) !void {
+        const log = std.log.scoped(.file_watcher);
+        switch (message.type) {
+            .trace, .debug => log.debug("{s}", .{message.message}),
+            .info => log.info("{s}", .{message.message}),
+            .warn => log.warn("{s}", .{message.message}),
+            .@"error" => {
+                try self.on_did_watch_error.fire(message.message);
+                log.err("{s}", .{message.message});
+            },
         }
-        if (converted.items.len > 0) self.fire(converted.items);
     }
 
     pub fn addChangeListener(self: *DiskFileSystemProvider, listener: IFileChangeListener) void {
@@ -394,9 +447,9 @@ pub const DiskFileSystemProvider = struct {
         const self: *DiskFileSystemProvider = @ptrCast(@alignCast(context));
         return self.write(fd, position, data, offset, length);
     }
-    fn watchFn(context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!void {
+    fn watchFn(context: *anyopaque, resource: []const u8, options: IWatchOptions) FileSystemProviderError!IDisposable {
         const self: *DiskFileSystemProvider = @ptrCast(@alignCast(context));
-        return self.watch(resource, options);
+        return self.watch(resource, options) catch |err| return mapError(err);
     }
     fn addChangeListenerFn(context: *anyopaque, listener: IFileChangeListener) void {
         const self: *DiskFileSystemProvider = @ptrCast(@alignCast(context));
@@ -523,50 +576,42 @@ test "disk provider: backs the provider file service" {
     try testing.expectEqualStrings("disk", buffer.bytes);
 }
 
-test "disk provider: filters delivered watcher changes by watch requests" {
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
+test "disk provider scopes native changes to the watched directory" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-
-    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &root_buffer);
-    const root = root_buffer[0..root_len];
-
-    var provider = DiskFileSystemProvider.init(allocator, io);
+    try tmp.dir.createDirPath(io, "root");
+    const root = try tmp.dir.realPathFileAlloc(io, "root", a);
+    defer a.free(root);
+    var provider = DiskFileSystemProvider.init(a, io);
     defer provider.deinit();
-
     const Sink = struct {
-        count: usize = 0,
-        resource: [256]u8 = undefined,
-        resource_len: usize = 0,
-
-        fn callback(context: *anyopaque, changes: []const IFileChange) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.count += 1;
-            self.resource_len = @min(changes[0].resource.len, self.resource.len);
-            @memcpy(self.resource[0..self.resource_len], changes[0].resource[0..self.resource_len]);
+        inside: bool = false,
+        outside: bool = false,
+        fn notify(ctx: *anyopaque, changes: []const files.IFileChange) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            for (changes) |change| {
+                if (std.mem.endsWith(u8, change.resource, "inside.txt")) self.inside = true;
+                if (std.mem.endsWith(u8, change.resource, "outside.txt")) self.outside = true;
+            }
         }
     };
     var sink = Sink{};
-    provider.addChangeListener(.{ .context = &sink, .callback = Sink.callback });
-
-    try provider.watch(root, .{ .recursive = true });
-    const inside = try std.fs.path.join(allocator, &.{ root, "inside.txt" });
-    defer allocator.free(inside);
-    const outside = try std.fmt.allocPrint(allocator, "{s}-sibling/outside.txt", .{root});
-    defer allocator.free(outside);
-
-    provider.deliverChanges(&.{.{ .type = .UPDATED, .resource = inside }});
-    try testing.expectEqual(@as(usize, 1), sink.count);
-    try testing.expectEqualStrings(inside, sink.resource[0..sink.resource_len]);
-
-    provider.deliverChanges(&.{.{ .type = .UPDATED, .resource = outside }});
-    try testing.expectEqual(@as(usize, 1), sink.count);
-
-    provider.unwatch(root);
-    provider.deliverChanges(&.{.{ .type = .ADDED, .resource = inside }});
-    try testing.expectEqual(@as(usize, 1), sink.count);
+    provider.addChangeListener(.{ .context = &sink, .callback = Sink.notify });
+    const watch = try provider.watch(root, .{ .recursive = true });
+    defer watch.dispose();
+    const deadline = Io.Timestamp.now(io, .awake).toMilliseconds() + 5000;
+    while (!provider.client.?.isReady() and Io.Timestamp.now(io, .awake).toMilliseconds() < deadline)
+        try io.sleep(.fromMilliseconds(5), .awake);
+    try testing.expect(provider.client.?.isReady());
+    try tmp.dir.writeFile(io, .{ .sub_path = "outside.txt", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "root/inside.txt", .data = "" });
+    while (!sink.inside and Io.Timestamp.now(io, .awake).toMilliseconds() < deadline) {
+        _ = provider.client.?.poll();
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expect(sink.inside and !sink.outside);
 }
 
 test "DiskFileSystemProvider append does not allocate or rewrite the existing contents" {
