@@ -281,16 +281,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          prefix="$RUNNER_TEMP/minecode-e2e"
           python -m venv "$RUNNER_TEMP/minecode-e2e-venv"
           py="$RUNNER_TEMP/minecode-e2e-venv/bin/python"
           "$py" -m pip install -r scripts/e2e/requirements.txt
           "$py" -m unittest discover -s scripts/e2e -p 'test_*.py'
-          zig build host
-          scripts/install.sh --local --output-dir "$prefix"
-          "$py" scripts/e2e/run.py --install-dir "$prefix" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          # Stage each runtime outside the checkout with the executable from Build.
+          stage_debug_package() {
+            local package="$1"
+            zig build builtin-extensions host --prefix "$package" -Dgallery-extensions="$2"
+            mkdir -p "$package/bin"
+            cp zig-out/bin/minecode "$package/bin/"
+          }
+          slim="$RUNNER_TEMP/minecode-e2e"
+          stage_debug_package "$slim" true
+          "$py" scripts/e2e/run.py --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
           pinned="$RUNNER_TEMP/minecode-pinned-fixture"
-          zig build install host -Doptimize=ReleaseFast -Dgallery-extensions=false --prefix "$pinned"
+          stage_debug_package "$pinned" false
           "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
       - name: Preserve installed TUI failure artifacts
         if: ${{ failure() && runner.os != 'Windows' }}

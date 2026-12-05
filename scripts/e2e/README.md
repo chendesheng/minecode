@@ -59,8 +59,10 @@ reports include the script filename and line, the last screen, terminal
 transcript, sent input, and application logs; use `--artifacts-dir DIR` to
 choose the destination.
 
-The POSIX PTY suite runs on Linux and macOS. The existing Zig extension-host
-E2E and native test suites are separate and unchanged.
+On Linux and macOS, CI copies the Debug executable from the native build
+into two package directories outside the checkout. The default cases use
+the slim runtime. The offline TypeScript case uses the same executable
+with the pinned language server and SDK.
 
 ## Syntax
 
