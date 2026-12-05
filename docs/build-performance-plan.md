@@ -1,5 +1,8 @@
 # Build Performance Plan
 
+The measurements and dependency diagrams below describe the starting point.
+[Implementation status](#implementation-status) records the changes and verification for each phase.
+
 ## Goal Description
 
 `zig build` and `zig build test` are currently too slow for day-to-day iteration on this 566K-LOC Zig 0.17.1 codebase (~66–120+ s for `minecode`, 3–5 GB peak RAM, and 2+ minutes even for "focused" filtered test steps like `zig build test-core`).
@@ -90,7 +93,7 @@ flowchart TD
         u_wb_main --> u_wb_api
     end
 
-    subgraph Minecode ["Minecode Today (collapsed sub-layer SCCs)"]
+    subgraph Minecode ["Minecode before Phase 5 (collapsed sub-layer SCCs)"]
         direction TB
         m_base["vs/base"]
         m_plat["vs/platform"]
@@ -138,7 +141,7 @@ flowchart TD
 
 ---
 
-## User Review Required
+## Original scope decisions
 
 > [!IMPORTANT]
 > **1. `-Dfast-dev` default vs opt-in**
@@ -420,7 +423,7 @@ and run in parallel.
 peak RSS (84 MB binary), matching the plan's 31.4 s / 2.42 GB target. The
 default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
 
-### Phase 3 — partially implemented
+### Phase 3 — implemented for repository-owned collections
 
 - **`Emitter(T)` listener storage is type-erased** (`src/vs/base/common/event.zig`):
   every emitter now shares one non-generic `RawEmitter` holding
@@ -436,7 +439,7 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   type-erased `IEditorView`; now they are plain structs and tests recover the
   concrete terminal view from the interface context. This removes the second
   widget monomorphization from test binaries.
-- **Twenty-two hot element types are fully unmanaged.** Whole-type migrations
+- **The first group of hot element types uses unmanaged storage.** Whole-type migrations
   replaced every `std.array_list.Managed` site (including aliases) for
   `Position`, `FoldRange`, `UnchangedRegion`, `LineRangeMapping`,
   `ModelDeltaDecoration`, `Range`, `OffsetRange`, `LineRange`, `Selection`,
@@ -448,105 +451,133 @@ default `zig build` measures **56.7 s** / 4.5 GB / 112 MB binary.
   (including the nested optional per-line lists) and the shape of the generic
   `LanguageFeatureRegistry(T)` and `BaseEdit(T)` storage. The latter two made
   the largest cuts because they removed one family per instantiation. The
-  Debug binary's `array_list.AlignedManaged` symbol count is now **3,993, down from 6,017**.
-- Pending: the remaining high-fan-in types are much larger migrations:
-  `[]const u8` alone has 230 `Managed` sites against 49 unmanaged ones, and
-  `usize`/large struct lists are similar. Each type only removes the duplicate
-  family when *every* site migrates, so they should land as separate commits
-  per element type.
+  earlier Debug binary measured 3,993 managed-list symbols, down from 6,017.
+- Project-owned lists of `u8`, `usize`, `[]u8` and `[]const u8` now use
+  `std.ArrayList`. Byte strings transfer existing buffers when the destination
+  allocator matches and copy before releasing the source when it differs.
+- Search, piece-tree, multi-cursor, Vim, Helix and word-highlighter paths
+  share the unmanaged `FindMatch` contract. The model owns the allocator
+  used for results and regex captures. The word highlighter copies positions
+  into the caller's allocator and releases the model results.
+- The deferred content emitter takes ownership of raw and content change
+  lists, including the text for each affected line. Merging preserves
+  ownership of both inputs until the combined lists have been allocated.
+  Fast and slow listeners receive the same batch.
+- Zig 0.17.1 defines the array payload of `std.json.Value` as
+  `std.json.Array`, an alias for `std.array_list.Managed(Value)`.
+  JSON producers use the standard alias. Removing that family would require
+  replacing the standard JSON value representation or changing the toolchain.
+  Linked dependencies can also instantiate their own byte and index lists.
 
-### Phase 4 — partially implemented
+### Phase 4 — implemented
 
 - **`zig build -Dmagickwand=false` landed.** The ImageMagick/zlib/libpng/libjpeg/
   libtiff static archives are replaced by `ui/native/magickwand_stub.zig`. PNG
   pass-through still works; other formats report `UnsupportedFormat`, image
   tests skip, and `zig build -Dmagickwand=false` type-checks. The default keeps
   the full decoder.
-- **`libghostty-vt.a` evaluated, deferred.** The pinned package does ship a
-  stable C API (`ghostty/vt.h` with terminal and render-state entry points),
-  but the terminal renderer consumes the Zig `RenderState.Row`/`Cell`/`Style`
-  values directly, including resolved foreground/background colors. Moving the
-  engine behind C ABI would need a flattened per-frame cell snapshot and a
-  renderer rewrite, not a thin shim; it is a separate project with its own
-  performance validation. The installed `ghostty-vt` module still participates
-  in the main LLVM module.
+- **Ghostty compiles into `libghostty_vt_shim.a`.** The archive owns the
+  pinned parser, render state, mode-sensitive input encoders and stream
+  handlers for terminal replies and host events. Application and test roots
+  link the archive through `terminalVtAbi.zig`. A workbench repaint reads
+  resolved cells in spans of up to 128 and copies multi-scalar graphemes into
+  caller-provided UTF-8 storage. The two components share the same Zig
+  toolchain for the window’s injected allocator and I/O interfaces.
+- **Cache reuse and runtime measurements.** On ARM64 macOS with Zig 0.17.1
+  Debug, a terminal client edit rebuilt the terminal test binary and reused
+  the archive. A 160 × 48-cell viewport of styled ASCII with one prompt
+  edit per frame measured **428 µs/frame** with the source import and
+  **319 µs/frame** with the archive. These are medians of five runs of
+  1,000 frames after 50 warmup frames, using the real renderer and cell
+  grid. The same workload with `-Ofast` measured **35.7 µs/frame** before
+  and **33.0 µs/frame** after across seven paired runs. Both measure cell
+  painting plus the small parser update. The benchmark excludes PTY input
+  and ANSI frame emission.
+- **Target coverage.** `zig build test-terminal` exercises the native
+  boundary, including resolved styles, wide glyphs spanning row chunks,
+  combining marks and synchronized output. Application type checks and
+  archive compilation passed for `x86_64-linux-gnu` and
+  `x86_64-windows-gnu` with `-Dmagickwand=false`. The archive also compiled
+  for `x86_64-windows-msvc`.
 
-### Phase 5 — substantially advanced, not complete
+### Phase 5 — implemented
 
-Landed:
-- moved the `viewModelImpl` tests/Fixture to
-  `editor/test/browser/viewModel/viewModelImpl.test.zig`, removing the
-  `editor/common -> editor/browser` test edges;
-- inverted `workbench/browser -> workbench.common.main`: a `register_menus`
-  host hook is called by the terminal composition root;
-- split the contribution stylesheets into
-  `editor/contrib/editorContribCss.zig` (nine `editor/browser ->
-  editor/contrib` edges removed; the folding sheet stays with the core margin
-  that paints it);
-- moved the search/SCM sheets out of the shell `workbenchCss` registry into
-  the views that register their own documents (three edges removed);
-- `check-workbench` now enforces the sub-layer rules with a shrinking
-  `scripts/workbench-sub-layer-imports.txt`; stale exception lines fail the
-  check. Test-path imports are reported separately.
+The editor composition entry point, `src/vs/editor/editor.all.zig`, registers
+the built-in contributions for standalone, split and embedded editors. The
+widget supplies model, language-service and window lifecycle events. Folding
+owns its per-model listeners, provider cancellation, deadline, cursor
+adjustment and view-state memento. The margin consumes its fold-control
+projection. Command implementations and their registrations live with their
+contributions.
 
-The diff editor's language-service bundle is now defined in
-`editor/contrib/editorLanguageServices.zig` and passed through
-`NativeInputServices.attach_language` as an opaque pointer, removing the
-widget's eight contribution-type imports. The editor title control likewise
-reads multi-diff context keys through a `MultiDiffView` callback bundle, so
-`workbench/browser` no longer names the multi-diff pane, and image-input
-copying moved behind `Tab.copyImageInput`. The merged quick-access
-service/provider registry moved to `contrib/quickaccess/browser/quickAccess.zig`,
-since it composes the contribution's providers. The image-preview predicate
-is a host callback and the markdown preview computes its own visible line.
-The terminal file input moved to `workbench/common/editor/fileEditorInput.zig`
-(the files contribution keeps its serializer), so the editor pane, diff pane
-and editor service share a common input contract. The folding decoration
-projection moved to the margin view (with a re-export at the contrib path),
-removing the view-side `contrib/folding` imports. The Markdown preview now
-owns its panel input creation and tab lifecycle, and the JSON settings
-renderer attaches through a type-erased tab handle. Controller-aware input
-handling moved to `editor/contrib/editorInputActions.zig`, leaving the browser
-dispatcher with generic key/paste/text routing. The folding control sheet
-followed the folding decoration projection to the margin view, so the core
-editor registry no longer imports it from `contrib/folding`. Contribution
-view state is now an opaque keyed JSON memento map, so the editor state
-container no longer names the folding/find contribution types. The editor group also reuses the
-shared cell-geometry helper, carries the active pane id in the window context,
-and no longer names the terminal instance type in its copy callback.
-`api/common/extHostProxy.zig` now owns every generated protocol lookup, and
-the extension host manager receives its two concrete proxy identifiers and
-RPC fallback through options, so `workbench/services` no longer imports
-`workbench/api`.
+Workbench pane factories resolve inputs through `EditorPaneRegistry`.
+Search, terminal, settings, extensions, image and multi-diff register factories
+at composition time. The Markdown contribution owns its preview surface,
+retargeting and editor/preview toggle. The editor group and opening service
+use the mounted controls and input lifetimes supplied by those owners.
 
-### Integration status and remaining work
+The remaining 36 production import exceptions have been removed. The
+architecture checker also enforces the editor composition boundary. The six
+layer test roots and focused test steps still discover the contribution and
+widget suites.
 
-The branch has been rebased onto `main`, fast-forwarded, and pushed. The
-temporary worktree and branch are removed after this change. The tree is
-verified with `zig build`, `zig build test`, `test-e2e` and
-`check-workbench` (36 enforced production exceptions). The Debug binary's
-`AlignedManaged` count is 3,993, down from 6,017.
+### Build measurements
 
-Unfinished work:
+Measured on ARM64 macOS with Zig 0.17.1, default Debug settings and full
+image support. The baseline is `f6a3e803`. Both source snapshots used the
+same isolated directory and dependency caches. After building each snapshot,
+the same one-line edit changed “this document” to “that document” in the
+“No link provider” message in `src/tui/workbenchWindow.zig`. Each step was
+timed once on the shared machine. The edited executable build reused
+`libghostty_vt_shim.a` in the final snapshot.
 
-- **Phase 3 large shared types.** Whole-type families remain for `[]const u8`
-  (~85 symbols), `usize` (~70), `u8` (~31), `[]u8` (~22) and std-owned
-  `json.Value` (16). Each requires migrating every `Managed` site (hundreds
-  for `[]const u8`/`u8`) before the duplicate family disappears.
-- **Phase 3 central APIs.** `ModelContentChange` (raw/content change event
-  lists) and `FindMatch` (find, text-model, piece-tree, vim, helix and
-  multicursor callers) remain. A full `FindMatch` migration passed
-  `check`/`check-tests` but leaked one list per word-highlighter query, so it
-  was reverted; it needs a leak-audited change.
-- **Phase 4a `libghostty-vt.a` boundary.** The C ABI exposes terminal,
-  stream, render-state and snapshot APIs, but the port drives the Zig
-  stream/handler API for device attributes, size reports and color schemes,
-  and the renderer reads Zig `RenderState` rows/cells. It needs a flattened
-  snapshot boundary plus the stream/renderer rewrite; linking the archive
-  alone is not sufficient.
-- **Phase 5 remaining hubs (36 exceptions).** All are pane/contribution
-  identifiers: `codeEditorWidgetTerminal` (18 editor-contrib command and
-  folding imports), `editorPane` (14 workbench-contrib pane/input
-  factories), and `editorService` (4 extension/multi-diff types). Removing
-  them needs the upstream pane/contribution registries, with each factory
-  moved into its owning contribution rather than more one-off callbacks.
+| Measurement | Baseline | After |
+| --- | ---: | ---: |
+| Wall time for `zig build check` after edit | 7.38 s | 5.08 s |
+| Wall time for `zig build exe` after edit | 66.91 s | 60.21 s |
+| Unstripped Debug executable size | 129,134,200 bytes | 130,066,328 bytes |
+| Text symbols in executable | 94,922 | 96,258 |
+| Text symbols containing `array_list.AlignedManaged(` | 3,980 | 3,786 |
+
+The symbol comparison used `nm -n` on each unedited executable and counted
+local and global text symbols (`t` and `T`). The following counts include
+only methods whose names start with the specified managed list type.
+
+| Managed list element type | Baseline | After |
+| --- | ---: | ---: |
+| `u8` | 31 | 14 |
+| `usize` | 25 | 9 |
+| `[]const u8` | 22 | 9 |
+| `[]u8` | 22 | 0 |
+| `FindMatch` | 11 | 0 |
+| `ModelContentChange` | 11 | 0 |
+| `ModelRawChange` | 10 | 0 |
+| `InternalModelContentChange` | 7 | 0 |
+| `std.json.Value` | 16 | 16 |
+
+Inspection of calls in the linked ARM64 executable traced the remaining
+primitive methods to Zig’s JSON scanner, static parser and `BitStack`.
+The 16 `std.json.Value` methods serve the standard JSON array representation
+used by both the parser and Minecode’s JSON producers.
+
+### Verification
+
+The combined native `test`, `test-watcher`, `test-terminal`, `test-json`,
+`check`, `check-tests` and `check-workbench` run passed all 139 steps. Its
+uncached suites reported 8,734 passes and 121 skips. The remaining suites
+reused successful results. The final image open/reload check passed all four
+selected tests.
+
+Both default Debug and fast-dev installations completed all 399 build steps
+on ARM64 macOS. Both executables reported version 0.4.0. The Node
+extension-host interoperability suite passed 43 tests and skipped the two
+external Zig extension/ZLS qualification cases. Linux GNU and Windows GNU
+application and test-root checks each completed 90 steps with
+`-Dmagickwand=false`.
+
+Comparing the Zig test-runner metadata across the native roots accounted for
+all 6,098 distinct baseline tests. The 57 widget tests and 24 view and
+controller fixtures that changed owner each matched a test at its new
+location. Splitting those dependencies also removed copies of the same tests
+from the workbench and TUI binaries. All 48 named benchmark cases remained
+registered across the six benchmark targets.
