@@ -10,6 +10,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const configuration_models = @import("../../../../platform/configuration/common/configurationModels.zig");
+const product = @import("../../../../platform/product/common/product.zig");
 const scanner = @import("../../../../platform/extensionManagement/common/extensionsScannerService.zig");
 
 pub const Language = struct {
@@ -159,6 +160,19 @@ pub fn scanDescriptions(
     io: std.Io,
     extensions: []const *const scanner.ScannedExtension,
 ) !Registry {
+    return scanWorkspaceDescriptions(allocator, io, extensions, extensions, &.{});
+}
+
+/// Minecode also discovers declarative extensions in each startup workspace
+/// folder. Installed IDs (including disabled ones) keep their profile state.
+/// Within the workspace the first folder providing an ID wins.
+pub fn scanWorkspaceDescriptions(
+    allocator: Allocator,
+    io: std.Io,
+    enabled: []const *const scanner.ScannedExtension,
+    installed: []const *const scanner.ScannedExtension,
+    folders: []const []const u8,
+) !Registry {
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const scratch = arena.allocator();
@@ -178,7 +192,25 @@ pub fn scanDescriptions(
         .snippets = &snippets,
     };
 
-    for (extensions) |extension| try collectContributions(allocator, io, scratch, extension, contributions);
+    for (enabled) |extension| try collectContributions(allocator, io, scratch, extension, contributions, .installed);
+
+    if (folders.len > 0) {
+        var seen = std.StringHashMap(void).init(scratch);
+        for (installed) |extension| try seen.put(extension.identifier, {});
+        for (folders) |folder| {
+            const location = try std.fs.path.join(scratch, &.{ folder, product.data_folder_name, "extensions" });
+            const local = try scanner.scanExtensionsFromLocation(allocator, io, location, .user);
+            defer {
+                for (local) |*extension| extension.deinit(allocator);
+                allocator.free(local);
+            }
+            for (local) |*extension| {
+                if (seen.contains(extension.identifier)) continue;
+                try seen.put(try scratch.dupe(u8, extension.identifier), {});
+                try collectContributions(allocator, io, scratch, extension, contributions, .workspace);
+            }
+        }
+    }
 
     try scopes.resolveInjections(scratch, grammars.items);
     return .{
@@ -199,6 +231,7 @@ fn collectContributions(
     scratch: Allocator,
     extension_description: *const scanner.ScannedExtension,
     contributions: Contributions,
+    origin: enum { installed, workspace },
 ) !void {
     const absolute = extension_description.location;
     const object = switch (extension_description.manifest.value) {
@@ -217,9 +250,11 @@ fn collectContributions(
     const contributes = object.get("contributes") orelse return;
     if (contributes != .object) return;
     const points = contributes.object;
-    if (points.get("configurationDefaults")) |defaults| {
-        if (defaults == .object)
-            extension.configuration_defaults = try @import("../../../../platform/configuration/common/configuration.zig").cloneValue(scratch, defaults);
+    if (origin == .installed) {
+        if (points.get("configurationDefaults")) |defaults| {
+            if (defaults == .object)
+                extension.configuration_defaults = try @import("../../../../platform/configuration/common/configuration.zig").cloneValue(scratch, defaults);
+        }
     }
 
     // Temporary strings and theme icon files live for this extension's

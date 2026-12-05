@@ -24,6 +24,7 @@ const configuration = @import("../../../../platform/configuration/common/configu
 const lifecycle = @import("../../../services/lifecycle/common/lifecycle.zig");
 const time = @import("../../../../base/common/timeCompat.zig");
 const extension_status = @import("../../../services/extensions/common/extensions.zig");
+const registry = @import("../../../services/extensions/common/extensionsRegistry.zig");
 const RuntimeInventory = @import("../../../services/extensions/common/abstractExtensionService.zig").RuntimeInventory;
 
 pub const Options = struct {
@@ -1356,6 +1357,12 @@ pub const ExtensionsWorkbenchService = struct {
     /// registry, theme registration and local extension host consume this.
     pub fn enabledDescriptions(self: *const ExtensionsWorkbenchService) []const *const scanner.ScannedExtension {
         return self.state.enabled.items;
+    }
+
+    /// Workspace packages contribute static assets to this window. The host
+    /// and install/update operations continue to use the installed inventory.
+    pub fn scanDeclarative(self: *const ExtensionsWorkbenchService, folders: []const []const u8) !registry.Registry {
+        return registry.scanWorkspaceDescriptions(self.allocator, self.io, self.enabledDescriptions(), self.state.inventory.all, folders);
     }
 
     /// Rescans the locations and swaps in the new model. The previous

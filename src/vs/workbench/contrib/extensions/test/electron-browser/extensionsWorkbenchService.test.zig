@@ -357,3 +357,38 @@ test "ExtensionsWorkbenchService: extension and publisher automatic-update prefe
     local.is_builtin = true;
     try testing.expect(!service_mod.autoUpdatePolicy(false, &.{.{ .string = "pub" }}, local));
 }
+
+test "workspace extensions: folder contributions stay out of the installed inventory" {
+    const a = testing.allocator;
+    var fixture = try Fixture.init(a);
+    defer fixture.deinit();
+    const manifest =
+        \\{"name":"syntax","publisher":"example","version":"1.0.0","engines":{"vscode":"*"},
+        \\ "main":"./entry.js","contributes":{"languages":[{"id":"example-lang"}],
+        \\ "configurationDefaults":{"editor.tabSize":17}}}
+    ;
+    try fixture.tmp.dir.createDirPath(io, ".minecode/extensions/syntax");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = ".minecode/extensions/syntax/package.json", .data = manifest });
+    const enablement = try ExtensionEnablementService.init(a, null);
+    defer enablement.deinit();
+    const service = try ExtensionsWorkbenchService.init(a, io, .{ .user_location = fixture.user, .enablement = enablement });
+    defer service.deinit();
+
+    var empty = try service.scanDeclarative(&.{fixture.system});
+    defer empty.deinit();
+    try testing.expect(empty.language("example-lang") == null);
+    var workspace = try service.scanDeclarative(&.{ fixture.system, fixture.root, fixture.root });
+    defer workspace.deinit();
+    try testing.expectEqual(@as(usize, 1), workspace.languages.len);
+    try testing.expect(workspace.language("example-lang") != null);
+    try testing.expect(workspace.extensions[0].configuration_defaults == null);
+    try testing.expectEqual(@as(usize, 0), service.enabledDescriptions().len);
+    try testing.expectEqual(@as(usize, 0), service.queryLocal().len);
+
+    try fixture.write(false, "syntax", manifest);
+    try service.refresh();
+    try testing.expect(try service.setEnablement("example.syntax", .DisabledGlobally));
+    var disabled = try service.scanDeclarative(&.{fixture.root});
+    defer disabled.deinit();
+    try testing.expect(disabled.language("example-lang") == null);
+}

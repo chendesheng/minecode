@@ -185,3 +185,53 @@ test "languageCatalog: manifest first-line and MIME associations survive configu
     try testing.expectEqualStrings("javascript", editor.language_service.getLanguageIdByMimeType("text/javascript").?);
     try testing.expectEqualStrings("javascript", editor.language_service.guessLanguageIdByFilepathOrFirstLine("extension.js", "#!/usr/bin/python").?);
 }
+
+test "workspace extensions: detect .e2e and tokenize the repository grammar" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    const textmate = @import("../../textMate/browser/textMateTokenizationFeature.zig");
+    var registry = try extensions_registry.scanWorkspaceDescriptions(allocator, io, &.{}, &.{}, &.{"."});
+    defer registry.deinit();
+    textmate.setGrammarCatalog(registry.grammars);
+    defer textmate.setGrammarCatalog(&.{});
+
+    var catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    try catalog.setDeclarative(&registry);
+    var harness: Harness = undefined;
+    try harness.init(allocator);
+    defer harness.deinit();
+    const interface = catalog.interface();
+    try interface.register_languages(interface.context, &harness.service);
+    const id = harness.service.guessLanguageIdByFilepathOrFirstLine("scripts/e2e/cases/editor.e2e", null).?;
+    try testing.expectEqualStrings("minecode-e2e", id);
+
+    var worker = try textmate.WorkerRegistry.init(allocator);
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(io, id, 1)).?;
+    const lines = [_]struct { line: []const u8, word: []const u8, scope: []const u8 }{
+        .{ .line = "file \"with spaces.txt\" <<BODY", .word = "BODY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "# literal content", .word = "#", .scope = "string.unquoted.heredoc.minecode-e2e" },
+        .{ .line = " BODY", .word = "BODY", .scope = "string.unquoted.heredoc.minecode-e2e" },
+        .{ .line = "BODY", .word = "BODY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "# comment", .word = "#", .scope = "comment.line.number-sign.minecode-e2e" },
+        .{ .line = "type \"Ctrl+S\" Ctrl+S", .word = "\"Ctrl+S", .scope = "string.quoted.double.minecode-e2e" },
+        .{ .line = "type Shift+F12", .word = "Shift+F12", .scope = "constant.language.key.minecode-e2e" },
+        .{ .line = "    expect-not screen(.picker:last) \"item\"", .word = ".picker:last", .scope = "variable.parameter.locator.minecode-e2e" },
+        .{ .line = "expect log(\"output\") contains \"text\"", .word = "contains", .scope = "keyword.operator.comparison.minecode-e2e" },
+        .{ .line = "settings {\"editor.wordWrap\": true}", .word = "true", .scope = "constant.language.json" },
+        .{ .line = "launch --cols 100", .word = "--cols", .scope = "variable.parameter.option.minecode-e2e" },
+    };
+    var state: ?*@import("vscode_textmate").main.StateStack = null;
+    for (lines) |case| {
+        const result = try grammar.tokenizeLine(io, case.line, state, 0);
+        state = result.rule_stack;
+        const offset = std.mem.indexOf(u8, case.line, case.word).?;
+        for (result.tokens) |token| {
+            if (token.start_index <= offset and offset < token.end_index) {
+                try testing.expectEqualStrings(case.scope, token.scopes[token.scopes.len - 1]);
+                break;
+            }
+        } else return error.ExpectedToken;
+    }
+}

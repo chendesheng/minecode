@@ -114,7 +114,17 @@ or migrated. Explicit overrides can still select a different directory.
 `MINECODE_` equivalents instead.
 
 `--logsPath` overrides the log directory. `--extensions-dir` also controls
-which declarative extensions and themes are scanned at startup.
+which user extensions and themes are scanned at startup.
+
+To share a syntax extension with a project, put its VS Code `package.json`
+and assets under `<workspace>/.minecode/extensions/<name>/`. Open the folder
+with `minecode .`. Minecode reads languages, grammars, snippets, and themes
+from each workspace folder at startup. An installed extension with the same
+publisher and name takes precedence, including its enablement setting.
+Executable extensions still require installation in the user profile.
+
+For example, from this checkout run
+`minecode . scripts/e2e/cases/editor.e2e` to open a highlighted E2E script.
 
 ## Editor and appearance commands
 

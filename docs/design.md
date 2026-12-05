@@ -536,6 +536,14 @@ for the contributions currently connected to the editor. The markdown language
 therefore gets its upstream `<!-- -->` comment rule, bracket pairs, auto-closing
 pairs and off-side folding even when the built-in grammar was already bundled.
 
+Minecode discovers repository extensions in `.minecode/extensions/` under
+each startup workspace folder. The workspace convention replaces upstream's
+explicit installation of workspace extension locations. The declarative
+registry merges their languages, TextMate grammars, snippets and themes with
+enabled installed contributions before resolving grammar injections. Installed
+IDs take precedence, followed by workspace folder order. The Node host,
+profile management and configuration defaults use installed extensions only.
+
 The workbench owns the language catalog. `WorkbenchLanguageCatalog`
 (`services/language/common/languageCatalog.zig`) registers the bundled language
 subset and the declarative scan's language contributions, resolves each

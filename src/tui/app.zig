@@ -538,7 +538,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     var declarative: ?extensions_registry.Registry = if (extension_service) |service|
-        extensions_registry.scanDescriptions(allocator, io, service.enabledDescriptions()) catch |err| blk: {
+        service.scanDeclarative(folders.items) catch |err| blk: {
             report(log_service, "extension contribution scan failed: {s}", .{@errorName(err)});
             break :blk null;
         }

@@ -64,6 +64,9 @@ E2E and native test suites are separate and unchanged.
 
 ## Syntax
 
+Open the repository folder in Minecode to highlight `.e2e` files with the
+[workspace grammar](../../.minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json).
+
 - Blank lines and lines starting with `#` are ignored.
 - A subject call identifies what an assertion observes. Put its argument inside parentheses and its comparison after the closing parenthesis. Other arguments are whitespace-separated. Use double-quoted JSON strings for
   spaces, escapes (such as `\n`, `\t`, `\"`, and `\\`), or values starting

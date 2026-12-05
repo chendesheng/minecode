@@ -1,0 +1,45 @@
+# Only the workspace supplies this language and its TextMate grammar.
+file .minecode/extensions/bracket-fixture/package.json <<JSON
+{
+  "name": "bracket-fixture",
+  "publisher": "fixture",
+  "version": "1.0.0",
+  "engines": { "vscode": "*" },
+  "contributes": {
+    "languages": [{
+      "id": "fixture-brackets",
+      "aliases": ["Fixture Brackets"],
+      "extensions": [".fixture-brackets"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "fixture-brackets",
+      "scopeName": "source.fixture-brackets",
+      "path": "./syntax.tmLanguage.json"
+    }]
+  }
+}
+JSON
+file .minecode/extensions/bracket-fixture/language-configuration.json <<JSON
+{"brackets": [["(", ")"]]}
+JSON
+file .minecode/extensions/bracket-fixture/syntax.tmLanguage.json <<JSON
+{"scopeName": "source.fixture-brackets", "patterns": [{"match": "#.*$", "name": "comment.line.fixture-brackets"}]}
+JSON
+file example.fixture-brackets "(\n# ignored )\n)\n"
+
+launch example.fixture-brackets
+expect screen(.status) "Fixture Brackets"
+# Go to Bracket must skip the closing parenthesis inside the grammar's comment.
+type Ctrl+Home
+type Ctrl+P ">Go to Bracket"
+expect screen(.picker) "Go to Bracket"
+type Enter
+type Home "matched" Ctrl+S
+expect file("example.fixture-brackets") equals "(\n# ignored )\nmatched)\n"
+quit
+
+# The same file and profile have no contribution in a file-only window.
+launch example.fixture-brackets --no-workspace
+expect screen(.status) "Plain Text"
+expect screen() "matched)"

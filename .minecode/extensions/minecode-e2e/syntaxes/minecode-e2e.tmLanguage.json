@@ -1,0 +1,92 @@
+{
+  "name": "Minecode E2E",
+  "scopeName": "source.minecode-e2e",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.minecode-e2e",
+      "match": "^\\s*#.*$"
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)([A-Za-z_][A-Za-z_0-9]*)\\s*$",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.minecode-e2e" },
+        "2": { "name": "string.unquoted.filename.minecode-e2e" },
+        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
+        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+      },
+      "contentName": "string.unquoted.heredoc.minecode-e2e",
+      "end": "^(\\4)$",
+      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } }
+    },
+    {
+      "begin": "^\\s*(settings)(?=\\s|$)",
+      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "end": "$",
+      "patterns": [{ "include": "source.json" }]
+    },
+    {
+      "begin": "^\\s*(type)(?=\\s|$)",
+      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "end": "$",
+      "patterns": [
+        { "include": "#string" },
+        {
+          "name": "constant.language.key.minecode-e2e",
+          "match": "(?i)(?<!\\S)(?:(?:(?:ctrl|shift|alt)\\+)*(?:up|down|left|right|home|end|insert|delete|pageup|pagedown|f(?:1[0-2]|[1-9]))|ctrl\\+(?:[a-z]|space)|alt\\+[a-z0-9]|(?:shift\\+)?tab|enter|esc(?:ape)?|backspace|space)(?=\\s|$)"
+        }
+      ]
+    },
+    {
+      "begin": "^\\s*(expect(?:-not)?)\\s+([a-z][a-z-]*)(\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.minecode-e2e" },
+        "2": { "name": "support.function.subject.minecode-e2e" },
+        "3": { "name": "punctuation.section.arguments.begin.minecode-e2e" }
+      },
+      "end": "(\\))|$",
+      "endCaptures": { "1": { "name": "punctuation.section.arguments.end.minecode-e2e" } },
+      "patterns": [{ "include": "#string" }, { "include": "#locator" }]
+    },
+    {
+      "name": "keyword.control.minecode-e2e",
+      "match": "^\\s*\\K(?:file|launch|install-extension|quit|click|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
+    },
+    {
+      "name": "keyword.operator.comparison.minecode-e2e",
+      "match": "(?<=\\))\\s+\\K(?:contains|equals|ready|stopped|running|absent|staged|status)(?=\\s|$)"
+    },
+    { "include": "#string" },
+    { "include": "#locator" },
+    {
+      "name": "variable.parameter.option.minecode-e2e",
+      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right-of|count)(?=\\s|$)"
+    },
+    {
+      "name": "constant.numeric.minecode-e2e",
+      "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"
+    }
+  ],
+  "repository": {
+    "string": {
+      "name": "string.quoted.double.minecode-e2e",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{
+        "name": "constant.character.escape.minecode-e2e",
+        "match": "\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4})"
+      }]
+    },
+    "locator": {
+      "patterns": [
+        {
+          "name": "variable.parameter.locator.minecode-e2e",
+          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
+        },
+        {
+          "name": "variable.parameter.filter.minecode-e2e",
+          "match": "(?<![^\\s,(])(?:from-row|max-col|on-row|exclude-row)(?=\\s*=)"
+        }
+      ]
+    }
+  }
+}

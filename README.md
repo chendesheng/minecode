@@ -84,6 +84,9 @@ HTML and CSS syntax highlighting works before installing their language servers.
 and extension setup, and [the command audit](docs/missing-commands.md) for
 implemented and remaining user-facing commands.
 
+Open this repository as a folder to highlight its `.e2e` test scripts. The
+TextMate grammar lives in `.minecode/extensions/minecode-e2e/`.
+
 ## Architecture
 
 | Path | Role |

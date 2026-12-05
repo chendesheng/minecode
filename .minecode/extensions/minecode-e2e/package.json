@@ -1,0 +1,22 @@
+{
+  "name": "minecode-e2e",
+  "displayName": "Minecode E2E",
+  "description": "Syntax highlighting for Minecode end-to-end test scripts.",
+  "publisher": "minecode",
+  "version": "1.0.0",
+  "engines": { "vscode": "*" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "minecode-e2e",
+      "aliases": ["Minecode E2E", "minecode-e2e"],
+      "extensions": [".e2e"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "minecode-e2e",
+      "scopeName": "source.minecode-e2e",
+      "path": "./syntaxes/minecode-e2e.tmLanguage.json"
+    }]
+  }
+}
