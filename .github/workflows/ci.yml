@@ -46,11 +46,11 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-          # Restored Windows build-cache manifests have referenced missing
-          # maker.exe/compiler_rt.lib objects. Start Windows jobs clean.
-          use-cache: ${{ runner.os != 'Windows' }}
+          # Start Windows with a fresh key. Older manifests referenced missing
+          # maker.exe and compiler_rt.lib objects.
+          cache-key: ${{ runner.os == 'Windows' && 'windows-native-v2' || '' }}
           # setup-zig clears the directory before upload if it exceeds this limit (MiB).
-          cache-size-limit: ${{ runner.os == 'Linux' && '8192' || '4096' }}
+          cache-size-limit: ${{ runner.os == 'macOS' && '4096' || '8192' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
