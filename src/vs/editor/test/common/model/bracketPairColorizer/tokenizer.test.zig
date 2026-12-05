@@ -83,7 +83,7 @@ test "bracket tokenizer: Basic" {
         var it = bracket_map.valueIterator();
         while (it.next()) |value| {
             value.defs.deinit();
-            value.all.deinit();
+            value.all.deinit(allocator);
         }
         bracket_map.deinit();
     }
@@ -129,9 +129,9 @@ test "bracket tokenizer: Basic" {
         } else {
             try std.testing.expectEqual(@as(usize, 0), token.bracket_id);
         }
-        var expected_ids = ArrayList(usize).init(allocator);
-        defer expected_ids.deinit();
-        for (want.bracket_keys) |key| try expected_ids.append(try ids.get(key));
+        var expected_ids: std.ArrayList(usize) = .empty;
+        defer expected_ids.deinit(allocator);
+        for (want.bracket_keys) |key| try expected_ids.append(allocator, try ids.get(key));
         try std.testing.expectEqual(expected_ids.items.len, token.bracket_ids.count());
         for (expected_ids.items) |id| try std.testing.expect(token.bracket_ids.has(id));
         offset = tree.lengthAdd(offset, token.length);

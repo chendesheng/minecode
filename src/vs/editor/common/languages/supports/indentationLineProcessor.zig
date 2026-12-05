@@ -114,8 +114,8 @@ pub fn fromTextModel(model: *TextModel) IVirtualModel {
 
 /// Replaces every match of `regex` with `replacement`.
 fn replaceMatches(allocator: Allocator, regex: *const regexp.RegExp, text: []const u8, replacement: []const u8) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var last_index: usize = 0;
     var iterator = regex.searchIterator(text, 0);
@@ -123,8 +123,8 @@ fn replaceMatches(allocator: Allocator, regex: *const regexp.RegExp, text: []con
         defer search_result.deinit();
         const index = search_result.index();
         const length = search_result.length();
-        try result.appendSlice(text[last_index..index]);
-        try result.appendSlice(replacement);
+        try result.appendSlice(allocator, text[last_index..index]);
+        try result.appendSlice(allocator, replacement);
         last_index = index + length;
         if (length == 0) {
             // Empty matches cannot advance the iterator; stop here like a
@@ -132,12 +132,12 @@ fn replaceMatches(allocator: Allocator, regex: *const regexp.RegExp, text: []con
             if (index >= text.len) {
                 break;
             }
-            try result.append(text[index]);
+            try result.append(allocator, text[index]);
             last_index = index + 1;
         }
     }
-    try result.appendSlice(text[last_index..]);
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, text[last_index..]);
+    return result.toOwnedSlice(allocator);
 }
 
 fn shouldRemoveBracketsFromTokenType(token_type: StandardTokenType) bool {
@@ -173,12 +173,12 @@ pub const IndentationLineProcessor = struct {
 
         const processed_line = processed_tokens.getLineContent();
         if (new_indentation) |indentation| {
-            var result = ArrayList(u8).init(self.allocator);
-            errdefer result.deinit();
-            try result.appendSlice(indentation);
+            var result: std.ArrayList(u8) = .empty;
+            errdefer result.deinit(self.allocator);
+            try result.appendSlice(self.allocator, indentation);
             const current_indentation = strings.getLeadingWhitespace(processed_line);
-            try result.appendSlice(processed_line[current_indentation.len..]);
-            return result.toOwnedSlice();
+            try result.appendSlice(self.allocator, processed_line[current_indentation.len..]);
+            return result.toOwnedSlice(self.allocator);
         }
 
         return self.allocator.dupe(u8, processed_line);
@@ -295,7 +295,7 @@ pub const IndentationContextProcessor = struct {
     }
 
     fn createEmptyLineTokens(self: *IndentationContextProcessor, decoder: *LanguageIdCodec) !LineTokens {
-        return LineTokens.createEmpty(self.allocator, ArrayList(u8).init(self.allocator), decoder);
+        return LineTokens.createEmpty(self.allocator, .empty, decoder);
     }
 
     fn getProcessedPreviousLineTokens(self: *IndentationContextProcessor, range: Range) !LineTokens {

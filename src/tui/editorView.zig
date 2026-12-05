@@ -3348,15 +3348,15 @@ fn rowText(view: *View, allocator: std.mem.Allocator, row: usize) ![]u8 {
 }
 
 fn numberedLines(allocator: std.mem.Allocator, count: usize) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var buffer: [32]u8 = undefined;
     for (0..count) |index| {
-        if (index != 0) try out.append('\n');
+        if (index != 0) try out.append(allocator, '\n');
         const text = try std.fmt.bufPrint(&buffer, "line{d}", .{index});
-        try out.appendSlice(text);
+        try out.appendSlice(allocator, text);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "View: text, gutter and status" {

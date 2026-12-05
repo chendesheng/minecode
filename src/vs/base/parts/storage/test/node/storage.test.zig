@@ -50,15 +50,16 @@ fn insertItem(items: *StringMap, allocator: Allocator, key: []const u8, value: [
 }
 
 const ChangeCollector = struct {
-    keys: std.array_list.Managed([]u8),
+    allocator: Allocator,
+    keys: std.ArrayList([]u8),
 
     fn init(allocator: Allocator) ChangeCollector {
-        return .{ .keys = std.array_list.Managed([]u8).init(allocator) };
+        return .{ .allocator = allocator, .keys = .empty };
     }
 
     fn deinit(self: *ChangeCollector, allocator: Allocator) void {
         for (self.keys.items) |key| allocator.free(key);
-        self.keys.deinit();
+        self.keys.deinit(allocator);
     }
 
     fn clear(self: *ChangeCollector, allocator: Allocator) void {
@@ -89,7 +90,7 @@ const ChangeCollector = struct {
     }
 
     fn onEvent(event: common.IStorageChangeEvent, self: *ChangeCollector) anyerror!void {
-        try self.keys.append(try self.keys.allocator.dupe(u8, event.key));
+        try self.keys.append(self.allocator, try self.allocator.dupe(u8, event.key));
     }
 };
 
@@ -211,12 +212,12 @@ fn createLargeData(allocator: Allocator) !StringMap {
     errdefer freeItems(allocator, &items);
     try insertItem(&items, allocator, "colorthemedata", "{\"id\":\"vs test\"}");
     try insertItem(&items, allocator, "commandpalette.mru.cache", "{\"usesLRU\":true,\"entries\":[]}");
-    var large = std.array_list.Managed(u8).init(allocator);
-    defer large.deinit();
+    var large: std.ArrayList(u8) = .empty;
+    defer large.deinit(allocator);
     const unit = "d52bfcd4-4be6-476b-a38f-d44c717c41d6";
     for (0..100_000) |index| {
-        if (index > 0) try large.append(',');
-        try large.appendSlice(unit);
+        if (index > 0) try large.append(allocator, ',');
+        try large.appendSlice(allocator, unit);
     }
     try items.put(try allocator.dupe(u8, "super.large.string"), try allocator.dupe(u8, large.items));
     return items;

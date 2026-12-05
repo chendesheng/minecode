@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 // Open ended enum at runtime
 pub const LanguageId = enum(u8) { Null = 0, PlainText = 1, _ };
@@ -212,7 +211,7 @@ pub const TokenMetadata = packed struct(u32) {
         .background = @intCast(ColorId.DefaultBackground),
     };
 
-    pub fn getClassNameFromMetadata(self: TokenMetadata, allocator: Allocator) !ArrayList(u8) {
+    pub fn getClassNameFromMetadata(self: TokenMetadata, allocator: Allocator) !std.ArrayList(u8) {
         var out: std.Io.Writer.Allocating = .init(allocator);
         errdefer out.deinit();
         try out.writer.writeAll("mtk");
@@ -224,10 +223,10 @@ pub const TokenMetadata = packed struct(u32) {
         if (fontStyle.underline) try out.writer.writeAll(" mtku");
         if (fontStyle.strikethrough) try out.writer.writeAll(" mtks");
 
-        return ArrayList(u8).fromOwnedSlice(allocator, try out.toOwnedSlice());
+        return std.ArrayList(u8).fromOwnedSlice(try out.toOwnedSlice());
     }
 
-    pub fn getInlineStyleFromMetadata(self: TokenMetadata, allocator: Allocator, colorMap: []const []const u8) !ArrayList(u8) {
+    pub fn getInlineStyleFromMetadata(self: TokenMetadata, allocator: Allocator, colorMap: []const []const u8) !std.ArrayList(u8) {
         var out: std.Io.Writer.Allocating = .init(allocator);
         errdefer out.deinit();
         try out.writer.writeAll("color: ");
@@ -246,7 +245,7 @@ pub const TokenMetadata = packed struct(u32) {
             hasDecoration = true;
         }
         if (hasDecoration) try out.writer.writeAll(";");
-        return ArrayList(u8).fromOwnedSlice(allocator, try out.toOwnedSlice());
+        return std.ArrayList(u8).fromOwnedSlice(try out.toOwnedSlice());
     }
 
     pub fn getPresentationFromMetadata(self: TokenMetadata) TokenPresentation {

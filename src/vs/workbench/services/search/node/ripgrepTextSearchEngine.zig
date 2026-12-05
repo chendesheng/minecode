@@ -67,7 +67,7 @@ pub const Parser = struct {
     max_results: usize,
     sink: Sink,
     json_arena: std.heap.ArenaAllocator,
-    pending: std.array_list.Managed(u8),
+    pending: std.ArrayList(u8),
     current: ?Builder = null,
     result_count: usize = 0,
     limit_hit: bool = false,
@@ -94,19 +94,19 @@ pub const Parser = struct {
             .max_results = max_results,
             .sink = sink,
             .json_arena = std.heap.ArenaAllocator.init(allocator),
-            .pending = std.array_list.Managed(u8).init(allocator),
+            .pending = .empty,
         };
     }
 
     pub fn deinit(self: *Parser) void {
         self.discardCurrent();
-        self.pending.deinit();
+        self.pending.deinit(self.allocator);
         self.json_arena.deinit();
     }
 
     pub fn handleData(self: *Parser, data: []const u8) !void {
         if (self.limit_hit) return;
-        try self.pending.appendSlice(data);
+        try self.pending.appendSlice(self.allocator, data);
 
         var start: usize = 0;
         while (std.mem.indexOfScalarPos(u8, self.pending.items, start, '\n')) |newline| {
@@ -392,10 +392,10 @@ pub fn buildArgs(
     folder_query: search.FolderQuery,
     options: ArgOptions,
 ) !Args {
-    var args = std.array_list.Managed([]const u8).init(allocator);
+    var args: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (args.items) |arg| allocator.free(arg);
-        args.deinit();
+        args.deinit(allocator);
     }
 
     try push(&args, allocator, "--hidden");
@@ -513,14 +513,14 @@ pub fn buildArgs(
     try push(&args, allocator, ".");
 
     allocator.free(pattern);
-    return .{ .allocator = allocator, .args = try args.toOwnedSlice() };
+    return .{ .allocator = allocator, .args = try args.toOwnedSlice(allocator) };
 }
 
-fn push(args: *std.array_list.Managed([]const u8), allocator: Allocator, value: []const u8) !void {
-    try args.append(try allocator.dupe(u8, value));
+fn push(args: *std.ArrayList([]const u8), allocator: Allocator, value: []const u8) !void {
+    try args.append(allocator, try allocator.dupe(u8, value));
 }
 
-fn pushGlob(args: *std.array_list.Managed([]const u8), allocator: Allocator, value: []const u8) !void {
+fn pushGlob(args: *std.ArrayList([]const u8), allocator: Allocator, value: []const u8) !void {
     try push(args, allocator, "-g");
     try push(args, allocator, value);
 }
@@ -531,7 +531,7 @@ fn freeStrings(allocator: Allocator, values: []const []const u8) void {
 }
 
 fn pushIncludeGlobs(
-    args: *std.array_list.Managed([]const u8),
+    args: *std.ArrayList([]const u8),
     allocator: Allocator,
     include_pattern: []const u8,
 ) !void {
@@ -539,16 +539,16 @@ fn pushIncludeGlobs(
     defer freeStrings(allocator, pieces);
     if (pieces.len == 0) return;
 
-    var double_star = std.array_list.Managed([]const u8).init(allocator);
-    defer double_star.deinit();
-    var other = std.array_list.Managed([]const u8).init(allocator);
-    defer other.deinit();
+    var double_star: std.ArrayList([]const u8) = .empty;
+    defer double_star.deinit(allocator);
+    var other: std.ArrayList([]const u8) = .empty;
+    defer other.deinit(allocator);
     for (pieces) |piece| {
         if (piece.len == 0 or std.mem.startsWith(u8, piece, "!")) continue;
         if (std.mem.startsWith(u8, piece, "**")) {
-            try double_star.append(piece);
+            try double_star.append(allocator, piece);
         } else {
-            try other.append(piece);
+            try other.append(allocator, piece);
         }
     }
 
@@ -570,36 +570,36 @@ fn pushIncludeGlobs(
 fn spreadGlobComponents(allocator: Allocator, value: []const u8) ![][]u8 {
     const expanded = try ripgrep.expandBraces(allocator, value);
     defer freeStrings(allocator, expanded);
-    var result = std.array_list.Managed([]u8).init(allocator);
+    var result: std.ArrayList([]u8) = .empty;
     errdefer {
         for (result.items) |item| allocator.free(item);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (expanded) |glob_value| {
         const segments = try ripgrep.splitGlobAware(allocator, glob_value, '/');
         defer freeStrings(allocator, segments);
-        var joined = std.array_list.Managed(u8).init(allocator);
-        defer joined.deinit();
+        var joined: std.ArrayList(u8) = .empty;
+        defer joined.deinit(allocator);
         for (segments, 0..) |segment, index| {
-            if (index > 0) try joined.append('/');
-            try joined.appendSlice(segment);
-            try result.append(try allocator.dupe(u8, joined.items));
+            if (index > 0) try joined.append(allocator, '/');
+            try joined.appendSlice(allocator, segment);
+            try result.append(allocator, try allocator.dupe(u8, joined.items));
         }
         const everything = try std.fmt.allocPrint(allocator, "{s}/**", .{glob_value});
         defer allocator.free(everything);
-        try result.append(try allocator.dupe(u8, everything));
+        try result.append(allocator, try allocator.dupe(u8, everything));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn escapeRegexLiteral(allocator: Allocator, pattern: []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     for (pattern) |ch| {
-        if (std.mem.indexOfScalar(u8, ".^$|?*+()[]{}", ch) != null) try out.append('\\');
-        try out.append(ch);
+        if (std.mem.indexOfScalar(u8, ".^$|?*+()[]{}", ch) != null) try out.append(allocator, '\\');
+        try out.append(allocator, ch);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn wholeWordPattern(allocator: Allocator, pattern: []const u8, is_regex: bool) ![]u8 {
@@ -620,8 +620,8 @@ fn isRegexWordChar(ch: u8) bool {
 }
 
 pub fn unicodeEscapesToPCRE2(allocator: Allocator, pattern: []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < pattern.len) {
         if (pattern[index] == '\\' and index + 1 < pattern.len and pattern[index + 1] == 'u') {
@@ -629,40 +629,40 @@ pub fn unicodeEscapesToPCRE2(allocator: Allocator, pattern: []const u8) ![]u8 {
             index += 2;
             if (index < pattern.len and pattern[index] == '{') {
                 const close = std.mem.indexOfScalarPos(u8, pattern, index + 1, '}') orelse {
-                    try out.appendSlice(pattern[start..index]);
+                    try out.appendSlice(allocator, pattern[start..index]);
                     continue;
                 };
                 const digits = pattern[index + 1 .. close];
                 if (digits.len == 4 and allHex(digits)) {
-                    try out.appendSlice("\\x{");
-                    try out.appendSlice(digits);
-                    try out.append('}');
+                    try out.appendSlice(allocator, "\\x{");
+                    try out.appendSlice(allocator, digits);
+                    try out.append(allocator, '}');
                     index = close + 1;
                     continue;
                 }
             } else if (index + 4 <= pattern.len) {
                 const digits = pattern[index .. index + 4];
                 if (allHex(digits)) {
-                    try out.appendSlice("\\x{");
-                    try out.appendSlice(digits);
-                    try out.append('}');
+                    try out.appendSlice(allocator, "\\x{");
+                    try out.appendSlice(allocator, digits);
+                    try out.append(allocator, '}');
                     index += 4;
                     continue;
                 }
             }
-            try out.appendSlice(pattern[start..index]);
+            try out.appendSlice(allocator, pattern[start..index]);
             continue;
         }
         if (pattern[index] == '\\' and index + 1 < pattern.len) {
-            try out.append(pattern[index]);
-            try out.append(pattern[index + 1]);
+            try out.append(allocator, pattern[index]);
+            try out.append(allocator, pattern[index + 1]);
             index += 2;
             continue;
         }
-        try out.append(pattern[index]);
+        try out.append(allocator, pattern[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn allHex(value: []const u8) bool {
@@ -673,16 +673,16 @@ fn allHex(value: []const u8) bool {
 
 /// Replaces raw newlines in a regex source with `\r?\n`.
 pub fn fixNewline(allocator: Allocator, pattern: []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     for (pattern) |ch| {
         if (ch == '\n') {
-            try out.appendSlice("\\r?\\n");
+            try out.appendSlice(allocator, "\\r?\\n");
         } else {
-            try out.append(ch);
+            try out.append(allocator, ch);
         }
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 pub const DisplayError = struct {
@@ -709,14 +709,14 @@ pub fn errorMessageForDisplay(allocator: Allocator, stderr: []const u8) ?Display
         }
     }
     if (regex_error) {
-        var out = std.array_list.Managed(u8).init(allocator);
-        out.appendSlice("Regex parse error") catch return null;
+        var out: std.ArrayList(u8) = .empty;
+        out.appendSlice(allocator, "Regex parse error") catch return null;
         if (pcre2_line.len > 0) {
             const without = std.mem.trim(u8, pcre2_line["PCRE2:".len..], " \t");
-            out.appendSlice(": ") catch return null;
-            out.appendSlice(without) catch return null;
+            out.appendSlice(allocator, ": ") catch return null;
+            out.appendSlice(allocator, without) catch return null;
         }
-        return .{ .text = out.toOwnedSlice() catch return null };
+        return .{ .text = out.toOwnedSlice(allocator) catch return null };
     }
     if (std.mem.startsWith(u8, first, "error parsing glob")) {
         return .{ .text = uppercaseFirst(allocator, first) catch return null };

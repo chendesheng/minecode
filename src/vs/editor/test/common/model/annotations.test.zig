@@ -17,23 +17,23 @@ const StringEdit = string_edit.StringEdit;
 const Visual = struct {
     allocator: Allocator,
     annotated: AnnotatedString,
-    base: ArrayList(u8),
-    ids: ArrayList([]u8),
+    base: std.ArrayList(u8),
+    ids: std.ArrayList([]u8),
 
     fn init(allocator: Allocator) Visual {
         return .{
             .allocator = allocator,
             .annotated = AnnotatedString.init(allocator),
-            .base = ArrayList(u8).init(allocator),
-            .ids = ArrayList([]u8).init(allocator),
+            .base = .empty,
+            .ids = .empty,
         };
     }
 
     fn deinit(self: *Visual) void {
         self.annotated.deinit();
-        self.base.deinit();
+        self.base.deinit(self.allocator);
         for (self.ids.items) |id| self.allocator.free(id);
-        self.ids.deinit();
+        self.ids.deinit(self.allocator);
     }
 
     fn ownId(self: *Visual, text: []const u8) ![]const u8 {
@@ -43,15 +43,15 @@ const Visual = struct {
     }
 };
 
-fn parseVisual(allocator: Allocator, visual: []const u8) !struct { annotations: ArrayList(AnnotatedString.IAnnotationUpdate), base: ArrayList(u8), ids: ArrayList([]u8) } {
+fn parseVisual(allocator: Allocator, visual: []const u8) !struct { annotations: ArrayList(AnnotatedString.IAnnotationUpdate), base: std.ArrayList(u8), ids: std.ArrayList([]u8) } {
     var list = ArrayList(AnnotatedString.IAnnotationUpdate).init(allocator);
     errdefer list.deinit();
-    var base = ArrayList(u8).init(allocator);
-    errdefer base.deinit();
-    var ids = ArrayList([]u8).init(allocator);
+    var base: std.ArrayList(u8) = .empty;
+    errdefer base.deinit(allocator);
+    var ids: std.ArrayList([]u8) = .empty;
     errdefer {
         for (ids.items) |id| allocator.free(id);
-        ids.deinit();
+        ids.deinit(allocator);
     }
 
     var i: usize = 0;
@@ -60,13 +60,13 @@ fn parseVisual(allocator: Allocator, visual: []const u8) !struct { annotations: 
             const colon = std.mem.indexOfScalarPos(u8, visual, i + 1, ':') orelse return error.InvalidVisual;
             const close = std.mem.indexOfScalarPos(u8, visual, colon + 1, ']') orelse return error.InvalidVisual;
             const id = try allocator.dupe(u8, visual[i + 1 .. colon]);
-            try ids.append(id);
+            try ids.append(allocator, id);
             const start = base.items.len;
-            try base.appendSlice(visual[colon + 1 .. close]);
+            try base.appendSlice(allocator, visual[colon + 1 .. close]);
             try list.append(.{ .range = OffsetRange.init(start, base.items.len), .annotation = id });
             i = close + 1;
         } else {
-            try base.append(visual[i]);
+            try base.append(allocator, visual[i]);
             i += 1;
         }
     }
@@ -81,39 +81,39 @@ fn fromVisual(allocator: Allocator, visual: []const u8) !Visual {
     parsed.annotations.deinit();
     result.ids = parsed.ids;
     result.base = parsed.base;
-    parsed.ids = ArrayList([]u8).init(allocator);
-    parsed.base = ArrayList(u8).init(allocator);
+    parsed.ids = .empty;
+    parsed.base = .empty;
     return result;
 }
 
 fn toVisual(allocator: Allocator, view: *Visual) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     const annotations = try view.annotated.getAllAnnotations();
     defer allocator.free(annotations);
     var pos: usize = 0;
     for (annotations) |annotation| {
-        try result.appendSlice(view.base.items[pos..annotation.range.start]);
-        try result.append('[');
-        try result.appendSlice(annotation.annotation);
-        try result.append(':');
-        try result.appendSlice(view.base.items[annotation.range.start..annotation.range.endExclusive]);
-        try result.append(']');
+        try result.appendSlice(allocator, view.base.items[pos..annotation.range.start]);
+        try result.append(allocator, '[');
+        try result.appendSlice(allocator, annotation.annotation);
+        try result.append(allocator, ':');
+        try result.appendSlice(allocator, view.base.items[annotation.range.start..annotation.range.endExclusive]);
+        try result.append(allocator, ']');
         pos = annotation.range.endExclusive;
     }
-    try result.appendSlice(view.base.items[pos..]);
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, view.base.items[pos..]);
+    return result.toOwnedSlice(allocator);
 }
 
 fn assertVisual(allocator: Allocator, view: *Visual, expected_visual: []const u8) !void {
     const actual = try toVisual(allocator, view);
     defer allocator.free(actual);
-    const expected = try parseVisual(allocator, expected_visual);
+    var expected = try parseVisual(allocator, expected_visual);
     defer {
         expected.annotations.deinit();
-        expected.base.deinit();
+        expected.base.deinit(allocator);
         for (expected.ids.items) |id| allocator.free(id);
-        expected.ids.deinit();
+        expected.ids.deinit(allocator);
     }
     try std.testing.expectEqualStrings(expected_visual, actual);
 
@@ -126,16 +126,16 @@ fn assertVisual(allocator: Allocator, view: *Visual, expected_visual: []const u8
     }
 }
 
-fn updateFromVisual(allocator: Allocator, visual: []const u8) !struct { update: AnnotationsUpdate, ids: ArrayList([]u8) } {
+fn updateFromVisual(allocator: Allocator, visual: []const u8) !struct { update: AnnotationsUpdate, ids: std.ArrayList([]u8) } {
     var updates = ArrayList(AnnotatedString.IAnnotationUpdate).init(allocator);
     defer updates.deinit();
-    var ids = ArrayList([]u8).init(allocator);
+    var ids: std.ArrayList([]u8) = .empty;
     errdefer {
         for (ids.items) |id| allocator.free(id);
-        ids.deinit();
+        ids.deinit(allocator);
     }
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
 
     var i: usize = 0;
     while (i < visual.len) {
@@ -146,16 +146,16 @@ fn updateFromVisual(allocator: Allocator, visual: []const u8) !struct { update: 
             const close_char: u8 = if (is_set) ']' else '>';
             const close = std.mem.indexOfScalarPos(u8, visual, colon + 1, close_char) orelse return error.InvalidVisual;
             const id = try allocator.dupe(u8, visual[i + 1 .. colon]);
-            try ids.append(id);
+            try ids.append(allocator, id);
             const start = text.items.len;
-            try text.appendSlice(visual[colon + 1 .. close]);
+            try text.appendSlice(allocator, visual[colon + 1 .. close]);
             try updates.append(.{
                 .range = OffsetRange.init(start, text.items.len),
                 .annotation = if (is_set) id else null,
             });
             i = close + 1;
         } else {
-            try text.append(visual[i]);
+            try text.append(allocator, visual[i]);
             i += 1;
         }
     }
@@ -167,10 +167,10 @@ fn applyVisualUpdate(allocator: Allocator, view: *Visual, visual: []const u8) !v
     defer {
         parsed.update.deinit();
         for (parsed.ids.items) |id| allocator.free(id);
-        parsed.ids.deinit();
+        parsed.ids.deinit(allocator);
     }
     try view.annotated.setAnnotations(parsed.update.annotations());
-    for (parsed.ids.items) |id| try view.ids.append(id);
+    for (parsed.ids.items) |id| try view.ids.append(view.allocator, id);
     parsed.ids.clearRetainingCapacity();
 }
 
@@ -178,8 +178,8 @@ fn applyEditToView(allocator: Allocator, view: *Visual, edit: *const StringEdit)
     const deleted = try view.annotated.applyEdit(edit);
     allocator.free(deleted);
     const new_base = try string_edit.apply(edit, allocator, view.base.items);
-    view.base.deinit();
-    view.base = ArrayList(u8).fromOwnedSlice(allocator, new_base);
+    view.base.deinit(allocator);
+    view.base = std.ArrayList(u8).fromOwnedSlice(new_base);
 }
 
 test "annotations: setAnnotations 1" {

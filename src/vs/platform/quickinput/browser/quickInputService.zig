@@ -198,7 +198,7 @@ pub const QuickInputService = struct {
         }
         if (update.value) |value| {
             self.picker.value.clearRetainingCapacity();
-            try self.picker.value.appendSlice(value);
+            try self.picker.value.appendSlice(self.picker.allocator, value);
             self.picker.value_selection = null;
             refresh_items = true;
         }
@@ -263,7 +263,7 @@ pub const QuickInputService = struct {
             self.picker.ignore_focus_out = session.ignore_focus_out;
             self.picker.can_select_many = session.can_select_many;
             try self.picker.setCheckedIds(session.selected_ids);
-            try self.picker.value.appendSlice(session.value);
+            try self.picker.value.appendSlice(self.picker.allocator, session.value);
             self.picker.value_selection = session.value_selection;
             self.match_on_description = session.match_on_description;
             self.match_on_detail = session.match_on_detail;

@@ -138,9 +138,10 @@ pub const InternalModelContentChange = struct {
 };
 
 pub const ApplyEditsResult = struct {
+    allocator: Allocator,
     reverseEdits: ?ArrayList(ValidEditOperation),
-    changes: ArrayList(InternalModelContentChange),
-    trimAutoWhitespaceLineNumbers: ?ArrayList(usize),
+    changes: std.ArrayList(InternalModelContentChange),
+    trimAutoWhitespaceLineNumbers: ?std.ArrayList(usize),
 
     pub fn deinit(self: *ApplyEditsResult) void {
         if (self.reverseEdits) |edits| {
@@ -150,10 +151,10 @@ pub const ApplyEditsResult = struct {
             edits.deinit();
         }
         for (self.changes.items) |*change| change.modelContentChange.deinit();
-        self.changes.deinit();
-        if (self.trimAutoWhitespaceLineNumbers) |lines| {
-            lines.deinit();
+        if (self.trimAutoWhitespaceLineNumbers) |*lines| {
+            lines.deinit(self.allocator);
         }
+        self.changes.deinit(self.allocator);
     }
 };
 
@@ -266,6 +267,11 @@ pub const FindMatch = struct {
         };
     }
 
+    pub fn freeList(list: *std.ArrayList(FindMatch), allocator: Allocator) void {
+        for (list.items) |match| match.free(allocator);
+        list.deinit(allocator);
+    }
+
     pub fn free(self: *const FindMatch, allocator: Allocator) void {
         if (self.matches) |matches| {
             for (matches) |match| allocator.free(match);
@@ -283,7 +289,7 @@ pub const TrackedRangeStickiness = enum(u2) {
     GrowsOnlyWhenTypingAfter = 3,
 };
 
-pub fn uriToString(uri: Uri, allocator: Allocator) !ArrayList(u8) {
+pub fn uriToString(uri: Uri, allocator: Allocator) !std.ArrayList(u8) {
     var list: Io.Writer.Allocating = .init(allocator);
     errdefer list.deinit();
     const writer = &list.writer;
@@ -364,7 +370,7 @@ pub fn uriToString(uri: Uri, allocator: Allocator) !ArrayList(u8) {
         }
     }
 
-    return ArrayList(u8).fromOwnedSlice(allocator, try list.toOwnedSlice());
+    return std.ArrayList(u8).fromOwnedSlice(try list.toOwnedSlice());
 }
 
 test "uriToString" {
@@ -379,8 +385,8 @@ test "uriToString" {
     const allocator = std.testing.allocator;
     for (urls) |url| {
         const uri = try Uri.parse(url);
-        const result = try uriToString(uri, allocator);
-        defer result.deinit();
+        var result = try uriToString(uri, allocator);
+        defer result.deinit(allocator);
         try std.testing.expectEqualStrings(url, result.items);
     }
 }

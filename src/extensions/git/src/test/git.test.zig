@@ -11,14 +11,14 @@ fn fmtAlloc(allocator: Allocator, comptime format: []const u8, args: anytype) ![
     return std.fmt.allocPrint(allocator, format, args);
 }
 
-fn appendRecord(out: *std.array_list.Managed(u8), record: []const u8) !void {
+fn appendRecord(out: *std.ArrayList(u8), record: []const u8) !void {
     try out.appendSlice(record);
     try out.append(0);
 }
 
 fn buildLogFixture(allocator: Allocator) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
 
     const first = try fmtAlloc(allocator, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -31,9 +31,9 @@ fn buildLogFixture(allocator: Allocator) ![]u8 {
         "subject line\nbody line\n",
     });
     defer allocator.free(first);
-    try out.appendSlice(first);
-    try out.append(0);
-    try out.appendSlice("\n 4 files changed, 38 insertions(+), 31 deletions(-)\n");
+    try out.appendSlice(allocator, first);
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "\n 4 files changed, 38 insertions(+), 31 deletions(-)\n");
 
     const second = try fmtAlloc(allocator, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -46,12 +46,12 @@ fn buildLogFixture(allocator: Allocator) ![]u8 {
         "root commit",
     });
     defer allocator.free(second);
-    try out.appendSlice(second);
+    try out.appendSlice(allocator, second);
     // No shortstat for an empty diff; the next record (none here) would start
     // immediately after the NUL.
-    try out.append(0);
+    try out.append(allocator, 0);
 
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "parseGitVersion: parses major and minor" {
@@ -92,8 +92,8 @@ test "parseGitCommits: fields, decorations, messages and shortstat" {
 
 test "parseGitCommits: singular shortstat keeps the following commits" {
     const allocator = testing.allocator;
-    var out = std.array_list.Managed(u8).init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
 
     const first = try fmtAlloc(allocator, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -106,10 +106,10 @@ test "parseGitCommits: singular shortstat keeps the following commits" {
         "single file commit\n",
     });
     defer allocator.free(first);
-    try out.appendSlice(first);
-    try out.append(0);
+    try out.appendSlice(allocator, first);
+    try out.append(allocator, 0);
     // Git prints the singular form when exactly one file changed.
-    try out.appendSlice("\n 1 file changed, 2 insertions(+), 1 deletion(-)\n");
+    try out.appendSlice(allocator, "\n 1 file changed, 2 insertions(+), 1 deletion(-)\n");
 
     const second = try fmtAlloc(allocator, "{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}\n{s}", .{
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -122,8 +122,8 @@ test "parseGitCommits: singular shortstat keeps the following commits" {
         "root commit",
     });
     defer allocator.free(second);
-    try out.appendSlice(second);
-    try out.append(0);
+    try out.appendSlice(allocator, second);
+    try out.append(allocator, 0);
 
     const commits = try git.parseGitCommits(allocator, out.items);
     defer commonFree(allocator, commits);
@@ -142,39 +142,39 @@ fn commonFree(allocator: Allocator, commits: []git.GitCommit) void {
 }
 
 fn buildDiffFixture(allocator: Allocator) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice(":100644 100644 aaaaaaa bbbbbbb M");
-    try out.append(0);
-    try out.appendSlice("README.md");
-    try out.append(0);
-    try out.appendSlice(":100644 100644 aaaaaaa bbbbbbb A");
-    try out.append(0);
-    try out.appendSlice("added.txt");
-    try out.append(0);
-    try out.appendSlice(":100644 100644 aaaaaaa bbbbbbb D");
-    try out.append(0);
-    try out.appendSlice("deleted.txt");
-    try out.append(0);
-    try out.appendSlice(":100644 100644 aaaaaaa bbbbbbb R100");
-    try out.append(0);
-    try out.appendSlice("old.txt");
-    try out.append(0);
-    try out.appendSlice("new.txt");
-    try out.append(0);
-    try out.appendSlice("1\t2\tREADME.md");
-    try out.append(0);
-    try out.appendSlice("10\t0\tadded.txt");
-    try out.append(0);
-    try out.appendSlice("0\t5\tdeleted.txt");
-    try out.append(0);
-    try out.appendSlice("3\t4\t");
-    try out.append(0);
-    try out.appendSlice("old.txt");
-    try out.append(0);
-    try out.appendSlice("new.txt");
-    try out.append(0);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, ":100644 100644 aaaaaaa bbbbbbb M");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "README.md");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, ":100644 100644 aaaaaaa bbbbbbb A");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "added.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, ":100644 100644 aaaaaaa bbbbbbb D");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "deleted.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, ":100644 100644 aaaaaaa bbbbbbb R100");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "old.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "new.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "1\t2\tREADME.md");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "10\t0\tadded.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "0\t5\tdeleted.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "3\t4\t");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "old.txt");
+    try out.append(allocator, 0);
+    try out.appendSlice(allocator, "new.txt");
+    try out.append(allocator, 0);
+    return out.toOwnedSlice(allocator);
 }
 
 test "parseGitChangesRaw: statuses, renames and numstat pairing" {

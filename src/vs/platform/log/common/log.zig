@@ -122,27 +122,27 @@ pub const LogMessage = union(enum) {
 
 /// Upstream `format(args, verbose)`.
 pub fn format(allocator: Allocator, args: []const LogArg, verbose: bool) ![]u8 {
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     for (args, 0..) |arg, index| {
-        if (index > 0) try result.append(' ');
+        if (index > 0) try result.append(allocator, ' ');
         switch (arg) {
-            .string => |text| try result.appendSlice(text),
-            .integer => |value| try result.print("{d}", .{value}),
-            .number => |value| try result.print("{d}", .{value}),
-            .boolean => |value| try result.appendSlice(if (value) "true" else "false"),
-            .object_json => |json| try result.appendSlice(json),
-            .null_value => try result.appendSlice("null"),
+            .string => |text| try result.appendSlice(allocator, text),
+            .integer => |value| try result.print(allocator, "{d}", .{value}),
+            .number => |value| try result.print(allocator, "{d}", .{value}),
+            .boolean => |value| try result.appendSlice(allocator, if (value) "true" else "false"),
+            .object_json => |json| try result.appendSlice(allocator, json),
+            .null_value => try result.appendSlice(allocator, "null"),
             .error_value => |value| {
                 const message = try toErrorMessage(allocator, .{ .object = value }, verbose);
                 defer allocator.free(message);
-                try result.appendSlice(message);
+                try result.appendSlice(allocator, message);
             },
         }
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub const LogLevelListener = struct {

@@ -183,7 +183,7 @@ pub const SearchSession = struct {
     }
 
     fn collectMatches(self: *SearchSession, model: *TextModel) !std.ArrayList(Selection) {
-        const matches = try model.findMatches(
+        var matches = try model.findMatches(
             self.search_text,
             null,
             false,
@@ -192,10 +192,7 @@ pub const SearchSession = struct {
             false,
             1_000_000,
         );
-        defer {
-            for (matches.items) |*match| match.free(self.allocator);
-            matches.deinit();
-        }
+        defer matches.deinit(model.getAllocator());
 
         var result: std.ArrayList(Selection) = .empty;
         errdefer result.deinit(self.allocator);

@@ -44,7 +44,7 @@ const OwnerBucket = struct {
 const FilterState = struct {
     resource: Resource,
     key: []u8,
-    reasons: std.array_list.Managed([]u8),
+    reasons: std.ArrayList([]u8),
     marker: *Marker,
 };
 
@@ -145,7 +145,7 @@ pub const MarkerService = struct {
 
     fn destroyFilter(self: *MarkerService, state: *FilterState) void {
         for (state.reasons.items) |reason| self.allocator.free(reason);
-        state.reasons.deinit();
+        state.reasons.deinit(self.allocator);
         state.marker.deinit(self.allocator);
         self.allocator.destroy(state.marker);
         self.allocator.free(state.key);
@@ -315,18 +315,18 @@ pub const MarkerService = struct {
     }
 
     pub fn changeAll(self: *MarkerService, owner: []const u8, data: []const markers.ResourceMarker) !void {
-        var changes = std.array_list.Managed([]const u8).init(self.allocator);
-        defer changes.deinit();
+        var changes: std.ArrayList([]const u8) = .empty;
+        defer changes.deinit(self.allocator);
 
         if (self.by_owner.get(owner)) |owner_bucket| {
-            var keys = std.array_list.Managed([]const u8).init(self.allocator);
-            defer keys.deinit();
+            var keys: std.ArrayList([]const u8) = .empty;
+            defer keys.deinit(self.allocator);
             var iterator = owner_bucket.resources.keyIterator();
-            while (iterator.next()) |key_ptr| try keys.append(key_ptr.*);
+            while (iterator.next()) |key_ptr| try keys.append(self.allocator, key_ptr.*);
             for (keys.items) |key| {
                 const bucket = self.by_resource.get(key) orelse continue;
                 self.removeOwnerFromBucket(bucket, owner);
-                try changes.append(try self.allocator.dupe(u8, key));
+                try changes.append(self.allocator, try self.allocator.dupe(u8, key));
                 self.maybeRemoveBucket(bucket);
             }
         }
@@ -337,7 +337,7 @@ pub const MarkerService = struct {
             const already = for (changes.items) |changed| {
                 if (std.mem.eql(u8, changed, key)) break true;
             } else false;
-            if (!already) try changes.append(try self.allocator.dupe(u8, key));
+            if (!already) try changes.append(self.allocator, try self.allocator.dupe(u8, key));
             self.allocator.free(key);
 
             const bucket = try self.ensureBucket(entry.resource);
@@ -488,7 +488,7 @@ pub const MarkerService = struct {
             created.* = .{
                 .resource = try cloneResource(self.allocator, resource),
                 .key = try self.allocator.dupe(u8, key),
-                .reasons = std.array_list.Managed([]u8).init(self.allocator),
+                .reasons = .empty,
                 .marker = try self.allocator.create(Marker),
             };
             created.marker.* = try self.createFilterMarker(created.resource, "");
@@ -497,7 +497,7 @@ pub const MarkerService = struct {
         }
         self.allocator.free(key);
         const state_ptr = state.?;
-        try state_ptr.reasons.append(try self.allocator.dupe(u8, reason));
+        try state_ptr.reasons.append(self.allocator, try self.allocator.dupe(u8, reason));
         try self.updateFilterMessage(state_ptr);
 
         const registration = try self.allocator.create(FilterRegistration);

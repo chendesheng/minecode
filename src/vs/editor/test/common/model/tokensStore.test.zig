@@ -24,52 +24,52 @@ fn metadata() u32 {
     return (SEMANTIC_COLOR << FOREGROUND_OFFSET) | SEMANTIC_USE_FOREGROUND;
 }
 
-fn parseTokensState(allocator: std.mem.Allocator, state: []const []const u8) !struct { text: ArrayList(u8), tokens: SparseMultilineTokens } {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+fn parseTokensState(allocator: std.mem.Allocator, state: []const []const u8) !struct { text: std.ArrayList(u8), tokens: SparseMultilineTokens } {
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var values: std.ArrayList(u32) = .empty;
     defer values.deinit(allocator);
     var baseLine: usize = 1;
 
     for (state, 0..) |line, lineIndex| {
-        var lineText = ArrayList(u8).init(allocator);
-        defer lineText.deinit();
+        var lineText: std.ArrayList(u8) = .empty;
+        defer lineText.deinit(allocator);
         var startOffset: usize = 0;
         while (true) {
             const firstPipe = std.mem.indexOfPos(u8, line, startOffset, "|") orelse break;
             const secondPipe = std.mem.indexOfPos(u8, line, firstPipe + 1, "|") orelse break;
             if (firstPipe + 1 == secondPipe) {
-                try lineText.appendSlice(line[startOffset .. secondPipe + 1]);
+                try lineText.appendSlice(allocator, line[startOffset .. secondPipe + 1]);
                 startOffset = secondPipe + 1;
                 continue;
             }
 
-            try lineText.appendSlice(line[startOffset..firstPipe]);
+            try lineText.appendSlice(allocator, line[startOffset..firstPipe]);
             const tokenStart = lineText.items.len;
-            try lineText.appendSlice(line[firstPipe + 1 .. secondPipe]);
+            try lineText.appendSlice(allocator, line[firstPipe + 1 .. secondPipe]);
             const tokenLength = secondPipe - firstPipe - 1;
             if (values.items.len == 0) baseLine = lineIndex + 1;
             try values.appendSlice(allocator, &.{ @intCast(lineIndex + 1 - baseLine), @intCast(tokenStart), @intCast(tokenStart + tokenLength), metadata() });
             startOffset = secondPipe + 1;
         }
-        try lineText.appendSlice(line[startOffset..]);
-        if (lineIndex > 0) try text.append('\n');
-        try text.appendSlice(lineText.items);
+        try lineText.appendSlice(allocator, line[startOffset..]);
+        if (lineIndex > 0) try text.append(allocator, '\n');
+        try text.appendSlice(allocator, lineText.items);
     }
 
     return .{ .text = text, .tokens = try createSparseTokens(allocator, baseLine, values.items) };
 }
 
-fn extractState(allocator: std.mem.Allocator, model: *@import("../../../common/model/textModel.zig").TextModel) !ArrayList(ArrayList(u8)) {
-    var result = ArrayList(ArrayList(u8)).init(allocator);
+fn extractState(allocator: std.mem.Allocator, model: *@import("../../../common/model/textModel.zig").TextModel) !ArrayList(std.ArrayList(u8)) {
+    var result = ArrayList(std.ArrayList(u8)).init(allocator);
     errdefer {
-        for (result.items) |*line| line.deinit();
+        for (result.items) |*line| line.deinit(allocator);
         result.deinit();
     }
     var lineNumber: usize = 1;
     while (lineNumber <= model.getLineCount()) : (lineNumber += 1) {
-        var lineText = ArrayList(u8).init(allocator);
-        errdefer lineText.deinit();
+        var lineText: std.ArrayList(u8) = .empty;
+        errdefer lineText.deinit(allocator);
         var content = try model.getLineContent(lineNumber);
         defer content.deinit();
         var lineTokens = try model.tokenization().getLineTokens(lineNumber);
@@ -79,11 +79,11 @@ fn extractState(allocator: std.mem.Allocator, model: *@import("../../../common/m
             const end = lineTokens.getEndOffset(i);
             const tokenText = content.items[start..end];
             if (lineTokens.getForeground(i) == SEMANTIC_COLOR) {
-                try lineText.append('|');
-                try lineText.appendSlice(tokenText);
-                try lineText.append('|');
+                try lineText.append(allocator, '|');
+                try lineText.appendSlice(allocator, tokenText);
+                try lineText.append(allocator, '|');
             } else {
-                try lineText.appendSlice(tokenText);
+                try lineText.appendSlice(allocator, tokenText);
             }
         }
         try result.append(lineText);
@@ -107,7 +107,7 @@ fn testTokensAdjustment(
     expected: []const []const u8,
 ) !void {
     var parsed = try parseTokensState(allocator, initial);
-    defer parsed.text.deinit();
+    defer parsed.text.deinit(allocator);
     var ctx = try TestModel.init(allocator, parsed.text.items, "nullLanguage");
     defer ctx.deinit();
 
@@ -117,7 +117,7 @@ fn testTokensAdjustment(
 
     var actual = try extractState(allocator, ctx.model);
     defer {
-        for (actual.items) |*line| line.deinit();
+        for (actual.items) |*line| line.deinit(allocator);
         actual.deinit();
     }
     try std.testing.expectEqual(expected.len, actual.items.len);
@@ -188,7 +188,7 @@ test "tokensStore: render lines before, within and between sparse semantic token
 
     var rendered = try extractState(allocator, ctx.model);
     defer {
-        for (rendered.items) |*line| line.deinit();
+        for (rendered.items) |*line| line.deinit(allocator);
         rendered.deinit();
     }
     const expected = [_][]const u8{ "top", "leading", "|one| |two|", "gap", "|last|", "end" };
@@ -234,11 +234,11 @@ test "tokensStore: partial tokens 1" {
     var pieces3 = [_]SparseMultilineTokens{p1};
     _ = try store.setPartial(Range.init(1, 1, 31, 2), &pieces3);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("enum Enum1 {");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "enum Enum1 {");
     var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
-    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
+    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(10, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(3, lineTokens.getCount());
@@ -263,13 +263,13 @@ test "tokensStore: addSparseTokens skips overlapping semantic tokens" {
     var pieces = [_]SparseMultilineTokens{piece};
     try store.set(&pieces, true, null);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("f=1+a2");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "f=1+a2");
     var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
     var tmMetadata = @import("../../../common/encodedTokenAttributes.zig").TokenMetadata.default;
     tmMetadata.foreground = 3;
     try tokens.append(allocator, .{ .endOffset = 6, .metadata = tmMetadata });
-    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
+    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(1, aTokens);
     defer lineTokens.deinit();
 
@@ -331,11 +331,11 @@ test "tokensStore: partial tokens 2" {
     var pieces3 = [_]SparseMultilineTokens{p1};
     _ = try store.setPartial(Range.init(17, 1, 42, 1), &pieces3);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("enum Enum1 {");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "enum Enum1 {");
     var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
-    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
+    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(20, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(3, lineTokens.getCount());
@@ -355,11 +355,11 @@ test "tokensStore: issue #94133 semantic colors removed by empty partial update"
     var empty = [_]SparseMultilineTokens{};
     _ = try store.setPartial(Range.init(1, 1, 1, 20), &empty);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("enum Enum1 {");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "enum Enum1 {");
     var tokens: std.ArrayList(@import("../../../common/tokens/lineTokens.zig").TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
-    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(tokens, text, &codec);
+    const aTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(1, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(1, lineTokens.getCount());
@@ -487,11 +487,11 @@ test "tokensStore: partial tokens 3" {
     try std.testing.expect(store._pieces.items[1].getLineTokens(10) != null);
     try std.testing.expect(store._pieces.items[2].getLineTokens(30) != null);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("enum Enum1 {");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "enum Enum1 {");
     var tokens: std.ArrayList(TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 12, .metadata = .default });
-    const aTokens = LineTokens.init(tokens, text, &codec);
+    const aTokens = LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(5, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(3, lineTokens.getCount());
@@ -520,14 +520,14 @@ test "tokensStore: issue #95949 identifiers stay non-bold" {
         }
     }.create;
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("const hello = 123;");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "const hello = 123;");
     var tokens: std.ArrayList(TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 5, .metadata = tmMetadata(5, FontStyle.Bold, 53) });
     try tokens.append(allocator, .{ .endOffset = 14, .metadata = tmMetadata(1, FontStyle.None, 53) });
     try tokens.append(allocator, .{ .endOffset = 17, .metadata = tmMetadata(6, FontStyle.None, 53) });
     try tokens.append(allocator, .{ .endOffset = 18, .metadata = tmMetadata(1, FontStyle.None, 53) });
-    const aTokens = LineTokens.init(tokens, text, &codec);
+    const aTokens = LineTokens.init(allocator, tokens, text, &codec);
 
     var lineTokens = try store.addSparseTokens(1, aTokens);
     defer lineTokens.deinit();
@@ -579,11 +579,11 @@ test "tokensStore: setPartial keeps a piece when the first split half is empty" 
     _ = try store.setPartial(Range.init(1, 1, 5, 1), &empty);
     try std.testing.expect(!store.isEmpty());
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("    test line text    ");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "    test line text    ");
     var tokens: std.ArrayList(TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 22, .metadata = .default });
-    const aTokens = LineTokens.init(tokens, text, &codec);
+    const aTokens = LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(11, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(3, lineTokens.getCount());
@@ -651,11 +651,11 @@ test "tokensStore: upstream bug scenario" {
     var pieces3 = [_]SparseMultilineTokens{piece3};
     _ = try store.setPartial(Range.init(36441, 1, 36469, 56), &pieces3);
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("                        if (flags & ModifierFlags.Ambient) {");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "                        if (flags & ModifierFlags.Ambient) {");
     var tokens: std.ArrayList(TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 60, .metadata = .default });
-    const aTokens = LineTokens.init(tokens, text, &codec);
+    const aTokens = LineTokens.init(allocator, tokens, text, &codec);
     var lineTokens = try store.addSparseTokens(36451, aTokens);
     defer lineTokens.deinit();
     try std.testing.expectEqual(7, lineTokens.getCount());

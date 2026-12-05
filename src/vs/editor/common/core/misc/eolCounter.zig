@@ -1,6 +1,5 @@
 // Port of `src/vs/editor/common/core/misc/eolCounter.ts`.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 
 pub const EOL = enum(u8) {
     CRLF,
@@ -90,7 +89,7 @@ pub fn eolToString(eol: EOL) []const u8 {
     }
 }
 
-pub fn replaceEOL(target: *ArrayList(u8), eol: EOL) !void {
+pub fn replaceEOL(list_allocator: std.mem.Allocator, target: *std.ArrayList(u8), eol: EOL) !void {
     if (target.items.len == 0) return;
     var i = target.items.len - 1;
 
@@ -109,7 +108,7 @@ pub fn replaceEOL(target: *ArrayList(u8), eol: EOL) !void {
         }
 
         if (replace > 0) {
-            try target.replaceRange(i, replace, eolToString(eol));
+            try target.replaceRange(list_allocator, i, replace, eolToString(eol));
         }
 
         if (i == 0) break;

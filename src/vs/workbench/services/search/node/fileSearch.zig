@@ -87,7 +87,7 @@ pub const FileWalker = struct {
     active_child: ?*RunningChild = null,
 
     matches: std.ArrayList(search.RawFileMatch),
-    errors: std.array_list.Managed([]u8),
+    errors: std.ArrayList([]u8),
     result_count: usize = 0,
     is_limit_hit: bool = false,
     directories_walked: usize = 0,
@@ -118,7 +118,7 @@ pub const FileWalker = struct {
             .rg_path = rg_path,
             .normalized_file_pattern = normalized_file_pattern,
             .matches = .empty,
-            .errors = std.array_list.Managed([]u8).init(allocator),
+            .errors = .empty,
         };
     }
 
@@ -127,7 +127,7 @@ pub const FileWalker = struct {
         for (self.matches.items) |*match| match.deinit(self.allocator);
         self.matches.deinit(self.allocator);
         for (self.errors.items) |error_message| self.allocator.free(error_message);
-        self.errors.deinit();
+        self.errors.deinit(self.allocator);
     }
 
     /// Sets the cancel flag and kills the active child without touching a pipe
@@ -172,7 +172,7 @@ pub const FileWalker = struct {
         return .{
             .allocator = self.allocator,
             .matches = matches,
-            .errors = try self.errors.toOwnedSlice(),
+            .errors = try self.errors.toOwnedSlice(self.allocator),
             .limit_hit = self.is_limit_hit,
             .stats = self.stats(),
         };
@@ -280,10 +280,10 @@ pub const FileWalker = struct {
         var paths_to_skip = options.paths_to_skip;
         var retries: usize = 0;
 
-        var reported = std.array_list.Managed([]u8).init(self.allocator);
+        var reported: std.ArrayList([]u8) = .empty;
         defer {
             for (reported.items) |path| self.allocator.free(path);
-            reported.deinit();
+            reported.deinit(self.allocator);
         }
         var skip_set: ?*std.StringHashMap(void) = null;
         defer if (skip_set) |set| {
@@ -322,7 +322,7 @@ pub const FileWalker = struct {
         options: TraversalOptions,
         ignore_symlinks: bool,
         paths_to_skip: ?*const std.StringHashMap(void),
-        reported: *std.array_list.Managed([]u8),
+        reported: *std.ArrayList([]u8),
     ) !bool {
         const cmd_started = time_compat.milliTimestamp(self.io);
         defer self.cmd_time_ms += time_compat.milliTimestamp(self.io) - cmd_started;
@@ -382,7 +382,7 @@ pub const FileWalker = struct {
         };
         const stderr_thread = std.Thread.spawn(.{}, StderrDrain.run, .{&stderr_drain}) catch null;
 
-        var pending = std.array_list.Managed(u8).init(self.allocator);
+        var pending: std.ArrayList(u8) = .empty;
         var buffer: [read_chunk_size]u8 = undefined;
         var read_error: ?anyerror = null;
 
@@ -404,7 +404,7 @@ pub const FileWalker = struct {
                 },
             };
             if (n == 0) continue;
-            pending.appendSlice(buffer[0..n]) catch {
+            pending.appendSlice(self.allocator, buffer[0..n]) catch {
                 read_error = error.OutOfMemory;
                 self.killChild(running);
                 break;
@@ -427,7 +427,7 @@ pub const FileWalker = struct {
                 };
             }
         }
-        pending.deinit();
+        pending.deinit(self.allocator);
 
         if (stderr_thread) |thread| thread.join();
         const loop_exceeded = stderr_drain.loop_exceeded.load(.acquire);
@@ -451,7 +451,8 @@ pub const FileWalker = struct {
         };
         if (exit_code > 1) {
             if (ripgrep.errorMessageForDisplay(stderr_drain.capture.value())) |message| {
-                try self.errors.append(try self.allocator.dupe(u8, message));
+                try self.errors.ensureUnusedCapacity(self.allocator, 1);
+                self.errors.appendAssumeCapacity(try self.allocator.dupe(u8, message));
             }
         } else if (self.query.exists and options.exclude_exceptions == null and exit_code == 0) {
             self.is_limit_hit = true;
@@ -504,8 +505,8 @@ pub const FileWalker = struct {
         include: ?glob.Expression,
         options: TraversalOptions,
         paths_to_skip: ?*const std.StringHashMap(void),
-        reported: *std.array_list.Managed([]u8),
-        pending: *std.array_list.Managed(u8),
+        reported: *std.ArrayList([]u8),
+        pending: *std.ArrayList(u8),
     ) !void {
         var start: usize = 0;
         while (std.mem.indexOfScalarPos(u8, pending.items, start, '\n')) |newline| {
@@ -531,7 +532,7 @@ pub const FileWalker = struct {
         include: ?glob.Expression,
         options: TraversalOptions,
         paths_to_skip: ?*const std.StringHashMap(void),
-        reported: *std.array_list.Managed([]u8),
+        reported: *std.ArrayList([]u8),
         relative_path: []const u8,
     ) !void {
         if (paths_to_skip) |set| {
@@ -556,7 +557,8 @@ pub const FileWalker = struct {
         }
 
         self.cmd_result_count += 1;
-        try reported.append(try self.allocator.dupe(u8, relative_path));
+        try reported.ensureUnusedCapacity(self.allocator, 1);
+        reported.appendAssumeCapacity(try self.allocator.dupe(u8, relative_path));
 
         if (options.tree) |tree| {
             try tree.add(relative_path);
@@ -764,7 +766,7 @@ const FolderExcludes = struct {
         errdefer merged.deinit(allocator);
         try merged.appendSlice(allocator, entries);
 
-        var nested_roots = std.array_list.Managed([]const u8).init(arena);
+        var nested_roots: std.ArrayList([]const u8) = .empty;
         for (folder_queries) |other| {
             if (std.mem.eql(u8, other.folder, root)) continue;
             if (!isEqualOrParent(other.folder, root, ignore_case)) continue;
@@ -772,7 +774,7 @@ const FolderExcludes = struct {
             const trimmed = std.mem.trimStart(u8, relative, "/\\");
             if (trimmed.len == 0) continue;
             const owned = try arena.dupe(u8, trimmed);
-            try nested_roots.append(owned);
+            try nested_roots.append(arena, owned);
             try merged.append(allocator, .{ .pattern = owned, .enabled = true });
         }
 

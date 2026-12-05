@@ -376,9 +376,9 @@ pub const Controller = struct {
 
     pub fn toggleAll(self: *Controller) void {
         const length = self.folding_model.length();
-        var indexes = std.array_list.Managed(usize).init(self.allocator);
-        defer indexes.deinit();
-        for (0..length) |index| indexes.append(index) catch return;
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
+        for (0..length) |index| indexes.append(self.allocator, index) catch return;
         self.folding_model.toggleCollapseState(indexes.items);
     }
 };

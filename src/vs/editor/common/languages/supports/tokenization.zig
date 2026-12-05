@@ -581,8 +581,8 @@ fn splitToken(token: []const u8) TokenSplit {
 }
 
 pub fn generateTokensCSSForColorMap(allocator: Allocator, color_map: []const Color) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var i: usize = 1;
     while (i < color_map.len) : (i += 1) {
@@ -590,14 +590,14 @@ pub fn generateTokensCSSForColorMap(allocator: Allocator, color_map: []const Col
         defer allocator.free(css_color);
         const rule = try std.fmt.allocPrint(allocator, ".mtk{d} {{ color: {s}; }}\n", .{ i, css_color });
         defer allocator.free(rule);
-        try result.appendSlice(rule);
+        try result.appendSlice(allocator, rule);
     }
-    try result.appendSlice(".mtki { font-style: italic; }\n");
-    try result.appendSlice(".mtkb { font-weight: bold; }\n");
-    try result.appendSlice(".mtku { text-decoration: underline; text-underline-position: under; }\n");
-    try result.appendSlice(".mtks { text-decoration: line-through; }\n");
-    try result.appendSlice(".mtks.mtku { text-decoration: underline line-through; text-underline-position: under; }");
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, ".mtki { font-style: italic; }\n");
+    try result.appendSlice(allocator, ".mtkb { font-weight: bold; }\n");
+    try result.appendSlice(allocator, ".mtku { text-decoration: underline; text-underline-position: under; }\n");
+    try result.appendSlice(allocator, ".mtks { text-decoration: line-through; }\n");
+    try result.appendSlice(allocator, ".mtks.mtku { text-decoration: underline line-through; text-underline-position: under; }");
+    return result.toOwnedSlice(allocator);
 }
 
 /// Declared in `platform/theme/common/themeService.ts` upstream.
@@ -607,8 +607,8 @@ pub const IFontTokenOptions = struct {
 };
 
 pub fn generateTokensCSSForFontMap(allocator: Allocator, font_map: []const IFontTokenOptions) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var fonts = std.StringHashMap(void).init(allocator);
     defer {
@@ -641,21 +641,21 @@ pub fn generateTokensCSSForFontMap(allocator: Allocator, font_map: []const IFont
 
         const prefix = try std.fmt.allocPrint(allocator, ".{s} {{", .{class_name});
         defer allocator.free(prefix);
-        try result.appendSlice(prefix);
+        try result.appendSlice(allocator, prefix);
         if (font.fontFamily) |font_family| {
             const font_family_rule = try std.fmt.allocPrint(allocator, "font-family: {s};", .{font_family});
             defer allocator.free(font_family_rule);
-            try result.appendSlice(font_family_rule);
+            try result.appendSlice(allocator, font_family_rule);
         }
         if (font.fontSizeMultiplier) |font_size_multiplier| {
             const font_size_rule = try std.fmt.allocPrint(allocator, "font-size: calc(var(--editor-font-size)*{});", .{font_size_multiplier});
             defer allocator.free(font_size_rule);
-            try result.appendSlice(font_size_rule);
+            try result.appendSlice(allocator, font_size_rule);
         }
-        try result.appendSlice("}\n");
+        try result.appendSlice(allocator, "}\n");
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn classNameForFontTokenDecorations(allocator: Allocator, font_family: []const u8, font_size: f32) ![]u8 {

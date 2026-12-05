@@ -208,9 +208,9 @@ test "resolved configuration exposes rich brackets and electric characters" {
     try std.testing.expectEqual(@as(usize, 2), resolved.getBrackets().?.brackets.len);
 
     const electric = resolved.getElectricCharacter() orelse return error.MissingElectricCharacter;
-    var characters = std.array_list.Managed([]const u8).init(allocator);
-    defer characters.deinit();
-    try electric.getElectricCharacters(&characters);
+    var characters: std.ArrayList([]const u8) = .empty;
+    defer characters.deinit(allocator);
+    try electric.getElectricCharacters(allocator, &characters);
     try std.testing.expectEqual(@as(usize, 2), characters.items.len);
     try std.testing.expectEqualStrings("}", characters.items[0]);
     try std.testing.expectEqualStrings(")", characters.items[1]);

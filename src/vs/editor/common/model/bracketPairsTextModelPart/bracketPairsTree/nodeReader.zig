@@ -7,7 +7,7 @@ const tree = @import("./bracketPairsTree.zig");
 pub const NodeReader = struct {
     nextNodes: ArrayList(*tree.AstNode),
     offsets: ArrayList(tree.Length),
-    idxs: ArrayList(usize),
+    idxs: std.ArrayList(usize),
     lastOffset: tree.Length = 0,
 
     pub fn init(allocator: std.mem.Allocator, root: *tree.AstNode) NodeReader {
@@ -18,14 +18,14 @@ pub const NodeReader = struct {
         return .{
             .nextNodes = nextNodes,
             .offsets = offsets,
-            .idxs = ArrayList(usize).init(allocator),
+            .idxs = .empty,
         };
     }
 
     pub fn deinit(self: *NodeReader) void {
-        self.nextNodes.deinit();
+        self.idxs.deinit(self.nextNodes.allocator);
         self.offsets.deinit();
-        self.idxs.deinit();
+        self.nextNodes.deinit();
     }
 
     pub fn readLongestNodeAt(self: *NodeReader, offset: tree.Length, opened: tree.SmallImmutableSet, maxCacheableLength: ?tree.Length) ?*tree.AstNode {
@@ -40,7 +40,7 @@ pub const NodeReader = struct {
                 } else if (getNextChildIdx(curNode, null)) |childIdx| {
                     self.nextNodes.append(curNode.child(childIdx).?) catch unreachable;
                     self.offsets.append(curNodeOffset) catch unreachable;
-                    self.idxs.append(childIdx) catch unreachable;
+                    self.idxs.append(self.nextNodes.allocator, childIdx) catch unreachable;
                 } else {
                     self.nextNodeAfterCurrent();
                 }
@@ -53,7 +53,7 @@ pub const NodeReader = struct {
                 if (getNextChildIdx(curNode, null)) |childIdx| {
                     self.nextNodes.append(curNode.child(childIdx).?) catch unreachable;
                     self.offsets.append(curNodeOffset) catch unreachable;
-                    self.idxs.append(childIdx) catch unreachable;
+                    self.idxs.append(self.nextNodes.allocator, childIdx) catch unreachable;
                 } else {
                     self.nextNodeAfterCurrent();
                     return null;

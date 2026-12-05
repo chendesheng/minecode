@@ -94,18 +94,18 @@ fn makeConfig(brackets: []CharacterPair, colorized: ?[]CharacterPair) LanguageCo
     return config;
 }
 
-fn bracketClasses(allocator: std.mem.Allocator, model: *@import("../../../../common/model/textModel.zig").TextModel) !ArrayList([]const u8) {
+fn bracketClasses(allocator: std.mem.Allocator, model: *@import("../../../../common/model/textModel.zig").TextModel) !std.ArrayList([]const u8) {
     // The provider only reads an up-to-date AST; the view normally prepares
     // it before resolving decorations.
     try model.bracketPairs().updateNow();
     const decorations = try model.getDecorationsInRange(model.getFullModelRange(), 0, false, false, false);
     defer allocator.free(decorations);
-    var classes = ArrayList([]const u8).init(allocator);
-    errdefer classes.deinit();
+    var classes: std.ArrayList([]const u8) = .empty;
+    errdefer classes.deinit(allocator);
     for (decorations) |decoration| {
         if (decoration.options.inlineClassName) |name| {
             if (std.mem.startsWith(u8, name, "bracket-highlighting-") or std.mem.eql(u8, name, "unexpected-closing-bracket")) {
-                try classes.append(name);
+                try classes.append(allocator, name);
             }
         }
     }
@@ -147,7 +147,7 @@ test "bracket pairs: colorization decorations" {
     fixture.ctx.model.forceTokenization(1);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
-    defer classes.deinit();
+    defer classes.deinit(allocator);
     try std.testing.expectEqual(4, classes.items.len);
     try std.testing.expectEqualStrings("bracket-highlighting-0", classes.items[0]);
     try std.testing.expectEqualStrings("bracket-highlighting-1", classes.items[1]);
@@ -183,18 +183,18 @@ test "bracket pairs: colorization decorations ignore the decoration owner" {
 test "bracket pairs: background tokenization maintains two trees and switches without rebuilding" {
     const allocator = std.testing.allocator;
     var brackets = [_]CharacterPair{.{ "{", "}" }};
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
     // 501 lines: a pair inside a string, then a real pair spanning the
     // document. With no available tokens the first tree is token-agnostic.
-    try text.appendSlice("\"{}\"\n{\n");
-    for (0..498) |_| try text.appendSlice("x\n");
-    try text.appendSlice("}\n");
+    try text.appendSlice(allocator, "\"{}\"\n{\n");
+    for (0..498) |_| try text.appendSlice(allocator, "x\n");
+    try text.appendSlice(allocator, "}\n");
     var fixture = try Fixture.init(allocator, text.items, makeConfig(&brackets, &brackets));
     defer fixture.deinit();
 
     var fast = try bracketClasses(allocator, fixture.ctx.model);
-    defer fast.deinit();
+    defer fast.deinit(allocator);
     // The fast tokenizer does not know the first pair is inside a string.
     try std.testing.expectEqual(@as(usize, 4), fast.items.len);
     const part = fixture.ctx.model.bracketPairs();
@@ -214,7 +214,7 @@ test "bracket pairs: background tokenization maintains two trees and switches wi
     try std.testing.expect(part.bracketPairsTree.?.queuedTextEdits.items.len > 0);
     try std.testing.expectEqual(@as(usize, 0), part.bracketPairsTree.?.queuedTextEditsForInitialAstWithoutTokens.items.len);
     var partial = try bracketClasses(allocator, fixture.ctx.model);
-    defer partial.deinit();
+    defer partial.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 4), partial.items.len);
     try std.testing.expectEqual(first_root, part.bracketPairsTree.?.visibleDocument().root);
     try std.testing.expect(first_root != part.bracketPairsTree.?.astWithTokens.root);
@@ -225,7 +225,7 @@ test "bracket pairs: background tokenization maintains two trees and switches wi
     try std.testing.expect(part.bracketPairsTree.?.queuedTextEdits.items.len > 0);
     try std.testing.expect(part.bracketPairsTree.?.queuedTextEditsForInitialAstWithoutTokens.items.len > 0);
     var edited = try bracketClasses(allocator, fixture.ctx.model);
-    defer edited.deinit();
+    defer edited.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 6), edited.items.len);
     try std.testing.expect(!part.isDirty());
     const token_root = part.bracketPairsTree.?.astWithTokens.root;
@@ -238,7 +238,7 @@ test "bracket pairs: background tokenization maintains two trees and switches wi
     try std.testing.expectEqual(token_root, part.bracketPairsTree.?.astWithTokens.root);
     try std.testing.expectEqual(before_completion + 1, changes);
     var token_aware = try bracketClasses(allocator, fixture.ctx.model);
-    defer token_aware.deinit();
+    defer token_aware.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 4), token_aware.items.len);
     try std.testing.expectEqualStrings("bracket-highlighting-0", token_aware.items[0]);
     try std.testing.expectEqualStrings("bracket-highlighting-0", token_aware.items[3]);
@@ -260,7 +260,7 @@ test "bracket pairs: angle brackets are parsed but not colorized by default" {
     try std.testing.expectEqual(0, colorized.items.len);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
-    defer classes.deinit();
+    defer classes.deinit(allocator);
     try std.testing.expectEqual(0, classes.items.len);
 }
 
@@ -278,7 +278,7 @@ test "bracket pairs: strings are ignored and unmatched closings are invalid" {
     try std.testing.expectEqual(2, bracketsInRange.items[0].range.startLineNumber);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
-    defer classes.deinit();
+    defer classes.deinit(allocator);
     try std.testing.expectEqual(1, classes.items.len);
     try std.testing.expectEqualStrings("unexpected-closing-bracket", classes.items[0]);
 
@@ -310,7 +310,7 @@ test "bracket pairs: decorations can be disabled" {
     fixture.ctx.model.forceTokenization(1);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
-    defer classes.deinit();
+    defer classes.deinit(allocator);
     try std.testing.expectEqual(2, classes.items.len);
 
     fixture.ctx.model.updateOptions(.{
@@ -324,7 +324,7 @@ test "bracket pairs: decorations can be disabled" {
         },
     });
     var disabled = try bracketClasses(allocator, fixture.ctx.model);
-    defer disabled.deinit();
+    defer disabled.deinit(allocator);
     try std.testing.expectEqual(0, disabled.items.len);
 }
 
@@ -346,7 +346,7 @@ test "bracket pairs: independent color pool uses equal bracket type level" {
     fixture.ctx.model.forceTokenization(1);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
-    defer classes.deinit();
+    defer classes.deinit(allocator);
     try std.testing.expectEqual(6, classes.items.len);
     // The inner `{` is the second `{` at the same bracket type, so it gets level 1,
     // even though it is the third bracket pair in the document.

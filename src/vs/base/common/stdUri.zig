@@ -60,11 +60,11 @@ pub fn fsPath(uri: std.Uri, arena: Allocator) ![]const u8 {
     // parsed from text carries `/C:/...`; both spellings must map back to the
     // same filesystem path.
     const host = try authority(uri, arena);
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     if (host.len > 0) {
-        try out.appendSlice("\\\\");
-        try out.appendSlice(host);
+        try out.appendSlice(arena, "\\\\");
+        try out.appendSlice(arena, host);
     }
     var body = raw;
     if (body.len > 0 and body[0] == '/') {
@@ -72,8 +72,8 @@ pub fn fsPath(uri: std.Uri, arena: Allocator) ![]const u8 {
             body = body[1..];
         }
     }
-    for (body) |byte| try out.append(if (byte == '/') '\\' else byte);
-    return try out.toOwnedSlice();
+    for (body) |byte| try out.append(arena, if (byte == '/') '\\' else byte);
+    return try out.toOwnedSlice(arena);
 }
 
 pub fn path(uri: std.Uri, arena: Allocator) ![]const u8 {
@@ -176,20 +176,20 @@ pub fn resourceKeyFromComponents(allocator: Allocator, components: Components) !
         const canonical = try std.Uri.parse(try encodedResource(a, .{ .scheme = "file", .path = .{ .raw = components.path } }));
         return resourceKeyFromComponents(allocator, .{ .scheme = "file", .authority = try authority(canonical, a), .path = try path(canonical, a), .query = components.query, .fragment = components.fragment });
     }
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice(components.scheme);
-    try out.append(':');
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, components.scheme);
+    try out.append(allocator, ':');
     const is_file = std.mem.eql(u8, components.scheme, "file");
     if (components.authority.len > 0 or is_file) {
-        try out.appendSlice("//");
-        try out.appendSlice(components.authority);
+        try out.appendSlice(allocator, "//");
+        try out.appendSlice(allocator, components.authority);
     }
     const path_start = out.items.len;
     if (is_file and components.authority.len == 0) {
-        try appendFilePath(&out, components.path);
+        try appendFilePath(allocator, &out, components.path);
     } else {
-        try out.appendSlice(components.path);
+        try out.appendSlice(allocator, components.path);
     }
     // URI.toString() normalizes drive letters (but not HTTP(S) paths).
     // An LSP server returns its URI from URI.toString(), so a native D:\file
@@ -202,28 +202,28 @@ pub fn resourceKeyFromComponents(allocator: Allocator, components: Components) !
         }
     }
     if (components.query.len > 0) {
-        try out.append('?');
-        try out.appendSlice(components.query);
+        try out.append(allocator, '?');
+        try out.appendSlice(allocator, components.query);
     }
     if (components.fragment.len > 0) {
-        try out.append('#');
-        try out.appendSlice(components.fragment);
+        try out.append(allocator, '#');
+        try out.appendSlice(allocator, components.fragment);
     }
-    return try out.toOwnedSlice();
+    return try out.toOwnedSlice(allocator);
 }
 
 /// Appends a local filesystem path as the path component of a `file:` URI.
 /// A native Windows drive path (`C:\dir`) would otherwise become the URI
 /// authority, where `C:` parses as an invalid port. URI paths always start with
 /// `/` and use `/` separators.
-fn appendFilePath(out: *std.array_list.Managed(u8), file_path: []const u8) !void {
+fn appendFilePath(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), file_path: []const u8) !void {
     if (file_path.len == 0) return;
     if (file_path[0] == '/') {
-        try out.appendSlice(file_path);
+        try out.appendSlice(list_allocator, file_path);
         return;
     }
-    if (file_path[0] != '\\') try out.append('/');
-    for (file_path) |byte| try out.append(if (byte == '\\') '/' else byte);
+    if (file_path[0] != '\\') try out.append(list_allocator, '/');
+    for (file_path) |byte| try out.append(list_allocator, if (byte == '\\') '/' else byte);
 }
 
 /// URI components in the `UriComponents` shape accepted by the extension host

@@ -279,7 +279,7 @@ pub const FindController = struct {
                 if (text.items.len > 0 and text.items.len < 524288) {
                     if (self.state.isRegex()) {
                         var escaped = try strings.escapeRegExpCharacters(self.allocator, text.items);
-                        defer escaped.deinit();
+                        defer escaped.deinit(self.allocator);
                         try self.find_widget.find_input.setValue(escaped.items);
                     } else {
                         try self.find_widget.find_input.setValue(text.items);
@@ -292,7 +292,7 @@ pub const FindController = struct {
                     if (word.word.items.len > 0 and word.word.items.len < 524288) {
                         if (self.state.isRegex()) {
                             var escaped = try strings.escapeRegExpCharacters(self.allocator, word.word.items);
-                            defer escaped.deinit();
+                            defer escaped.deinit(self.allocator);
                             try self.find_widget.find_input.setValue(escaped.items);
                         } else {
                             try self.find_widget.find_input.setValue(word.word.items);
@@ -441,7 +441,7 @@ fn setSearchString(controller: *FindController, text: []const u8) !void {
     if (text.len == 0 or text.len >= 524288) return;
     if (controller.state.isRegex()) {
         var escaped = try strings.escapeRegExpCharacters(controller.allocator, text);
-        defer escaped.deinit();
+        defer escaped.deinit(controller.allocator);
         try controller.find_widget.find_input.setValue(escaped.items);
     } else try controller.find_widget.find_input.setValue(text);
 }

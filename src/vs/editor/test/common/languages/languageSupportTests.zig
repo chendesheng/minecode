@@ -1,5 +1,4 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 const RegExp = @import("../../../../../support/regexp.zig").RegExp;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
 const LineTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens;
@@ -108,9 +107,9 @@ test "electric characters: dedup and match open bracket" {
     defer brackets.deinit();
 
     const support = BracketElectricCharacterSupport.init(&brackets);
-    var electric_characters = ArrayList([]const u8).init(allocator);
-    defer electric_characters.deinit();
-    try support.getElectricCharacters(&electric_characters);
+    var electric_characters: std.ArrayList([]const u8) = .empty;
+    defer electric_characters.deinit(allocator);
+    try support.getElectricCharacters(allocator, &electric_characters);
     try std.testing.expectEqual(@as(usize, 2), electric_characters.items.len);
     try std.testing.expectEqualStrings("}", electric_characters.items[0]);
     try std.testing.expectEqualStrings(")", electric_characters.items[1]);

@@ -119,16 +119,16 @@ fn closeQuickAccess(workbench: *Workbench) !void {
 }
 
 fn frameText(allocator: Allocator, frame: *const ui.Frame) ![]u8 {
-    var text = std.array_list.Managed(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var row: usize = 0;
     while (row < frame.prev.rows) : (row += 1) {
         const line = try frame.prev.rowText(allocator, row);
         defer allocator.free(line);
-        try text.appendSlice(line);
-        try text.append('\n');
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
     }
-    return text.toOwnedSlice();
+    return text.toOwnedSlice(allocator);
 }
 
 fn grid_attr_italic(grid: *const ui.CellGrid, col: usize, row: usize) bool {
@@ -138,16 +138,16 @@ fn grid_attr_italic(grid: *const ui.CellGrid, col: usize, row: usize) bool {
 
 fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
     const surface = &(pane.surface orelse return allocator.alloc(u8, 0));
-    var text = std.array_list.Managed(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var row: usize = 0;
     while (row < surface.grid().rows) : (row += 1) {
         const line = try surface.grid().rowText(allocator, row);
         defer allocator.free(line);
-        try text.appendSlice(line);
-        try text.append('\n');
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
     }
-    return text.toOwnedSlice();
+    return text.toOwnedSlice(allocator);
 }
 
 fn pumpDiffForTests(workbench: *Workbench) !void {
@@ -362,15 +362,15 @@ test "Workbench: sticky scroll paints scope headers" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var source = std.array_list.Managed(u8).init(allocator);
-    defer source.deinit();
-    try source.appendSlice("async function stickyScope() {\n");
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(allocator);
+    try source.appendSlice(allocator, "async function stickyScope() {\n");
     var line_buffer: [64]u8 = undefined;
     for (0..30) |index| {
         const line = try std.fmt.bufPrint(&line_buffer, "\tconst value{d} = {d};\n", .{ index, index });
-        try source.appendSlice(line);
+        try source.appendSlice(allocator, line);
     }
-    try source.appendSlice("}\n");
+    try source.appendSlice(allocator, "}\n");
 
     const path = try seedFile(allocator, io, &tmp, "sticky.js", source.items);
     defer allocator.free(path);
@@ -401,36 +401,36 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var source = std.array_list.Managed(u8).init(allocator);
-    defer source.deinit();
-    try source.appendSlice("# Installation\n");
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(allocator);
+    try source.appendSlice(allocator, "# Installation\n");
     for (0..8) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "installation prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "installation prose {d}\n", .{index}));
     }
-    try source.appendSlice("## Requirements\n");
+    try source.appendSlice(allocator, "## Requirements\n");
     for (0..8) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "requirement prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "requirement prose {d}\n", .{index}));
     }
-    try source.appendSlice("### Dependencies\n");
+    try source.appendSlice(allocator, "### Dependencies\n");
     for (0..8) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "dependency prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "dependency prose {d}\n", .{index}));
     }
-    try source.appendSlice("## Configuration\n");
+    try source.appendSlice(allocator, "## Configuration\n");
     for (0..8) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "configuration prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "configuration prose {d}\n", .{index}));
     }
-    try source.appendSlice("# Troubleshooting\n");
+    try source.appendSlice(allocator, "# Troubleshooting\n");
     for (0..8) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "troubleshooting prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "troubleshooting prose {d}\n", .{index}));
     }
     for (0..25) |index| {
         var line_buf: [64]u8 = undefined;
-        try source.appendSlice(try std.fmt.bufPrint(&line_buf, "more troubleshooting prose {d}\n", .{index}));
+        try source.appendSlice(allocator, try std.fmt.bufPrint(&line_buf, "more troubleshooting prose {d}\n", .{index}));
     }
 
     const path = try seedFile(allocator, io, &tmp, "guide.md", source.items);
@@ -4463,16 +4463,16 @@ test "Workbench: wheel scrolls search results without moving the selection" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var paths = std.array_list.Managed([]const u8).init(allocator);
+    var paths: std.ArrayList([]const u8) = .empty;
     defer {
         for (paths.items) |path| allocator.free(path);
-        paths.deinit();
+        paths.deinit(allocator);
     }
     for (0..14) |index| {
         var name_buffer: [48]u8 = undefined;
         const name = try std.fmt.bufPrint(&name_buffer, "scroll_{d}.txt", .{index});
         const path = try seedFile(allocator, io, &tmp, name, "alpha\n");
-        try paths.append(path);
+        try paths.append(allocator, path);
     }
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer allocator.free(root);
@@ -10499,12 +10499,12 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
 }
 
 fn runGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !bool {
-    var argv = std.array_list.Managed([]const u8).init(allocator);
-    defer argv.deinit();
-    try argv.append("git");
-    try argv.append("-C");
-    try argv.append(root);
-    try argv.appendSlice(args);
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, "git");
+    try argv.append(allocator, "-C");
+    try argv.append(allocator, root);
+    try argv.appendSlice(allocator, args);
     const result = std.process.run(allocator, std.testing.io, .{
         .argv = argv.items,
         .stdout_limit = .limited(1024 * 1024),
@@ -10517,12 +10517,12 @@ fn runGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) 
 }
 
 fn captureGitTest(allocator: Allocator, root: []const u8, args: []const []const u8) !?[]u8 {
-    var argv = std.array_list.Managed([]const u8).init(allocator);
-    defer argv.deinit();
-    try argv.append("git");
-    try argv.append("-C");
-    try argv.append(root);
-    try argv.appendSlice(args);
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, "git");
+    try argv.append(allocator, "-C");
+    try argv.append(allocator, root);
+    try argv.appendSlice(allocator, args);
     const result = std.process.run(allocator, std.testing.io, .{
         .argv = argv.items,
         .stdout_limit = .limited(1024 * 1024),
@@ -16254,12 +16254,12 @@ fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenc
 }
 
 fn gitFileUrl(allocator: Allocator, path: []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice("file://");
-    if (builtin.os.tag == .windows and path.len > 1 and path[1] == ':') try out.append('/');
-    for (path) |byte| try out.append(if (byte == '\\') '/' else byte);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "file://");
+    if (builtin.os.tag == .windows and path.len > 1 and path[1] == ':') try out.append(allocator, '/');
+    for (path) |byte| try out.append(allocator, if (byte == '\\') '/' else byte);
+    return out.toOwnedSlice(allocator);
 }
 
 test "Workbench: git status bar checkout switches branches and honors sync enablement" {
@@ -16815,9 +16815,9 @@ test "Workbench: cancelling a running Git operation stops it and clears state" {
             std.debug.print("cancel test: hooksPath=[{s}]\n", .{out});
             allocator.free(out);
         }
-        var probe_argv = std.array_list.Managed([]const u8).init(allocator);
-        defer probe_argv.deinit();
-        try probe_argv.appendSlice(&.{ "git", "-C", root, "commit", "-m", "hook probe" });
+        var probe_argv: std.ArrayList([]const u8) = .empty;
+        defer probe_argv.deinit(allocator);
+        try probe_argv.appendSlice(allocator, &.{ "git", "-C", root, "commit", "-m", "hook probe" });
         if (std.process.run(allocator, std.testing.io, .{
             .argv = probe_argv.items,
             .stdout_limit = .limited(4096),

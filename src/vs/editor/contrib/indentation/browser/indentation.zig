@@ -6,7 +6,6 @@
 // differs from upstream.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const edit_operation = @import("../../../common/core/editOperation.zig");
 const ISingleEditOperation = edit_operation.ISingleEditOperation;
@@ -51,13 +50,13 @@ pub fn getIndentationEditOperations(
         const original = try model.getValueInRange(original_range, null);
         defer original.deinit();
 
-        var converted = ArrayList(u8).init(arena);
+        var converted: std.ArrayList(u8) = .empty;
         if (tabs_to_spaces) {
             for (original.items) |ch| {
                 if (ch == '\t') {
-                    try converted.appendNTimes(' ', tab_size);
+                    try converted.appendNTimes(arena, ' ', tab_size);
                 } else {
-                    try converted.append(ch);
+                    try converted.append(arena, ch);
                 }
             }
         } else {
@@ -66,15 +65,15 @@ pub fn getIndentationEditOperations(
                 if (ch == ' ') {
                     spaces += 1;
                     if (spaces == tab_size) {
-                        try converted.append('\t');
+                        try converted.append(arena, '\t');
                         spaces = 0;
                     }
                 } else {
-                    while (spaces > 0) : (spaces -= 1) try converted.append(' ');
-                    try converted.append(ch);
+                    while (spaces > 0) : (spaces -= 1) try converted.append(arena, ' ');
+                    try converted.append(arena, ch);
                 }
             }
-            while (spaces > 0) : (spaces -= 1) try converted.append(' ');
+            while (spaces > 0) : (spaces -= 1) try converted.append(arena, ' ');
         }
 
         if (!std.mem.eql(u8, original.items, converted.items)) {

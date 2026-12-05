@@ -147,16 +147,16 @@ pub const ConfigurationRegistry = struct {
     properties: std.StringHashMap(Property),
     policies: std.StringHashMap(void),
     policy_configurations: std.StringHashMap([]const u8),
-    policy_reference_configurations: std.StringHashMap(std.array_list.Managed([]const u8)),
+    policy_reference_configurations: std.StringHashMap(std.ArrayList([]const u8)),
     base_defaults: std.StringHashMap(std.json.Value),
     contributions: std.array_list.Managed(Contribution),
     excluded_properties: std.StringHashMap(Property),
     agent_host_configurations: std.StringHashMap(AgentHostConfig),
-    nodes: std.StringHashMap(std.array_list.Managed([]const u8)),
+    nodes: std.StringHashMap(std.ArrayList([]const u8)),
     /// First-registration order of the included properties. Upstream iterates
     /// the registry object it builds from the registration sequence; the
     /// settings catalog needs the same stable order.
-    property_order: std.array_list.Managed([]const u8),
+    property_order: std.ArrayList([]const u8),
     on_did_update_configuration: Emitter([]const []const u8),
 
     const Contribution = struct {
@@ -174,13 +174,13 @@ pub const ConfigurationRegistry = struct {
             .properties = std.StringHashMap(Property).init(allocator),
             .policies = std.StringHashMap(void).init(allocator),
             .policy_configurations = std.StringHashMap([]const u8).init(allocator),
-            .policy_reference_configurations = std.StringHashMap(std.array_list.Managed([]const u8)).init(allocator),
+            .policy_reference_configurations = std.StringHashMap(std.ArrayList([]const u8)).init(allocator),
             .base_defaults = std.StringHashMap(std.json.Value).init(allocator),
             .contributions = std.array_list.Managed(Contribution).init(allocator),
             .excluded_properties = std.StringHashMap(Property).init(allocator),
             .agent_host_configurations = std.StringHashMap(AgentHostConfig).init(allocator),
-            .nodes = std.StringHashMap(std.array_list.Managed([]const u8)).init(allocator),
-            .property_order = std.array_list.Managed([]const u8).init(allocator),
+            .nodes = std.StringHashMap(std.ArrayList([]const u8)).init(allocator),
+            .property_order = .empty,
             .on_did_update_configuration = Emitter([]const []const u8).init(allocator),
         };
         return self;
@@ -196,16 +196,16 @@ pub const ConfigurationRegistry = struct {
         self.policies.deinit();
         self.policy_configurations.deinit();
         var references = self.policy_reference_configurations.valueIterator();
-        while (references.next()) |list| list.deinit();
+        while (references.next()) |list| list.deinit(self.arena.allocator());
         self.policy_reference_configurations.deinit();
         self.base_defaults.deinit();
         self.contributions.deinit();
         self.excluded_properties.deinit();
         self.agent_host_configurations.deinit();
         var nodes = self.nodes.valueIterator();
-        while (nodes.next()) |keys| keys.deinit();
+        while (nodes.next()) |keys| keys.deinit(self.arena.allocator());
         self.nodes.deinit();
-        self.property_order.deinit();
+        self.property_order.deinit(self.allocator);
         self.on_did_update_configuration.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -234,12 +234,12 @@ pub const ConfigurationRegistry = struct {
     pub fn registerConfigurationNode(self: *ConfigurationRegistry, node: ConfigurationNode) !void {
         const arena = self.arena.allocator();
         const node_entry = try self.nodes.getOrPut(try arena.dupe(u8, node.id));
-        if (!node_entry.found_existing) node_entry.value_ptr.* = std.array_list.Managed([]const u8).init(arena);
+        if (!node_entry.found_existing) node_entry.value_ptr.* = .empty;
         const section_title = try cloneOptString(arena, node.title);
         const extension_id = if (node.extension_info) |info| try arena.dupe(u8, info.id) else null;
         const extension_display_name = if (node.extension_info) |info| try cloneOptString(arena, info.display_name) else null;
         for (node.properties) |schema| {
-            try node_entry.value_ptr.append(try arena.dupe(u8, schema.key));
+            try node_entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
             if (schema.policy != null and schema.policy_reference != null) continue;
             if (schema.policy) |policy| {
                 if (self.policies.contains(policy)) continue;
@@ -248,8 +248,8 @@ pub const ConfigurationRegistry = struct {
             }
             if (schema.policy_reference) |reference| {
                 const entry = try self.policy_reference_configurations.getOrPut(try arena.dupe(u8, reference));
-                if (!entry.found_existing) entry.value_ptr.* = std.array_list.Managed([]const u8).init(arena);
-                try entry.value_ptr.append(try arena.dupe(u8, schema.key));
+                if (!entry.found_existing) entry.value_ptr.* = .empty;
+                try entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
             }
             const base_value = if (schema.default) |value| try cloneValue(arena, value) else getDefaultValue(arena, if (schema.value_types) |types| if (types.len > 0) types[0] else null else schema.value_type);
             const default_value = try cloneValue(arena, base_value);
@@ -299,7 +299,7 @@ pub const ConfigurationRegistry = struct {
             };
             if (schema.included) {
                 if (!self.properties.contains(schema.key)) {
-                    try self.property_order.append(try arena.dupe(u8, schema.key));
+                    try self.property_order.append(self.allocator, try arena.dupe(u8, schema.key));
                     try self.base_defaults.put(try arena.dupe(u8, schema.key), try cloneValue(arena, base_value));
                     try self.properties.put(try arena.dupe(u8, schema.key), property);
                 }
@@ -312,8 +312,8 @@ pub const ConfigurationRegistry = struct {
                 }
             }
         }
-        var keys = std.array_list.Managed([]const u8).init(arena);
-        for (node.properties) |schema| try keys.append(schema.key);
+        var keys: std.ArrayList([]const u8) = .empty;
+        for (node.properties) |schema| try keys.append(arena, schema.key);
         self.on_did_update_configuration.fire(keys.items) catch {};
     }
 
@@ -335,8 +335,8 @@ pub const ConfigurationRegistry = struct {
         }
         try self.contributions.append(.{ .source = source, .entries = try entries.toOwnedSlice() });
         try self.rebuildDefaults();
-        var keys = std.array_list.Managed([]const u8).init(arena);
-        for (overrides) |override_value| try keys.append(override_value.key);
+        var keys: std.ArrayList([]const u8) = .empty;
+        for (overrides) |override_value| try keys.append(arena, override_value.key);
         self.on_did_update_configuration.fire(keys.items) catch {};
     }
 
@@ -350,8 +350,8 @@ pub const ConfigurationRegistry = struct {
             if (!sameOverrides(contribution.entries, overrides)) continue;
             _ = self.contributions.orderedRemove(index);
             try self.rebuildDefaults();
-            var keys = std.array_list.Managed([]const u8).init(self.arena.allocator());
-            for (overrides) |override_value| try keys.append(override_value.key);
+            var keys: std.ArrayList([]const u8) = .empty;
+            for (overrides) |override_value| try keys.append(self.arena.allocator(), override_value.key);
             self.on_did_update_configuration.fire(keys.items) catch {};
             return;
         }
@@ -367,12 +367,12 @@ pub const ConfigurationRegistry = struct {
             entry.value_ptr.default_value_source = null;
         }
         // Drop properties that only existed because of default overrides.
-        var removals = std.array_list.Managed([]const u8).init(self.allocator);
-        defer removals.deinit();
+        var removals: std.ArrayList([]const u8) = .empty;
+        defer removals.deinit(self.allocator);
         iterator = self.properties.iterator();
         while (iterator.next()) |entry| {
             if (self.base_defaults.contains(entry.key_ptr.*)) continue;
-            try removals.append(entry.key_ptr.*);
+            try removals.append(self.allocator, entry.key_ptr.*);
         }
         for (removals.items) |key| _ = self.properties.remove(key);
 
@@ -434,8 +434,8 @@ pub const ConfigurationRegistry = struct {
         }
         var references = self.policy_reference_configurations.iterator();
         while (references.next()) |entry| {
-            var keys = std.array_list.Managed([]const u8).init(arena);
-            for (entry.value_ptr.items) |key| try keys.append(try arena.dupe(u8, key));
+            var keys: std.ArrayList([]const u8) = .empty;
+            for (entry.value_ptr.items) |key| try keys.append(arena, try arena.dupe(u8, key));
             try clone.policy_reference_configurations.put(try arena.dupe(u8, entry.key_ptr.*), keys);
         }
         var agents = self.agent_host_configurations.iterator();
@@ -444,12 +444,12 @@ pub const ConfigurationRegistry = struct {
         }
         var nodes = self.nodes.iterator();
         while (nodes.next()) |entry| {
-            var keys = std.array_list.Managed([]const u8).init(arena);
-            for (entry.value_ptr.items) |key| try keys.append(try arena.dupe(u8, key));
+            var keys: std.ArrayList([]const u8) = .empty;
+            for (entry.value_ptr.items) |key| try keys.append(arena, try arena.dupe(u8, key));
             try clone.nodes.put(try arena.dupe(u8, entry.key_ptr.*), keys);
         }
         for (self.property_order.items) |key| {
-            try clone.property_order.append(try arena.dupe(u8, key));
+            try clone.property_order.append(self.allocator, try arena.dupe(u8, key));
         }
         for (self.contributions.items) |contribution| {
             var entries = std.array_list.Managed(DefaultOverride).init(arena);
@@ -491,14 +491,14 @@ pub const ConfigurationRegistry = struct {
         // Rebind them to the (moved) arena so their allocator context is valid.
         var references = self.policy_reference_configurations.valueIterator();
         while (references.next()) |list| {
-            var rebound = std.array_list.Managed([]const u8).init(self.arena.allocator());
-            for (list.items) |key| try rebound.append(key);
+            var rebound: std.ArrayList([]const u8) = .empty;
+            for (list.items) |key| try rebound.append(self.arena.allocator(), key);
             list.* = rebound;
         }
         var nodes = self.nodes.valueIterator();
         while (nodes.next()) |list| {
-            var rebound = std.array_list.Managed([]const u8).init(self.arena.allocator());
-            for (list.items) |key| try rebound.append(key);
+            var rebound: std.ArrayList([]const u8) = .empty;
+            for (list.items) |key| try rebound.append(self.arena.allocator(), key);
             list.* = rebound;
         }
         self.allocator.destroy(clone);
@@ -517,13 +517,13 @@ pub const ConfigurationRegistry = struct {
         self.policies.deinit();
         self.policy_configurations.deinit();
         var references = self.policy_reference_configurations.valueIterator();
-        while (references.next()) |list| list.deinit();
+        while (references.next()) |list| list.deinit(self.arena.allocator());
         self.policy_reference_configurations.deinit();
         self.agent_host_configurations.deinit();
         var nodes = self.nodes.valueIterator();
-        while (nodes.next()) |keys| keys.deinit();
+        while (nodes.next()) |keys| keys.deinit(self.arena.allocator());
         self.nodes.deinit();
-        self.property_order.deinit();
+        self.property_order.deinit(self.allocator);
         self.contributions.deinit();
         self.arena.deinit();
         self.properties = std.StringHashMap(Property).init(self.allocator);
@@ -531,10 +531,10 @@ pub const ConfigurationRegistry = struct {
         self.base_defaults = std.StringHashMap(std.json.Value).init(self.allocator);
         self.policies = std.StringHashMap(void).init(self.allocator);
         self.policy_configurations = std.StringHashMap([]const u8).init(self.allocator);
-        self.policy_reference_configurations = std.StringHashMap(std.array_list.Managed([]const u8)).init(self.allocator);
+        self.policy_reference_configurations = std.StringHashMap(std.ArrayList([]const u8)).init(self.allocator);
         self.agent_host_configurations = std.StringHashMap(AgentHostConfig).init(self.allocator);
-        self.nodes = std.StringHashMap(std.array_list.Managed([]const u8)).init(self.allocator);
-        self.property_order = std.array_list.Managed([]const u8).init(self.allocator);
+        self.nodes = std.StringHashMap(std.ArrayList([]const u8)).init(self.allocator);
+        self.property_order = .empty;
         self.contributions = std.array_list.Managed(Contribution).init(self.allocator);
         self.defaults = std.array_list.Managed(*ConfigurationModel).init(self.allocator);
         self.arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -643,21 +643,21 @@ pub const ConfigurationRegistry = struct {
             _ = self.base_defaults.remove(key);
         }
         var agents = self.agent_host_configurations.iterator();
-        var removed_agents = std.array_list.Managed([]const u8).init(self.allocator);
-        defer removed_agents.deinit();
+        var removed_agents: std.ArrayList([]const u8) = .empty;
+        defer removed_agents.deinit(self.allocator);
         while (agents.next()) |entry| {
             for (keys.items) |key| {
-                if (std.mem.eql(u8, entry.value_ptr.key, key)) removed_agents.append(entry.key_ptr.*) catch break;
+                if (std.mem.eql(u8, entry.value_ptr.key, key)) removed_agents.append(self.allocator, entry.key_ptr.*) catch break;
             }
         }
         for (removed_agents.items) |key| _ = self.agent_host_configurations.remove(key);
         // Policy owner entries and reference keys point at this node's settings.
-        var removed_policies = std.array_list.Managed([]const u8).init(self.allocator);
-        defer removed_policies.deinit();
+        var removed_policies: std.ArrayList([]const u8) = .empty;
+        defer removed_policies.deinit(self.allocator);
         var owners = self.policy_configurations.iterator();
         while (owners.next()) |entry| {
             for (keys.items) |key| {
-                if (std.mem.eql(u8, entry.value_ptr.*, key)) removed_policies.append(entry.key_ptr.*) catch break;
+                if (std.mem.eql(u8, entry.value_ptr.*, key)) removed_policies.append(self.allocator, entry.key_ptr.*) catch break;
             }
         }
         for (removed_policies.items) |policy| {
@@ -705,7 +705,7 @@ pub const ConfigurationRegistry = struct {
         return &self.policy_configurations;
     }
 
-    pub fn getPolicyReferenceConfigurations(self: *ConfigurationRegistry) *std.StringHashMap(std.array_list.Managed([]const u8)) {
+    pub fn getPolicyReferenceConfigurations(self: *ConfigurationRegistry) *std.StringHashMap(std.ArrayList([]const u8)) {
         return &self.policy_reference_configurations;
     }
 

@@ -117,7 +117,7 @@ pub const SelectionSource = enum {
 const freeDocumentLines = documents_and_editors.freeLines;
 const utf16ColumnInLines = documents_and_editors.utf16ColumnForLines;
 
-fn applyChangeToDocumentLines(allocator: Allocator, lines: *std.array_list.Managed([]u8), change: LastContentChange) !void {
+fn applyChangeToDocumentLines(allocator: Allocator, lines: *std.ArrayList([]u8), change: LastContentChange) !void {
     try documents_and_editors.applyLineChange(allocator, lines, change.range, change.text);
 }
 
@@ -2881,14 +2881,14 @@ fn selectionLines(editor: *Editor, object: ?std.json.ObjectMap) ![]usize {
     if (object) |map| {
         if (map.get("selectionLines")) |value| {
             if (value == .array) {
-                var result = std.array_list.Managed(usize).init(editor.allocator);
-                errdefer result.deinit();
+                var result: std.ArrayList(usize) = .empty;
+                errdefer result.deinit(editor.allocator);
                 for (value.array.items) |item| {
                     if (item != .integer or item.integer < 0) continue;
-                    try result.append(@min(@as(usize, @intCast(item.integer)) + 1, editor.model.getLineCount()));
+                    try result.append(editor.allocator, @min(@as(usize, @intCast(item.integer)) + 1, editor.model.getLineCount()));
                 }
-                if (result.items.len > 0) return try result.toOwnedSlice();
-                result.deinit();
+                if (result.items.len > 0) return try result.toOwnedSlice(editor.allocator);
+                result.deinit(editor.allocator);
             }
         }
     }
@@ -9458,8 +9458,8 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "extension host document mirror keeps UTF-16 deletion ranges valid" {
             const allocator = std.testing.allocator;
-            var lines = std.array_list.Managed([]u8).init(allocator);
-            try lines.append(try allocator.dupe(u8, "é}"));
+            var lines: std.ArrayList([]u8) = .empty;
+            try lines.append(allocator, try allocator.dupe(u8, "é}"));
             defer freeDocumentLines(allocator, &lines);
 
             // `é` is two UTF-8 bytes but one UTF-16 code unit: deleting `}` is byte

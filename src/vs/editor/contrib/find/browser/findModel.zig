@@ -589,7 +589,7 @@ pub const FindModel = struct {
         try self.editor.setSelections(selections);
     }
 
-    fn findMatches(self: *FindModel, scopes: ?[]Range, capture_matches: bool, limit: usize) !std.array_list.Managed(FindMatch) {
+    fn findMatches(self: *FindModel, scopes: ?[]Range, capture_matches: bool, limit: usize) !std.ArrayList(FindMatch) {
         return self.editor.model.findMatches(
             self.state.search_string,
             scopes,
@@ -601,11 +601,8 @@ pub const FindModel = struct {
         );
     }
 
-    fn freeMatches(self: *FindModel, matches: *std.array_list.Managed(FindMatch)) void {
-        for (matches.items) |*match| {
-            match.free(self.allocator);
-        }
-        matches.deinit();
+    fn freeMatches(self: *FindModel, matches: *std.ArrayList(FindMatch)) void {
+        FindMatch.freeList(matches, self.editor.model.getAllocator());
     }
 
     fn notifyDecorations(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {

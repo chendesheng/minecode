@@ -73,7 +73,7 @@ pub const KeybindingResolver = struct {
     defaultBoundCommands: std.StringHashMap(bool),
     map: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
     lookupMap: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
-    ownedKeys: ArrayList([]u8),
+    ownedKeys: std.ArrayList([]u8),
 
     pub fn init(allocator: Allocator, default_keybindings: ItemList, overrides: ItemList) !KeybindingResolver {
         var combined = ArrayList(?*const ResolvedKeybindingItem).init(allocator);
@@ -97,7 +97,7 @@ pub const KeybindingResolver = struct {
             .defaultBoundCommands = std.StringHashMap(bool).init(allocator),
             .map = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
             .lookupMap = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
-            .ownedKeys = ArrayList([]u8).init(allocator),
+            .ownedKeys = .empty,
         };
         errdefer resolver.deinit();
 
@@ -130,7 +130,7 @@ pub const KeybindingResolver = struct {
         self.lookupMap.deinit();
 
         for (self.ownedKeys.items) |key| self.allocator.free(key);
-        self.ownedKeys.deinit();
+        self.ownedKeys.deinit(self.allocator);
 
         self.defaultBoundCommands.deinit();
         self.allocator.free(self.keybindings);
@@ -143,10 +143,10 @@ pub const KeybindingResolver = struct {
         current_chords: []const []const u8,
         keypress: []const u8,
     ) !ResolutionResult {
-        var pressed = ArrayList([]const u8).init(self.allocator);
-        defer pressed.deinit();
-        try pressed.appendSlice(current_chords);
-        try pressed.append(keypress);
+        var pressed: std.ArrayList([]const u8) = .empty;
+        defer pressed.deinit(self.allocator);
+        try pressed.appendSlice(self.allocator, current_chords);
+        try pressed.append(self.allocator, keypress);
 
         const kb_candidates = self.map.get(pressed.items[0]) orelse return no_matching_kb;
 
@@ -225,7 +225,7 @@ pub const KeybindingResolver = struct {
     fn internKey(self: *KeybindingResolver, key: []const u8) ![]const u8 {
         const copy = try self.allocator.dupe(u8, key);
         errdefer self.allocator.free(copy);
-        try self.ownedKeys.append(copy);
+        try self.ownedKeys.append(self.allocator, copy);
         return copy;
     }
 

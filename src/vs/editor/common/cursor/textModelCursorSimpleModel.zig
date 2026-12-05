@@ -4,7 +4,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const Position = @import("../core/position.zig").Position;
 const PositionAffinity = @import("../model.zig").PositionAffinity;
 const TextModel = @import("../model/textModel.zig").TextModel;
@@ -12,18 +11,20 @@ const cursorCommon = @import("../cursorCommon.zig");
 const ICursorSimpleModel = cursorCommon.ICursorSimpleModel;
 
 pub const TextModelCursorSimpleModel = struct {
+    allocator: Allocator,
     model: *TextModel,
-    line_buffer: ArrayList(u8),
+    line_buffer: std.ArrayList(u8),
 
     pub fn init(allocator: Allocator, model: *TextModel) TextModelCursorSimpleModel {
         return .{
+            .allocator = allocator,
             .model = model,
-            .line_buffer = ArrayList(u8).init(allocator),
+            .line_buffer = .empty,
         };
     }
 
     pub fn deinit(self: *TextModelCursorSimpleModel) void {
-        self.line_buffer.deinit();
+        self.line_buffer.deinit(self.allocator);
     }
 
     fn fromContext(context: *anyopaque) *TextModelCursorSimpleModel {
@@ -39,7 +40,7 @@ pub const TextModelCursorSimpleModel = struct {
         self.line_buffer.clearRetainingCapacity();
         const line = self.model.getLineContent(lineNumber) catch return "";
         defer line.deinit();
-        self.line_buffer.appendSlice(line.items) catch return self.line_buffer.items;
+        self.line_buffer.appendSlice(self.allocator, line.items) catch return self.line_buffer.items;
         return self.line_buffer.items;
     }
 

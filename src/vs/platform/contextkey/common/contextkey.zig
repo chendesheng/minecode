@@ -116,74 +116,74 @@ pub const Expr = union(ExprType) {
     }
 
     pub fn serialize(self: *const Expr, allocator: Allocator) Allocator.Error![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
-        try self.appendSerialized(&result);
-        return result.toOwnedSlice();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
+        try self.appendSerialized(allocator, &result);
+        return result.toOwnedSlice(allocator);
     }
 
-    fn appendSerialized(self: *const Expr, result: *ArrayList(u8)) Allocator.Error!void {
+    fn appendSerialized(self: *const Expr, list_allocator: std.mem.Allocator, result: *std.ArrayList(u8)) Allocator.Error!void {
         switch (self.*) {
-            .False => try result.appendSlice("false"),
-            .True => try result.appendSlice("true"),
-            .Defined => |key| try result.appendSlice(key),
+            .False => try result.appendSlice(list_allocator, "false"),
+            .True => try result.appendSlice(list_allocator, "true"),
+            .Defined => |key| try result.appendSlice(list_allocator, key),
             .Not => |key| {
-                try result.append('!');
-                try result.appendSlice(key);
+                try result.append(list_allocator, '!');
+                try result.appendSlice(list_allocator, key);
             },
-            .Equals => |entry| try appendKeyValue(result, entry, "=="),
-            .NotEquals => |entry| try appendKeyValue(result, entry, "!="),
-            .And => |items| try appendJoined(result, items, " && "),
-            .Regex => |entry| try appendRegex(result, entry, "=~"),
-            .NotRegex => |entry| try appendRegex(result, entry, "!~"),
-            .Or => |items| try appendJoined(result, items, " || "),
+            .Equals => |entry| try appendKeyValue(list_allocator, result, entry, "=="),
+            .NotEquals => |entry| try appendKeyValue(list_allocator, result, entry, "!="),
+            .And => |items| try appendJoined(list_allocator, result, items, " && "),
+            .Regex => |entry| try appendRegex(list_allocator, result, entry, "=~"),
+            .NotRegex => |entry| try appendRegex(list_allocator, result, entry, "!~"),
+            .Or => |items| try appendJoined(list_allocator, result, items, " || "),
             .In => |entry| {
-                try result.appendSlice(entry.key);
-                try result.appendSlice(" in '");
-                try result.appendSlice(entry.value_key);
-                try result.append('\'');
+                try result.appendSlice(list_allocator, entry.key);
+                try result.appendSlice(list_allocator, " in '");
+                try result.appendSlice(list_allocator, entry.value_key);
+                try result.append(list_allocator, '\'');
             },
             .NotIn => |entry| {
-                try result.appendSlice(entry.key);
-                try result.appendSlice(" not in '");
-                try result.appendSlice(entry.value_key);
-                try result.append('\'');
+                try result.appendSlice(list_allocator, entry.key);
+                try result.appendSlice(list_allocator, " not in '");
+                try result.appendSlice(list_allocator, entry.value_key);
+                try result.append(list_allocator, '\'');
             },
-            .Greater => |entry| try appendNumber(result, entry, ">"),
-            .GreaterEquals => |entry| try appendNumber(result, entry, ">="),
-            .Smaller => |entry| try appendNumber(result, entry, "<"),
-            .SmallerEquals => |entry| try appendNumber(result, entry, "<="),
+            .Greater => |entry| try appendNumber(list_allocator, result, entry, ">"),
+            .GreaterEquals => |entry| try appendNumber(list_allocator, result, entry, ">="),
+            .Smaller => |entry| try appendNumber(list_allocator, result, entry, "<"),
+            .SmallerEquals => |entry| try appendNumber(list_allocator, result, entry, "<="),
         }
     }
 
     /// The caller owns the outer slice; the key strings are borrowed.
     pub fn keys(self: *const Expr, allocator: Allocator) Allocator.Error![]const []const u8 {
-        var result = ArrayList([]const u8).init(allocator);
-        errdefer result.deinit();
-        try self.appendKeys(&result);
-        return result.toOwnedSlice();
+        var result: std.ArrayList([]const u8) = .empty;
+        errdefer result.deinit(allocator);
+        try self.appendKeys(allocator, &result);
+        return result.toOwnedSlice(allocator);
     }
 
-    fn appendKeys(self: *const Expr, result: *ArrayList([]const u8)) Allocator.Error!void {
+    fn appendKeys(self: *const Expr, allocator: std.mem.Allocator, result: *std.ArrayList([]const u8)) Allocator.Error!void {
         switch (self.*) {
             .False, .True => {},
-            .Defined => |key| try result.append(key),
-            .Not => |key| try result.append(key),
-            .Equals => |entry| try result.append(entry.key),
-            .NotEquals => |entry| try result.append(entry.key),
-            .And => |items| for (items) |item| try item.appendKeys(result),
-            .Regex => |entry| try result.append(entry.key),
-            .NotRegex => |entry| try result.append(entry.key),
-            .Or => |items| for (items) |item| try item.appendKeys(result),
+            .Defined => |key| try result.append(allocator, key),
+            .Not => |key| try result.append(allocator, key),
+            .Equals => |entry| try result.append(allocator, entry.key),
+            .NotEquals => |entry| try result.append(allocator, entry.key),
+            .And => |items| for (items) |item| try item.appendKeys(allocator, result),
+            .Regex => |entry| try result.append(allocator, entry.key),
+            .NotRegex => |entry| try result.append(allocator, entry.key),
+            .Or => |items| for (items) |item| try item.appendKeys(allocator, result),
             .In => |entry| {
-                try result.append(entry.key);
-                try result.append(entry.value_key);
+                try result.append(allocator, entry.key);
+                try result.append(allocator, entry.value_key);
             },
             .NotIn => |entry| {
-                try result.append(entry.key);
-                try result.append(entry.value_key);
+                try result.append(allocator, entry.key);
+                try result.append(allocator, entry.value_key);
             },
-            .Greater, .GreaterEquals, .Smaller, .SmallerEquals => |entry| try result.append(entry.key),
+            .Greater, .GreaterEquals, .Smaller, .SmallerEquals => |entry| try result.append(allocator, entry.key),
         }
     }
 
@@ -697,44 +697,44 @@ fn cmpExpressionLists(a: []const *const Expr, b: []const *const Expr) i32 {
     return 0;
 }
 
-fn appendJoined(result: *ArrayList(u8), items: []const *const Expr, separator: []const u8) Allocator.Error!void {
+fn appendJoined(list_allocator: std.mem.Allocator, result: *std.ArrayList(u8), items: []const *const Expr, separator: []const u8) Allocator.Error!void {
     for (items, 0..) |item, index| {
-        if (index > 0) try result.appendSlice(separator);
-        try item.appendSerialized(result);
+        if (index > 0) try result.appendSlice(list_allocator, separator);
+        try item.appendSerialized(list_allocator, result);
     }
 }
 
-fn appendKeyValue(result: *ArrayList(u8), entry: KeyValue, operator: []const u8) Allocator.Error!void {
-    try result.appendSlice(entry.key);
-    try result.appendSlice(" ");
-    try result.appendSlice(operator);
-    try result.appendSlice(" '");
-    try appendValue(result, entry.value);
-    try result.append('\'');
+fn appendKeyValue(list_allocator: std.mem.Allocator, result: *std.ArrayList(u8), entry: KeyValue, operator: []const u8) Allocator.Error!void {
+    try result.appendSlice(list_allocator, entry.key);
+    try result.appendSlice(list_allocator, " ");
+    try result.appendSlice(list_allocator, operator);
+    try result.appendSlice(list_allocator, " '");
+    try appendValue(list_allocator, result, entry.value);
+    try result.append(list_allocator, '\'');
 }
 
-fn appendNumber(result: *ArrayList(u8), entry: NumericValue, operator: []const u8) Allocator.Error!void {
-    try result.appendSlice(entry.key);
-    try result.append(' ');
-    try result.appendSlice(operator);
-    try result.append(' ');
-    try appendValue(result, entry.value);
+fn appendNumber(list_allocator: Allocator, result: *std.ArrayList(u8), entry: NumericValue, operator: []const u8) Allocator.Error!void {
+    try result.appendSlice(list_allocator, entry.key);
+    try result.append(list_allocator, ' ');
+    try result.appendSlice(list_allocator, operator);
+    try result.append(list_allocator, ' ');
+    try appendValue(list_allocator, result, entry.value);
 }
 
-fn appendValue(result: *ArrayList(u8), value: ContextKeyValue) Allocator.Error!void {
+fn appendValue(list_allocator: std.mem.Allocator, result: *std.ArrayList(u8), value: ContextKeyValue) Allocator.Error!void {
     switch (value) {
-        .null_value => try result.appendSlice("null"),
-        .undefined_value => try result.appendSlice("undefined"),
-        .boolean => |boolean| try result.appendSlice(if (boolean) "true" else "false"),
-        .number => |number| try result.print("{d}", .{number}),
-        .string => |string| try result.appendSlice(string),
+        .null_value => try result.appendSlice(list_allocator, "null"),
+        .undefined_value => try result.appendSlice(list_allocator, "undefined"),
+        .boolean => |boolean| try result.appendSlice(list_allocator, if (boolean) "true" else "false"),
+        .number => |number| try result.print(list_allocator, "{d}", .{number}),
+        .string => |string| try result.appendSlice(list_allocator, string),
         .array => |values| {
             for (values, 0..) |item, index| {
-                if (index > 0) try result.append(',');
-                try appendValue(result, item);
+                if (index > 0) try result.append(list_allocator, ',');
+                try appendValue(list_allocator, result, item);
             }
         },
-        .object => try result.appendSlice("[object Object]"),
+        .object => try result.appendSlice(list_allocator, "[object Object]"),
     }
 }
 
@@ -853,31 +853,31 @@ fn valueAsString(value: ContextKeyValue, buffer: *[64]u8) ?[]const u8 {
     };
 }
 
-fn appendRegex(result: *ArrayList(u8), entry: RegexValue, operator: []const u8) !void {
-    try result.appendSlice(entry.key);
-    try result.append(' ');
-    try result.appendSlice(operator);
-    try result.appendSlice(" /");
-    try appendRegexSource(result, entry.source);
-    try result.append('/');
-    try result.appendSlice(entry.flags);
+fn appendRegex(list_allocator: std.mem.Allocator, result: *std.ArrayList(u8), entry: RegexValue, operator: []const u8) !void {
+    try result.appendSlice(list_allocator, entry.key);
+    try result.append(list_allocator, ' ');
+    try result.appendSlice(list_allocator, operator);
+    try result.appendSlice(list_allocator, " /");
+    try appendRegexSource(list_allocator, result, entry.source);
+    try result.append(list_allocator, '/');
+    try result.appendSlice(list_allocator, entry.flags);
 }
 
 /// JS `RegExp.source` escapes unescaped slashes.
-fn appendRegexSource(result: *ArrayList(u8), source: []const u8) !void {
+fn appendRegexSource(list_allocator: Allocator, result: *std.ArrayList(u8), source: []const u8) !void {
     var index: usize = 0;
     while (index < source.len) {
         const character = source[index];
         if (character == '\\' and index + 1 < source.len) {
-            try result.append(character);
-            try result.append(source[index + 1]);
+            try result.append(list_allocator, character);
+            try result.append(list_allocator, source[index + 1]);
             index += 2;
             continue;
         }
         if (character == '/') {
-            try result.appendSlice("\\/");
+            try result.appendSlice(list_allocator, "\\/");
         } else {
-            try result.append(character);
+            try result.append(list_allocator, character);
         }
         index += 1;
     }
@@ -1147,9 +1147,9 @@ pub const Parser = struct {
 
         switch (token.type) {
             .RegexStr, .Error => {
-                var reconstruction = ArrayList(u8).init(self.allocator);
-                defer reconstruction.deinit();
-                try reconstruction.appendSlice(token.lexeme);
+                var reconstruction: std.ArrayList(u8) = .empty;
+                defer reconstruction.deinit(self.allocator);
+                try reconstruction.appendSlice(self.allocator, token.lexeme);
                 _ = self.advance();
 
                 var following = self.peek();
@@ -1172,7 +1172,7 @@ pub const Parser = struct {
                         else => {},
                     }
                     if (paren_balance < 0) break;
-                    try reconstruction.appendSlice(scanner_module.getLexeme(following));
+                    try reconstruction.appendSlice(self.allocator, scanner_module.getLexeme(following));
                     _ = self.advance();
                     following = self.peek();
                 }

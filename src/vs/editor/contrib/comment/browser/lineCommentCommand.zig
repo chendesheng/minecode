@@ -47,11 +47,11 @@ const PreflightData = struct {
     supported: bool,
     should_remove_comments: bool = false,
     lines: ArrayList(ILinePreflightData),
-    line_contents: ArrayList([]const u8),
+    line_contents: std.ArrayList([]const u8),
 
     fn deinit(self: *PreflightData) void {
+        self.line_contents.deinit(self.lines.allocator);
         self.lines.deinit();
-        self.line_contents.deinit();
     }
 };
 
@@ -116,7 +116,7 @@ pub const LineCommentCommand = struct {
         var data = PreflightData{
             .supported = true,
             .lines = ArrayList(ILinePreflightData).init(arena),
-            .line_contents = ArrayList([]const u8).init(arena),
+            .line_contents = .empty,
         };
         errdefer data.deinit();
 
@@ -125,7 +125,7 @@ pub const LineCommentCommand = struct {
             const line = try model.getLineContent(line_number);
             defer line.deinit();
             const content = try arena.dupe(u8, line.items);
-            try data.line_contents.append(content);
+            try data.line_contents.append(arena, content);
             try data.lines.append(.{
                 .ignore = false,
                 .comment_str = comment_str,
@@ -207,7 +207,7 @@ pub const LineCommentCommand = struct {
         var data = (try gatherPreflightCommentStrings(arena, self, model, start_line_number, end_line_number)) orelse PreflightData{
             .supported = false,
             .lines = ArrayList(ILinePreflightData).init(arena),
-            .line_contents = ArrayList([]const u8).init(arena),
+            .line_contents = .empty,
         };
         if (!data.supported) return data;
 
@@ -296,9 +296,9 @@ pub const LineCommentCommand = struct {
                 if (line_data.ignore) continue;
                 line_data.comment_str_offset = insertion_points[i].comment_str_offset;
 
-                var text = ArrayList(u8).init(arena);
-                try text.appendSlice(line_data.comment_str);
-                if (self.insert_space) try text.append(' ');
+                var text: std.ArrayList(u8) = .empty;
+                try text.appendSlice(arena, line_data.comment_str);
+                if (self.insert_space) try text.append(arena, ' ');
 
                 const range = Range.init(
                     s.startLineNumber + i,

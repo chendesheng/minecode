@@ -158,10 +158,10 @@ pub fn escapeExcludeException(allocator: Allocator, pattern: []const u8) ![]u8 {
 /// `!`-prefixed patterns, without the prefix and without a trailing slash.
 /// The returned slice and each item are owned by `allocator`.
 pub fn getExcludeExceptions(allocator: Allocator, entries: []const ExcludeEntry) ![][]const u8 {
-    var list = std.array_list.Managed([]const u8).init(allocator);
+    var list: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (list.items) |item| allocator.free(item);
-        list.deinit();
+        list.deinit(allocator);
     }
     for (entries) |entry| {
         if (!entry.enabled or entry.when != null) continue;
@@ -170,9 +170,9 @@ pub fn getExcludeExceptions(allocator: Allocator, entries: []const ExcludeEntry)
         var pattern = std.mem.trim(u8, raw[1..], " \t\r\n");
         pattern = std.mem.trimEnd(u8, pattern, "/\\");
         if (pattern.len == 0 or isAbsolutePattern(pattern)) continue;
-        try list.append(try allocator.dupe(u8, pattern));
+        try list.append(allocator, try allocator.dupe(u8, pattern));
     }
-    return list.toOwnedSlice();
+    return list.toOwnedSlice(allocator);
 }
 
 fn isAbsolutePattern(pattern: []const u8) bool {
@@ -240,7 +240,7 @@ pub const ParsedExcludeExpression = struct {
         errdefer arena.deinit();
         const arena_allocator = arena.allocator();
 
-        var exclude_patterns = std.array_list.Managed([]const u8).init(arena_allocator);
+        var exclude_patterns: std.ArrayList([]const u8) = .empty;
         var sibling_rules = std.array_list.Managed(SiblingRule).init(arena_allocator);
         for (entries) |entry| {
             if (!entry.enabled) continue;
@@ -253,7 +253,7 @@ pub const ParsedExcludeExpression = struct {
                     .when = try arena_allocator.dupe(u8, when),
                 });
             } else {
-                try exclude_patterns.append(try arena_allocator.dupe(u8, pattern));
+                try exclude_patterns.append(arena_allocator, try arena_allocator.dupe(u8, pattern));
             }
         }
         const matches_exclude = try Expression.init(arena_allocator, exclude_patterns.items, options);
@@ -271,10 +271,11 @@ pub const ParsedExcludeExpression = struct {
             .trim_for_exclusions = false,
         });
 
-        var exception_expression_patterns = std.array_list.Managed([]const u8).init(arena_allocator);
+        var exception_expression_patterns: std.ArrayList([]const u8) = .empty;
         for (exceptions) |exception| {
-            try exception_expression_patterns.append(exception);
+            try exception_expression_patterns.append(arena_allocator, exception);
             try exception_expression_patterns.append(
+                arena_allocator,
                 try std.fmt.allocPrint(arena_allocator, "{s}/**", .{exception}),
             );
         }
@@ -283,10 +284,10 @@ pub const ParsedExcludeExpression = struct {
             .trim_for_exclusions = false,
         });
 
-        var skipped_folders = std.array_list.Managed([]const u8).init(arena_allocator);
+        var skipped_folders: std.ArrayList([]const u8) = .empty;
         for ([_][]const u8{ ".git", ".svn", ".hg", ".jj" }) |folder| {
             if (!patternNamesFolder(exception_patterns_expression.patterns, folder)) {
-                try skipped_folders.append(folder);
+                try skipped_folders.append(arena_allocator, folder);
             }
         }
 
@@ -721,12 +722,12 @@ fn normalizePatternSeparators(arena: Allocator, pattern: []const u8) ![]const u8
 }
 
 fn splitSegments(arena: Allocator, pattern: []const u8) ![]const []const u8 {
-    var segments = std.array_list.Managed([]const u8).init(arena);
+    var segments: std.ArrayList([]const u8) = .empty;
     var start: usize = 0;
     var index: usize = 0;
     while (index <= pattern.len) : (index += 1) {
         if (index == pattern.len or isSeparator(pattern[index])) {
-            try segments.append(pattern[start..index]);
+            try segments.append(arena, pattern[start..index]);
             start = index + 1;
         }
     }
@@ -736,7 +737,7 @@ fn splitSegments(arena: Allocator, pattern: []const u8) ![]const []const u8 {
     if (segments.items.len > 1 and segments.items[segments.items.len - 1].len == 0) {
         segments.items.len -= 1;
     }
-    return try segments.toOwnedSlice();
+    return try segments.toOwnedSlice(arena);
 }
 
 fn matchSegments(

@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const LanguageConfiguration = @import("../../../../common/languages/languageConfiguration.zig");
 const CharacterPair = LanguageConfiguration.CharacterPair;
 const brackets_mod = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/brackets.zig");
@@ -45,7 +44,7 @@ test "brackets: Basic" {
     var brackets = try buildLanguageBrackets(allocator, config);
     defer {
         brackets.defs.deinit();
-        brackets.all.deinit();
+        brackets.all.deinit(allocator);
     }
 
     var ids = StringIdProvider.init(allocator);
@@ -90,11 +89,11 @@ test "brackets: Basic" {
         const bracket_key = keyForId(&ids, token.bracket_id).?;
         try std.testing.expectEqualStrings(want.bracket_key, bracket_key[language.len + 3 ..]);
 
-        var actual_keys = ArrayList([]const u8).init(allocator);
-        defer actual_keys.deinit();
+        var actual_keys: std.ArrayList([]const u8) = .empty;
+        defer actual_keys.deinit(allocator);
         var it = ids.ids.iterator();
         while (it.next()) |entry| {
-            if (token.bracket_ids.has(entry.value_ptr.*)) try actual_keys.append(entry.key_ptr.*[language.len + 3 ..]);
+            if (token.bracket_ids.has(entry.value_ptr.*)) try actual_keys.append(allocator, entry.key_ptr.*[language.len + 3 ..]);
         }
         try std.testing.expectEqual(want.bracket_keys.len, actual_keys.items.len);
         for (want.bracket_keys) |key| {

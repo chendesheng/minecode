@@ -14,13 +14,13 @@ pub fn escapeNonWindowsPath(
     path: []const u8,
     shell_type: ?terminal.TerminalShellType,
 ) ![]u8 {
-    var escaped: std.array_list.Managed(u8) = .init(allocator);
-    defer escaped.deinit();
+    var escaped: std.ArrayList(u8) = .empty;
+    defer escaped.deinit(allocator);
     for (path) |ch| {
         switch (ch) {
-            '\\' => try escaped.appendSlice("\\\\"),
+            '\\' => try escaped.appendSlice(allocator, "\\\\"),
             '`', '$', '|', '&', '>', '~', '#', '!', '^', '*', ';', '<' => {},
-            else => try escaped.append(ch),
+            else => try escaped.append(allocator, ch),
         }
     }
     const value = escaped.items;
@@ -40,82 +40,82 @@ pub fn escapeNonWindowsPath(
 fn quotePosix(allocator: Allocator, value: []const u8) ![]u8 {
     const has_single = std.mem.indexOfScalar(u8, value, '\'') != null;
     const has_double = std.mem.indexOfScalar(u8, value, '"') != null;
-    var out: std.array_list.Managed(u8) = .init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
     if (has_single and has_double) {
-        try out.appendSlice("$'");
+        try out.appendSlice(allocator, "$'");
         for (value) |ch| {
-            if (ch == '\'') try out.append('\\');
-            try out.append(ch);
+            if (ch == '\'') try out.append(allocator, '\\');
+            try out.append(allocator, ch);
         }
-        try out.append('\'');
+        try out.append(allocator, '\'');
     } else {
-        try out.append('\'');
+        try out.append(allocator, '\'');
         if (has_single) {
             for (value) |ch| {
-                if (ch == '\'') try out.append('\\');
-                try out.append(ch);
+                if (ch == '\'') try out.append(allocator, '\\');
+                try out.append(allocator, ch);
             }
         } else {
-            try out.appendSlice(value);
+            try out.appendSlice(allocator, value);
         }
-        try out.append('\'');
+        try out.append(allocator, '\'');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn quoteFish(allocator: Allocator, value: []const u8) ![]u8 {
     const has_single = std.mem.indexOfScalar(u8, value, '\'') != null;
     const has_double = std.mem.indexOfScalar(u8, value, '"') != null;
-    var out: std.array_list.Managed(u8) = .init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
     if (has_single and has_double) {
-        try out.append('"');
+        try out.append(allocator, '"');
         for (value) |ch| {
-            if (ch == '"') try out.append('\\');
-            try out.append(ch);
+            if (ch == '"') try out.append(allocator, '\\');
+            try out.append(allocator, ch);
         }
-        try out.append('"');
+        try out.append(allocator, '"');
     } else if (has_single) {
-        try out.append('\'');
+        try out.append(allocator, '\'');
         for (value) |ch| {
-            if (ch == '\'') try out.append('\\');
-            try out.append(ch);
+            if (ch == '\'') try out.append(allocator, '\\');
+            try out.append(allocator, ch);
         }
-        try out.append('\'');
+        try out.append(allocator, '\'');
     } else {
-        try out.append('\'');
-        try out.appendSlice(value);
-        try out.append('\'');
+        try out.append(allocator, '\'');
+        try out.appendSlice(allocator, value);
+        try out.append(allocator, '\'');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn quotePowerShell(allocator: Allocator, value: []const u8) ![]u8 {
     const has_single = std.mem.indexOfScalar(u8, value, '\'') != null;
     const has_double = std.mem.indexOfScalar(u8, value, '"') != null;
-    var out: std.array_list.Managed(u8) = .init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
     if (has_single and has_double) {
-        try out.append('"');
+        try out.append(allocator, '"');
         for (value) |ch| {
-            if (ch == '"') try out.append('`');
-            try out.append(ch);
+            if (ch == '"') try out.append(allocator, '`');
+            try out.append(allocator, ch);
         }
-        try out.append('"');
+        try out.append(allocator, '"');
     } else if (has_single) {
-        try out.append('\'');
+        try out.append(allocator, '\'');
         for (value) |ch| {
-            if (ch == '\'') try out.append('\'');
-            try out.append(ch);
+            if (ch == '\'') try out.append(allocator, '\'');
+            try out.append(allocator, ch);
         }
-        try out.append('\'');
+        try out.append(allocator, '\'');
     } else {
-        try out.append('\'');
-        try out.appendSlice(value);
-        try out.append('\'');
+        try out.append(allocator, '\'');
+        try out.appendSlice(allocator, value);
+        try out.append(allocator, '\'');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 /// Collapses the user's home directory into `~` for a shorter terminal title.
@@ -138,16 +138,16 @@ pub fn collapseTildePath(
 
     const match = indexOfNormalized(path_value, home) orelse
         return allocator.dupe(u8, path_value);
-    var out: std.array_list.Managed(u8) = .init(allocator);
-    defer out.deinit();
-    try out.append('~');
-    try out.appendSlice(separator);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try out.append(allocator, '~');
+    try out.appendSlice(allocator, separator);
     const rest = if (match + home.len < path_value.len)
         path_value[match + home.len + 1 ..]
     else
         "";
-    try out.appendSlice(rest);
-    return out.toOwnedSlice();
+    try out.appendSlice(allocator, rest);
+    return out.toOwnedSlice(allocator);
 }
 
 fn isSeparator(ch: u8) bool {

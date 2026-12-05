@@ -125,45 +125,45 @@ fn buildImageLink(allocator: Allocator, uri: URI, alt: []const u8, width: usize)
     const path = try uri.toString(allocator);
     const path_with_width = try std.fmt.allocPrint(allocator, "{s}|width={d}", .{ path, width });
 
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice("[![");
-    try out.appendSlice(alt);
-    try out.appendSlice("](");
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "[![");
+    try out.appendSlice(allocator, alt);
+    try out.appendSlice(allocator, "](");
     try appendBracketPath(allocator, &out, path_with_width);
-    try out.appendSlice(")](");
+    try out.appendSlice(allocator, ")](");
     try appendBracketPath(allocator, &out, path);
-    try out.append(')');
-    return out.toOwnedSlice();
+    try out.append(allocator, ')');
+    return out.toOwnedSlice(allocator);
 }
 
 fn buildVideo(allocator: Allocator, uri: URI, width: usize) ![]const u8 {
     const path = try uri.toString(allocator);
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice("<video width=\"");
-    try out.appendSlice(try std.fmt.allocPrint(allocator, "{d}", .{width}));
-    try out.appendSlice("\" src=\"");
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "<video width=\"");
+    try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{d}", .{width}));
+    try out.appendSlice(allocator, "\" src=\"");
     for (path) |byte| {
         switch (byte) {
-            '"' => try out.appendSlice("&quot;"),
-            '&' => try out.appendSlice("&amp;"),
-            '<' => try out.appendSlice("&lt;"),
-            '>' => try out.appendSlice("&gt;"),
-            else => try out.append(byte),
+            '"' => try out.appendSlice(allocator, "&quot;"),
+            '&' => try out.appendSlice(allocator, "&amp;"),
+            '<' => try out.appendSlice(allocator, "&lt;"),
+            '>' => try out.appendSlice(allocator, "&gt;"),
+            else => try out.append(allocator, byte),
         }
     }
-    try out.appendSlice("\" autoplay loop controls muted></video>");
-    return out.toOwnedSlice();
+    try out.appendSlice(allocator, "\" autoplay loop controls muted></video>");
+    return out.toOwnedSlice(allocator);
 }
 
-fn appendBracketPath(allocator: Allocator, out: *std.array_list.Managed(u8), path: []const u8) !void {
+fn appendBracketPath(allocator: Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
     if (md_links.needsAngleBracketLink(path)) {
-        try out.append('<');
-        try out.appendSlice(try md_links.escapeForAngleBracketLink(allocator, path));
-        try out.append('>');
+        try out.append(allocator, '<');
+        try out.appendSlice(allocator, try md_links.escapeForAngleBracketLink(allocator, path));
+        try out.append(allocator, '>');
     } else {
-        try out.appendSlice(path);
+        try out.appendSlice(allocator, path);
     }
 }
 

@@ -30,58 +30,58 @@ pub const URI = struct {
     }
 
     pub fn toString(self: URI, arena: Allocator) ![]const u8 {
-        var out = std.array_list.Managed(u8).init(arena);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(arena);
         if (self.scheme.len > 0) {
-            try out.appendSlice(self.scheme);
-            try out.append(':');
+            try out.appendSlice(arena, self.scheme);
+            try out.append(arena, ':');
         }
         if (self.authority.len > 0 or std.ascii.eqlIgnoreCase(self.scheme, "file")) {
-            try out.appendSlice("//");
-            try out.appendSlice(self.authority);
+            try out.appendSlice(arena, "//");
+            try out.appendSlice(arena, self.authority);
         }
-        try out.appendSlice(self.path);
+        try out.appendSlice(arena, self.path);
         if (self.query.len > 0) {
-            try out.append('?');
-            try out.appendSlice(self.query);
+            try out.append(arena, '?');
+            try out.appendSlice(arena, self.query);
         }
         if (self.fragment.len > 0) {
-            try out.append('#');
-            try out.appendSlice(self.fragment);
+            try out.append(arena, '#');
+            try out.appendSlice(arena, self.fragment);
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(arena);
     }
 
     /// Stable resource identity without a fragment. Used for maps/indexes.
     /// Lowercases scheme, host, and Windows drive letter so `file:///C:/a` and
     /// `file:///c:/a` share one key.
     pub fn resourceKey(self: URI, arena: Allocator) ![]const u8 {
-        var out = std.array_list.Managed(u8).init(arena);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(arena);
         if (self.scheme.len > 0) {
-            for (self.scheme) |byte| try out.append(std.ascii.toLower(byte));
-            try out.append(':');
+            for (self.scheme) |byte| try out.append(arena, std.ascii.toLower(byte));
+            try out.append(arena, ':');
         }
         if (self.authority.len > 0 or std.ascii.eqlIgnoreCase(self.scheme, "file")) {
-            try out.appendSlice("//");
+            try out.appendSlice(arena, "//");
             const at = std.mem.indexOfScalar(u8, self.authority, '@');
             if (at) |index| {
-                try out.appendSlice(self.authority[0 .. index + 1]);
-                for (self.authority[index + 1 ..]) |byte| try out.append(std.ascii.toLower(byte));
+                try out.appendSlice(arena, self.authority[0 .. index + 1]);
+                for (self.authority[index + 1 ..]) |byte| try out.append(arena, std.ascii.toLower(byte));
             } else {
-                for (self.authority) |byte| try out.append(std.ascii.toLower(byte));
+                for (self.authority) |byte| try out.append(arena, std.ascii.toLower(byte));
             }
         }
         const path_start = out.items.len;
-        try out.appendSlice(self.path);
+        try out.appendSlice(arena, self.path);
         if (!std.ascii.eqlIgnoreCase(self.scheme, "http") and !std.ascii.eqlIgnoreCase(self.scheme, "https")) {
             normalizeDriveLetterInPlace(out.items[path_start..]);
         }
         if (self.query.len > 0) {
-            try out.append('?');
-            try out.appendSlice(self.query);
+            try out.append(arena, '?');
+            try out.appendSlice(arena, self.query);
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(arena);
     }
 
     pub fn withFragment(self: URI, fragment: []const u8) URI {
@@ -226,14 +226,14 @@ pub fn fromStd(arena: Allocator, uri: std.Uri) !URI {
             const rest = raw_path[2..];
             const sep = std.mem.indexOfAny(u8, rest, "/\\") orelse rest.len;
             normalized_authority = rest[0..sep];
-            var buf = std.array_list.Managed(u8).init(temp);
-            for (rest[sep..]) |byte| try buf.append(if (byte == '\\') '/' else byte);
-            if (buf.items.len == 0) try buf.append('/');
+            var buf: std.ArrayList(u8) = .empty;
+            for (rest[sep..]) |byte| try buf.append(temp, if (byte == '\\') '/' else byte);
+            if (buf.items.len == 0) try buf.append(temp, '/');
             normalized_path = buf.items;
         } else if (raw_path.len >= 2 and std.ascii.isAlphabetic(raw_path[0]) and raw_path[1] == ':') {
-            var buf = std.array_list.Managed(u8).init(temp);
-            try buf.append('/');
-            for (raw_path) |byte| try buf.append(if (byte == '\\') '/' else byte);
+            var buf: std.ArrayList(u8) = .empty;
+            try buf.append(temp, '/');
+            for (raw_path) |byte| try buf.append(temp, if (byte == '\\') '/' else byte);
             normalized_path = buf.items;
         }
     }
@@ -261,24 +261,24 @@ pub fn fsPath(arena: Allocator, uri: URI) ![]const u8 {
     if (std.mem.indexOfScalar(u8, uri.path, '%') == null) {
         return arena.dupe(u8, uri.path);
     }
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
-    try out.ensureTotalCapacity(uri.path.len);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    try out.ensureTotalCapacity(arena, uri.path.len);
     var index: usize = 0;
     while (index < uri.path.len) {
         if (uri.path[index] == '%' and index + 2 < uri.path.len) {
             const high = std.fmt.charToDigit(uri.path[index + 1], 16) catch 255;
             const low = std.fmt.charToDigit(uri.path[index + 2], 16) catch 255;
             if (high != 255 and low != 255) {
-                try out.append(@intCast(high * 16 + low));
+                try out.append(arena, @intCast(high * 16 + low));
                 index += 3;
                 continue;
             }
         }
-        try out.append(uri.path[index]);
+        try out.append(arena, uri.path[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 /// Native filesystem path for the server's disk adapter. Keep slash-based
@@ -424,30 +424,30 @@ pub fn posixRelative(arena: Allocator, from: []const u8, to: []const u8) ![]cons
     const from_abs = from.len > 0 and from[0] == '/';
     const to_abs = to.len > 0 and to[0] == '/';
     if (from_abs != to_abs) return arena.dupe(u8, to);
-    var from_parts = std.array_list.Managed([]const u8).init(arena);
-    defer from_parts.deinit();
-    var to_parts = std.array_list.Managed([]const u8).init(arena);
-    defer to_parts.deinit();
-    try collectPathParts(&from_parts, from, from_abs);
-    try collectPathParts(&to_parts, to, to_abs);
+    var from_parts: std.ArrayList([]const u8) = .empty;
+    defer from_parts.deinit(arena);
+    var to_parts: std.ArrayList([]const u8) = .empty;
+    defer to_parts.deinit(arena);
+    try collectPathParts(arena, &from_parts, from, from_abs);
+    try collectPathParts(arena, &to_parts, to, to_abs);
     var common: usize = 0;
     while (common < from_parts.items.len and common < to_parts.items.len and
         pathSegmentEql(common, from_parts.items[common], to_parts.items[common])) : (common += 1)
     {}
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     var index = common;
     while (index < from_parts.items.len) : (index += 1) {
-        if (out.items.len > 0) try out.append('/');
-        try out.appendSlice("..");
+        if (out.items.len > 0) try out.append(arena, '/');
+        try out.appendSlice(arena, "..");
     }
     index = common;
     while (index < to_parts.items.len) : (index += 1) {
-        if (out.items.len > 0) try out.append('/');
-        try out.appendSlice(to_parts.items[index]);
+        if (out.items.len > 0) try out.append(arena, '/');
+        try out.appendSlice(arena, to_parts.items[index]);
     }
-    if (out.items.len == 0) try out.append('.');
-    return out.toOwnedSlice();
+    if (out.items.len == 0) try out.append(arena, '.');
+    return out.toOwnedSlice(arena);
 }
 
 fn pathSegmentEql(segment_index: usize, a: []const u8, b: []const u8) bool {
@@ -459,7 +459,7 @@ fn pathSegmentEql(segment_index: usize, a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
-fn collectPathParts(parts: *std.array_list.Managed([]const u8), path: []const u8, absolute: bool) !void {
+fn collectPathParts(allocator: std.mem.Allocator, parts: *std.ArrayList([]const u8), path: []const u8, absolute: bool) !void {
     var iterator = std.mem.splitScalar(u8, path, '/');
     while (iterator.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
@@ -467,11 +467,11 @@ fn collectPathParts(parts: *std.array_list.Managed([]const u8), path: []const u8
             if (parts.items.len > 0 and !std.mem.eql(u8, parts.items[parts.items.len - 1], "..")) {
                 _ = parts.pop();
             } else if (!absolute) {
-                try parts.append("..");
+                try parts.append(allocator, "..");
             }
             continue;
         }
-        try parts.append(part);
+        try parts.append(allocator, part);
     }
 }
 

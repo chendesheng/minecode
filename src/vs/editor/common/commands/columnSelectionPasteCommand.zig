@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/commands/columnSelectionPasteCommand.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const cursor_columns = @import("../core/cursorColumns.zig");
 const CursorColumns = cursor_columns.CursorColumns;
@@ -126,13 +125,13 @@ pub const ColumnSelectionPasteCommand = struct {
 
     /// Pads every pasted line so that all of them end at the same visible
     /// column. The returned slices are owned by the caller.
-    fn padTextToBlockWidth(self: *ColumnSelectionPasteCommand, visible_column: usize) !ArrayList([]u8) {
+    fn padTextToBlockWidth(self: *ColumnSelectionPasteCommand, visible_column: usize) !std.ArrayList([]u8) {
         const prefix = try self.spaces(visible_column);
         defer self.allocator.free(prefix);
 
-        var end_visible_columns = ArrayList(usize).init(self.allocator);
-        defer end_visible_columns.deinit();
-        try end_visible_columns.ensureTotalCapacity(self.text.len);
+        var end_visible_columns: std.ArrayList(usize) = .empty;
+        defer end_visible_columns.deinit(self.allocator);
+        try end_visible_columns.ensureTotalCapacity(self.allocator, self.text.len);
 
         var block_end_visible_column = visible_column;
         for (self.text) |line| {
@@ -144,15 +143,15 @@ pub const ColumnSelectionPasteCommand = struct {
             block_end_visible_column = @max(block_end_visible_column, end_visible_column);
         }
 
-        var result = ArrayList([]u8).init(self.allocator);
+        var result: std.ArrayList([]u8) = .empty;
         errdefer {
             for (result.items) |line| {
                 self.allocator.free(line);
             }
-            result.deinit();
+            result.deinit(self.allocator);
         }
 
-        try result.ensureTotalCapacity(self.text.len);
+        try result.ensureTotalCapacity(self.allocator, self.text.len);
         for (self.text, 0..) |line, index| {
             const padding = try self.spaces(block_end_visible_column - end_visible_columns.items[index]);
             defer self.allocator.free(padding);
@@ -164,18 +163,18 @@ pub const ColumnSelectionPasteCommand = struct {
 
     /// Builds `"\n" + padding + lines.join("\n" + padding)`.
     fn buildAppendedText(self: *ColumnSelectionPasteCommand, lines: []const []const u8, visible_column: usize) ![]u8 {
-        var result = ArrayList(u8).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(self.allocator);
 
-        try result.append('\n');
+        try result.append(self.allocator, '\n');
         for (lines, 0..) |line, index| {
             if (index > 0) {
-                try result.append('\n');
+                try result.append(self.allocator, '\n');
             }
-            try result.appendNTimes(' ', visible_column);
-            try result.appendSlice(line);
+            try result.appendNTimes(self.allocator, ' ', visible_column);
+            try result.appendSlice(self.allocator, line);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.allocator);
     }
 
     fn spaces(self: *ColumnSelectionPasteCommand, count: usize) ![]u8 {
@@ -212,7 +211,7 @@ test "ColumnSelectionPasteCommand: pads the block to a common width" {
     var padded = try command.padTextToBlockWidth(2);
     defer {
         for (padded.items) |line| allocator.free(line);
-        padded.deinit();
+        padded.deinit(allocator);
     }
 
     try std.testing.expectEqual(@as(usize, 2), padded.items.len);

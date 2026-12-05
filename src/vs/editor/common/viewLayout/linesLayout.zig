@@ -193,7 +193,7 @@ pub const LinesLayout = struct {
     /// Owns every `EditorWhitespace` ever created (upstream relies on the GC).
     _allocatedWhitespaces: std.ArrayList(*EditorWhitespace),
     /// Owns every generated whitespace id.
-    _allocatedIds: ArrayList([]u8),
+    _allocatedIds: std.ArrayList([]u8),
 
     pub fn init(
         allocator: Allocator,
@@ -217,13 +217,13 @@ pub const LinesLayout = struct {
             ._paddingBottom = paddingBottom,
             ._lineHeightsManager = undefined,
             ._allocatedWhitespaces = .empty,
-            ._allocatedIds = ArrayList([]u8).init(allocator),
+            ._allocatedIds = .empty,
         };
         errdefer {
             self._pendingChanges.deinit();
             self._arr.deinit(allocator);
             self._allocatedWhitespaces.deinit(allocator);
-            self._allocatedIds.deinit();
+            self._allocatedIds.deinit(self.allocator);
         }
         self._lineHeightsManager = try LineHeightsManager.init(allocator, defaultLineHeight, customLineHeightData);
         return self;
@@ -236,7 +236,7 @@ pub const LinesLayout = struct {
         for (self._allocatedWhitespaces.items) |whitespace| self.allocator.destroy(whitespace);
         self._allocatedWhitespaces.deinit(self.allocator);
         for (self._allocatedIds.items) |id| self.allocator.free(id);
-        self._allocatedIds.deinit();
+        self._allocatedIds.deinit(self.allocator);
     }
 
     fn lessThan(_: void, a: *EditorWhitespace, b: *EditorWhitespace) bool {
@@ -325,7 +325,7 @@ pub const LinesLayout = struct {
         if (std.math.isNan(heightInPx) or std.math.isNan(minWidth)) return error.InvalidWhitespaceSize;
         self._lastWhitespaceId += 1;
         const id = try std.fmt.allocPrint(self.allocator, "{c}{d}", .{ self._instanceId, self._lastWhitespaceId });
-        self._allocatedIds.append(id) catch |err| {
+        self._allocatedIds.append(self.allocator, id) catch |err| {
             self.allocator.free(id);
             return err;
         };

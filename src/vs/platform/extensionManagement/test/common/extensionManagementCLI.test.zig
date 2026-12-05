@@ -12,24 +12,24 @@ const use_id = "Make sure you use the full extension ID, including the publisher
 /// allocation failures abort the test.
 const Capture = struct {
     allocator: Allocator,
-    info: std.array_list.Managed([]u8),
-    errors: std.array_list.Managed([]u8),
-    traces: std.array_list.Managed([]u8),
+    info: std.ArrayList([]u8),
+    errors: std.ArrayList([]u8),
+    traces: std.ArrayList([]u8),
 
     fn init(allocator: Allocator) Capture {
         return .{
             .allocator = allocator,
-            .info = .init(allocator),
-            .errors = .init(allocator),
-            .traces = .init(allocator),
+            .info = .empty,
+            .errors = .empty,
+            .traces = .empty,
         };
     }
 
     fn deinit(self: *Capture) void {
         self.clear();
-        self.info.deinit();
-        self.errors.deinit();
-        self.traces.deinit();
+        self.info.deinit(self.allocator);
+        self.errors.deinit(self.allocator);
+        self.traces.deinit(self.allocator);
     }
 
     fn clear(self: *Capture) void {
@@ -38,7 +38,7 @@ const Capture = struct {
         self.freeMessages(&self.traces);
     }
 
-    fn freeMessages(self: *Capture, list: *std.array_list.Managed([]u8)) void {
+    fn freeMessages(self: *Capture, list: *std.ArrayList([]u8)) void {
         for (list.items) |message| self.allocator.free(message);
         list.clearRetainingCapacity();
     }
@@ -67,8 +67,8 @@ const Capture = struct {
         self.record(&self.traces, message) catch @panic("out of memory recording CLI output");
     }
 
-    fn record(self: *Capture, list: *std.array_list.Managed([]u8), message: []const u8) !void {
-        try list.append(try self.allocator.dupe(u8, message));
+    fn record(self: *Capture, list: *std.ArrayList([]u8), message: []const u8) !void {
+        try list.append(self.allocator, try self.allocator.dupe(u8, message));
     }
 
     fn expectInfoExact(self: *Capture, expected: []const u8) !void {

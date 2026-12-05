@@ -104,9 +104,9 @@ pub const FindWidget = struct {
     find_input: ui.InputBox,
     replace_input: ui.InputBox,
     /// `IHistory<string>` for the find input, most-recent last.
-    history: std.array_list.Managed([]u8),
+    history: std.ArrayList([]u8),
     history_index: ?usize = null,
-    replace_history: std.array_list.Managed([]u8),
+    replace_history: std.ArrayList([]u8),
     replace_history_index: ?usize = null,
     find_on_type: bool = true,
     updating_from_state: bool = false,
@@ -159,14 +159,14 @@ pub const FindWidget = struct {
             .model = model,
             .find_input = ui.InputBox.init(allocator),
             .replace_input = ui.InputBox.init(allocator),
-            .history = std.array_list.Managed([]u8).init(allocator),
-            .replace_history = std.array_list.Managed([]u8).init(allocator),
+            .history = .empty,
+            .replace_history = .empty,
         };
         errdefer {
             self.find_input.deinit();
             self.replace_input.deinit();
-            self.history.deinit();
-            self.replace_history.deinit();
+            self.history.deinit(self.allocator);
+            self.replace_history.deinit(self.allocator);
         }
         self.find_input.placeholder = "Find";
         self.find_input.color = foreground;
@@ -208,9 +208,9 @@ pub const FindWidget = struct {
         self.detachViewZones();
         if (self.state_listener) |listener| self.state.on_find_replace_state_change.unlisten(listener);
         for (self.history.items) |entry| self.allocator.free(entry);
-        self.history.deinit();
+        self.history.deinit(self.allocator);
         for (self.replace_history.items) |entry| self.allocator.free(entry);
-        self.replace_history.deinit();
+        self.replace_history.deinit(self.allocator);
         self.find_input.deinit();
         self.replace_input.deinit();
         self.allocator.destroy(self);
@@ -226,7 +226,7 @@ pub const FindWidget = struct {
             return;
         }
         const copy = self.allocator.dupe(u8, value) catch return;
-        self.history.append(copy) catch {
+        self.history.append(self.allocator, copy) catch {
             self.allocator.free(copy);
             return;
         };
@@ -307,7 +307,7 @@ pub const FindWidget = struct {
             return;
         }
         const copy = self.allocator.dupe(u8, value) catch return;
-        self.replace_history.append(copy) catch {
+        self.replace_history.append(self.allocator, copy) catch {
             self.allocator.free(copy);
             return;
         };

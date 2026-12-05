@@ -628,6 +628,9 @@ test "benchmark: TextModel search methods" {
     var env: BenchEnv = undefined;
     try env.initInPlace();
     defer env.deinit();
+    // Search can populate model-owned caches. Check the allocator after
+    // model teardown so outstanding result buffers are visible.
+    defer std.debug.assert(env.counter.live_bytes == 0);
 
     const doc = try buildDocument(std.heap.page_allocator, 2000, false);
     defer std.heap.page_allocator.free(doc);
@@ -646,9 +649,9 @@ test "benchmark: TextModel search methods" {
         const before = env.counter.snapshot();
         const t0 = nowNs(std.testing.io);
         for (0..ops) |_| {
-            const matches = try model.findMatches("computeValue", null, false, true, null, false, 1000);
+            var matches = try model.findMatches("computeValue", null, false, true, null, false, 1000);
             sink +%= matches.items.len;
-            matches.deinit();
+            matches.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -662,9 +665,9 @@ test "benchmark: TextModel search methods" {
         const before = env.counter.snapshot();
         const t0 = nowNs(std.testing.io);
         for (0..ops) |_| {
-            const matches = try model.findMatches("beta_[0-9]+", null, true, true, null, false, 1000);
+            var matches = try model.findMatches("beta_[0-9]+", null, true, true, null, false, 1000);
             sink +%= matches.items.len;
-            matches.deinit();
+            matches.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();

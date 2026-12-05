@@ -37,47 +37,48 @@ const re = @import("../../../../../support/regexp.zig");
 
 const AverageBufferSize = 65535;
 
-fn appendLineStarts(lineStarts: *ArrayList(usize), str: []const u8, base_offset: usize) !void {
+fn appendLineStarts(allocator: Allocator, lineStarts: *std.ArrayList(usize), str: []const u8, base_offset: usize) !void {
     var i: usize = 0;
     while (i < str.len) : (i += 1) {
         const chr = str[i];
         if (chr == '\r') {
             if (i + 1 < str.len and str[i + 1] == '\n') {
-                try lineStarts.append(base_offset + i + 2);
+                try lineStarts.append(allocator, base_offset + i + 2);
                 i += 1;
             } else {
-                try lineStarts.append(base_offset + i + 1);
+                try lineStarts.append(allocator, base_offset + i + 1);
             }
         } else if (chr == '\n') {
-            try lineStarts.append(base_offset + i + 1);
+            try lineStarts.append(allocator, base_offset + i + 1);
         }
     }
 }
 
-pub fn createLineStartsFast(allocator: Allocator, str: []const u8) !ArrayList(usize) {
-    var r = ArrayList(usize).init(allocator);
-    errdefer r.deinit();
-    try r.append(0);
-    try appendLineStarts(&r, str, 0);
+pub fn createLineStartsFast(allocator: Allocator, str: []const u8) !std.ArrayList(usize) {
+    var r: std.ArrayList(usize) = .empty;
+    errdefer r.deinit(allocator);
+    try r.append(allocator, 0);
+    try appendLineStarts(allocator, &r, str, 0);
     return r;
 }
 
 pub const LineStarts = struct {
-    lineStarts: ArrayList(usize),
+    lineStarts: std.ArrayList(usize),
     cr: usize,
     lf: usize,
     crlf: usize,
     isBasicASCII: bool,
 
-    fn deinit(self: *const LineStarts) void {
-        self.lineStarts.deinit();
+    fn deinit(self: *LineStarts, allocator: Allocator) void {
+        self.lineStarts.deinit(allocator);
     }
 };
 
 pub fn createLineStarts(allocator: Allocator, str: []const u8) !LineStarts {
-    var r = ArrayList(usize).init(allocator);
+    var r: std.ArrayList(usize) = .empty;
+    errdefer r.deinit(allocator);
 
-    try r.append(0);
+    try r.append(allocator, 0);
     var rLength: usize = 1;
     var cr: usize = 0;
     var lf: usize = 0;
@@ -91,18 +92,18 @@ pub fn createLineStarts(allocator: Allocator, str: []const u8) !LineStarts {
             if (i + 1 < str.len and str[i + 1] == '\n') {
                 // \r\n... case
                 crlf += 1;
-                try r.append(i + 2);
+                try r.append(allocator, i + 2);
                 rLength += 1;
                 i += 1; // skip \n
             } else {
                 cr += 1;
                 // \r... case
-                try r.append(i + 1);
+                try r.append(allocator, i + 1);
                 rLength += 1;
             }
         } else if (chr == '\n') {
             lf += 1;
-            try r.append(i + 1);
+            try r.append(allocator, i + 1);
             rLength += 1;
         } else {
             if (isBasicASCII) {
@@ -158,44 +159,49 @@ fn jsSubstring(str: []const u8, start_: usize, end_: usize) []const u8 {
 }
 
 pub const StringBuffer = struct {
-    buffer: ArrayList(u8),
-    lineStarts: ArrayList(usize),
+    allocator: Allocator,
+    buffer: std.ArrayList(u8),
+    lineStarts: std.ArrayList(usize),
 
     pub fn init(allocator: Allocator, str: []const u8) !StringBuffer {
-        var buffer = ArrayList(u8).init(allocator);
-        errdefer buffer.deinit();
+        var buffer: std.ArrayList(u8) = .empty;
+        errdefer buffer.deinit(allocator);
         if (str.len > 0) {
-            try buffer.ensureTotalCapacityPrecise(str.len);
+            try buffer.ensureTotalCapacityPrecise(allocator, str.len);
             buffer.appendSliceAssumeCapacity(str);
         }
         return .{
+            .allocator = allocator,
             .buffer = buffer,
             .lineStarts = try createLineStartsFast(allocator, str),
         };
     }
 
     pub fn initCapacity(allocator: Allocator, cap: usize) !StringBuffer {
-        var buffer = try ArrayList(u8).initCapacity(allocator, cap);
-        errdefer buffer.deinit();
-        var lineStarts = ArrayList(usize).init(allocator);
-        errdefer lineStarts.deinit();
-        try lineStarts.append(0);
+        var buffer = try std.ArrayList(u8).initCapacity(allocator, cap);
+        errdefer buffer.deinit(allocator);
+        var lineStarts: std.ArrayList(usize) = .empty;
+        errdefer lineStarts.deinit(allocator);
+        try lineStarts.append(allocator, 0);
         return .{
+            .allocator = allocator,
             .buffer = buffer,
             .lineStarts = lineStarts,
         };
     }
 
-    pub fn initFromArrayList(allocator: Allocator, buffer: ArrayList(u8)) !StringBuffer {
+    /// On success the buffer is adopted. It must use the supplied allocator.
+    pub fn initFromArrayList(allocator: Allocator, buffer: std.ArrayList(u8)) !StringBuffer {
         return .{
+            .allocator = allocator,
             .buffer = buffer,
             .lineStarts = try createLineStartsFast(allocator, buffer.items),
         };
     }
 
-    pub fn deinit(self: *const StringBuffer) void {
-        self.buffer.deinit();
-        self.lineStarts.deinit();
+    pub fn deinit(self: *StringBuffer) void {
+        self.buffer.deinit(self.allocator);
+        self.lineStarts.deinit(self.allocator);
     }
 
     pub fn length(self: *const StringBuffer) usize {
@@ -230,7 +236,7 @@ pub const StringBuffer = struct {
 
     pub fn logInit(self: *const StringBuffer, logger: *Io.Writer) !void {
         // json stringify string
-        var content: std.Io.Writer.Allocating = .init(self.buffer.allocator);
+        var content: std.Io.Writer.Allocating = .init(self.allocator);
         defer content.deinit();
         try std.json.Stringify.value(self.buffer.items, .{}, &content.writer);
         try logger.print("StringBuffer.init(allocator, {s})", .{content.writer.buffered()});
@@ -249,7 +255,7 @@ pub const PieceTreeSnapshot = struct {
     _tree: *const PieceTreeBase,
     /// First read with a BOM is `BOM + first piece`; precomputed so `read`
     /// stays infallible.
-    _first_read: ?ArrayList(u8),
+    _first_read: ?std.ArrayList(u8),
     _BOM: []const u8,
 
     fn init(tree: *const PieceTreeBase, BOM: []const u8) !PieceTreeSnapshot {
@@ -263,12 +269,12 @@ pub const PieceTreeSnapshot = struct {
             }
         }
 
-        var first_read: ?ArrayList(u8) = null;
+        var first_read: ?std.ArrayList(u8) = null;
         if (pieces.items.len > 0 and BOM.len > 0) {
-            var joined = ArrayList(u8).init(tree.allocator);
-            errdefer joined.deinit();
-            try joined.appendSlice(BOM);
-            try joined.appendSlice(tree.getPieceContent(&pieces.items[0]));
+            var joined: std.ArrayList(u8) = .empty;
+            errdefer joined.deinit(tree.allocator);
+            try joined.appendSlice(tree.allocator, BOM);
+            try joined.appendSlice(tree.allocator, tree.getPieceContent(&pieces.items[0]));
             first_read = joined;
         }
 
@@ -283,7 +289,7 @@ pub const PieceTreeSnapshot = struct {
     }
 
     pub fn deinit(self: *PieceTreeSnapshot) void {
-        if (self._first_read) |*first| first.deinit();
+        if (self._first_read) |*first| first.deinit(self._tree.allocator);
         self._pieces.deinit();
     }
 
@@ -463,7 +469,7 @@ pub const PieceTreeBase = struct {
 
     pub fn deinit(self: *const PieceTreeBase) void {
         rbt.freeTree(self.allocator, self.root);
-        for (self._buffers.items) |buffer| {
+        for (self._buffers.items) |*buffer| {
             buffer.deinit();
         }
         self._buffers.deinit();
@@ -472,7 +478,7 @@ pub const PieceTreeBase = struct {
 
     fn resetBuffers(self: *PieceTreeBase, chunks: []const StringBuffer) !void {
         if (self._buffers.items.len > 0) {
-            for (self._buffers.items) |buffer| {
+            for (self._buffers.items) |*buffer| {
                 buffer.deinit();
             }
             try self._buffers.resize(0);
@@ -494,7 +500,8 @@ pub const PieceTreeBase = struct {
                 try self._buffers.append(chunk);
                 lastNode = try self.rbInsertRight(lastNode, piece);
             } else {
-                chunk.deinit();
+                var empty_chunk = chunk;
+                empty_chunk.deinit();
             }
         }
 
@@ -502,8 +509,8 @@ pub const PieceTreeBase = struct {
     }
 
     fn normalizeEOL(self: *PieceTreeBase, eol: EOL) !void {
-        var tempChunk = ArrayList(u8).init(self.allocator);
-        defer tempChunk.deinit();
+        var tempChunk: std.ArrayList(u8) = .empty;
+        defer tempChunk.deinit(self.allocator);
 
         var chunks = ArrayList(StringBuffer).init(self.allocator);
         defer chunks.deinit();
@@ -517,17 +524,17 @@ pub const PieceTreeBase = struct {
             const str = self.getNodeContent(node);
 
             if (tempChunk.items.len <= min or tempChunk.items.len + str.len < max) {
-                try tempChunk.appendSlice(str);
+                try tempChunk.appendSlice(self.allocator, str);
             } else {
                 // flush anyways
-                try replaceEOL(&tempChunk, eol);
+                try replaceEOL(self.allocator, &tempChunk, eol);
                 try chunks.append(try StringBuffer.init(self.allocator, tempChunk.items));
-                try tempChunk.replaceRange(0, tempChunk.items.len, str);
+                try tempChunk.replaceRange(self.allocator, 0, tempChunk.items.len, str);
             }
         }
 
         if (tempChunk.items.len > 0) {
-            try replaceEOL(&tempChunk, eol);
+            try replaceEOL(self.allocator, &tempChunk, eol);
             try chunks.append(try StringBuffer.init(self.allocator, tempChunk.items));
         }
 
@@ -714,9 +721,9 @@ pub const PieceTreeBase = struct {
             if (range.startLineNumber != range.endLineNumber and (eol != self._EOL or !self._EOLNormalized)) {
                 errdefer value.deinit();
                 var owned = try value.toArrayList(self.allocator);
-                errdefer owned.deinit();
-                try replaceEOL(&owned, eol);
-                return String.initOwned(owned);
+                errdefer owned.deinit(self.allocator);
+                try replaceEOL(self.allocator, &owned, eol);
+                return String.initOwned(self.allocator, owned);
             }
         }
         return value;
@@ -744,8 +751,8 @@ pub const PieceTreeBase = struct {
             }
         }
 
-        var ret = try ArrayList(u8).initCapacity(self.allocator, total_len);
-        errdefer ret.deinit();
+        var ret = try std.ArrayList(u8).initCapacity(self.allocator, total_len);
+        errdefer ret.deinit(self.allocator);
 
         var x = startPosition.node;
         var piece = x.piece.?;
@@ -769,30 +776,30 @@ pub const PieceTreeBase = struct {
             x = x.next();
         }
 
-        return String.initOwned(ret);
+        return String.initOwned(self.allocator, ret);
     }
 
     const PendingLine = struct {
         allocator: Allocator,
         borrowed: ?[]const u8 = null,
-        owned: ArrayList(u8),
+        owned: std.ArrayList(u8),
 
         fn init(allocator: Allocator) PendingLine {
-            return .{ .allocator = allocator, .owned = ArrayList(u8).init(allocator) };
+            return .{ .allocator = allocator, .owned = .empty };
         }
 
         fn deinit(self: *PendingLine) void {
-            self.owned.deinit();
+            self.owned.deinit(self.allocator);
         }
 
         fn append(self: *PendingLine, slice: []const u8) !void {
             if (slice.len == 0) return;
             if (self.owned.items.len > 0) {
-                try self.owned.appendSlice(slice);
+                try self.owned.appendSlice(self.allocator, slice);
                 return;
             }
             if (self.borrowed) |prev| {
-                try self.owned.ensureTotalCapacity(prev.len + slice.len);
+                try self.owned.ensureTotalCapacity(self.allocator, prev.len + slice.len);
                 self.owned.appendSliceAssumeCapacity(prev);
                 self.owned.appendSliceAssumeCapacity(slice);
                 self.borrowed = null;
@@ -803,8 +810,8 @@ pub const PieceTreeBase = struct {
 
         fn finish(self: *PendingLine) String {
             if (self.owned.capacity > 0) {
-                const str = String.initOwned(self.owned);
-                self.owned = ArrayList(u8).init(self.allocator);
+                const str = String.initOwned(self.allocator, self.owned);
+                self.owned = .empty;
                 self.borrowed = null;
                 return str;
             }
@@ -816,14 +823,15 @@ pub const PieceTreeBase = struct {
         }
 
         fn restore(self: *PendingLine, str: String) void {
-            self.owned.deinit();
+            self.owned.deinit(self.allocator);
             if (str.allocator) |alloc| {
-                self.owned = ArrayList(u8).init(alloc);
+                self.allocator = alloc;
+                self.owned = .empty;
                 self.owned.items = @constCast(str.items);
                 self.owned.capacity = str.capacity;
                 self.borrowed = null;
             } else {
-                self.owned = ArrayList(u8).init(self.allocator);
+                self.owned = .empty;
                 self.borrowed = if (str.items.len > 0) str.items else null;
             }
         }
@@ -1071,7 +1079,7 @@ pub const PieceTreeBase = struct {
         searchData: SearchData,
         captureMatches: bool,
         limitResultCount: usize,
-        result: *ArrayList(FindMatch),
+        result: *std.ArrayList(FindMatch),
     ) !void {
         const piece = node.piece.?;
         const buffer = self._buffers.items[piece.bufferIndex];
@@ -1102,7 +1110,8 @@ pub const PieceTreeBase = struct {
             const retStartColumn = if (cursor.line == startCursor.line) cursor.column + startColumn - startCursor.column else cursor.column + 1;
             const retEndColumn = retStartColumn + mLength;
             const range = Range.init(startLineNumber + lineFeedCnt, retStartColumn, startLineNumber + lineFeedCnt, retEndColumn);
-            try result.append(try createFindMatch(self.allocator, range, m, captureMatches));
+            try result.ensureUnusedCapacity(self.allocator, 1);
+            result.appendAssumeCapacity(try createFindMatch(self.allocator, range, m, captureMatches));
 
             if (offsetInBufferBase + index + mLength >= end) {
                 break;
@@ -1113,8 +1122,9 @@ pub const PieceTreeBase = struct {
         }
     }
 
-    pub fn findMatchesLineByLine(self: *PieceTreeBase, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
-        var result = ArrayList(FindMatch).init(self.allocator);
+    pub fn findMatchesLineByLine(self: *PieceTreeBase, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
+        var result: std.ArrayList(FindMatch) = .empty;
+        errdefer FindMatch.freeList(&result, self.allocator);
 
         const startPosition_ = self.nodeAtPosition(searchRange.startLineNumber, searchRange.startColumn);
         if (startPosition_ == null) {
@@ -1162,14 +1172,14 @@ pub const PieceTreeBase = struct {
                 const lineContent = try self.getLineContent(startLineNumber);
                 defer lineContent.deinit();
                 const text = jsSubstring(lineContent.items, startColumn, searchRange.endColumn -| 1);
-                try _findMatchesInLine(searchData, text, searchRange.endLineNumber, startColumn, &result, captureMatches, limitResultCount);
+                try _findMatchesInLine(self.allocator, searchData, text, searchRange.endLineNumber, startColumn, &result, captureMatches, limitResultCount);
                 return result;
             }
 
             const lineContent = try self.getLineContent(startLineNumber);
             defer lineContent.deinit();
             const text = jsSubstring(lineContent.items, startColumn, lineContent.items.len);
-            try _findMatchesInLine(searchData, text, startLineNumber, startColumn, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(self.allocator, searchData, text, startLineNumber, startColumn, &result, captureMatches, limitResultCount);
 
             if (result.items.len >= limitResultCount) {
                 return result;
@@ -1186,7 +1196,7 @@ pub const PieceTreeBase = struct {
             const lineContent = try self.getLineContent(startLineNumber);
             defer lineContent.deinit();
             const text = jsSubstring(lineContent.items, startColumn, searchRange.endColumn -| 1);
-            try _findMatchesInLine(searchData, text, searchRange.endLineNumber, startColumn, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(self.allocator, searchData, text, searchRange.endLineNumber, startColumn, &result, captureMatches, limitResultCount);
             return result;
         }
 
@@ -1195,7 +1205,7 @@ pub const PieceTreeBase = struct {
         return result;
     }
 
-    fn _findMatchesInLine(searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
+    fn _findMatchesInLine(allocator: Allocator, searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *std.ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
         if (!captureMatches) {
             if (searchData.simpleSearch) |searchString| {
                 const searchStringLen = searchString.len;
@@ -1210,7 +1220,7 @@ pub const PieceTreeBase = struct {
                     }
 
                     if (searchData.wordSeparators == null or isValidMatch(searchData.wordSeparators.?, text, textLength, lastMatchIndex - searchStringLen, searchStringLen)) {
-                        try result.append(FindMatch.init(Range.init(lineNumber, lastMatchIndex - searchStringLen + 1 + deltaOffset, lineNumber, lastMatchIndex + 1 + deltaOffset), null));
+                        try result.append(allocator, FindMatch.init(Range.init(lineNumber, lastMatchIndex - searchStringLen + 1 + deltaOffset, lineNumber, lastMatchIndex + 1 + deltaOffset), null));
                         if (result.items.len >= limitResultCount) {
                             return;
                         }
@@ -1220,13 +1230,13 @@ pub const PieceTreeBase = struct {
             }
         }
 
-        const allocator = result.allocator;
         var searcher = Searcher.init(searchData.wordSeparators, &searchData.regex, text, 0);
 
         while (searcher.next()) |m| {
             const index = m.index();
             const mLength = m.length();
-            try result.append(try createFindMatch(allocator, Range.init(lineNumber, index + 1 + deltaOffset, lineNumber, index + 1 + mLength + deltaOffset), m, captureMatches));
+            try result.ensureUnusedCapacity(allocator, 1);
+            result.appendAssumeCapacity(try createFindMatch(allocator, Range.init(lineNumber, index + 1 + deltaOffset, lineNumber, index + 1 + mLength + deltaOffset), m, captureMatches));
             if (result.items.len >= limitResultCount) {
                 return;
             }
@@ -1467,8 +1477,8 @@ pub const PieceTreeBase = struct {
     fn insertContentToNodeLeft(self: *PieceTreeBase, value: []const u8, node: *TreeNode) !void {
         // we are inserting content to the beginning of node
         var node_to_del: ?*TreeNode = null;
-        var owned_val = ArrayList(u8).init(self.allocator);
-        defer owned_val.deinit();
+        var owned_val: std.ArrayList(u8) = .empty;
+        defer owned_val.deinit(self.allocator);
         var val: []const u8 = value;
 
         if (self.shouldCheckCRLF() and strEndWithCR(value) and self.startWithLF(node)) {
@@ -1485,7 +1495,7 @@ pub const PieceTreeBase = struct {
 
             node.piece = nPiece;
 
-            try owned_val.ensureTotalCapacityPrecise(value.len + 1);
+            try owned_val.ensureTotalCapacityPrecise(self.allocator, value.len + 1);
             owned_val.appendSliceAssumeCapacity(value);
             owned_val.appendAssumeCapacity('\n');
             val = owned_val.items;
@@ -1517,14 +1527,14 @@ pub const PieceTreeBase = struct {
     }
 
     fn insertContentToNodeRight(self: *PieceTreeBase, value: []const u8, node: *TreeNode) !void {
-        var owned_val = ArrayList(u8).init(self.allocator);
-        defer owned_val.deinit();
+        var owned_val: std.ArrayList(u8) = .empty;
+        defer owned_val.deinit(self.allocator);
         var val: []const u8 = value;
 
         // we are inserting to the right of this node.
         if (self.adjustCarriageReturnFromNext(value, node)) {
             // move \n to the new node.
-            try owned_val.ensureTotalCapacityPrecise(value.len + 1);
+            try owned_val.ensureTotalCapacityPrecise(self.allocator, value.len + 1);
             owned_val.appendSliceAssumeCapacity(value);
             owned_val.appendAssumeCapacity('\n');
             val = owned_val.items;
@@ -1684,7 +1694,7 @@ pub const PieceTreeBase = struct {
         if (current.buffer.capacity == 0) {
             // First write to this empty change buffer: reserve fixed chunk capacity
             // so future appends never reallocate existing slices.
-            try current.buffer.ensureTotalCapacityPrecise(@max(AverageBufferSize, needed));
+            try current.buffer.ensureTotalCapacityPrecise(current.allocator, @max(AverageBufferSize, needed));
             return self._changeBufferIndex;
         }
         if (current.length() + needed <= current.buffer.capacity) {
@@ -1708,12 +1718,12 @@ pub const PieceTreeBase = struct {
             self._lastChangeBufferPos = .{ .line = self._lastChangeBufferPos.line, .column = self._lastChangeBufferPos.column + 1 };
             start = self._lastChangeBufferPos;
 
-            try appendLineStarts(&buf.lineStarts, text, startOffset + 1);
+            try appendLineStarts(buf.allocator, &buf.lineStarts, text, startOffset + 1);
             buf.buffer.appendSliceAssumeCapacity("_");
             buf.buffer.appendSliceAssumeCapacity(text);
             startOffset += 1;
         } else {
-            try appendLineStarts(&buf.lineStarts, text, startOffset);
+            try appendLineStarts(buf.allocator, &buf.lineStarts, text, startOffset);
             buf.buffer.appendSliceAssumeCapacity(text);
         }
 
@@ -1733,7 +1743,7 @@ pub const PieceTreeBase = struct {
         return newPiece;
     }
 
-    fn getLinesRawContent(self: *PieceTreeBase) !ArrayList(u8) {
+    fn getLinesRawContent(self: *PieceTreeBase) !std.ArrayList(u8) {
         return try self.getContentOfSubTree(self.root);
     }
 
@@ -1799,8 +1809,8 @@ pub const PieceTreeBase = struct {
         }
 
         // Only allocate when bytes come from 2+ pieces.
-        var scratch = ArrayList(u8).init(self.allocator);
-        errdefer scratch.deinit();
+        var scratch: std.ArrayList(u8) = .empty;
+        errdefer scratch.deinit(self.allocator);
         var pending: ?[]const u8 = if (first_slice.len > 0) first_slice else null;
 
         while (x != SENTINEL) {
@@ -1814,24 +1824,24 @@ pub const PieceTreeBase = struct {
                 if (scratch.items.len == 0) {
                     if (pending) |prev| {
                         if (tail.len == 0) return String.initBorrowed(prev);
-                        try scratch.ensureTotalCapacityPrecise(prev.len + tail.len);
+                        try scratch.ensureTotalCapacityPrecise(self.allocator, prev.len + tail.len);
                         scratch.appendSliceAssumeCapacity(prev);
                         scratch.appendSliceAssumeCapacity(tail);
-                        return String.initOwned(scratch);
+                        return String.initOwned(self.allocator, scratch);
                     } else {
                         return String.initBorrowed(tail);
                     }
                 }
-                try scratch.appendSlice(tail);
-                return String.initOwned(scratch);
+                try scratch.appendSlice(self.allocator, tail);
+                return String.initOwned(self.allocator, scratch);
             } else {
                 const startOffset = self.offsetInBuffer(piece.bufferIndex, piece.start);
                 const chunk = buffer.substr(startOffset, piece.length);
                 if (chunk.len > 0) {
                     if (scratch.items.len > 0) {
-                        try scratch.appendSlice(chunk);
+                        try scratch.appendSlice(self.allocator, chunk);
                     } else if (pending) |prev| {
-                        try scratch.ensureTotalCapacity(prev.len + chunk.len);
+                        try scratch.ensureTotalCapacity(self.allocator, prev.len + chunk.len);
                         scratch.appendSliceAssumeCapacity(prev);
                         scratch.appendSliceAssumeCapacity(chunk);
                         pending = null;
@@ -1845,7 +1855,7 @@ pub const PieceTreeBase = struct {
         }
 
         if (scratch.items.len > 0) {
-            return String.initOwned(scratch);
+            return String.initOwned(self.allocator, scratch);
         }
         return String.initBorrowed(pending orelse "");
     }
@@ -1994,7 +2004,7 @@ pub const PieceTreeBase = struct {
             _ = buf.lineStarts.pop();
             self._lastChangeBufferPos = .{ .line = self._lastChangeBufferPos.line - 1, .column = startOffset - prevStartOffset };
         }
-        try appendLineStarts(&buf.lineStarts, val, startOffset);
+        try appendLineStarts(buf.allocator, &buf.lineStarts, val, startOffset);
 
         const endIndex = buf.lineStarts.items.len - 1;
         const endColumn = buf.length() - buf.lineStarts.items[endIndex];
@@ -2307,11 +2317,11 @@ pub const PieceTreeBase = struct {
         return z;
     }
 
-    fn getContentOfSubTree(self: *PieceTreeBase, root: *TreeNode) !ArrayList(u8) {
-        var str = ArrayList(u8).init(self.allocator);
+    fn getContentOfSubTree(self: *PieceTreeBase, root: *TreeNode) !std.ArrayList(u8) {
+        var str: std.ArrayList(u8) = .empty;
         var iter = root.iterator();
         while (iter.next()) |node| {
-            try str.appendSlice(self.getNodeContent(node));
+            try str.appendSlice(self.allocator, self.getNodeContent(node));
         }
         return str;
     }
@@ -2393,8 +2403,8 @@ fn sliceLineFeeds(str: []const u8) []const u8 {
 
 test "replace EOL" {
     const allocator = std.testing.allocator;
-    var target = ArrayList(u8).init(allocator);
-    defer target.deinit();
+    var target: std.ArrayList(u8) = .empty;
+    defer target.deinit(allocator);
 
     const beforeReplaces = [_][]const u8{
         "Hello\r\nWorld\r\n",
@@ -2413,9 +2423,9 @@ test "replace EOL" {
     };
 
     for (beforeReplaces, eols, afterReplaces) |before, eol, after| {
-        try target.resize(0);
-        try target.appendSlice(before);
-        try replaceEOL(&target, eol);
+        try target.resize(allocator, 0);
+        try target.appendSlice(allocator, before);
+        try replaceEOL(allocator, &target, eol);
         try std.testing.expectEqualSlices(u8, after, target.items);
     }
 }
@@ -2459,8 +2469,8 @@ test "normalize EOL" {
     defer tree.deinit();
 
     try tree.normalizeEOL(.LF);
-    const content = try tree.getLinesRawContent();
-    defer content.deinit();
+    var content = try tree.getLinesRawContent();
+    defer content.deinit(allocator);
 
     try std.testing.expect(tree._EOLNormalized);
     try std.testing.expectEqualSlices(u8, "First\nSecond\nThird\n", content.items);
@@ -2499,8 +2509,8 @@ test "findMatchesInNode" {
     };
     var tree = try PieceTreeBase.init(allocator, null, &buffers, .LF, false);
     defer tree.deinit();
-    var result = ArrayList(FindMatch).init(allocator);
-    defer result.deinit();
+    var result: std.ArrayList(FindMatch) = .empty;
+    defer result.deinit(allocator);
     var regex = try RegExp.init("Sec", .{});
     defer regex.deinit();
     const searchData = SearchData{ .wordSeparators = null, .regex = regex, .simpleSearch = null };
@@ -2527,12 +2537,12 @@ test "findMatchesLineByLine" {
     var regex = try RegExp.init("i", .{});
     defer regex.deinit();
     const searchData = SearchData{ .wordSeparators = null, .regex = regex, .simpleSearch = null };
-    const result = try tree.findMatchesLineByLine(Range.init(1, 1, 3, 4), searchData, true, 10);
+    var result = try tree.findMatchesLineByLine(Range.init(1, 1, 3, 4), searchData, true, 10);
     defer {
         for (result.items) |item| {
             item.free(allocator);
         }
-        result.deinit();
+        result.deinit(allocator);
     }
     try std.testing.expectEqual(2, result.items.len);
     try std.testing.expectEqualDeep(FindMatch.init(Range.init(1, 2, 1, 3), &[_][]const u8{"i"}), result.items[0]);
@@ -2547,9 +2557,9 @@ test "_findMatchesInLine simple search" {
     var regex = try RegExp.init("wor", .{});
     defer regex.deinit();
     const searchData = SearchData{ .wordSeparators = null, .regex = regex, .simpleSearch = "wor" };
-    var result = ArrayList(FindMatch).init(allocator);
-    defer result.deinit();
-    try PieceTreeBase._findMatchesInLine(searchData, "hello world", 1, 0, &result, false, 100);
+    var result: std.ArrayList(FindMatch) = .empty;
+    defer result.deinit(allocator);
+    try PieceTreeBase._findMatchesInLine(allocator, searchData, "hello world", 1, 0, &result, false, 100);
     defer {
         for (result.items) |item| {
             item.free(allocator);
@@ -2567,9 +2577,9 @@ test "_findMatchesInLine regex search" {
     var regex = try RegExp.init("wor", .{});
     defer regex.deinit();
     const searchData = SearchData{ .wordSeparators = null, .regex = regex, .simpleSearch = null };
-    var result = ArrayList(FindMatch).init(allocator);
-    defer result.deinit();
-    try PieceTreeBase._findMatchesInLine(searchData, "hello world", 1, 0, &result, false, 100);
+    var result: std.ArrayList(FindMatch) = .empty;
+    defer result.deinit(allocator);
+    try PieceTreeBase._findMatchesInLine(allocator, searchData, "hello world", 1, 0, &result, false, 100);
     defer {
         for (result.items) |item| {
             item.free(allocator);
@@ -2882,8 +2892,8 @@ test "no eol" {
 
 test "createLineStarts" {
     const allocator = std.testing.allocator;
-    const lineStarts = try createLineStarts(allocator, "First\nSecond\nThird\n");
-    defer lineStarts.deinit();
+    var lineStarts = try createLineStarts(allocator, "First\nSecond\nThird\n");
+    defer lineStarts.deinit(allocator);
 
     try std.testing.expectEqualSlices(usize, &[_]usize{ 0, 6, 13, 19 }, lineStarts.lineStarts.items);
     try std.testing.expect(lineStarts.isBasicASCII);
@@ -2891,8 +2901,8 @@ test "createLineStarts" {
 
 test "createLineStarts unicode" {
     const allocator = std.testing.allocator;
-    const lineStarts = try createLineStarts(allocator, "第一\n第二\n第三\n");
-    defer lineStarts.deinit();
+    var lineStarts = try createLineStarts(allocator, "第一\n第二\n第三\n");
+    defer lineStarts.deinit(allocator);
 
     try std.testing.expectEqualSlices(usize, &[_]usize{ 0, 7, 14, 21 }, lineStarts.lineStarts.items);
     try std.testing.expect(!lineStarts.isBasicASCII);
@@ -2935,9 +2945,9 @@ test "random insert/delete keeps piece tree content consistent" {
     var tree = try PieceTreeBase.init(allocator, null, &buffers, .LF, false);
     defer tree.deinit();
 
-    var expected = std.array_list.Managed(u8).init(allocator);
-    defer expected.deinit();
-    try expected.appendSlice("hello\nworld\n");
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(allocator);
+    try expected.appendSlice(allocator, "hello\nworld\n");
 
     var prng = std.Random.DefaultPrng.init(0x5eed);
     const random = prng.random();
@@ -2951,17 +2961,17 @@ test "random insert/delete keeps piece tree content consistent" {
                 b.* = if (random.boolean()) '\n' else 'a' + random.uintLessThan(u8, 26);
             }
             try tree.insert(offset, bytes[0..len], false);
-            try expected.insertSlice(offset, bytes[0..len]);
+            try expected.insertSlice(allocator, offset, bytes[0..len]);
         } else {
             const offset = random.uintLessThan(usize, expected.items.len);
             const cnt = @min(random.uintLessThan(usize, 8), expected.items.len - offset);
             try tree.delete(offset, cnt);
-            expected.replaceRange(offset, cnt, "") catch unreachable;
+            expected.replaceRange(allocator, offset, cnt, "") catch unreachable;
         }
 
         if (step % 10 == 0) {
-            const raw = try tree.getLinesRawContent();
-            defer raw.deinit();
+            var raw = try tree.getLinesRawContent();
+            defer raw.deinit(allocator);
             try std.testing.expectEqualSlices(u8, expected.items, raw.items);
         }
     }

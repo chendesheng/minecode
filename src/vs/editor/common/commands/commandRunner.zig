@@ -81,10 +81,10 @@ fn addEditOperation(
 
     var owned_text: ?String = null;
     if (text) |value| {
-        var buffer = ArrayList(u8).init(self.allocator);
-        errdefer buffer.deinit();
-        try buffer.appendSlice(value);
-        owned_text = String.initOwned(buffer);
+        var buffer: std.ArrayList(u8) = .empty;
+        errdefer buffer.deinit(self.allocator);
+        try buffer.appendSlice(self.allocator, value);
+        owned_text = String.initOwned(self.allocator, buffer);
     }
     errdefer {
         if (owned_text) |*value| value.deinit();

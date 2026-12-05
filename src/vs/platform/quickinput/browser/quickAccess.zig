@@ -110,7 +110,7 @@ pub const QuickAccessController = struct {
         defer self.allocator.free(value_copy);
 
         self.picker.reset();
-        if (value_copy.len > 0) try self.picker.value.appendSlice(value_copy);
+        if (value_copy.len > 0) try self.picker.value.appendSlice(self.picker.allocator, value_copy);
         self.picker.setPlaceholder(options.placeholder orelse if (provider) |p| p.placeholder else "");
         self.visible_provider = provider;
         self.active_prefix = if (provider) |p| p.prefix else "";

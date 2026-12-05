@@ -107,8 +107,8 @@ pub const Controller = struct {
 
         var text = try model.getValue(.TextDefined, false);
         defer text.deinit();
-        var text_list = try text.toArrayList(allocator);
-        const owned_text = ui.OwnedBytes.fromArrayList(text_list.allocator, text_list.moveToUnmanaged());
+        const text_allocator = text.allocator orelse allocator;
+        const owned_text = ui.OwnedBytes.fromArrayList(text_allocator, try text.toArrayList(text_allocator));
         errdefer {
             var owned = owned_text;
             owned.deinit();

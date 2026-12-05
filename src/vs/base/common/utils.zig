@@ -11,11 +11,11 @@ pub fn usizeAdd(a: usize, b: isize) usize {
     return @intCast(@as(isize, @intCast(a)) + b);
 }
 
-pub fn getKeys(comptime T: type, map: StringHashMap(T)) ArrayList([]const u8) {
-    var keys = ArrayList([]const u8).init(map.allocator);
+pub fn getKeys(comptime T: type, map: StringHashMap(T)) std.ArrayList([]const u8) {
+    var keys: std.ArrayList([]const u8) = .empty;
     var iter = map.keyIterator();
     while (iter.next()) |key| {
-        try keys.append(key.*);
+        try keys.append(map.allocator, key.*);
     }
     return keys;
 }
@@ -232,15 +232,16 @@ test "findFirstIdxMonotonousOrArrLen" {
 
 // Word inside a model. Owns its text.
 pub const WordAtPosition = struct {
+    allocator: std.mem.Allocator,
     // The word.
-    word: ArrayList(u8),
+    word: std.ArrayList(u8),
     // The column where the word starts.
     startColumn: usize,
     // The column where the word ends.
     endColumn: usize,
 
     pub fn deinit(self: *WordAtPosition) void {
-        self.word.deinit();
+        self.word.deinit(self.allocator);
     }
 };
 

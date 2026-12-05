@@ -104,12 +104,12 @@ pub const OverviewZoneManager = struct {
     _pixelRatio: f64,
     _lastAssignedId: i32,
     _color2Id: std.StringHashMap(i32),
-    _id2Color: ArrayList([]const u8),
+    _id2Color: std.ArrayList([]const u8),
 
     pub fn init(allocator: Allocator, getVerticalOffsetForLine: LineOffsetProvider) OverviewZoneManager {
-        var id2color = ArrayList([]const u8).init(allocator);
+        var id2color: std.ArrayList([]const u8) = .empty;
         // Index 0 is never assigned; the first real color gets id 1.
-        id2color.append("") catch unreachable;
+        id2color.append(allocator, "") catch unreachable;
         return .{
             .allocator = allocator,
             ._getVerticalOffsetForLine = getVerticalOffsetForLine,
@@ -129,7 +129,7 @@ pub const OverviewZoneManager = struct {
     pub fn deinit(self: *OverviewZoneManager) void {
         self._zones.deinit();
         self._color2Id.deinit();
-        self._id2Color.deinit();
+        self._id2Color.deinit(self.allocator);
     }
 
     pub fn getId2Color(self: *const OverviewZoneManager) []const []const u8 {
@@ -250,7 +250,7 @@ pub const OverviewZoneManager = struct {
                 self._lastAssignedId += 1;
                 color_id = self._lastAssignedId;
                 try self._color2Id.put(color, color_id);
-                try self._id2Color.append(color);
+                try self._id2Color.append(self.allocator, color);
             }
             const color_zone = ColorZone.init(ycenter - half_height, ycenter + half_height, color_id);
 

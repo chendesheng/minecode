@@ -101,8 +101,8 @@ pub const TextChange = struct {
     pub fn read(reader: *Io.Reader, allocator: Allocator, dest: *ArrayList(TextChange)) !void {
         const oldPosition = try reader.takeInt(u32, .big);
         const newPosition = try reader.takeInt(u32, .big);
-        const oldText = String.initOwned(try _readString(reader, allocator));
-        const newText = String.initOwned(try _readString(reader, allocator));
+        const oldText = String.initOwned(allocator, try _readString(reader, allocator));
+        const newText = String.initOwned(allocator, try _readString(reader, allocator));
         try dest.append(TextChange.init(oldPosition, oldText, newPosition, newText));
     }
 };
@@ -335,7 +335,7 @@ pub const TextChangeCompressor = struct {
                 // Merge into `prev`. `curr` is consumed by this replacement.
                 var old_text = try strings.concat(allocator, prev.oldText.items, curr.oldText.items);
                 const new_text = strings.concat(allocator, prev.newText.items, curr.newText.items) catch |err| {
-                    old_text.deinit();
+                    old_text.deinit(allocator);
                     return err;
                 };
 
@@ -347,9 +347,9 @@ pub const TextChangeCompressor = struct {
 
                 prev = TextChange.init(
                     prev.oldPosition,
-                    String.initOwned(old_text),
+                    String.initOwned(allocator, old_text),
                     prev.newPosition,
-                    String.initOwned(new_text),
+                    String.initOwned(allocator, new_text),
                 );
             } else {
                 merged.appendAssumeCapacity(prev);
@@ -395,10 +395,10 @@ fn _writeString(writer: *Io.Writer, str: []const u8) !void {
     try writer.writeAll(str);
 }
 
-fn _readString(reader: *Io.Reader, allocator: Allocator) !ArrayList(u8) {
+fn _readString(reader: *Io.Reader, allocator: Allocator) !std.ArrayList(u8) {
     const len: usize = @intCast(try reader.takeInt(u32, .big));
-    var str = try ArrayList(u8).initCapacity(allocator, len);
-    try str.resize(len);
+    var str = try std.ArrayList(u8).initCapacity(allocator, len);
+    try str.resize(allocator, len);
     const read_len = try reader.readSliceShort(str.items);
     if (read_len != len) return error.UnexpectedEof;
     return str;

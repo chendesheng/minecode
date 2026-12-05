@@ -143,28 +143,28 @@ fn isWordCharacter(ch: u8) bool {
 
 fn createOpenBracketRegExp(allocator: Allocator, bracket: []const u8) !RegExp {
     var escaped = try strings.escapeRegExpCharacters(allocator, bracket);
-    defer escaped.deinit();
+    defer escaped.deinit(allocator);
 
-    var pattern = std.array_list.Managed(u8).init(allocator);
-    defer pattern.deinit();
+    var pattern: std.ArrayList(u8) = .empty;
+    defer pattern.deinit(allocator);
     if (escaped.items.len > 0 and isWordCharacter(escaped.items[0])) {
-        try pattern.appendSlice("\\b");
+        try pattern.appendSlice(allocator, "\\b");
     }
-    try pattern.appendSlice(escaped.items);
-    try pattern.appendSlice("\\s*$");
+    try pattern.appendSlice(allocator, escaped.items);
+    try pattern.appendSlice(allocator, "\\s*$");
     return RegExp.init(pattern.items, .{});
 }
 
 fn createCloseBracketRegExp(allocator: Allocator, bracket: []const u8) !RegExp {
     var escaped = try strings.escapeRegExpCharacters(allocator, bracket);
-    defer escaped.deinit();
+    defer escaped.deinit(allocator);
 
-    var pattern = std.array_list.Managed(u8).init(allocator);
-    defer pattern.deinit();
-    try pattern.appendSlice("^\\s*");
-    try pattern.appendSlice(escaped.items);
+    var pattern: std.ArrayList(u8) = .empty;
+    defer pattern.deinit(allocator);
+    try pattern.appendSlice(allocator, "^\\s*");
+    try pattern.appendSlice(allocator, escaped.items);
     if (escaped.items.len > 0 and isWordCharacter(escaped.items[escaped.items.len - 1])) {
-        try pattern.appendSlice("\\b");
+        try pattern.appendSlice(allocator, "\\b");
     }
     return RegExp.init(pattern.items, .{});
 }

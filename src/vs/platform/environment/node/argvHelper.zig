@@ -148,7 +148,7 @@ pub fn isValidGotoArgument(text: []const u8) bool {
 
 /// Port of upstream `addArg`: insert before the `--` marker when present so
 /// added switches remain options instead of operands.
-pub fn addArg(argv_list: *std.array_list.Managed([]const u8), new_args: []const []const u8) !void {
+pub fn addArg(allocator: std.mem.Allocator, argv_list: *std.ArrayList([]const u8), new_args: []const []const u8) !void {
     var marker: ?usize = null;
     for (argv_list.items, 0..) |item, index| {
         if (std.mem.eql(u8, item, "--")) {
@@ -157,9 +157,9 @@ pub fn addArg(argv_list: *std.array_list.Managed([]const u8), new_args: []const 
         }
     }
     if (marker) |index| {
-        try argv_list.insertSlice(index, new_args);
+        try argv_list.insertSlice(allocator, index, new_args);
     } else {
-        try argv_list.appendSlice(new_args);
+        try argv_list.appendSlice(allocator, new_args);
     }
 }
 
@@ -188,17 +188,17 @@ test "argvHelper: goto validation matches the upstream assertion" {
 
 test "argvHelper: addArg inserts before the end-of-arguments marker" {
     const allocator = std.testing.allocator;
-    var list = std.array_list.Managed([]const u8).init(allocator);
-    defer list.deinit();
-    try addArg(&list, &.{"bar"});
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(allocator);
+    try addArg(allocator, &list, &.{"bar"});
     try std.testing.expectEqualSlices([]const u8, &.{"bar"}, list.items);
-    try addArg(&list, &.{"baz"});
+    try addArg(allocator, &list, &.{"baz"});
     try std.testing.expectEqualSlices([]const u8, &.{ "bar", "baz" }, list.items);
 
-    var marked = std.array_list.Managed([]const u8).init(allocator);
-    defer marked.deinit();
-    try marked.appendSlice(&.{ "--wait", "--", "--foo" });
-    try addArg(&marked, &.{"bar"});
+    var marked: std.ArrayList([]const u8) = .empty;
+    defer marked.deinit(allocator);
+    try marked.appendSlice(allocator, &.{ "--wait", "--", "--foo" });
+    try addArg(allocator, &marked, &.{"bar"});
     try std.testing.expectEqualSlices([]const u8, &.{ "--wait", "bar", "--", "--foo" }, marked.items);
 }
 

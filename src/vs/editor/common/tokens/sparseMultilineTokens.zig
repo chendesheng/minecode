@@ -59,11 +59,11 @@ pub const SparseMultilineTokens = struct {
         self._tokens.deinit();
     }
 
-    pub fn toString(self: *SparseMultilineTokens) !ArrayList(u8) {
+    pub fn toString(self: *SparseMultilineTokens) !std.ArrayList(u8) {
         var out: Io.Writer.Allocating = .init(self._tokens._tokens.allocator);
         errdefer out.deinit();
         try self._tokens.toString(&out.writer, self._startLineNumber);
-        return ArrayList(u8).fromOwnedSlice(self._tokens._tokens.allocator, try out.toOwnedSlice());
+        return std.ArrayList(u8).fromOwnedSlice(try out.toOwnedSlice());
     }
 
     fn _updateEndLineNumber(self: *SparseMultilineTokens) void {

@@ -88,18 +88,19 @@ pub const BufferLogger = struct {
 test "BufferLogger buffers until a logger is attached" {
     const allocator = std.testing.allocator;
 
-    var received = std.array_list.Managed([]u8).init(allocator);
+    var received: std.ArrayList([]u8) = .empty;
     defer {
         for (received.items) |item| allocator.free(item);
-        received.deinit();
+        received.deinit(allocator);
     }
 
     const sink = struct {
         fn call(context: *anyopaque, level: LogLevel, args: []const log_module.LogArg) anyerror!void {
             _ = level;
-            const list: *std.array_list.Managed([]u8) = @ptrCast(@alignCast(context));
-            const text = try log_module.format(list.allocator, args, false);
-            try list.append(text);
+            const list: *std.ArrayList([]u8) = @ptrCast(@alignCast(context));
+            const text = try log_module.format(std.testing.allocator, args, false);
+            errdefer std.testing.allocator.free(text);
+            try list.append(std.testing.allocator, text);
         }
     };
 

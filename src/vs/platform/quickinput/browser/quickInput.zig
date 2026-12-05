@@ -23,7 +23,7 @@ const observableModule = @import("../../../base/common/observableInternal/observ
 pub const QuickPick = struct {
     io: std.Io,
     allocator: Allocator,
-    value: std.array_list.Managed(u8),
+    value: std.ArrayList(u8),
     placeholder: []const u8 = "",
     title: []const u8 = "",
     buttons: []const quick_input.Button = &.{},
@@ -35,7 +35,7 @@ pub const QuickPick = struct {
     password: bool = false,
     ignore_focus_out: bool = false,
     can_select_many: bool = false,
-    checked_ids: std.array_list.Managed([]u8),
+    checked_ids: std.ArrayList([]u8),
     value_selection: ?quick_input.ValueSelection = null,
     on_active_context: ?*anyopaque = null,
     on_active: ?*const fn (*anyopaque) void = null,
@@ -43,7 +43,7 @@ pub const QuickPick = struct {
     on_selection: ?*const fn (*anyopaque) void = null,
     items: std.ArrayList(QuickPickItem),
     /// Visible rows exclude inline group separators. Values index the provider items.
-    rows: std.array_list.Managed(usize),
+    rows: std.ArrayList(usize),
     active_index: ?usize = null,
     selected_index: ?usize = null,
     scroll_top: usize = 0,
@@ -67,10 +67,10 @@ pub const QuickPick = struct {
         return .{
             .allocator = allocator,
             .io = io,
-            .value = std.array_list.Managed(u8).init(allocator),
+            .value = .empty,
             .items = .empty,
-            .rows = std.array_list.Managed(usize).init(allocator),
-            .checked_ids = std.array_list.Managed([]u8).init(allocator),
+            .rows = .empty,
+            .checked_ids = .empty,
             .visible_observable = visible,
         };
     }
@@ -78,10 +78,10 @@ pub const QuickPick = struct {
     pub fn deinit(self: *QuickPick) void {
         self.visible_observable.destroy();
         self.clearChecked();
-        self.checked_ids.deinit();
-        self.rows.deinit();
+        self.checked_ids.deinit(self.allocator);
+        self.rows.deinit(self.allocator);
         self.items.deinit(self.allocator);
-        self.value.deinit();
+        self.value.deinit(self.allocator);
     }
 
     pub fn reset(self: *QuickPick) void {
@@ -109,7 +109,7 @@ pub const QuickPick = struct {
     pub fn setValue(self: *QuickPick, value: []const u8) !void {
         if (std.mem.eql(u8, self.value.items, value)) return;
         self.value.clearRetainingCapacity();
-        try self.value.appendSlice(value);
+        try self.value.appendSlice(self.allocator, value);
         self.value_selection = null;
         if (self.on_change) |callback| callback(self.on_change_context.?);
     }
@@ -125,10 +125,10 @@ pub const QuickPick = struct {
     }
 
     pub fn setCheckedIds(self: *QuickPick, ids: []const []const u8) !void {
-        var next: std.array_list.Managed([]u8) = .init(self.allocator);
+        var next: std.ArrayList([]u8) = .empty;
         errdefer {
             for (next.items) |id| self.allocator.free(id);
-            next.deinit();
+            next.deinit(self.allocator);
         }
         for (ids) |id| {
             if (id.len == 0) continue;
@@ -137,10 +137,10 @@ pub const QuickPick = struct {
             } else false) continue;
             const owned = try self.allocator.dupe(u8, id);
             errdefer self.allocator.free(owned);
-            try next.append(owned);
+            try next.append(self.allocator, owned);
         }
         self.clearChecked();
-        self.checked_ids.deinit();
+        self.checked_ids.deinit(self.allocator);
         self.checked_ids = next;
         self.notifySelection();
     }
@@ -157,7 +157,7 @@ pub const QuickPick = struct {
         }
         const owned = try self.allocator.dupe(u8, item.id);
         errdefer self.allocator.free(owned);
-        try self.checked_ids.append(owned);
+        try self.checked_ids.append(self.allocator, owned);
         self.notifySelection();
     }
 
@@ -191,7 +191,7 @@ pub const QuickPick = struct {
     pub fn setItems(self: *QuickPick, items: []const QuickPickItem) !void {
         self.rows.clearRetainingCapacity();
         self.items.clearRetainingCapacity();
-        try self.rows.ensureTotalCapacity(items.len);
+        try self.rows.ensureTotalCapacity(self.allocator, items.len);
         try self.items.appendSlice(self.allocator, items);
         for (items, 0..) |item, index| {
             if (item == .item) self.rows.appendAssumeCapacity(index);

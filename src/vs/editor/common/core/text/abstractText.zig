@@ -5,7 +5,6 @@
 // columns remain UTF-8 bytes; no UTF-16 conversion happens here.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const strings = @import("../../../../base/common/strings.zig");
 const Position = @import("../position.zig").Position;
 const Range = @import("../range.zig").Range;
@@ -147,19 +146,19 @@ pub const AbstractText = struct {
         return self.getValueOfRange(Range.init(lineNumber, 1, lineNumber, std.math.maxInt(usize)));
     }
 
-    pub fn getLines(self: *AbstractText) !ArrayList([]const u8) {
+    pub fn getLines(self: *AbstractText) !std.ArrayList([]const u8) {
         return strings.splitLines(self.allocator, try self.getValue());
     }
 
-    pub fn getLinesOfRange(self: *AbstractText, range: LineRange) !ArrayList([]u8) {
-        var result = ArrayList([]u8).init(self.allocator);
+    pub fn getLinesOfRange(self: *AbstractText, range: LineRange) !std.ArrayList([]u8) {
+        var result: std.ArrayList([]u8) = .empty;
         errdefer {
             for (result.items) |line| self.allocator.free(line);
-            result.deinit();
+            result.deinit(self.allocator);
         }
         var lineNumber = range.startLineNumber;
         while (lineNumber < range.endLineNumberExclusive) : (lineNumber += 1) {
-            try result.append(try self.getLineAt(lineNumber));
+            try result.append(self.allocator, try self.getLineAt(lineNumber));
         }
         return result;
     }
@@ -213,33 +212,33 @@ pub const AbstractText = struct {
         const startLine = @min(@max(range.startLineNumber, 1), lineCount);
         const endLine = @min(@max(range.endLineNumber, startLine), lineCount);
 
-        var result = ArrayList(u8).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(self.allocator);
 
         if (startLine == endLine) {
             const line = text.getLineContent(text.context, startLine);
             const startColumn = @min(@max(range.startColumn, 1), line.len + 1);
             const endColumn = @min(@max(range.endColumn, startColumn), line.len + 1);
-            try result.appendSlice(line[startColumn - 1 .. endColumn - 1]);
-            return result.toOwnedSlice();
+            try result.appendSlice(self.allocator, line[startColumn - 1 .. endColumn - 1]);
+            return result.toOwnedSlice(self.allocator);
         }
 
         const firstLine = text.getLineContent(text.context, startLine);
         const firstStart = @min(@max(range.startColumn, 1), firstLine.len + 1);
-        try result.appendSlice(firstLine[firstStart - 1 ..]);
+        try result.appendSlice(self.allocator, firstLine[firstStart - 1 ..]);
 
         var lineNumber = startLine + 1;
         while (lineNumber < endLine) : (lineNumber += 1) {
-            try result.append('\n');
-            try result.appendSlice(text.getLineContent(text.context, lineNumber));
+            try result.append(self.allocator, '\n');
+            try result.appendSlice(self.allocator, text.getLineContent(text.context, lineNumber));
         }
 
-        try result.append('\n');
+        try result.append(self.allocator, '\n');
         const lastLine = text.getLineContent(text.context, endLine);
         const lastEnd = @min(@max(range.endColumn, 1), lastLine.len + 1);
-        try result.appendSlice(lastLine[0 .. lastEnd - 1]);
+        try result.appendSlice(self.allocator, lastLine[0 .. lastEnd - 1]);
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.allocator);
     }
 };
 
@@ -356,7 +355,7 @@ test "abstractText: array text" {
     var rangeLines = try text.getLinesOfRange(lineRange);
     defer {
         for (rangeLines.items) |rangeLine| allocator.free(rangeLine);
-        rangeLines.deinit();
+        rangeLines.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 2), rangeLines.items.len);
     try std.testing.expectEqualStrings("beta", rangeLines.items[0]);

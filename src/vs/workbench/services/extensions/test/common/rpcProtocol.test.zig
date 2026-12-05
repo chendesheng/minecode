@@ -7,15 +7,15 @@ const proxyIdentifier = @import("../../common/proxyIdentifier.zig");
 
 const Capture = struct {
     allocator: std.mem.Allocator,
-    frames: std.array_list.Managed([]u8),
+    frames: std.ArrayList([]u8),
 
     fn init(allocator: std.mem.Allocator) Capture {
-        return .{ .allocator = allocator, .frames = .init(allocator) };
+        return .{ .allocator = allocator, .frames = .empty };
     }
 
     fn deinit(self: *Capture) void {
         for (self.frames.items) |frame| self.allocator.free(frame);
-        self.frames.deinit();
+        self.frames.deinit(self.allocator);
     }
 
     fn transport(self: *Capture) rpc.Transport {
@@ -27,7 +27,7 @@ const Capture = struct {
         const copy = self.allocator.alloc(u8, payload.len + 4) catch return;
         std.mem.writeInt(u32, copy[0..4], @intCast(payload.len), .big);
         @memcpy(copy[4..], payload);
-        self.frames.append(copy) catch self.allocator.free(copy);
+        self.frames.append(self.allocator, copy) catch self.allocator.free(copy);
     }
 };
 
@@ -98,16 +98,16 @@ test "receiver invokes the actor, then acknowledges, then replies" {
 
     var empty = emptyJsonArray(std.testing.allocator);
     defer empty.array.deinit();
-    var request = std.array_list.Managed(u8).init(std.testing.allocator);
-    defer request.deinit();
-    try request.append(@backingInt(rpc.MessageType.request_json_args));
+    var request: std.ArrayList(u8) = .empty;
+    defer request.deinit(std.testing.allocator);
+    try request.append(std.testing.allocator, @backingInt(rpc.MessageType.request_json_args));
     try appendU32(&request, 7);
-    try request.append(10);
-    try request.append(15);
-    try request.appendSlice("$executeCommand");
+    try request.append(std.testing.allocator, 10);
+    try request.append(std.testing.allocator, 15);
+    try request.appendSlice(std.testing.allocator, "$executeCommand");
     const json = "[\"my.command\",[],false]";
     try appendU32(&request, @intCast(json.len));
-    try request.appendSlice(json);
+    try request.appendSlice(std.testing.allocator, json);
 
     protocol.receive(request.items);
     try std.testing.expectEqual(@as(usize, 2), capture.frames.items.len);
@@ -127,16 +127,16 @@ test "unknown actor produces an error reply" {
     var protocol = rpc.RpcProtocol.init(std.testing.allocator, std.testing.io, capture.transport());
     defer protocol.deinit();
 
-    var request = std.array_list.Managed(u8).init(std.testing.allocator);
-    defer request.deinit();
-    try request.append(@backingInt(rpc.MessageType.request_json_args));
+    var request: std.ArrayList(u8) = .empty;
+    defer request.deinit(std.testing.allocator);
+    try request.append(std.testing.allocator, @backingInt(rpc.MessageType.request_json_args));
     try appendU32(&request, 3);
-    try request.append(99);
-    try request.append(9);
-    try request.appendSlice("$whatever");
+    try request.append(std.testing.allocator, 99);
+    try request.append(std.testing.allocator, 9);
+    try request.appendSlice(std.testing.allocator, "$whatever");
     const json = "[]";
     try appendU32(&request, json.len);
-    try request.appendSlice(json);
+    try request.appendSlice(std.testing.allocator, json);
 
     protocol.receive(request.items);
     try std.testing.expectEqual(@as(usize, 2), capture.frames.items.len);
@@ -169,10 +169,10 @@ test "dispose rejects pending replies as canceled" {
     try std.testing.expectEqual(@as(usize, 1), called);
 }
 
-fn appendU32(out: *std.array_list.Managed(u8), value: u32) !void {
+fn appendU32(out: *std.ArrayList(u8), value: u32) !void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value, .big);
-    try out.appendSlice(&bytes);
+    try out.appendSlice(std.testing.allocator, &bytes);
 }
 
 const cancellation = @import("../../../../../base/common/cancellation.zig");

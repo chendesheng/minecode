@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/model/prefixSumComputer.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 pub const PrefixSumIndexOfResult = struct {
     index: usize,
@@ -9,27 +8,29 @@ pub const PrefixSumIndexOfResult = struct {
 };
 
 pub const PrefixSumComputer = struct {
-    values: ArrayList(usize),
-    prefix_sum: ArrayList(usize),
+    allocator: Allocator,
+    values: std.ArrayList(usize),
+    prefix_sum: std.ArrayList(usize),
     /// prefix_sum.items[0..valid_prefix_len] contains the computed sums.
     valid_prefix_len: usize = 0,
 
     pub fn init(allocator: Allocator, values: []const usize) !PrefixSumComputer {
-        var owned_values = try ArrayList(usize).initCapacity(allocator, values.len);
-        errdefer owned_values.deinit();
+        var owned_values = try std.ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer owned_values.deinit(allocator);
         owned_values.appendSliceAssumeCapacity(values);
-        var prefix_sum = try ArrayList(usize).initCapacity(allocator, values.len);
-        errdefer prefix_sum.deinit();
+        var prefix_sum = try std.ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer prefix_sum.deinit(allocator);
         prefix_sum.items.len = values.len;
         return .{
+            .allocator = allocator,
             .values = owned_values,
             .prefix_sum = prefix_sum,
         };
     }
 
     pub fn deinit(self: *PrefixSumComputer) void {
-        self.values.deinit();
-        self.prefix_sum.deinit();
+        self.values.deinit(self.allocator);
+        self.prefix_sum.deinit(self.allocator);
     }
 
     pub fn getCount(self: *const PrefixSumComputer) usize {
@@ -38,9 +39,9 @@ pub const PrefixSumComputer = struct {
 
     pub fn insertValues(self: *PrefixSumComputer, insert_index: usize, insert_values: []const usize) !bool {
         if (insert_values.len == 0) return false;
-        try self.values.insertSlice(insert_index, insert_values);
+        try self.values.insertSlice(self.allocator, insert_index, insert_values);
         self.valid_prefix_len = @min(self.valid_prefix_len, insert_index);
-        self.prefix_sum.resize(self.values.items.len) catch unreachable;
+        self.prefix_sum.resize(self.allocator, self.values.items.len) catch unreachable;
         return true;
     }
 
@@ -56,8 +57,8 @@ pub const PrefixSumComputer = struct {
         const max_count = self.values.items.len - start_index;
         const actual_count = @min(count, max_count);
         if (actual_count == 0) return false;
-        self.values.replaceRange(start_index, actual_count, &.{}) catch unreachable;
-        self.prefix_sum.resize(self.values.items.len) catch unreachable;
+        self.values.replaceRange(self.allocator, start_index, actual_count, &.{}) catch unreachable;
+        self.prefix_sum.resize(self.allocator, self.values.items.len) catch unreachable;
         self.valid_prefix_len = @min(self.valid_prefix_len, start_index);
         return true;
     }
@@ -116,28 +117,30 @@ pub const PrefixSumComputer = struct {
 };
 
 pub const ConstantTimePrefixSumComputer = struct {
-    values: ArrayList(usize),
+    allocator: Allocator,
+    values: std.ArrayList(usize),
     is_valid: bool,
     valid_prefix_len: usize = 0,
-    prefix_sum: ArrayList(usize),
-    index_by_sum: ArrayList(usize),
+    prefix_sum: std.ArrayList(usize),
+    index_by_sum: std.ArrayList(usize),
 
     pub fn init(allocator: Allocator, values: []const usize) !ConstantTimePrefixSumComputer {
-        var owned_values = try ArrayList(usize).initCapacity(allocator, values.len);
-        errdefer owned_values.deinit();
+        var owned_values = try std.ArrayList(usize).initCapacity(allocator, values.len);
+        errdefer owned_values.deinit(allocator);
         owned_values.appendSliceAssumeCapacity(values);
         return .{
+            .allocator = allocator,
             .values = owned_values,
             .is_valid = false,
-            .prefix_sum = ArrayList(usize).init(allocator),
-            .index_by_sum = ArrayList(usize).init(allocator),
+            .prefix_sum = .empty,
+            .index_by_sum = .empty,
         };
     }
 
     pub fn deinit(self: *ConstantTimePrefixSumComputer) void {
-        self.values.deinit();
-        self.prefix_sum.deinit();
-        self.index_by_sum.deinit();
+        self.values.deinit(self.allocator);
+        self.prefix_sum.deinit(self.allocator);
+        self.index_by_sum.deinit(self.allocator);
     }
 
     pub fn getTotalSum(self: *ConstantTimePrefixSumComputer) usize {
@@ -170,12 +173,12 @@ pub const ConstantTimePrefixSumComputer = struct {
     }
 
     pub fn insertValues(self: *ConstantTimePrefixSumComputer, insert_index: usize, insert_values: []const usize) !void {
-        try self.values.insertSlice(insert_index, insert_values);
+        try self.values.insertSlice(self.allocator, insert_index, insert_values);
         self.invalidate(insert_index);
     }
 
     pub fn removeValues(self: *ConstantTimePrefixSumComputer, start: usize, delete_count: usize) void {
-        self.values.replaceRange(start, delete_count, &.{}) catch unreachable;
+        self.values.replaceRange(self.allocator, start, delete_count, &.{}) catch unreachable;
         self.invalidate(start);
     }
 
@@ -189,7 +192,7 @@ pub const ConstantTimePrefixSumComputer = struct {
 
         const len = self.values.items.len;
         if (self.prefix_sum.capacity < len) {
-            self.prefix_sum.ensureTotalCapacityPrecise(len) catch unreachable;
+            self.prefix_sum.ensureTotalCapacityPrecise(self.allocator, len) catch unreachable;
         }
         self.prefix_sum.items.len = len;
 
@@ -204,7 +207,7 @@ pub const ConstantTimePrefixSumComputer = struct {
         // every element inside the fill loop.
         const total = if (len > 0) self.prefix_sum.items[len - 1] else 0;
         if (self.index_by_sum.capacity < total) {
-            self.index_by_sum.ensureTotalCapacityPrecise(total) catch unreachable;
+            self.index_by_sum.ensureTotalCapacityPrecise(self.allocator, total) catch unreachable;
         }
         self.index_by_sum.items.len = total;
 

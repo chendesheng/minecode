@@ -113,23 +113,21 @@ pub const LoadError = error{
 ///
 /// All returned memory is allocated from `allocator`; callers normally pass an
 /// arena allocator and release it after the test.
-pub fn load(allocator: std.mem.Allocator, dir_path: []const u8) ![]Loaded {
-    var dir = if (std.fs.path.isAbsolute(dir_path))
-        try std.fs.openDirAbsolute(dir_path, .{ .iterate = true })
-    else
-        try std.fs.cwd().openDir(dir_path, .{ .iterate = true });
-    defer dir.close();
+pub fn load(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]Loaded {
+    const dir = try std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+    defer dir.close(io);
 
-    var names = std.array_list.Managed([]const u8).init(allocator);
+    var names: std.ArrayList([]const u8) = .empty;
     defer {
         for (names.items) |name| allocator.free(name);
-        names.deinit();
+        names.deinit(allocator);
     }
     var iterator = dir.iterate();
-    while (try iterator.next()) |entry| {
+    while (try iterator.next(io)) |entry| {
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.name, ".json")) continue;
-        try names.append(try allocator.dupe(u8, entry.name));
+        try names.ensureUnusedCapacity(allocator, 1);
+        names.appendAssumeCapacity(try allocator.dupe(u8, entry.name));
     }
     if (names.items.len == 0) return LoadError.EmptyCassetteDirectory;
     std.mem.sort([]const u8, names.items, {}, struct {
@@ -141,7 +139,7 @@ pub fn load(allocator: std.mem.Allocator, dir_path: []const u8) ![]Loaded {
     var result = std.array_list.Managed(Loaded).init(allocator);
     errdefer result.deinit();
     for (names.items) |name| {
-        const bytes = try dir.readFileAlloc(allocator, name, 1 << 22);
+        const bytes = try dir.readFileAlloc(io, name, allocator, .limited(1 << 22));
         defer allocator.free(bytes);
         try result.append(try parseCase(allocator, name, bytes));
     }
@@ -287,4 +285,23 @@ test "oracle cassette parses recorded selections" {
     try std.testing.expectEqual(@as(usize, 1), selections[0].anchor[0]);
     try std.testing.expectEqual(@as(usize, 3), selections[0].anchor[1]);
     try std.testing.expectEqual(@as(usize, 2), selections[0].head[1]);
+}
+
+test "oracle cassette loads JSON filenames in sorted order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    try std.testing.expectError(LoadError.EmptyCassetteDirectory, load(allocator, io, dir_path));
+    const json = @embedFile("../../contrib/helix/test/data/oracle/append_a.json");
+    try tmp.dir.writeFile(io, .{ .sub_path = "b.json", .data = json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.json", .data = json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "log.txt", .data = "" });
+    const cases = try load(allocator, io, dir_path);
+    try std.testing.expectEqual(2, cases.len);
+    try std.testing.expectEqualStrings("a.json", cases[0].name);
+    try std.testing.expectEqualStrings("b.json", cases[1].name);
 }

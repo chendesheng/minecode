@@ -468,9 +468,9 @@ pub const ModifiedBaseRange = struct {
         const input2_lines = try self.input2_range.getLines(allocator, self.input2_text_model);
         defer MergeEditorLineRange.freeLines(allocator, input2_lines);
 
-        var all_lines = ArrayList([]const u8).init(allocator);
-        defer all_lines.deinit();
-        try all_lines.ensureTotalCapacity(input1_lines.len + input2_lines.len);
+        var all_lines: std.ArrayList([]const u8) = .empty;
+        defer all_lines.deinit(allocator);
+        try all_lines.ensureTotalCapacity(allocator, input1_lines.len + input2_lines.len);
         const first_lines = if (first_input == .input1) input1_lines else input2_lines;
         const second_lines = if (first_input == .input1) input2_lines else input1_lines;
         for (first_lines) |line| all_lines.appendAssumeCapacity(line);
@@ -512,8 +512,8 @@ fn editsToLineRangeEdit(
     sorted_edits: []const RangeEdit,
     text_model: *TextModel,
 ) !?LineRangeEdit {
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
     const starts_line_before = range.startLineNumber > 1;
     var current_position = if (starts_line_before)
         Position.init(range.startLineNumber - 1, text_model.getLineMaxColumn(range.startLineNumber - 1))
@@ -527,13 +527,13 @@ fn editsToLineRangeEdit(
         }
         var original_text = try text_model.getValueInRange(Range.fromPositions(current_position, diff_start), null);
         defer original_text.deinit();
-        try text.appendSlice(original_text.items);
+        try text.appendSlice(allocator, original_text.items);
         if (diff_start.lineNumber > text_model.getLineCount()) {
             // getValueInRange doesn't include this virtual line break, as the
             // document ends the line before. endsLineAfter will be false.
-            try text.append('\n');
+            try text.append(allocator, '\n');
         }
-        try text.appendSlice(edit.new_text);
+        try text.appendSlice(allocator, edit.new_text);
         current_position = edit.range.getEndPosition();
     }
 
@@ -544,10 +544,10 @@ fn editsToLineRangeEdit(
         Position.init(range.endLineNumberExclusive - 1, MAX_SAFE_SMALL_INTEGER);
     var original_text = try text_model.getValueInRange(Range.fromPositions(current_position, end), null);
     defer original_text.deinit();
-    try text.appendSlice(original_text.items);
+    try text.appendSlice(allocator, original_text.items);
 
     var lines = try strings.splitLines(allocator, text.items);
-    defer lines.deinit();
+    defer lines.deinit(allocator);
 
     var begin: usize = 0;
     var end_exclusive: usize = lines.items.len;

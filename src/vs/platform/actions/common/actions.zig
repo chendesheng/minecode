@@ -335,7 +335,7 @@ pub const MenuChangeEvent = struct {
 pub const MenuRegistry = struct {
     allocator: Allocator,
     menus: std.StringHashMap(std.ArrayList(MenuEntry)),
-    groups: std.StringHashMap(std.StringHashMap(std.array_list.Managed([]const u8))),
+    groups: std.StringHashMap(std.StringHashMap(std.ArrayList([]const u8))),
     commands: std.array_hash_map.String(ICommandAction) = .empty,
     implicit_items: std.ArrayList(MenuEntry),
     get_menu_items_calls: std.StringHashMap(usize),
@@ -345,7 +345,7 @@ pub const MenuRegistry = struct {
         return .{
             .allocator = allocator,
             .menus = std.StringHashMap(std.ArrayList(MenuEntry)).init(allocator),
-            .groups = std.StringHashMap(std.StringHashMap(std.array_list.Managed([]const u8))).init(allocator),
+            .groups = std.StringHashMap(std.StringHashMap(std.ArrayList([]const u8))).init(allocator),
             .implicit_items = .empty,
             .get_menu_items_calls = std.StringHashMap(usize).init(allocator),
             .on_did_change = Emitter(MenuChangeEvent).init(allocator),
@@ -359,7 +359,7 @@ pub const MenuRegistry = struct {
         var group_iterator = self.groups.valueIterator();
         while (group_iterator.next()) |map| {
             var titles = map.valueIterator();
-            while (titles.next()) |list| list.deinit();
+            while (titles.next()) |list| list.deinit(self.allocator);
             map.deinit();
         }
         self.groups.deinit();
@@ -377,11 +377,11 @@ pub const MenuRegistry = struct {
     pub fn appendMenuGroupTracked(self: *MenuRegistry, id: MenuId, group: []const u8, title: []const u8) !Registration {
         const entry = try self.groups.getOrPut(id.id);
         if (!entry.found_existing) {
-            entry.value_ptr.* = std.StringHashMap(std.array_list.Managed([]const u8)).init(self.allocator);
+            entry.value_ptr.* = std.StringHashMap(std.ArrayList([]const u8)).init(self.allocator);
         }
         const list = try entry.value_ptr.getOrPut(group);
-        if (!list.found_existing) list.value_ptr.* = std.array_list.Managed([]const u8).init(self.allocator);
-        try list.value_ptr.append(title);
+        if (!list.found_existing) list.value_ptr.* = .empty;
+        try list.value_ptr.append(self.allocator, title);
         try self.on_did_change.fire(.{ .menu = id });
         return .{ .registry = self, .menu = id, .group = group, .group_title = title };
     }

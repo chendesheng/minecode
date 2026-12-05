@@ -120,8 +120,8 @@ pub const ParsedClassifier = struct {
 };
 
 pub fn parseClassifierString(allocator: Allocator, text: []const u8, default_language: ?[]const u8) !ParsedClassifier {
-    var modifiers = std.array_list.Managed([]const u8).init(allocator);
-    errdefer modifiers.deinit();
+    var modifiers: std.ArrayList([]const u8) = .empty;
+    errdefer modifiers.deinit(allocator);
     var language = default_language;
     var end = text.len;
     var index = text.len;
@@ -134,13 +134,13 @@ pub fn parseClassifierString(allocator: Allocator, text: []const u8, default_lan
             if (ch == language_separator) {
                 language = try allocator.dupe(u8, segment);
             } else {
-                try modifiers.append(try allocator.dupe(u8, segment));
+                try modifiers.append(allocator, try allocator.dupe(u8, segment));
             }
         }
     }
     return .{
         .type = try allocator.dupe(u8, text[0..end]),
-        .modifiers = try modifiers.toOwnedSlice(),
+        .modifiers = try modifiers.toOwnedSlice(allocator),
         .language = language,
     };
 }
@@ -157,9 +157,9 @@ pub const Registry = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     types: std.StringHashMap(Contribution),
-    type_order: std.array_list.Managed([]const u8),
+    type_order: std.ArrayList([]const u8),
     modifiers: std.StringHashMap(Contribution),
-    modifier_order: std.array_list.Managed([]const u8),
+    modifier_order: std.ArrayList([]const u8),
     default_rules: std.array_list.Managed(DefaultRule),
     current_type_number: usize = 0,
     current_modifier_bit: usize = 1,
@@ -169,18 +169,18 @@ pub const Registry = struct {
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .types = std.StringHashMap(Contribution).init(allocator),
-            .type_order = std.array_list.Managed([]const u8).init(allocator),
+            .type_order = .empty,
             .modifiers = std.StringHashMap(Contribution).init(allocator),
-            .modifier_order = std.array_list.Managed([]const u8).init(allocator),
+            .modifier_order = .empty,
             .default_rules = std.array_list.Managed(DefaultRule).init(allocator),
         };
     }
 
     pub fn deinit(self: *Registry) void {
         self.types.deinit();
-        self.type_order.deinit();
+        self.type_order.deinit(self.allocator);
         self.modifiers.deinit();
-        self.modifier_order.deinit();
+        self.modifier_order.deinit(self.allocator);
         self.default_rules.deinit();
         self.arena.deinit();
     }
@@ -197,7 +197,7 @@ pub const Registry = struct {
             .description = try arena.dupe(u8, description),
             .deprecation_message = if (deprecation_message) |value| try arena.dupe(u8, value) else null,
         });
-        try self.type_order.append(key);
+        try self.type_order.append(self.allocator, key);
         self.current_type_number += 1;
     }
 
@@ -211,7 +211,7 @@ pub const Registry = struct {
             .description = try arena.dupe(u8, description),
             .deprecation_message = if (deprecation_message) |value| try arena.dupe(u8, value) else null,
         });
-        try self.modifier_order.append(key);
+        try self.modifier_order.append(self.allocator, key);
         self.current_modifier_bit *= 2;
     }
 
@@ -229,21 +229,21 @@ pub const Registry = struct {
         if (parsed.type.len == 0) {
             return .{ .type = "$invalid", .modifiers = &.{}, .language = null, .id = "$invalid" };
         }
-        var id = std.array_list.Managed(u8).init(arena);
-        try id.appendSlice(parsed.type);
+        var id: std.ArrayList(u8) = .empty;
+        try id.appendSlice(arena, parsed.type);
         for (parsed.modifiers) |modifier| {
-            try id.append(modifier_separator);
-            try id.appendSlice(modifier);
+            try id.append(arena, modifier_separator);
+            try id.appendSlice(arena, modifier);
         }
         if (parsed.language) |selector_language| {
-            try id.append(language_separator);
-            try id.appendSlice(selector_language);
+            try id.append(arena, language_separator);
+            try id.appendSlice(arena, selector_language);
         }
         return .{
             .type = parsed.type,
             .modifiers = parsed.modifiers,
             .language = parsed.language,
-            .id = try id.toOwnedSlice(),
+            .id = try id.toOwnedSlice(arena),
         };
     }
 
@@ -286,16 +286,16 @@ pub const Registry = struct {
 
     /// Returns the type + super-type hierarchy (the type itself first).
     pub fn typeHierarchy(self: *const Registry, type_id: []const u8) ![]const []const u8 {
-        var hierarchy = std.array_list.Managed([]const u8).init(self.allocator);
-        errdefer hierarchy.deinit();
-        try hierarchy.append(type_id);
+        var hierarchy: std.ArrayList([]const u8) = .empty;
+        errdefer hierarchy.deinit(self.allocator);
+        try hierarchy.append(self.allocator, type_id);
         var current = self.types.get(type_id);
         while (current) |contribution| {
             const super_type = contribution.super_type orelse break;
-            try hierarchy.append(super_type);
+            try hierarchy.append(self.allocator, super_type);
             current = self.types.get(super_type);
         }
-        return hierarchy.toOwnedSlice();
+        return hierarchy.toOwnedSlice(self.allocator);
     }
 };
 
@@ -360,17 +360,17 @@ pub fn createDefaultRegistry(allocator: Allocator) !Registry {
 
 fn parseStaticSelector(_: Allocator, arena: Allocator, text: []const u8) !Selector {
     const parsed = try parseClassifierString(arena, text, null);
-    var id = std.array_list.Managed(u8).init(arena);
-    try id.appendSlice(parsed.type);
+    var id: std.ArrayList(u8) = .empty;
+    try id.appendSlice(arena, parsed.type);
     for (parsed.modifiers) |modifier| {
-        try id.append(modifier_separator);
-        try id.appendSlice(modifier);
+        try id.append(arena, modifier_separator);
+        try id.appendSlice(arena, modifier);
     }
     return .{
         .type = parsed.type,
         .modifiers = parsed.modifiers,
         .language = parsed.language,
-        .id = try id.toOwnedSlice(),
+        .id = try id.toOwnedSlice(arena),
     };
 }
 

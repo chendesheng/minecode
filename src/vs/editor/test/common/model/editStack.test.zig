@@ -36,8 +36,8 @@ test "EditStack: issue #118041: unicode character undo bug" {
     };
     defer data.deinit();
 
-    const buff = try data.serialize();
-    defer buff.deinit();
+    var buff = try data.serialize();
+    defer buff.deinit(allocator);
 
     var actual = try SingleModelEditStackDataUnserialized.deserialize(allocator, buff.items);
     defer actual.deinit();
@@ -109,8 +109,8 @@ test "EditStack: split returns independent elements" {
     try std.testing.expectEqual(@as(usize, 1), split.len);
 
     var serialized = try element.toString();
-    defer serialized.deinit();
+    defer serialized.deinit(allocator);
     var split_serialized = try split[0].toString();
-    defer split_serialized.deinit();
+    defer split_serialized.deinit(allocator);
     try std.testing.expectEqualStrings(serialized.items, split_serialized.items);
 }

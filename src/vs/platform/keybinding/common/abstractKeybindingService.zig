@@ -379,14 +379,14 @@ const test_util = @import("../test/common/keybindingsTestUtils.zig");
 const contextkey_service = contextkey.ContextKeyService;
 
 const TestState = struct {
-    executed: std.array_list.Managed([]const u8),
-    statuses: std.array_list.Managed([]const u8),
+    executed: std.ArrayList([]const u8),
+    statuses: std.ArrayList([]const u8),
     warnings: usize = 0,
     status_closed: usize = 0,
 
     fn execute(context: *anyopaque, command_id: []const u8) anyerror!void {
         const self: *TestState = @ptrCast(@alignCast(context));
-        try self.executed.append(command_id);
+        try self.executed.append(std.testing.allocator, command_id);
     }
 
     fn notify(_: *anyopaque, _: notification_mod.INotification) notification_mod.INotificationHandle {
@@ -403,7 +403,7 @@ const TestState = struct {
     fn status(context: *anyopaque, message: notification_mod.NotificationMessage, _: ?notification_mod.IStatusMessageOptions) notification_mod.IStatusHandle {
         const self: *TestState = @ptrCast(@alignCast(context));
         switch (message) {
-            .text => |text| self.statuses.append(text) catch {},
+            .text => |text| self.statuses.append(std.testing.allocator, text) catch {},
             else => {},
         }
         return .{ .context = context, .close_fn = closeStatus };
@@ -422,11 +422,11 @@ var noop_handle = noop_notification.interface();
 test "abstract service dispatches matched keybindings and tracks chord mode" {
     const allocator = std.testing.allocator;
     var state = TestState{
-        .executed = std.array_list.Managed([]const u8).init(allocator),
-        .statuses = std.array_list.Managed([]const u8).init(allocator),
+        .executed = .empty,
+        .statuses = .empty,
     };
-    defer state.executed.deinit();
-    defer state.statuses.deinit();
+    defer state.executed.deinit(std.testing.allocator);
+    defer state.statuses.deinit(std.testing.allocator);
 
     var context_service = contextkey_service.init(allocator);
     defer context_service.deinit();

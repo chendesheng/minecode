@@ -156,8 +156,8 @@ pub const StickyScrollWidget = struct {
     host: Host,
     state: ?*const StickyScrollWidgetState = null,
     folding_model: ?*FoldingModel = null,
-    line_numbers: std.array_list.Managed(usize),
-    end_lines: std.array_list.Managed(usize),
+    line_numbers: std.ArrayList(usize),
+    end_lines: std.ArrayList(usize),
     height_cells: usize = 0,
     width_cells: usize = 0,
     last_line_relative_position: isize = 0,
@@ -201,15 +201,15 @@ pub const StickyScrollWidget = struct {
         self.* = .{
             .allocator = allocator,
             .host = host,
-            .line_numbers = std.array_list.Managed(usize).init(allocator),
-            .end_lines = std.array_list.Managed(usize).init(allocator),
+            .line_numbers = .empty,
+            .end_lines = .empty,
         };
         return self;
     }
 
     pub fn deinit(self: *StickyScrollWidget) void {
-        self.line_numbers.deinit();
-        self.end_lines.deinit();
+        self.line_numbers.deinit(self.allocator);
+        self.end_lines.deinit(self.allocator);
         self.rendered_rows.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -293,12 +293,12 @@ pub const StickyScrollWidget = struct {
                     }
                 }
                 if (!self.host.is_model_line_visible(self.host.context, line)) continue;
-                self.line_numbers.append(line) catch break;
+                self.line_numbers.append(self.allocator, line) catch break;
                 const end_line = if (index < value.end_line_numbers.len)
                     value.end_line_numbers[index]
                 else
                     line;
-                self.end_lines.append(end_line) catch break;
+                self.end_lines.append(self.allocator, end_line) catch break;
             }
         }
 

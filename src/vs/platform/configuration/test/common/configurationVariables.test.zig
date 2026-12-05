@@ -73,7 +73,7 @@ test "ignores unmatched braces outside complete variables" {
     }, true);
 }
 
-fn checkAgreement(value: []const u8, remaining: usize, mismatches: *std.array_list.Managed([]const u8), allocator: std.mem.Allocator) !void {
+fn checkAgreement(value: []const u8, remaining: usize, mismatches: *std.ArrayList([]const u8), allocator: std.mem.Allocator) !void {
     var expected = false;
     var offset: usize = 0;
     while (offset < value.len) : (offset += 1) {
@@ -83,7 +83,7 @@ fn checkAgreement(value: []const u8, remaining: usize, mismatches: *std.array_li
         }
     }
     if (variables.hasConfigurationVariable(value) != expected) {
-        try mismatches.append(try allocator.dupe(u8, value));
+        try mismatches.append(allocator, try allocator.dupe(u8, value));
     }
     if (remaining > 0) {
         for ("${}a:") |character| {
@@ -96,10 +96,10 @@ fn checkAgreement(value: []const u8, remaining: usize, mismatches: *std.array_li
 
 test "agrees with the parser on all short brace expressions" {
     const allocator = std.testing.allocator;
-    var mismatches = std.array_list.Managed([]const u8).init(allocator);
+    var mismatches: std.ArrayList([]const u8) = .empty;
     defer {
         for (mismatches.items) |value| allocator.free(value);
-        mismatches.deinit();
+        mismatches.deinit(allocator);
     }
     try checkAgreement("", 6, &mismatches, allocator);
     try std.testing.expectEqual(@as(usize, 0), mismatches.items.len);

@@ -190,7 +190,7 @@ const Builder = struct {
     source: []const u8,
     last: usize = 0,
     pieces: std.array_list.Managed(Piece),
-    current_static: std.array_list.Managed(u8),
+    current_static: std.ArrayList(u8),
 
     fn init(outer: Allocator, arena: Allocator, source: []const u8) Builder {
         return .{
@@ -198,22 +198,22 @@ const Builder = struct {
             .arena = arena,
             .source = source,
             .pieces = std.array_list.Managed(Piece).init(outer),
-            .current_static = std.array_list.Managed(u8).init(outer),
+            .current_static = .empty,
         };
     }
 
     fn deinit(self: *Builder) void {
         self.pieces.deinit();
-        self.current_static.deinit();
+        self.current_static.deinit(self.outer);
     }
 
     fn emitUnchanged(self: *Builder, to: usize) !void {
-        try self.current_static.appendSlice(self.source[self.last..to]);
+        try self.current_static.appendSlice(self.outer, self.source[self.last..to]);
         self.last = to;
     }
 
     fn emitStatic(self: *Builder, value: []const u8, to: usize) !void {
-        try self.current_static.appendSlice(value);
+        try self.current_static.appendSlice(self.outer, value);
         self.last = to;
     }
 
@@ -250,8 +250,8 @@ pub fn parseReplaceString(allocator: Allocator, replace_string: []const u8) !Rep
     var builder = Builder.init(allocator, temp.allocator(), replace_string);
     defer builder.deinit();
 
-    var case_ops = std.array_list.Managed(u8).init(allocator);
-    defer case_ops.deinit();
+    var case_ops: std.ArrayList(u8) = .empty;
+    defer case_ops.deinit(allocator);
 
     const length = replace_string.len;
     var index: usize = 0;
@@ -278,7 +278,7 @@ pub fn parseReplaceString(allocator: Allocator, replace_string: []const u8) !Rep
                 'u', 'U', 'l', 'L' => {
                     try builder.emitUnchanged(index - 1);
                     try builder.emitStatic("", index + 1);
-                    try case_ops.append(replace_string[index]);
+                    try case_ops.append(allocator, replace_string[index]);
                 },
                 else => {},
             }

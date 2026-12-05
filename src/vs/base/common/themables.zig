@@ -68,21 +68,21 @@ pub fn parseIconName(id: []const u8) ?IconName {
 
 /// Upstream `ThemeIcon.asClassNameArray`, except that a malformed ID yields the
 /// fallback class for `error` without importing the codicon catalog.
-pub fn asClassNameArray(allocator: std.mem.Allocator, icon: ThemeIcon) !std.array_list.Managed([]const u8) {
-    var classes = std.array_list.Managed([]const u8).init(allocator);
-    errdefer classes.deinit();
+pub fn asClassNameArray(allocator: std.mem.Allocator, icon: ThemeIcon) !std.ArrayList([]const u8) {
+    var classes: std.ArrayList([]const u8) = .empty;
+    errdefer classes.deinit(allocator);
     const parsed = parseIconName(icon.id) orelse {
-        try classes.appendSlice(&.{ "codicon", "codicon-error" });
+        try classes.appendSlice(allocator, &.{ "codicon", "codicon-error" });
         return classes;
     };
-    try classes.append("codicon");
+    try classes.append(allocator, "codicon");
     const name = try std.fmt.allocPrint(allocator, "codicon-{s}", .{parsed.name});
     errdefer allocator.free(name);
-    try classes.append(name);
+    try classes.append(allocator, name);
     if (parsed.modifier) |modifier| {
         const modifier_class = try std.fmt.allocPrint(allocator, "codicon-modifier-{s}", .{modifier});
         errdefer allocator.free(modifier_class);
-        try classes.append(modifier_class);
+        try classes.append(allocator, modifier_class);
     }
     return classes;
 }
@@ -118,7 +118,7 @@ test "asClassNameArray mirrors the browser classes" {
     var classes = try asClassNameArray(std.testing.allocator, .{ .id = "sync~spin" });
     defer {
         for (classes.items[1..]) |class| std.testing.allocator.free(class);
-        classes.deinit();
+        classes.deinit(std.testing.allocator);
     }
     try std.testing.expectEqual(@as(usize, 3), classes.items.len);
     try std.testing.expectEqualStrings("codicon", classes.items[0]);
@@ -126,7 +126,7 @@ test "asClassNameArray mirrors the browser classes" {
     try std.testing.expectEqualStrings("codicon-modifier-spin", classes.items[2]);
 
     var invalid = try asClassNameArray(std.testing.allocator, .{ .id = "bad/id" });
-    defer invalid.deinit();
+    defer invalid.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("codicon", invalid.items[0]);
     try std.testing.expectEqualStrings("codicon-error", invalid.items[1]);
 }

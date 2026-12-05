@@ -6,17 +6,17 @@ const Editor = @import("../../../../../browser/widget/codeEditor/codeEditorWidge
 const TerminalViewHost = @import("../../../../../browser/widget/codeEditor/terminalViewHost.zig").TerminalViewHost;
 
 fn tokenSignature(allocator: std.mem.Allocator, editor: *Editor) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     editor.model.forceTokenization(1);
     var tokens = try editor.model.tokenization().getLineTokens(1);
     defer tokens.deinit();
     for (0..tokens.getCount()) |index| {
-        try out.append('[');
-        try out.appendSlice(tokens.getTokenText(index));
-        try out.append(']');
+        try out.append(allocator, '[');
+        try out.appendSlice(allocator, tokens.getTokenText(index));
+        try out.append(allocator, ']');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn drainBackground(editor: *Editor) void {
@@ -27,19 +27,19 @@ fn drainBackground(editor: *Editor) void {
 }
 
 fn renderedSignature(allocator: std.mem.Allocator, host: *TerminalViewHost) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     try host.renderRange(1, 1);
-    const rendered = host.getRenderedLine(1) orelse return out.toOwnedSlice();
+    const rendered = host.getRenderedLine(1) orelse return out.toOwnedSlice(allocator);
     for (rendered.rendered.parts) |part| {
-        try out.append('[');
-        try out.appendSlice(part.text);
-        try out.append(':');
+        try out.append(allocator, '[');
+        try out.appendSlice(allocator, part.text);
+        try out.append(allocator, ':');
         var buffer: [16]u8 = undefined;
-        try out.appendSlice(try std.fmt.bufPrint(&buffer, "{d}", .{part.foreground}));
-        try out.append(']');
+        try out.appendSlice(allocator, try std.fmt.bufPrint(&buffer, "{d}", .{part.foreground}));
+        try out.append(allocator, ']');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "TokenizationUndo: grammar tokens survive edit and undo" {

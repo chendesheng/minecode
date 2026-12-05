@@ -331,7 +331,7 @@ const ModelInterface = struct {
         var value = try copy.getValue(.LF, false);
         defer value.deinit();
         var split = try strings.splitLines(self.allocator, value.items);
-        defer split.deinit();
+        defer split.deinit(self.allocator);
 
         const result = try self.allocator.alloc([]u8, split.items.len);
         var initialized: usize = 0;
@@ -349,25 +349,25 @@ const ModelInterface = struct {
     fn getProjections(self: *ModelInterface) !Projections {
         const base_ranges = self.merge_model.modifiedBaseRangesMutable();
 
-        var base_labels = ArrayList([]u8).init(self.allocator);
+        var base_labels: std.ArrayList([]u8) = .empty;
         defer {
             for (base_labels.items) |label| self.allocator.free(label);
-            base_labels.deinit();
+            base_labels.deinit(self.allocator);
         }
-        var input1_labels = ArrayList([]u8).init(self.allocator);
+        var input1_labels: std.ArrayList([]u8) = .empty;
         defer {
             for (input1_labels.items) |label| self.allocator.free(label);
-            input1_labels.deinit();
+            input1_labels.deinit(self.allocator);
         }
-        var input2_labels = ArrayList([]u8).init(self.allocator);
+        var input2_labels: std.ArrayList([]u8) = .empty;
         defer {
             for (input2_labels.items) |label| self.allocator.free(label);
-            input2_labels.deinit();
+            input2_labels.deinit(self.allocator);
         }
-        var result_labels = ArrayList([]u8).init(self.allocator);
+        var result_labels: std.ArrayList([]u8) = .empty;
         defer {
             for (result_labels.items) |label| self.allocator.free(label);
-            result_labels.deinit();
+            result_labels.deinit(self.allocator);
         }
 
         var base_labeled = ArrayList(LabeledRange).init(self.allocator);
@@ -381,15 +381,15 @@ const ModelInterface = struct {
 
         for (base_ranges, 0..) |*base_range, index| {
             const base_label = try toSmallNumbersDec(self.allocator, index);
-            try base_labels.append(base_label);
+            try base_labels.append(self.allocator, base_label);
             try base_labeled.append(.{ .range = base_range.base_range.toExclusiveRange(), .label = base_label });
 
             const input1_label = try toSmallNumbersDec(self.allocator, index);
-            try input1_labels.append(input1_label);
+            try input1_labels.append(self.allocator, input1_label);
             try input1_labeled.append(.{ .range = base_range.input1_range.toExclusiveRange(), .label = input1_label });
 
             const input2_label = try toSmallNumbersDec(self.allocator, index);
-            try input2_labels.append(input2_label);
+            try input2_labels.append(self.allocator, input2_label);
             try input2_labeled.append(.{ .range = base_range.input2_range.toExclusiveRange(), .label = input2_label });
 
             const state = try self.merge_model.getState(base_range);
@@ -402,7 +402,7 @@ const ModelInterface = struct {
                 state_writer.buffered(),
                 small_number,
             });
-            try result_labels.append(result_label);
+            try result_labels.append(self.allocator, result_label);
             try result_labeled.append(.{
                 .range = self.merge_model.getLineRangeInResult(base_range.base_range).toExclusiveRange(),
                 .label = result_label,
@@ -449,14 +449,14 @@ const ModelInterface = struct {
 
 fn toSmallNumbersDec(allocator: Allocator, value: usize) ![]u8 {
     const small_numbers = [_][]const u8{ "₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉" };
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var buffer: [32]u8 = undefined;
     const digits = try std.fmt.bufPrint(&buffer, "{d}", .{value});
     for (digits) |digit| {
-        try result.appendSlice(small_numbers[digit - '0']);
+        try result.appendSlice(allocator, small_numbers[digit - '0']);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 const ExpectedProjections = struct {
@@ -968,13 +968,13 @@ test "merge editor model preserves handled flags for result-only edits" {
 
     var value = try model.result_text_model.getValue(null, false);
     defer value.deinit();
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
-    try text.appendSlice(value.items);
-    try text.appendSlice("\nextra");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.appendSlice(allocator, value.items);
+    try text.appendSlice(allocator, "\nextra");
     var operations = [_]IdentifiedSingleEditOperation{.init(
         Range.init(1, 1, MAX_SAFE_INTEGER, 1),
-        String.initOwnedSlice(allocator, try text.toOwnedSlice()),
+        String.initOwnedSlice(allocator, try text.toOwnedSlice(allocator)),
     )};
     _ = try model.result_text_model.pushEditOperations(null, &operations, null, null);
 

@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const ScopedLineTokens = @import("../supports.zig").ScopedLineTokens;
 const ignoreBracketsInToken = @import("../supports.zig").ignoreBracketsInToken;
 const RichEditBrackets = @import("./richEditBrackets.zig").RichEditBrackets;
@@ -22,7 +21,8 @@ pub const BracketElectricCharacterSupport = struct {
 
     pub fn getElectricCharacters(
         self: *const BracketElectricCharacterSupport,
-        out: *ArrayList([]const u8),
+        allocator: std.mem.Allocator,
+        out: *std.ArrayList([]const u8),
     ) !void {
         const rich = self._richEditBrackets orelse return;
         for (rich.brackets) |bracket| {
@@ -36,7 +36,7 @@ pub const BracketElectricCharacterSupport = struct {
                         break;
                     }
                 }
-                if (!found) try out.append(last_char);
+                if (!found) try out.append(allocator, last_char);
             }
         }
     }
@@ -59,10 +59,10 @@ pub const BracketElectricCharacterSupport = struct {
         const line = ctx.getLineContent();
         const before_len = @min(column - 1, line.len);
 
-        var text = ArrayList(u8).init(allocator);
-        defer text.deinit();
-        try text.appendSlice(line[0..before_len]);
-        try text.appendSlice(character);
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(allocator);
+        try text.appendSlice(allocator, line[0..before_len]);
+        try text.appendSlice(allocator, character);
 
         const range = try BracketsUtils.findPrevBracketInRange(
             allocator,

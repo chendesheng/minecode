@@ -179,11 +179,11 @@ const RemovedResources = struct {
     elements: std.StringHashMap(ResourceReasonPair),
 
     pub fn createMessage(self: *RemovedResources, allocator: Allocator) ![]const u8 {
-        var externalRemoval = ArrayList([]const u8).init(allocator);
-        defer externalRemoval.deinit();
+        var externalRemoval: std.ArrayList([]const u8) = .empty;
+        defer externalRemoval.deinit(allocator);
 
-        var noParallelUniverses = ArrayList([]const u8).init(allocator);
-        defer noParallelUniverses.deinit();
+        var noParallelUniverses: std.ArrayList([]const u8) = .empty;
+        defer noParallelUniverses.deinit(allocator);
 
         var iter = self.elements.valueIterator();
         while (iter.next()) |element| {
@@ -191,23 +191,23 @@ const RemovedResources = struct {
             try dest.append(element.resourceLabel);
         }
 
-        var messages = ArrayList(u8).init(allocator);
-        errdefer messages.deinit();
+        var messages: std.ArrayList(u8) = .empty;
+        errdefer messages.deinit(allocator);
         if (externalRemoval.items.len > 0) {
             const removal = try std.mem.join(allocator, ", ", externalRemoval.items);
             defer allocator.free(removal);
             const line = try std.fmt.allocPrint(allocator, "The following files have been closed and modified on disk: {0}.\n", .{removal});
             defer allocator.free(line);
-            try messages.appendSlice(line);
+            try messages.appendSlice(allocator, line);
         }
         if (noParallelUniverses.items.len > 0) {
             const noParallel = try std.mem.join(allocator, ", ", noParallelUniverses.items);
             defer allocator.free(noParallel);
             const line = try std.fmt.allocPrint(allocator, "The following files have been modified in an incompatible way: {0}.\n", .{noParallel});
             defer allocator.free(line);
-            try messages.appendSlice(line);
+            try messages.appendSlice(allocator, line);
         }
-        return messages.toOwnedSlice();
+        return messages.toOwnedSlice(allocator);
     }
 
     pub fn size(self: *RemovedResources) usize {
@@ -234,7 +234,7 @@ const WorkspaceStackElement = struct {
     label: []const u8,
     confirmBeforeUndo: bool,
 
-    resourceLabels: ArrayList([]const u8),
+    resourceLabels: std.ArrayList([]const u8),
     strResources: ArrayList(String),
     groupId: u64,
     groupOrder: u64,
@@ -243,7 +243,7 @@ const WorkspaceStackElement = struct {
     removedResources: ?RemovedResources,
     invalidatedResources: ?RemovedResources,
 
-    pub fn init(actual: *IUndoRedoElement, resourceLabels: ArrayList([]const u8), strResources: ArrayList(String), groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) WorkspaceStackElement {
+    pub fn init(actual: *IUndoRedoElement, resourceLabels: std.ArrayList([]const u8), strResources: ArrayList(String), groupId: u64, groupOrder: u64, sourceId: u64, sourceOrder: u64) WorkspaceStackElement {
         stackElementCount += 1;
         return WorkspaceStackElement{
             .id = stackElementCount,
@@ -279,10 +279,10 @@ const WorkspaceStackElement = struct {
         for (self.strResources.items) |*strResource| {
             strResource.deinit();
         }
-        self.strResources.deinit();
-        for (self.resourceLabels.items) |label| self.resourceLabels.allocator.free(label);
-        self.resourceLabels.deinit();
         const allocator = self.strResources.allocator;
+        self.strResources.deinit();
+        for (self.resourceLabels.items) |label| allocator.free(label);
+        self.resourceLabels.deinit(allocator);
         self.actual.dispose();
         allocator.destroy(self.actual);
     }
@@ -416,26 +416,26 @@ const ResourceEditStack = struct {
     }
 
     pub fn toString(self: *ResourceEditStack) ![]const u8 {
-        var result = ArrayList(u8).init(self.getAllocator());
-        defer result.deinit();
-        try result.appendSlice("* ");
-        try result.appendSlice(self.strResource.items);
-        try result.appendSlice(":\n");
+        var result: std.ArrayList(u8) = .empty;
+        defer result.deinit(self.getAllocator());
+        try result.appendSlice(self.getAllocator(), "* ");
+        try result.appendSlice(self.getAllocator(), self.strResource.items);
+        try result.appendSlice(self.getAllocator(), ":\n");
         for (self._past.items) |element| {
-            try result.appendSlice("   * [UNDO] ");
+            try result.appendSlice(self.getAllocator(), "   * [UNDO] ");
             const elementString = try element.toString();
             defer self.getAllocator().free(elementString);
-            try result.appendSlice(elementString);
-            try result.appendSlice("\n");
+            try result.appendSlice(self.getAllocator(), elementString);
+            try result.appendSlice(self.getAllocator(), "\n");
         }
         for (self._future.items) |element| {
-            try result.appendSlice("   * [REDO] ");
+            try result.appendSlice(self.getAllocator(), "   * [REDO] ");
             const elementString = try element.toString();
             defer self.getAllocator().free(elementString);
-            try result.appendSlice(elementString);
-            try result.appendSlice("\n");
+            try result.appendSlice(self.getAllocator(), elementString);
+            try result.appendSlice(self.getAllocator(), "\n");
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.getAllocator());
     }
 
     pub fn flushAllElements(self: *ResourceEditStack) void {
@@ -762,7 +762,7 @@ pub const UndoRedoService = struct {
             }
         }
         const allocator = self._uriComparisonKeyComputers.allocator;
-        return String.initOwned(ArrayList(u8).fromOwnedSlice(allocator, try uri_util.resourceKey(allocator, resource)));
+        return String.initOwnedSlice(allocator, try uri_util.resourceKey(allocator, resource));
     }
 
     pub fn _print(self: *UndoRedoService, label: []const u8) void {
@@ -772,16 +772,16 @@ pub const UndoRedoService = struct {
     fn _doprint(self: *UndoRedoService, label: []const u8) !void {
         std.debug.print("------------------------------------\n", .{});
         std.debug.print("AFTER {s}: \n", .{label});
-        var str = ArrayList(u8).init(self._uriComparisonKeyComputers.allocator);
-        defer str.deinit();
+        var str: std.ArrayList(u8) = .empty;
+        defer str.deinit(self._uriComparisonKeyComputers.allocator);
 
-        try str.appendSlice("AFTER ");
-        try str.appendSlice(label);
-        try str.appendSlice(": ");
+        try str.appendSlice(self._uriComparisonKeyComputers.allocator, "AFTER ");
+        try str.appendSlice(self._uriComparisonKeyComputers.allocator, label);
+        try str.appendSlice(self._uriComparisonKeyComputers.allocator, ": ");
         var iter = self._editStacks.keyIterator();
         while (iter.next()) |key| {
-            str.appendSlice(key.*) catch {};
-            str.appendSlice("\n") catch {};
+            str.appendSlice(self._uriComparisonKeyComputers.allocator, key.*) catch {};
+            str.appendSlice(self._uriComparisonKeyComputers.allocator, "\n") catch {};
         }
         std.debug.print("{s}", .{str.items});
     }
@@ -825,8 +825,8 @@ pub const UndoRedoService = struct {
         const allocator = self._uriComparisonKeyComputers.allocator;
         var seen = std.StringHashMap(void).init(allocator);
         defer seen.deinit();
-        var resourceLabels = ArrayList([]const u8).init(allocator);
-        errdefer resourceLabels.deinit();
+        var resourceLabels: std.ArrayList([]const u8) = .empty;
+        errdefer resourceLabels.deinit(allocator);
         var strResources = ArrayList(String).init(allocator);
         errdefer {
             for (strResources.items) |*str| str.deinit();
@@ -840,32 +840,32 @@ pub const UndoRedoService = struct {
             }
             errdefer strResource.deinit();
             try seen.put(strResource.items, {});
-            try resourceLabels.append(getResourceLabel(resource));
+            try resourceLabels.append(allocator, getResourceLabel(resource));
             try strResources.append(strResource);
         }
         if (resourceLabels.items.len == 0) {
-            resourceLabels.deinit();
+            resourceLabels.deinit(allocator);
             strResources.deinit();
             element.dispose();
             allocator.destroy(element);
         } else if (resourceLabels.items.len == 1) {
             try self._pushElement(.{ .resourceStackElement = ResourceStackElement.init(element, resourceLabels.items[0], strResources.items[0], group.id, group.nextOrder(), source.id, source.nextOrder()) });
-            resourceLabels.deinit();
+            resourceLabels.deinit(allocator);
             strResources.deinit();
         } else {
-            var owned_labels = ArrayList([]const u8).init(allocator);
+            var owned_labels: std.ArrayList([]const u8) = .empty;
             errdefer {
                 for (owned_labels.items) |label| allocator.free(label);
-                owned_labels.deinit();
+                owned_labels.deinit(allocator);
             }
-            try owned_labels.ensureTotalCapacity(resourceLabels.items.len);
+            try owned_labels.ensureTotalCapacity(allocator, resourceLabels.items.len);
             for (resourceLabels.items) |label| owned_labels.appendAssumeCapacity(try allocator.dupe(u8, label));
             const workspace = try allocator.create(WorkspaceStackElement);
             errdefer allocator.destroy(workspace);
             workspace.* = WorkspaceStackElement.init(element, owned_labels, strResources, group.id, group.nextOrder(), source.id, source.nextOrder());
             try self._pushElement(.{ .workspaceStackElement = workspace });
             workspace.release(); // each affected stack now owns a reference
-            resourceLabels.deinit();
+            resourceLabels.deinit(allocator);
         }
     }
 
@@ -889,7 +889,7 @@ pub const UndoRedoService = struct {
                     _ = self._editStacks.remove(strResource.items);
                     return err;
                 };
-                const owned = String.initOwned(ArrayList(u8).fromOwnedSlice(allocator, owned_bytes));
+                const owned = String.initOwnedSlice(allocator, owned_bytes);
                 res.key_ptr.* = owned.items;
                 res.value_ptr.* = ResourceEditStack.init(label, owned, allocator);
                 res.value_ptr.owned_resource_label = label;
@@ -1312,12 +1312,12 @@ pub const UndoRedoService = struct {
         }
 
         // this must be the last past element in all the impacted resources!
-        var cannotUndoDueToResources = ArrayList([]const u8).init(std.heap.page_allocator);
-        defer cannotUndoDueToResources.deinit();
+        var cannotUndoDueToResources: std.ArrayList([]const u8) = .empty;
+        defer cannotUndoDueToResources.deinit(std.heap.page_allocator);
         for (editStackSnapshot.editStacks.items) |editStack| {
             var ele = editStack.getClosestPastElement();
             if (ele == null or ele.?.id() != element.id) {
-                try cannotUndoDueToResources.append(editStack.resourceLabel);
+                try cannotUndoDueToResources.append(std.heap.page_allocator, editStack.resourceLabel);
             }
         }
         if (cannotUndoDueToResources.items.len > 0) {
@@ -1325,12 +1325,12 @@ pub const UndoRedoService = struct {
             );
         }
 
-        var cannotLockDueToResources = ArrayList([]const u8).init(std.heap.page_allocator);
-        defer cannotLockDueToResources.deinit();
+        var cannotLockDueToResources: std.ArrayList([]const u8) = .empty;
+        defer cannotLockDueToResources.deinit(std.heap.page_allocator);
 
         for (editStackSnapshot.editStacks.items) |editStack| {
             if (editStack.locked) {
-                try cannotLockDueToResources.append(editStack.resourceLabel);
+                try cannotLockDueToResources.append(std.heap.page_allocator, editStack.resourceLabel);
             }
         }
         if (cannotLockDueToResources.items.len > 0) {
@@ -1675,12 +1675,12 @@ pub const UndoRedoService = struct {
         }
 
         // this must be the last future element in all the impacted resources!
-        var cannotRedoDueToResources = ArrayList([]const u8).init(std.heap.page_allocator);
-        defer cannotRedoDueToResources.deinit();
+        var cannotRedoDueToResources: std.ArrayList([]const u8) = .empty;
+        defer cannotRedoDueToResources.deinit(std.heap.page_allocator);
         for (editStackSnapshot.editStacks.items) |editStack| {
             var ele = editStack.getClosestFutureElement();
             if (ele == null or ele.?.id() != element.id) {
-                try cannotRedoDueToResources.append(editStack.resourceLabel);
+                try cannotRedoDueToResources.append(std.heap.page_allocator, editStack.resourceLabel);
             }
         }
         if (cannotRedoDueToResources.items.len > 0) {
@@ -1688,11 +1688,11 @@ pub const UndoRedoService = struct {
             );
         }
 
-        var cannotLockDueToResources = ArrayList([]const u8).init(std.heap.page_allocator);
-        defer cannotLockDueToResources.deinit();
+        var cannotLockDueToResources: std.ArrayList([]const u8) = .empty;
+        defer cannotLockDueToResources.deinit(std.heap.page_allocator);
         for (editStackSnapshot.editStacks.items) |editStack| {
             if (editStack.locked) {
-                try cannotLockDueToResources.append(editStack.resourceLabel);
+                try cannotLockDueToResources.append(std.heap.page_allocator, editStack.resourceLabel);
             }
         }
         if (cannotLockDueToResources.items.len > 0) {

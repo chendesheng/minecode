@@ -182,11 +182,11 @@ pub const SettingsEditor2 = struct {
     fn applySuggestion(self: *SettingsEditor2) !void {
         if (!self.suggestion_visible or self.suggestion_matches.items.len == 0) return;
         const suggestion = suggestions[self.suggestion_matches.items[self.suggestion_index]];
-        var updated = std.array_list.Managed(u8).init(self.arena.allocator());
+        var updated: std.ArrayList(u8) = .empty;
         const current = self.search_box.getValue();
         const prefix_end = @min(self.suggestion_token_start, current.len);
-        try updated.appendSlice(current[0..prefix_end]);
-        try updated.appendSlice(suggestion);
+        try updated.appendSlice(self.arena.allocator(), current[0..prefix_end]);
+        try updated.appendSlice(self.arena.allocator(), suggestion);
         self.suggestion_visible = false;
         try self.scheduleSearch(updated.items);
         try self.flushSearch();
@@ -900,12 +900,12 @@ pub const SettingsEditor2 = struct {
     /// focus in the search box so the user can finish the id/language/extension.
     pub fn applyFilterToken(self: *SettingsEditor2, token: []const u8) !void {
         const current = self.search_box.getValue();
-        var query = std.array_list.Managed(u8).init(self.arena.allocator());
+        var query: std.ArrayList(u8) = .empty;
         if (current.len > 0) {
-            try query.appendSlice(current);
-            if (current[current.len - 1] != ' ') try query.append(' ');
+            try query.appendSlice(self.arena.allocator(), current);
+            if (current[current.len - 1] != ' ') try query.append(self.arena.allocator(), ' ');
         }
-        try query.appendSlice(token);
+        try query.appendSlice(self.arena.allocator(), token);
         try self.scheduleSearch(query.items);
         try self.flushSearch();
         if (token.len > 0 and token[token.len - 1] == ':') {

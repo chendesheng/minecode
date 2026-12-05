@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/core/stringBuilder.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 /// UTF-8 string builder. Upstream uses UTF-16 buffers; this port builds UTF-8
 /// directly because Zig strings, editor buffers and editor offsets are UTF-8.
@@ -9,16 +8,16 @@ const ArrayList = std.array_list.Managed;
 // UTF-8, and the only UTF-16 boundary in the port is the TextMate adapter.
 pub const StringBuilder = struct {
     allocator: Allocator,
-    buffer: ArrayList(u8),
+    buffer: std.ArrayList(u8),
 
     pub fn init(allocator: Allocator, capacity: usize) !StringBuilder {
-        var buffer = ArrayList(u8).init(allocator);
-        try buffer.ensureTotalCapacity(capacity);
+        var buffer: std.ArrayList(u8) = .empty;
+        try buffer.ensureTotalCapacity(allocator, capacity);
         return .{ .allocator = allocator, .buffer = buffer };
     }
 
     pub fn deinit(self: *StringBuilder) void {
-        self.buffer.deinit();
+        self.buffer.deinit(self.allocator);
     }
 
     pub fn reset(self: *StringBuilder) void {
@@ -32,15 +31,15 @@ pub const StringBuilder = struct {
     pub fn appendCharCode(self: *StringBuilder, char_code: u21) !void {
         var bytes: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(char_code, &bytes) catch return error.InvalidCodePoint;
-        try self.buffer.appendSlice(bytes[0..len]);
+        try self.buffer.appendSlice(self.allocator, bytes[0..len]);
     }
 
     pub fn appendASCIICharCode(self: *StringBuilder, char_code: u8) !void {
-        try self.buffer.append(char_code);
+        try self.buffer.append(self.allocator, char_code);
     }
 
     pub fn appendString(self: *StringBuilder, text: []const u8) !void {
-        try self.buffer.appendSlice(text);
+        try self.buffer.appendSlice(self.allocator, text);
     }
 };
 

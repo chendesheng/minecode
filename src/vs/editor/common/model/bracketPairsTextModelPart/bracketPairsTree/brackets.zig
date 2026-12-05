@@ -16,15 +16,15 @@ pub const BracketDef = struct {
 
 pub const LanguageBrackets = struct {
     defs: ArrayList(BracketDef),
-    all: ArrayList([]const u8),
+    all: std.ArrayList([]const u8),
     start_bytes: std.StaticBitSet(256),
 };
 
 pub fn buildLanguageBrackets(allocator: Allocator, config: LanguageConfiguration) !LanguageBrackets {
     var defs = ArrayList(BracketDef).init(allocator);
     errdefer defs.deinit();
-    var all = ArrayList([]const u8).init(allocator);
-    errdefer all.deinit();
+    var all: std.ArrayList([]const u8) = .empty;
+    errdefer all.deinit(allocator);
 
     // Upstream treats `colorizedBracketPairs` as bracket pairs as well, and
     // marks the (open, close) relation colorized. A closing bracket can be
@@ -48,7 +48,7 @@ pub fn buildLanguageBrackets(allocator: Allocator, config: LanguageConfiguration
     return .{ .defs = defs, .all = all, .start_bytes = start_bytes };
 }
 
-fn addBracketDef(defs: *ArrayList(BracketDef), all: *ArrayList([]const u8), open: []const u8, close: []const u8, colorized: bool) !void {
+fn addBracketDef(defs: *ArrayList(BracketDef), all: *std.ArrayList([]const u8), open: []const u8, close: []const u8, colorized: bool) !void {
     if (open.len == 0 or close.len == 0) return;
     for (defs.items) |*def| {
         if (std.mem.eql(u8, def.open, open) and std.mem.eql(u8, def.close, close)) {
@@ -57,8 +57,8 @@ fn addBracketDef(defs: *ArrayList(BracketDef), all: *ArrayList([]const u8), open
         }
     }
     try defs.append(.{ .open = open, .close = close, .colorized = colorized });
-    try all.append(open);
-    try all.append(close);
+    try all.append(defs.allocator, open);
+    try all.append(defs.allocator, close);
 }
 
 /// Upstream `BracketTokens.getToken` matching: case-insensitive and bounded by

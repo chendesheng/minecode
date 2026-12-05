@@ -350,18 +350,18 @@ fn headingLevel(markup: []const u8) usize {
 
 /// Header title plain text across an inline token and its children.
 fn headerTitlePlainText(arena: Allocator, body: []const Token) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    for (body) |*token| try appendTokenText(&out, token);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    for (body) |*token| try appendTokenText(arena, &out, token);
+    return out.toOwnedSlice(arena);
 }
 
-fn appendTokenText(out: *std.array_list.Managed(u8), token: *const Token) !void {
+fn appendTokenText(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), token: *const Token) !void {
     if (token.children.len > 0) {
-        for (token.children) |*child| try appendTokenText(out, child);
+        for (token.children) |*child| try appendTokenText(list_allocator, out, child);
         return;
     }
     switch (token.type) {
-        .text, .code_inline => try out.appendSlice(token.content),
+        .text, .code_inline => try out.appendSlice(list_allocator, token.content),
         else => {},
     }
 }

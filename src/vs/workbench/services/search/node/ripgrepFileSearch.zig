@@ -98,10 +98,10 @@ pub fn buildArgs(
     folder_query: search.FolderQuery,
     options: BuildOptions,
 ) !Args {
-    var args = std.array_list.Managed([]const u8).init(allocator);
+    var args: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (args.items) |arg| allocator.free(arg);
-        args.deinit();
+        args.deinit(allocator);
     }
 
     try push(&args, allocator, "--files");
@@ -180,7 +180,7 @@ pub fn buildArgs(
 
     return .{
         .allocator = allocator,
-        .args = try args.toOwnedSlice(),
+        .args = try args.toOwnedSlice(allocator),
         .sibling_clauses = sibling_clauses,
     };
 }
@@ -199,10 +199,10 @@ pub fn spawn(
     const cwd = try allocator.dupe(u8, folder_query.folder);
     errdefer allocator.free(cwd);
 
-    var argv = std.array_list.Managed([]const u8).init(allocator);
-    defer argv.deinit();
-    try argv.append(rg_path);
-    try argv.appendSlice(args.args);
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, rg_path);
+    try argv.appendSlice(allocator, args.args);
 
     var child = std.process.spawn(io, .{
         .argv = argv.items,
@@ -229,11 +229,11 @@ pub fn spawn(
     };
 }
 
-fn push(args: *std.array_list.Managed([]const u8), allocator: Allocator, value: []const u8) !void {
-    try args.append(try allocator.dupe(u8, value));
+fn push(args: *std.ArrayList([]const u8), allocator: Allocator, value: []const u8) !void {
+    try args.append(allocator, try allocator.dupe(u8, value));
 }
 
-fn pushGlob(args: *std.array_list.Managed([]const u8), allocator: Allocator, value: []const u8) !void {
+fn pushGlob(args: *std.ArrayList([]const u8), allocator: Allocator, value: []const u8) !void {
     try push(args, allocator, "-g");
     try push(args, allocator, value);
 }
@@ -291,10 +291,10 @@ fn excludeGlobs(
     allocator: Allocator,
     entries: []const glob.ExcludeEntry,
 ) !ExcludeGlobs {
-    var values = std.array_list.Managed([]u8).init(allocator);
+    var values: std.ArrayList([]u8) = .empty;
     errdefer {
         for (values.items) |value| allocator.free(value);
-        values.deinit();
+        values.deinit(allocator);
     }
     var sibling_clauses = false;
     for (entries) |entry| {
@@ -317,13 +317,13 @@ fn excludeGlobs(
             // Absolute UNC globs do not match in ripgrep; match inside the share.
             const value = try std.fmt.allocPrint(allocator, "{s}**", .{fixed});
             errdefer allocator.free(value);
-            try values.append(value);
+            try values.append(allocator, value);
         } else {
-            try values.append(try allocator.dupe(u8, fixed));
+            try values.append(allocator, try allocator.dupe(u8, fixed));
         }
     }
     return .{
-        .values = try values.toOwnedSlice(),
+        .values = try values.toOwnedSlice(allocator),
         .sibling_clauses = sibling_clauses,
     };
 }
@@ -358,10 +358,10 @@ pub fn getExcludeExceptionGlobs(
     allocator: Allocator,
     exclude_exceptions: []const []const u8,
 ) ![][]u8 {
-    var globs = std.array_list.Managed([]u8).init(allocator);
+    var globs: std.ArrayList([]u8) = .empty;
     errdefer {
         for (globs.items) |value| allocator.free(value);
-        globs.deinit();
+        globs.deinit(allocator);
     }
     var seen = std.StringHashMap(void).init(allocator);
     defer {
@@ -370,10 +370,10 @@ pub fn getExcludeExceptionGlobs(
         seen.deinit();
     }
 
-    var expanded = std.array_list.Managed([]u8).init(allocator);
+    var expanded: std.ArrayList([]u8) = .empty;
     defer {
         for (expanded.items) |value| allocator.free(value);
-        expanded.deinit();
+        expanded.deinit(allocator);
     }
     for (exclude_exceptions) |exception| {
         const alternatives = try expandBraces(allocator, exception);
@@ -381,7 +381,7 @@ pub fn getExcludeExceptionGlobs(
             for (alternatives) |value| allocator.free(value);
             allocator.free(alternatives);
         }
-        for (alternatives) |alternative| try expanded.append(try allocator.dupe(u8, alternative));
+        for (alternatives) |alternative| try expanded.append(allocator, try allocator.dupe(u8, alternative));
     }
 
     var any_unanchored = false;
@@ -397,11 +397,11 @@ pub fn getExcludeExceptionGlobs(
         for (expanded.items) |exception| {
             const segments = try splitGlobAware(allocator, exception, '/');
             defer freeStrings(allocator, segments);
-            var joined = std.array_list.Managed(u8).init(allocator);
-            defer joined.deinit();
+            var joined: std.ArrayList(u8) = .empty;
+            defer joined.deinit(allocator);
             for (segments, 0..) |segment, index| {
-                if (index > 0) try joined.append('/');
-                try joined.appendSlice(segment);
+                if (index > 0) try joined.append(allocator, '/');
+                try joined.appendSlice(allocator, segment);
                 if (index + 1 >= segments.len) continue;
                 const parent = try anchorGlob(allocator, joined.items);
                 defer allocator.free(parent);
@@ -445,11 +445,11 @@ pub fn getExcludeExceptionGlobs(
         try appendUnique(&globs, &seen, allocator, skipped);
     }
 
-    return globs.toOwnedSlice();
+    return globs.toOwnedSlice(allocator);
 }
 
 fn appendUnique(
-    values: *std.array_list.Managed([]u8),
+    values: *std.ArrayList([]u8),
     seen: *std.StringHashMap(void),
     allocator: Allocator,
     value: []const u8,
@@ -458,7 +458,7 @@ fn appendUnique(
     const key = try allocator.dupe(u8, value);
     errdefer allocator.free(key);
     try seen.put(key, {});
-    try values.append(try allocator.dupe(u8, value));
+    try values.append(allocator, try allocator.dupe(u8, value));
 }
 
 /// Splits a glob expression on top-level commas, like the search include input.
@@ -468,19 +468,19 @@ pub fn splitGlobList(allocator: Allocator, expression: []const u8) ![][]u8 {
 
 /// Port of `splitGlobAware`: separators inside braces or brackets are kept.
 pub fn splitGlobAware(allocator: Allocator, pattern: []const u8, separator: u8) ![][]u8 {
-    var values = std.array_list.Managed([]u8).init(allocator);
+    var values: std.ArrayList([]u8) = .empty;
     errdefer {
         for (values.items) |value| allocator.free(value);
-        values.deinit();
+        values.deinit(allocator);
     }
-    if (pattern.len == 0) return values.toOwnedSlice();
+    if (pattern.len == 0) return values.toOwnedSlice(allocator);
 
     var start: usize = 0;
     var in_braces = false;
     var in_brackets = false;
     for (pattern, 0..) |ch, index| {
         if (ch == separator and !in_braces and !in_brackets) {
-            try values.append(try allocator.dupe(u8, std.mem.trim(u8, pattern[start..index], " \t\r\n")));
+            try values.append(allocator, try allocator.dupe(u8, std.mem.trim(u8, pattern[start..index], " \t\r\n")));
             start = index + 1;
             continue;
         }
@@ -492,24 +492,24 @@ pub fn splitGlobAware(allocator: Allocator, pattern: []const u8, separator: u8) 
             else => {},
         }
     }
-    try values.append(try allocator.dupe(u8, std.mem.trim(u8, pattern[start..], " \t\r\n")));
-    return values.toOwnedSlice();
+    try values.append(allocator, try allocator.dupe(u8, std.mem.trim(u8, pattern[start..], " \t\r\n")));
+    return values.toOwnedSlice(allocator);
 }
 
 /// Expands non-nesting brace groups, mirroring upstream `expandBraces`.
 pub fn expandBraces(allocator: Allocator, pattern: []const u8) ![][]u8 {
-    var values = std.array_list.Managed([]u8).init(allocator);
+    var values: std.ArrayList([]u8) = .empty;
     errdefer {
         for (values.items) |value| allocator.free(value);
-        values.deinit();
+        values.deinit(allocator);
     }
     try expandBracesInto(allocator, &values, pattern);
-    return values.toOwnedSlice();
+    return values.toOwnedSlice(allocator);
 }
 
 fn expandBracesInto(
     allocator: Allocator,
-    values: *std.array_list.Managed([]u8),
+    values: *std.ArrayList([]u8),
     pattern: []const u8,
 ) !void {
     var open: ?usize = null;
@@ -529,7 +529,7 @@ fn expandBracesInto(
         }
     }
     const start = open orelse {
-        try values.append(try allocator.dupe(u8, pattern));
+        try values.append(allocator, try allocator.dupe(u8, pattern));
         return;
     };
     var close: ?usize = null;
@@ -551,7 +551,7 @@ fn expandBracesInto(
         }
     }
     const end = close orelse {
-        try values.append(try allocator.dupe(u8, pattern));
+        try values.append(allocator, try allocator.dupe(u8, pattern));
         return;
     };
     var alternatives = std.mem.splitScalar(u8, pattern[start + 1 .. end], ',');
@@ -570,23 +570,23 @@ fn expandBracesInto(
 pub const SymlinkLoopDetector = struct {
     allocator: Allocator,
     loop_count: usize = 0,
-    partial_line: std.array_list.Managed(u8),
+    partial_line: std.ArrayList(u8),
 
     pub fn init(allocator: Allocator) SymlinkLoopDetector {
         return .{
             .allocator = allocator,
-            .partial_line = std.array_list.Managed(u8).init(allocator),
+            .partial_line = .empty,
         };
     }
 
     pub fn deinit(self: *SymlinkLoopDetector) void {
-        self.partial_line.deinit();
+        self.partial_line.deinit(self.allocator);
     }
 
     /// Returns whether ripgrep has reported more than the allowed number of
     /// loops. The allocator failure path simply keeps the previous count.
     pub fn handleStderr(self: *SymlinkLoopDetector, data: []const u8) bool {
-        self.partial_line.appendSlice(data) catch return false;
+        self.partial_line.appendSlice(self.allocator, data) catch return false;
         var last_end: usize = 0;
         var start: usize = 0;
         while (std.mem.indexOfScalarPos(u8, self.partial_line.items, start, '\n')) |newline| {
@@ -606,16 +606,16 @@ pub const SymlinkLoopDetector = struct {
 
 pub const StderrCapture = struct {
     allocator: Allocator,
-    text: std.array_list.Managed(u8),
+    text: std.ArrayList(u8),
     limit: usize = 64 * 1024,
     truncated: bool = false,
 
     pub fn init(allocator: Allocator) StderrCapture {
-        return .{ .allocator = allocator, .text = std.array_list.Managed(u8).init(allocator) };
+        return .{ .allocator = allocator, .text = .empty };
     }
 
     pub fn deinit(self: *StderrCapture) void {
-        self.text.deinit();
+        self.text.deinit(self.allocator);
     }
 
     pub fn append(self: *StderrCapture, data: []const u8) void {
@@ -625,7 +625,7 @@ pub const StderrCapture = struct {
         }
         const remaining = self.limit - self.text.items.len;
         const take = @min(remaining, data.len);
-        self.text.appendSlice(data[0..take]) catch {
+        self.text.appendSlice(self.allocator, data[0..take]) catch {
             self.truncated = true;
             return;
         };

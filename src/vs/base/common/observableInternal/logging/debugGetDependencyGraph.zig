@@ -6,7 +6,6 @@
 // erased boundary.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
 
 const ErasedObservable = base.ErasedObservable;
@@ -48,12 +47,12 @@ pub fn debugGetObservableGraph(
     observable: ErasedObservable,
     options: Options,
 ) ![]u8 {
-    var already_listed = ArrayList(usize).init(allocator);
-    defer already_listed.deinit();
-    var output = ArrayList(u8).init(allocator);
-    errdefer output.deinit();
+    var already_listed: std.ArrayList(usize) = .empty;
+    defer already_listed.deinit(allocator);
+    var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     try formatNode(allocator, &output, observable, 0, &already_listed, options);
-    return output.toOwnedSlice();
+    return output.toOwnedSlice(allocator);
 }
 
 pub fn debugGetObserverGraph(
@@ -61,34 +60,34 @@ pub fn debugGetObserverGraph(
     observer: *const IObserver,
     options: Options,
 ) ![]u8 {
-    var already_listed = ArrayList(usize).init(allocator);
-    defer already_listed.deinit();
-    var output = ArrayList(u8).init(allocator);
-    errdefer output.deinit();
+    var already_listed: std.ArrayList(usize) = .empty;
+    defer already_listed.deinit(allocator);
+    var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     try formatNode(allocator, &output, observer.erased(), 0, &already_listed, options);
-    return output.toOwnedSlice();
+    return output.toOwnedSlice(allocator);
 }
 
-fn appendPrint(allocator: Allocator, output: *ArrayList(u8), comptime format: []const u8, args: anytype) !void {
+fn appendPrint(allocator: Allocator, output: *std.ArrayList(u8), comptime format: []const u8, args: anytype) !void {
     const text = try std.fmt.allocPrint(allocator, format, args);
     defer allocator.free(text);
-    try output.appendSlice(text);
+    try output.appendSlice(allocator, text);
 }
 
-fn writeIndent(output: *ArrayList(u8), indent_level: usize) !void {
+fn writeIndent(list_allocator: std.mem.Allocator, output: *std.ArrayList(u8), indent_level: usize) !void {
     var index: usize = 0;
-    while (index < indent_level) : (index += 1) try output.appendSlice("\t\t");
+    while (index < indent_level) : (index += 1) try output.appendSlice(list_allocator, "\t\t");
 }
 
 fn formatNode(
     allocator: Allocator,
-    output: *ArrayList(u8),
+    output: *std.ArrayList(u8),
     observable: ErasedObservable,
     indent_level: usize,
-    already_listed: *ArrayList(usize),
+    already_listed: *std.ArrayList(usize),
     options: Options,
 ) !void {
-    try writeIndent(output, indent_level);
+    try writeIndent(allocator, output, indent_level);
 
     for (already_listed.items) |listed| {
         if (listed == @intFromPtr(observable.context)) {
@@ -98,22 +97,22 @@ fn formatNode(
             return;
         }
     }
-    try already_listed.append(@intFromPtr(observable.context));
+    try already_listed.append(allocator, @intFromPtr(observable.context));
 
     const name = try options.debug_name_post_processor.apply(allocator, observable.debugName());
     defer allocator.free(name);
 
     try appendPrint(allocator, output, "* {s} {s}:\n", .{ kindName(observable.debugKind()), name });
-    try writeIndent(output, indent_level);
-    try output.appendSlice("  value: ");
+    try writeIndent(allocator, output, indent_level);
+    try output.appendSlice(allocator, "  value: ");
     if (observable.debugValue(allocator)) |value| {
         defer allocator.free(value);
-        try output.appendSlice(value);
+        try output.appendSlice(allocator, value);
     } else {
-        try output.appendSlice("<value>");
+        try output.appendSlice(allocator, "<value>");
     }
-    try output.append('\n');
-    try writeIndent(output, indent_level);
+    try output.append(allocator, '\n');
+    try writeIndent(allocator, output, indent_level);
     try appendPrint(allocator, output, "  state: {s}\n", .{observable.debugState()});
 
     switch (options.graph_type) {
@@ -121,8 +120,8 @@ fn formatNode(
             const dependencies = observable.debugDependencies(allocator) orelse return;
             defer allocator.free(dependencies);
             if (dependencies.len == 0) return;
-            try writeIndent(output, indent_level);
-            try output.appendSlice("  dependencies:\n");
+            try writeIndent(allocator, output, indent_level);
+            try output.appendSlice(allocator, "  dependencies:\n");
             for (dependencies) |dependency| {
                 try formatNode(allocator, output, dependency, indent_level + 1, already_listed, options);
             }
@@ -131,8 +130,8 @@ fn formatNode(
             const observers = observable.debugObservers(allocator) orelse return;
             defer allocator.free(observers);
             if (observers.len == 0) return;
-            try writeIndent(output, indent_level);
-            try output.appendSlice("  observers:\n");
+            try writeIndent(allocator, output, indent_level);
+            try output.appendSlice(allocator, "  observers:\n");
             for (observers) |observer| {
                 try formatNode(allocator, output, observer.erased(), indent_level + 1, already_listed, options);
             }

@@ -70,7 +70,8 @@ pub fn resolvePath(arena: Allocator, uri: URI, path: []const u8) !URI {
 }
 
 fn appendEncoded(
-    out: *std.array_list.Managed(u8),
+    list_allocator: std.mem.Allocator,
+    out: *std.ArrayList(u8),
     text: []const u8,
     allow_slash: bool,
 ) !void {
@@ -79,16 +80,16 @@ fn appendEncoded(
         const unreserved = std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or
             ch == '.' or ch == '~' or ch == '!' or ch == '\'' or ch == '(' or ch == ')' or ch == '*';
         if (unreserved or (allow_slash and ch == '/')) {
-            try out.append(ch);
+            try out.append(list_allocator, ch);
         } else {
-            try out.append('%');
-            try out.append(digits[ch >> 4]);
-            try out.append(digits[ch & 0xF]);
+            try out.append(list_allocator, '%');
+            try out.append(list_allocator, digits[ch >> 4]);
+            try out.append(list_allocator, digits[ch & 0xF]);
         }
     }
 }
 
-fn appendAuthority(out: *std.array_list.Managed(u8), authority: []const u8) !void {
+fn appendAuthority(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), authority: []const u8) !void {
     const digits = "0123456789ABCDEF";
     const at_index = std.mem.indexOfScalar(u8, authority, '@');
     for (authority, 0..) |raw, idx| {
@@ -98,38 +99,38 @@ fn appendAuthority(out: *std.array_list.Managed(u8), authority: []const u8) !voi
             ch == '.' or ch == '~' or ch == '!' or ch == '\'' or ch == '(' or
             ch == ')' or ch == '*' or ch == '[' or ch == ']' or ch == ':' or ch == '@';
         if (allowed) {
-            try out.append(ch);
+            try out.append(list_allocator, ch);
         } else {
-            try out.append('%');
-            try out.append(digits[ch >> 4]);
-            try out.append(digits[ch & 0xF]);
+            try out.append(list_allocator, '%');
+            try out.append(list_allocator, digits[ch >> 4]);
+            try out.append(list_allocator, digits[ch & 0xF]);
         }
     }
 }
 
 fn formatUri(arena: Allocator, uri: URI, encoded: bool) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     if (uri.scheme.len > 0) {
-        try out.appendSlice(uri.scheme);
-        try out.append(':');
+        try out.appendSlice(arena, uri.scheme);
+        try out.append(arena, ':');
     }
     if (uri.authority.len > 0 or std.mem.eql(u8, uri.scheme, Schemes.file)) {
-        try out.appendSlice("//");
+        try out.appendSlice(arena, "//");
         if (uri.authority.len > 0) {
-            if (encoded) try appendAuthority(&out, uri.authority) else try out.appendSlice(uri.authority);
+            if (encoded) try appendAuthority(arena, &out, uri.authority) else try out.appendSlice(arena, uri.authority);
         }
     }
-    if (encoded) try appendEncoded(&out, uri.path, true) else try out.appendSlice(uri.path);
+    if (encoded) try appendEncoded(arena, &out, uri.path, true) else try out.appendSlice(arena, uri.path);
     if (uri.query.len > 0) {
-        try out.append('?');
-        if (encoded) try appendEncoded(&out, uri.query, false) else try out.appendSlice(uri.query);
+        try out.append(arena, '?');
+        if (encoded) try appendEncoded(arena, &out, uri.query, false) else try out.appendSlice(arena, uri.query);
     }
     if (uri.fragment.len > 0) {
-        try out.append('#');
-        if (encoded) try appendEncoded(&out, uri.fragment, false) else try out.appendSlice(uri.fragment);
+        try out.append(arena, '#');
+        if (encoded) try appendEncoded(arena, &out, uri.fragment, false) else try out.appendSlice(arena, uri.fragment);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 /// `uri.toString()`.

@@ -173,7 +173,7 @@ pub const HistoryService = struct {
     pub const max_history_items: usize = 200;
 
     allocator: Allocator,
-    paths: std.array_list.Managed([]u8),
+    paths: std.ArrayList([]u8),
     max: usize = max_history_items,
     storage: ?storage_mod.IStorageService = null,
     workspace: ?*WorkspaceContextService = null,
@@ -286,7 +286,7 @@ pub const HistoryService = struct {
     }
 
     fn syncHistorySelectionTab(self: *HistoryService, active_tab: ?*Tab) void {
-        const tab = if (active_tab != null and active_tab.?.terminal_input != null) null else active_tab;
+        const tab = if (active_tab != null and active_tab.?.terminal_control != null) null else active_tab;
         if (self.history_tab == tab) return;
         if (self.history_tab) |old_tab| {
             if (self.history_selection_listener) |listener| old_tab.removeSelectionListener(listener);
@@ -486,7 +486,7 @@ pub const HistoryService = struct {
     pub fn init(allocator: Allocator) HistoryService {
         return .{
             .allocator = allocator,
-            .paths = std.array_list.Managed([]u8).init(allocator),
+            .paths = .empty,
             .entries = .empty,
             .default_stacks = EditorNavigationStacks.init(allocator),
             .group_stacks = std.AutoHashMap(editor_common.GroupIdentifier, *EditorNavigationStacks).init(allocator),
@@ -504,7 +504,7 @@ pub const HistoryService = struct {
         if (self.exclude_matcher) |*matcher| matcher.deinit();
         self.exclude_matcher = null;
         for (self.paths.items) |path| self.allocator.free(path);
-        self.paths.deinit();
+        self.paths.deinit(self.allocator);
         self.default_stacks.deinit();
         var group_values = self.group_stacks.valueIterator();
         while (group_values.next()) |stacks| {
@@ -637,7 +637,7 @@ pub const HistoryService = struct {
         const host = self.editor_host orelse return;
         for (host.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.terminal_input != null) continue;
+                if (tab.terminal_control != null) continue;
                 self.appendHistory(tab.editor.path) catch continue;
             }
         }
@@ -651,7 +651,7 @@ pub const HistoryService = struct {
         if (self.paths.items.len >= self.max) return;
         const copy = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(copy);
-        try self.paths.append(copy);
+        try self.paths.append(self.allocator, copy);
     }
 
     fn saveState(self: *HistoryService) void {
@@ -685,7 +685,7 @@ pub const HistoryService = struct {
         } else {
             const copy = try self.allocator.dupe(u8, path);
             errdefer self.allocator.free(copy);
-            try self.paths.insert(0, copy);
+            try self.paths.insert(self.allocator, 0, copy);
         }
         while (self.paths.items.len > self.max) {
             const removed = self.paths.pop().?;
@@ -703,7 +703,7 @@ pub const HistoryService = struct {
             } else {
                 const copy = try self.allocator.dupe(u8, path);
                 errdefer self.allocator.free(copy);
-                try self.paths.append(copy);
+                try self.paths.append(self.allocator, copy);
             }
         }
     }

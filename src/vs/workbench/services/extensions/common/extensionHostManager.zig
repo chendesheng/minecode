@@ -191,7 +191,7 @@ pub const HostManager = struct {
     io: std.Io,
     sender: *SendContext,
     rpc: rpcProtocol.RpcProtocol,
-    queue: std.array_list.Managed([]u8),
+    queue: std.ArrayList([]u8),
     queue_mutex: std.Io.Mutex = .init,
     reader: ?std.Thread = null,
     ready_task: ?*@import("../../../../base/common/windowDispatch.zig").Task = null,
@@ -221,7 +221,7 @@ pub const HostManager = struct {
             .stream = undefined,
             .sender = undefined,
             .rpc = undefined,
-            .queue = .init(allocator),
+            .queue = .empty,
             .io_state = undefined,
             .io = undefined,
             .ext_host_commands = options.ext_host_commands,
@@ -231,7 +231,7 @@ pub const HostManager = struct {
         self.io = self.io_state.io();
 
         errdefer self.io_state.deinit();
-        errdefer self.queue.deinit();
+        errdefer self.queue.deinit(self.allocator);
 
         for (options.extensions) |extension| {
             if (canceled.load(.acquire)) return error.Canceled;
@@ -286,7 +286,7 @@ pub const HostManager = struct {
         self.server.deinit(self.io);
         self.allocator.destroy(self.sender);
         for (self.queue.items) |frame| self.allocator.free(frame);
-        self.queue.deinit();
+        self.queue.deinit(self.allocator);
         var events = self.requested_activation_events.keyIterator();
         while (events.next()) |event| self.allocator.free(event.*);
         self.requested_activation_events.deinit(self.allocator);
@@ -319,13 +319,13 @@ pub const HostManager = struct {
     }
 
     fn readerLoop(self: *HostManager) void {
-        var buffer: std.array_list.Managed(u8) = .init(self.allocator);
-        defer buffer.deinit();
+        var buffer: std.ArrayList(u8) = .empty;
+        defer buffer.deinit(self.allocator);
         var chunk: [16 * 1024]u8 = undefined;
         while (true) {
             const count = self.stream.read(self.io, &chunk) catch break;
             if (count == 0) break;
-            buffer.appendSlice(chunk[0..count]) catch break;
+            buffer.appendSlice(self.allocator, chunk[0..count]) catch break;
             while (buffer.items.len >= 4) {
                 const length = std.mem.readInt(u32, buffer.items[0..4], .big);
                 if (length > max_frame_size) {
@@ -335,7 +335,7 @@ pub const HostManager = struct {
                 if (buffer.items.len < 4 + length) break;
                 const payload = self.allocator.dupe(u8, buffer.items[4 .. 4 + length]) catch break;
                 self.queue_mutex.lockUncancelable(self.io);
-                self.queue.append(payload) catch self.allocator.free(payload);
+                self.queue.append(self.allocator, payload) catch self.allocator.free(payload);
                 if (self.ready_task) |task| task.post();
                 self.queue_mutex.unlock(self.io);
                 const consumed = 4 + length;
@@ -492,8 +492,8 @@ pub const HostManager = struct {
 
     /// Sends init data as the first unframed-type payload after `Ready`.
     pub fn sendInitData(self: *HostManager, init_data: std.json.Value) !void {
-        var out: std.array_list.Managed(u8) = .init(self.allocator);
-        defer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
         var writer: std.Io.Writer.Allocating = .init(self.allocator);
         defer writer.deinit();
         try std.json.Stringify.value(init_data, .{}, &writer.writer);
@@ -885,13 +885,13 @@ pub fn buildInitData(
     return .{ .object = root };
 }
 
-fn appendActivation(events: *std.array_list.Managed([]const u8), prefix: []const u8, value: []const u8) !void {
+fn appendActivation(allocator: std.mem.Allocator, events: *std.ArrayList([]const u8), prefix: []const u8, value: []const u8) !void {
     if (value.len == 0) return;
     for (events.items) |event| {
         if (std.mem.startsWith(u8, event, prefix) and std.mem.eql(u8, event[prefix.len..], value)) return;
     }
-    try events.ensureUnusedCapacity(1);
-    events.appendAssumeCapacity(try std.mem.concat(events.allocator, u8, &.{ prefix, value }));
+    try events.ensureUnusedCapacity(allocator, 1);
+    events.appendAssumeCapacity(try std.mem.concat(allocator, u8, &.{ prefix, value }));
 }
 
 pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path: []const u8) !ExtensionDescription {
@@ -915,12 +915,12 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
     const identifier = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ publisher, name });
 
     errdefer allocator.free(identifier);
-    var events: std.array_list.Managed([]const u8) = .init(allocator);
-    defer events.deinit();
+    var events: std.ArrayList([]const u8) = .empty;
+    defer events.deinit(allocator);
     errdefer for (events.items) |event| allocator.free(event);
     if (object.get("activationEvents")) |explicit| {
         if (explicit == .array) for (explicit.array.items) |event| {
-            if (event == .string) try appendActivation(&events, "", event.string);
+            if (event == .string) try appendActivation(allocator, &events, "", event.string);
         };
     }
     if (object.get("contributes")) |points| {
@@ -929,14 +929,14 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                 if (languages == .array) for (languages.array.items) |language| {
                     if (language != .object or !language.object.contains("configuration")) continue;
                     const id = language.object.get("id") orelse continue;
-                    if (id == .string) try appendActivation(&events, "onLanguage:", id.string);
+                    if (id == .string) try appendActivation(allocator, &events, "onLanguage:", id.string);
                 };
             }
             if (points.object.get("authentication")) |providers| {
                 if (providers == .array) for (providers.array.items) |provider| {
                     if (provider != .object) continue;
                     const id = provider.object.get("id") orelse continue;
-                    if (id == .string) try appendActivation(&events, "onAuthenticationRequest:", id.string);
+                    if (id == .string) try appendActivation(allocator, &events, "onAuthenticationRequest:", id.string);
                 };
             }
             if (points.object.get("terminal")) |terminal| {
@@ -944,7 +944,7 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                     if (profiles == .array) for (profiles.array.items) |profile| {
                         if (profile != .object) continue;
                         const id = profile.object.get("id") orelse continue;
-                        if (id == .string) try appendActivation(&events, "onTerminalProfile:", id.string);
+                        if (id == .string) try appendActivation(allocator, &events, "onTerminalProfile:", id.string);
                     };
                 };
             }
@@ -952,7 +952,7 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                 if (commands == .array) for (commands.array.items) |command| {
                     if (command != .object) continue;
                     const id = command.object.get("command") orelse continue;
-                    if (id == .string) try appendActivation(&events, "onCommand:", id.string);
+                    if (id == .string) try appendActivation(allocator, &events, "onCommand:", id.string);
                 };
             }
         }
@@ -964,7 +964,7 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
         .parsed = parsed,
         .manifest = value,
         .identifier = identifier,
-        .activation_events = try events.toOwnedSlice(),
+        .activation_events = try events.toOwnedSlice(allocator),
     };
 }
 

@@ -41,16 +41,17 @@ pub fn fuzzyScoreWithPositions(
     }
     if (pattern.len > word.len) return null;
 
-    var positions = std.array_list.Managed(usize).init(allocator);
-    errdefer positions.deinit();
+    var positions: std.ArrayList(usize) = .empty;
+    defer positions.deinit(allocator);
+    try positions.ensureTotalCapacity(allocator, pattern.len);
     const score = fuzzyScoreInternal(pattern, word, &positions) orelse return null;
-    return .{ .score = score, .positions = try positions.toOwnedSlice() };
+    return .{ .score = score, .positions = try positions.toOwnedSlice(allocator) };
 }
 
 fn fuzzyScoreInternal(
     pattern: []const u8,
     word: []const u8,
-    positions: ?*std.array_list.Managed(usize),
+    positions: ?*std.ArrayList(usize),
 ) ?i32 {
     if (pattern.len == 0) return 0;
     if (pattern.len > word.len) return null;
@@ -80,7 +81,7 @@ fn fuzzyScoreInternal(
             }
         }
         last_match = word_index;
-        if (positions) |list| list.append(word_index) catch return null;
+        if (positions) |list| list.appendAssumeCapacity(word_index);
         pattern_index += 1;
         word_index += 1;
     }
@@ -835,8 +836,8 @@ pub const FuzzyScorer = struct {
         column -= 1;
 
         const final_score = self.tableAt(row, column).*;
-        var matches = std.array_list.Managed(usize).init(self.allocator);
-        errdefer matches.deinit();
+        var matches: std.ArrayList(usize) = .empty;
+        errdefer matches.deinit(self.allocator);
         var backwards_diag_length: i32 = 0;
         var max_match_column: usize = 0;
 
@@ -870,14 +871,14 @@ pub const FuzzyScorer = struct {
 
             row -= 1;
             column = diag_column - 1;
-            try matches.append(column);
+            try matches.append(self.allocator, column);
         }
 
         var score_final = final_score;
         if (word_len - word_start == pattern_len and options.boost_full_match) score_final += 2;
         score_final -= @as(i32, @intCast(max_match_column)) - @as(i32, @intCast(pattern_len));
 
-        return .{ .score = score_final, .word_start = word_start, .matches = try matches.toOwnedSlice() };
+        return .{ .score = score_final, .word_start = word_start, .matches = try matches.toOwnedSlice(self.allocator) };
     }
 };
 

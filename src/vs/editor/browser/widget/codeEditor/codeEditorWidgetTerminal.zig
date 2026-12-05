@@ -1662,8 +1662,8 @@ pub const Editor = struct {
             // are not shadowed by a document formatter from the same extension
             // format the full model range. The TypeScript extension registers
             // only a range formatter.
-            var seen = std.array_list.Managed([]const u8).init(self.allocator);
-            defer seen.deinit();
+            var seen: std.ArrayList([]const u8) = .empty;
+            defer seen.deinit(self.allocator);
             const providers = try features.document_formatting_edit_provider.ordered(self.allocator, self.model, false);
             defer self.allocator.free(providers);
             for (providers) |provider| {
@@ -1676,7 +1676,7 @@ pub const Editor = struct {
                             break;
                         }
                     }
-                    if (!already_seen) try seen.append(provider.extension_id);
+                    if (!already_seen) try seen.append(self.allocator, provider.extension_id);
                 }
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
@@ -1711,7 +1711,7 @@ pub const Editor = struct {
                         }
                     }
                     if (already_seen) continue;
-                    try seen.append(provider.extension_id);
+                    try seen.append(self.allocator, provider.extension_id);
                 }
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
@@ -4472,8 +4472,8 @@ pub const Editor = struct {
         const new_line: []const u8 = if (self.model.getEOL() == .CRLF) "\r\n" else "\n";
         var ranges = std.array_list.Managed(Range).init(allocator);
         errdefer ranges.deinit();
-        var text = std.array_list.Managed(u8).init(allocator);
-        errdefer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(allocator);
 
         var previous_line_number: usize = 0;
         if (has_empty and empty_selection_clipboard) {
@@ -4488,8 +4488,8 @@ pub const Editor = struct {
                             self.model.getLineMaxColumn(selection.startLineNumber),
                         );
                         try ranges.append(range);
-                        try appendRangeText(&text, self.model, range);
-                        try text.appendSlice(new_line);
+                        try appendRangeText(allocator, &text, self.model, range);
+                        try text.appendSlice(allocator, new_line);
                     }
                 } else {
                     const range = Range.init(
@@ -4499,7 +4499,7 @@ pub const Editor = struct {
                         selection.endColumn,
                     );
                     try ranges.append(range);
-                    try appendRangeText(&text, self.model, range);
+                    try appendRangeText(allocator, &text, self.model, range);
                 }
                 previous_line_number = selection.startLineNumber;
             }
@@ -4513,22 +4513,22 @@ pub const Editor = struct {
                     selection.endColumn,
                 );
                 try ranges.append(range);
-                try appendRangeText(&text, self.model, range);
+                try appendRangeText(allocator, &text, self.model, range);
             }
         }
 
         return .{
             .allocator = allocator,
             .source_ranges = try ranges.toOwnedSlice(),
-            .text = try text.toOwnedSlice(),
+            .text = try text.toOwnedSlice(allocator),
             .is_from_empty_selection = is_from_empty_selection,
         };
     }
 
-    fn appendRangeText(text: *std.array_list.Managed(u8), model: *TextModel, range: Range) !void {
+    fn appendRangeText(list_allocator: std.mem.Allocator, text: *std.ArrayList(u8), model: *TextModel, range: Range) !void {
         var value = try model.getValueInRange(range, null);
         defer value.deinit();
-        try text.appendSlice(value.items);
+        try text.appendSlice(list_allocator, value.items);
     }
 
     /// Port of `Handler.Cut`'s model mutation. The caller has already copied

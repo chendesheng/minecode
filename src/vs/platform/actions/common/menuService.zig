@@ -146,14 +146,16 @@ pub const MenuItemAction = struct {
     invoker: ?CommandInvoker,
 
     pub fn runWithArgs(self: *MenuItemAction, forwarded: []const []const u8) !void {
-        var args = std.array_list.Managed([]const u8).init(self.allocator);
-        defer args.deinit();
+        // Executing the command can rebuild the menu and dispose this action.
+        const allocator = self.allocator;
+        var args: std.ArrayList([]const u8) = .empty;
+        defer args.deinit(allocator);
         if (self.options.args.len > 0) {
-            try args.appendSlice(self.options.args);
+            try args.appendSlice(allocator, self.options.args);
         } else if (self.options.arg) |arg| {
-            try args.append(arg);
+            try args.append(allocator, arg);
         }
-        if (self.options.should_forward_args) try args.appendSlice(forwarded);
+        if (self.options.should_forward_args) try args.appendSlice(allocator, forwarded);
         if (self.invoker) |invoker| {
             try invoker.run(invoker.context, self.item.id, args.items);
             return;
@@ -357,7 +359,7 @@ pub const MenuHideState = struct {
         var root = std.json.ObjectMap{};
         var menus = self.hidden.iterator();
         while (menus.next()) |entry| {
-            var array: std.array_list.Managed(std.json.Value) = .init(arena_allocator);
+            var array: std.json.Array = .init(arena_allocator);
             var commands_iter = entry.value_ptr.iterator();
             while (commands_iter.next()) |command| {
                 array.append(.{ .string = command.key_ptr.* }) catch return;
@@ -1245,14 +1247,14 @@ test "one-shot getMenuActions evaluates each row context independently" {
     var service = MenuService.init(allocator, &registry, null);
     defer service.deinit();
 
-    var expected = std.array_list.Managed([]const u8).init(allocator);
-    defer expected.deinit();
+    var expected: std.ArrayList([]const u8) = .empty;
+    defer expected.deinit(allocator);
     for (0..100) |index| {
         var row_context = contextkey.ContextKeyService.init(allocator);
         defer row_context.deinit();
         const key = try row_context.createKey("viewItem", .{ .string = if (index % 2 == 0) "file" else "folder" });
         key.set(.{ .string = if (index % 2 == 0) "file" else "folder" });
-        try expected.append(if (index % 2 == 0) "file" else "folder");
+        try expected.append(allocator, if (index % 2 == 0) "file" else "folder");
 
         var menu_actions = try service.getMenuActions(allocator, menu_id, row_context.interface().getContext());
         defer menu_actions.deinit();
@@ -1286,9 +1288,9 @@ test "one-shot menus observe registrations synchronously" {
         fn run(alloc: Allocator, svc: *MenuService, id: MenuId) ![]const []const u8 {
             var menu_actions = try svc.getMenuActions(alloc, id, emptyContext());
             defer menu_actions.deinit();
-            var ids = std.array_list.Managed([]const u8).init(alloc);
-            for (menu_actions.groups) |group| for (group.actions) |action| try ids.append(try alloc.dupe(u8, action.id()));
-            return ids.toOwnedSlice();
+            var ids: std.ArrayList([]const u8) = .empty;
+            for (menu_actions.groups) |group| for (group.actions) |action| try ids.append(alloc, try alloc.dupe(u8, action.id()));
+            return ids.toOwnedSlice(alloc);
         }
         fn emptyContext() contextkey.IContext {
             return .{ .context = @ptrFromInt(1), .get_value = getValue };
@@ -1384,9 +1386,9 @@ test "one-shot and persistent menus use the same group and item ordering" {
         fn groups(alloc: Allocator, menu_groups: []const MenuGroup) ![]const []const []const u8 {
             var result: std.ArrayList([]const []const u8) = .empty;
             for (menu_groups) |group| {
-                var ids = std.array_list.Managed([]const u8).init(alloc);
-                for (group.actions) |action| try ids.append(try alloc.dupe(u8, action.id()));
-                try result.append(alloc, try ids.toOwnedSlice());
+                var ids: std.ArrayList([]const u8) = .empty;
+                for (group.actions) |action| try ids.append(alloc, try alloc.dupe(u8, action.id()));
+                try result.append(alloc, try ids.toOwnedSlice(alloc));
             }
             return result.toOwnedSlice(alloc);
         }
@@ -1707,9 +1709,9 @@ test "one-shot menus observe registered title, order and group changes" {
             defer menu_actions.deinit();
             var result = std.array_list.Managed(Group).init(alloc);
             for (menu_actions.groups) |group| {
-                var labels = std.array_list.Managed([]const u8).init(alloc);
-                for (group.actions) |action| try labels.append(try alloc.dupe(u8, action.label()));
-                try result.append(.{ .id = try alloc.dupe(u8, group.id), .labels = try labels.toOwnedSlice() });
+                var labels: std.ArrayList([]const u8) = .empty;
+                for (group.actions) |action| try labels.append(alloc, try alloc.dupe(u8, action.label()));
+                try result.append(.{ .id = try alloc.dupe(u8, group.id), .labels = try labels.toOwnedSlice(alloc) });
             }
             return result.toOwnedSlice();
         }
@@ -1965,15 +1967,15 @@ test "one-shot menus observe implicit palette exclusions from alternate changes"
         fn run(alloc: Allocator, svc: *MenuService) ![]const []const u8 {
             var menu_actions = try svc.getMenuActions(alloc, actions.menu_ids.CommandPalette, context());
             defer menu_actions.deinit();
-            var labels = std.array_list.Managed([]const u8).init(alloc);
+            var labels: std.ArrayList([]const u8) = .empty;
             for (menu_actions.groups) |group| {
                 for (group.actions) |action| {
                     if (std.mem.startsWith(u8, action.id(), "testo/prefix/")) {
-                        try labels.append(try alloc.dupe(u8, action.label()));
+                        try labels.append(alloc, try alloc.dupe(u8, action.label()));
                     }
                 }
             }
-            return labels.toOwnedSlice();
+            return labels.toOwnedSlice(alloc);
         }
         fn context() contextkey.IContext {
             return .{ .context = @ptrFromInt(1), .get_value = getValue };
@@ -2040,9 +2042,9 @@ test "one-shot menus preserve per-call options, hidden state and forwarded args"
         }
         fn run(context: *anyopaque, command_id: []const u8, args: []const []const u8) anyerror!void {
             const self: *@This() = @ptrCast(@alignCast(context));
-            var copied = std.array_list.Managed([]const u8).init(self.arena.allocator());
-            for (args) |arg| try copied.append(try self.arena.allocator().dupe(u8, arg));
-            try self.calls.append(.{ .id = try self.arena.allocator().dupe(u8, command_id), .args = try copied.toOwnedSlice() });
+            var copied: std.ArrayList([]const u8) = .empty;
+            for (args) |arg| try copied.append(self.arena.allocator(), try self.arena.allocator().dupe(u8, arg));
+            try self.calls.append(.{ .id = try self.arena.allocator().dupe(u8, command_id), .args = try copied.toOwnedSlice(self.arena.allocator()) });
         }
     };
     var recorder = Recorder.init(allocator);

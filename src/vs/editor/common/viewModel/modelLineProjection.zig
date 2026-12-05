@@ -7,7 +7,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Position = @import("../core/position.zig").Position;
 const PositionAffinity = @import("../model.zig").PositionAffinity;
@@ -83,10 +82,11 @@ pub const ModelLineProjection = struct {
     /// the synthetic indentation of continuation lines.
     pub fn fillViewLineContent(
         self: *const ModelLineProjection,
+        list_allocator: std.mem.Allocator,
         model: *TextModel,
         model_line: usize,
         output_index: usize,
-        buffer: *ArrayList(u8),
+        buffer: *std.ArrayList(u8),
     ) !void {
         buffer.clearRetainingCapacity();
         const line = try model.getLineContent(model_line);
@@ -95,7 +95,7 @@ pub const ModelLineProjection = struct {
         if (self.data) |data| {
             const start = if (output_index > 0) data.breakOffsets[output_index - 1] else 0;
             const end = data.breakOffsets[output_index];
-            if (output_index > 0) try buffer.appendNTimes(' ', data.wrappedTextIndentLength);
+            if (output_index > 0) try buffer.appendNTimes(list_allocator, ' ', data.wrappedTextIndentLength);
             if (data.injectionOffsets) |offsets| {
                 const LineInjectedText = @import("../textModelEvents.zig").LineInjectedText;
                 const injected = try self.allocator.alloc(LineInjectedText, offsets.len);
@@ -103,10 +103,10 @@ pub const ModelLineProjection = struct {
                 for (offsets, data.injectionOptions.?, injected) |offset, options, *item| item.* = .{ .ownerId = 0, .lineNumber = model_line, .column = offset + 1, .options = options, .order = 0 };
                 const combined = try LineInjectedText.applyInjectedText(self.allocator, line.items, injected);
                 defer self.allocator.free(combined);
-                try buffer.appendSlice(combined[start..end]);
-            } else try buffer.appendSlice(line.items[start..end]);
+                try buffer.appendSlice(list_allocator, combined[start..end]);
+            } else try buffer.appendSlice(list_allocator, line.items[start..end]);
         } else {
-            try buffer.appendSlice(line.items);
+            try buffer.appendSlice(list_allocator, line.items);
         }
     }
 
@@ -116,7 +116,7 @@ pub const ModelLineProjection = struct {
         model_line: usize,
         output_index: usize,
         tokens: *?LineTokens,
-        content: *ArrayList(u8),
+        content: *std.ArrayList(u8),
     ) !ViewLineData {
         if (tokens.*) |*old| {
             old.deinit();
@@ -143,8 +143,8 @@ pub const ModelLineProjection = struct {
             const end = data.breakOffsets[output_index];
             const indent = if (output_index > 0) data.wrappedTextIndentLength else 0;
             const slice = stored.sliceAndInflate(start, end, indent);
-            if (indent > 0) try content.appendNTimes(' ', indent);
-            try content.appendSlice(slice.getLineContent());
+            if (indent > 0) try content.appendNTimes(self.allocator, ' ', indent);
+            try content.appendSlice(self.allocator, slice.getLineContent());
             return ViewLineData.init(
                 content.items,
                 output_index + 1 < data.getOutputLineCount(),
@@ -156,7 +156,7 @@ pub const ModelLineProjection = struct {
             );
         }
 
-        try content.appendSlice(stored.getLineContent());
+        try content.appendSlice(self.allocator, stored.getLineContent());
         return ViewLineData.init(
             content.items,
             false,

@@ -2,7 +2,6 @@ const std = @import("std");
 const unicode = std.unicode;
 const fmt = std.fmt;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const Utf8Iterator = std.unicode.Utf8Iterator;
 const re = @import("../../../support/regexp.zig");
 const RegExp = re.RegExp;
@@ -103,18 +102,18 @@ pub fn containsUnusualLineTerminators(str: []const u8) bool {
 }
 
 pub fn htmlAttributeEncodeValue(allocator: Allocator, value: []const u8) ![]const u8 {
-    var result = ArrayList(u8).init(allocator);
+    var result: std.ArrayList(u8) = .empty;
     for (value) |ch| {
         switch (ch) {
-            '<' => try result.appendSlice("&lt;"),
-            '>' => try result.appendSlice("&gt;"),
-            '"' => try result.appendSlice("&quot;"),
-            '\'' => try result.appendSlice("&apos;"),
-            '&' => try result.appendSlice("&amp;"),
-            else => try result.append(ch),
+            '<' => try result.appendSlice(allocator, "&lt;"),
+            '>' => try result.appendSlice(allocator, "&gt;"),
+            '"' => try result.appendSlice(allocator, "&quot;"),
+            '\'' => try result.appendSlice(allocator, "&apos;"),
+            '&' => try result.appendSlice(allocator, "&amp;"),
+            else => try result.append(allocator, ch),
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "htmlAttributeEncodeValue" {
@@ -126,17 +125,17 @@ test "htmlAttributeEncodeValue" {
 
 /// Escapes `<`, `>` and `&` for HTML content.
 pub fn escape(allocator: Allocator, html: []const u8) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     for (html) |ch| {
         switch (ch) {
-            '<' => try result.appendSlice("&lt;"),
-            '>' => try result.appendSlice("&gt;"),
-            '&' => try result.appendSlice("&amp;"),
-            else => try result.append(ch),
+            '<' => try result.appendSlice(allocator, "&lt;"),
+            '>' => try result.appendSlice(allocator, "&gt;"),
+            '&' => try result.appendSlice(allocator, "&amp;"),
+            else => try result.append(allocator, ch),
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "escape" {
@@ -286,17 +285,17 @@ test "startsWithIgnoreCase" {
 }
 
 pub fn escapeNewLine(str: []const u8, allocator: Allocator) ![]const u8 {
-    var result = ArrayList(u8).init(allocator);
+    var result: std.ArrayList(u8) = .empty;
     for (str) |ch| {
         if (ch == '\n') {
-            try result.appendSlice("\\n");
+            try result.appendSlice(allocator, "\\n");
         } else if (ch == '\r') {
-            try result.appendSlice("\\r");
+            try result.appendSlice(allocator, "\\r");
         } else {
-            try result.append(ch);
+            try result.append(allocator, ch);
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "escapeNewLine" {
@@ -338,17 +337,17 @@ test "singleLetterHash" {
     }
 }
 
-pub fn concat(allocator: Allocator, stra: []const u8, strb: []const u8) !ArrayList(u8) {
-    var result = ArrayList(u8).init(allocator);
-    try result.appendSlice(stra);
-    try result.appendSlice(strb);
+pub fn concat(allocator: Allocator, stra: []const u8, strb: []const u8) !std.ArrayList(u8) {
+    var result: std.ArrayList(u8) = .empty;
+    try result.appendSlice(allocator, stra);
+    try result.appendSlice(allocator, strb);
     return result;
 }
 
 test "concat" {
     const allocator = std.testing.allocator;
-    const result = try concat(allocator, "Hello", "World");
-    defer result.deinit();
+    var result = try concat(allocator, "Hello", "World");
+    defer result.deinit(allocator);
     try std.testing.expectEqualStrings("HelloWorld", result.items);
 }
 
@@ -360,7 +359,7 @@ test "concat" {
 /// conversion own their backing buffer.
 ///
 /// `items` is a direct `[]const u8` field (no union tag branch on reads) and is
-/// source-compatible with `ArrayList(u8).items`.
+/// source-compatible with `std.ArrayList(u8).items`.
 pub const String = struct {
     items: []const u8,
     capacity: usize = 0,
@@ -373,14 +372,14 @@ pub const String = struct {
         return initOwnedSlice(allocator, str);
     }
 
-    pub fn initOwned(arr: ArrayList(u8)) String {
+    pub fn initOwned(allocator: Allocator, arr: std.ArrayList(u8)) String {
         if (arr.capacity == 0) {
             return Empty;
         }
         return .{
             .items = arr.items,
             .capacity = arr.capacity,
-            .allocator = arr.allocator,
+            .allocator = allocator,
         };
     }
 
@@ -441,18 +440,23 @@ pub const String = struct {
         return initBorrowed(self.items[start..end]);
     }
 
-    /// Converts to an owned `ArrayList(u8)`, transferring ownership without
-    /// copying when `self` already owns its buffer.
-    pub fn toArrayList(self: *String, allocator: Allocator) !ArrayList(u8) {
-        if (self.allocator) |own_alloc| {
-            var list = ArrayList(u8).init(own_alloc);
-            list.items = @constCast(self.items);
-            list.capacity = self.capacity;
-            self.* = Empty;
-            return list;
+    /// Converts to an owned `std.ArrayList(u8)`, transferring ownership without
+    /// copying when `allocator` owns the backing buffer.
+    pub fn toArrayList(self: *String, allocator: Allocator) !std.ArrayList(u8) {
+        if (self.allocator) |owner| {
+            if (owner.ptr == allocator.ptr and owner.vtable == allocator.vtable) {
+                var list = std.ArrayList(u8).fromOwnedSlice(@constCast(self.items.ptr[0..self.capacity]));
+                list.items.len = self.items.len;
+                self.* = Empty;
+                return list;
+            }
         }
-        var list = try ArrayList(u8).initCapacity(allocator, self.items.len);
+        var list = try std.ArrayList(u8).initCapacity(allocator, self.items.len);
         list.appendSliceAssumeCapacity(self.items);
+        if (self.isOwned()) {
+            self.deinit();
+            self.* = Empty;
+        }
         return list;
     }
 
@@ -487,9 +491,9 @@ test "String.initBorrowed" {
 
 test "String.initOwned" {
     const allocator = std.testing.allocator;
-    var arr = ArrayList(u8).init(allocator);
-    try arr.appendSlice("Hello");
-    const str = String.initOwned(arr);
+    var arr: std.ArrayList(u8) = .empty;
+    try arr.appendSlice(allocator, "Hello");
+    const str = String.initOwned(allocator, arr);
     defer str.deinit();
     try std.testing.expectEqualStrings("Hello", str.items);
 }
@@ -519,17 +523,17 @@ test "String.isEmpty" {
     defer str.deinit();
     try std.testing.expectEqual(false, str.isEmpty());
 
-    const arr = ArrayList(u8).init(allocator);
-    str = String.initOwned(arr);
+    const arr: std.ArrayList(u8) = .empty;
+    str = String.initOwned(allocator, arr);
     defer str.deinit();
     try std.testing.expectEqual(true, str.isEmpty());
 }
 
 test "String.eql" {
     const allocator = std.testing.allocator;
-    var arr = ArrayList(u8).init(allocator);
-    try arr.appendSlice("Hello");
-    const str = String.initOwned(arr);
+    var arr: std.ArrayList(u8) = .empty;
+    try arr.appendSlice(allocator, "Hello");
+    const str = String.initOwned(allocator, arr);
     defer str.deinit();
     const str2 = String.initBorrowed("Hello");
     defer str2.deinit();
@@ -541,19 +545,47 @@ test "String.eql" {
 
 test "String.len" {
     const allocator = std.testing.allocator;
-    var arr = ArrayList(u8).init(allocator);
-    try arr.appendSlice("Hello");
-    const str = String.initOwned(arr);
+    var arr: std.ArrayList(u8) = .empty;
+    try arr.appendSlice(allocator, "Hello");
+    const str = String.initOwned(allocator, arr);
     defer str.deinit();
     try std.testing.expectEqual(5, str.len());
     try std.testing.expectEqual(0, String.Empty.len());
 }
 
+test "String.toArrayList transfers capacity with the original allocator" {
+    const allocator = std.testing.allocator;
+    var buffer = try std.ArrayList(u8).initCapacity(allocator, 64);
+    buffer.appendSliceAssumeCapacity("hello");
+    var string = String.initOwned(allocator, buffer);
+    var result = try string.toArrayList(allocator);
+    defer result.deinit(allocator);
+    try std.testing.expect(result.items.ptr == buffer.items.ptr);
+    try std.testing.expectEqual(buffer.capacity, result.capacity);
+    try std.testing.expectEqualStrings("hello", result.items);
+    try std.testing.expect(!string.isOwned());
+}
+
+test "String.toArrayList preserves ownership when copying fails" {
+    var string = try String.dupe(std.testing.allocator, "hello");
+    defer string.deinit();
+    var storage: [64]u8 = undefined;
+    var destination = std.heap.FixedBufferAllocator.init(storage[0..0]);
+    try std.testing.expectError(error.OutOfMemory, string.toArrayList(destination.allocator()));
+    try std.testing.expect(string.isOwned());
+    try std.testing.expectEqualStrings("hello", string.items);
+    destination = .init(&storage);
+    var result = try string.toArrayList(destination.allocator());
+    defer result.deinit(destination.allocator());
+    try std.testing.expect(!string.isOwned());
+    try std.testing.expectEqualStrings("hello", result.items);
+}
+
 test "String.move" {
     const allocator = std.testing.allocator;
-    var arr = ArrayList(u8).init(allocator);
-    try arr.appendSlice("Hello");
-    var str = String.initOwned(arr);
+    var arr: std.ArrayList(u8) = .empty;
+    try arr.appendSlice(allocator, "Hello");
+    var str = String.initOwned(allocator, arr);
 
     const str2 = str.move();
     defer str2.deinit();
@@ -592,9 +624,9 @@ pub fn getNextCodePointSize(text: []const u8, len: usize, offset: usize) !usize 
     return (try it.nextCodepointSlice()).len;
 }
 
-fn initArrayList(allocator: Allocator, str: []const u8) !ArrayList(u8) {
-    var arr = ArrayList(u8).init(allocator);
-    try arr.appendSlice(str);
+fn initArrayList(allocator: Allocator, str: []const u8) !std.ArrayList(u8) {
+    var arr: std.ArrayList(u8) = .empty;
+    try arr.appendSlice(allocator, str);
     return arr;
 }
 
@@ -608,11 +640,11 @@ pub fn createRegExp(allocator: Allocator, searchString: []const u8, isRegex: boo
     }
 
     var escapedSearchString = if (isRegex) try initArrayList(allocator, searchString) else try escapeRegExp(allocator, searchString);
-    defer escapedSearchString.deinit();
+    defer escapedSearchString.deinit(allocator);
 
     if (wholeWord) {
-        try escapedSearchString.insertSlice(0, "\\b");
-        try escapedSearchString.appendSlice("\\b");
+        try escapedSearchString.insertSlice(allocator, 0, "\\b");
+        try escapedSearchString.appendSlice(allocator, "\\b");
     }
 
     return RegExp.init(escapedSearchString.items, options);
@@ -662,25 +694,25 @@ test "containsLF" {
 
 /// Splits `str` on `\r\n`, `\r`, and `\n` boundaries. The returned slices
 /// point into `str`; the returned list must be deinitialized by the caller.
-pub fn splitLines(allocator: Allocator, str: []const u8) !ArrayList([]const u8) {
-    var result = ArrayList([]const u8).init(allocator);
-    errdefer result.deinit();
+pub fn splitLines(allocator: Allocator, str: []const u8) !std.ArrayList([]const u8) {
+    var result: std.ArrayList([]const u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var start: usize = 0;
     var i: usize = 0;
     while (i < str.len) : (i += 1) {
         if (str[i] == '\n') {
-            try result.append(str[start..i]);
+            try result.append(allocator, str[start..i]);
             start = i + 1;
         } else if (str[i] == '\r') {
-            try result.append(str[start..i]);
+            try result.append(allocator, str[start..i]);
             if (i + 1 < str.len and str[i + 1] == '\n') {
                 i += 1;
             }
             start = i + 1;
         }
     }
-    try result.append(str[start..]);
+    try result.append(allocator, str[start..]);
     return result;
 }
 
@@ -688,7 +720,7 @@ test "splitLines" {
     const allocator = std.testing.allocator;
 
     var lines = try splitLines(allocator, "a\nb\r\nc\rd");
-    defer lines.deinit();
+    defer lines.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 4), lines.items.len);
     try std.testing.expectEqualStrings("a", lines.items[0]);
     try std.testing.expectEqualStrings("b", lines.items[1]);
@@ -696,51 +728,53 @@ test "splitLines" {
     try std.testing.expectEqualStrings("d", lines.items[3]);
 
     var empty = try splitLines(allocator, "");
-    defer empty.deinit();
+    defer empty.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), empty.items.len);
     try std.testing.expectEqualStrings("", empty.items[0]);
 
     var trailing = try splitLines(allocator, "a\n");
-    defer trailing.deinit();
+    defer trailing.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), trailing.items.len);
     try std.testing.expectEqualStrings("", trailing.items[1]);
 }
 
 /// Like `splitLines`, but each returned line keeps its trailing separator.
 /// The returned strings are owned by the caller.
-pub fn splitLinesIncludeSeparators(allocator: Allocator, str: []const u8) !ArrayList([]u8) {
-    var result = ArrayList([]u8).init(allocator);
+pub fn splitLinesIncludeSeparators(allocator: Allocator, str: []const u8) !std.ArrayList([]u8) {
+    var result: std.ArrayList([]u8) = .empty;
     errdefer {
         for (result.items) |line| allocator.free(line);
-        result.deinit();
+        result.deinit(allocator);
     }
 
     var start: usize = 0;
     var i: usize = 0;
     while (i < str.len) : (i += 1) {
-        if (str[i] == '\n') {
-            try result.append(try allocator.dupe(u8, str[start .. i + 1]));
-            start = i + 1;
-        } else if (str[i] == '\r') {
-            var end = i + 1;
-            if (i + 1 < str.len and str[i + 1] == '\n') {
+        switch (str[i]) {
+            '\r' => if (i + 1 < str.len and str[i + 1] == '\n') {
                 i += 1;
-                end += 1;
-            }
-            try result.append(try allocator.dupe(u8, str[start..end]));
-            start = i + 1;
+            },
+            '\n' => {},
+            else => continue,
         }
+        try result.ensureUnusedCapacity(allocator, 1);
+        result.appendAssumeCapacity(try allocator.dupe(u8, str[start .. i + 1]));
+        start = i + 1;
     }
-    try result.append(try allocator.dupe(u8, str[start..]));
+    try result.ensureUnusedCapacity(allocator, 1);
+    result.appendAssumeCapacity(try allocator.dupe(u8, str[start..]));
     return result;
 }
 
 test "splitLinesIncludeSeparators" {
-    const allocator = std.testing.allocator;
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, checkSplitLinesIncludeSeparators, .{});
+}
+
+fn checkSplitLinesIncludeSeparators(allocator: Allocator) !void {
     var lines = try splitLinesIncludeSeparators(allocator, "a\nb\r\nc\rd");
     defer {
         for (lines.items) |line| allocator.free(line);
-        lines.deinit();
+        lines.deinit(allocator);
     }
 
     try std.testing.expectEqual(@as(usize, 4), lines.items.len);

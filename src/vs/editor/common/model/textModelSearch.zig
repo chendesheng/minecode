@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/model/textModelSearch.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const unicode = std.unicode;
 const WordCharacterClassifier = @import("../core/wordCharacterClassifier.zig").WordCharacterClassifier;
 const WordCharacterClass = @import("../core/wordCharacterClassifier.zig").WordCharacterClass;
@@ -138,10 +137,10 @@ pub fn createFindMatch(allocator: Allocator, range: Range, rawMatches: SearchRes
     if (!captureMatches) {
         return FindMatch.init(range, null);
     }
-    var matches = ArrayList([]const u8).init(allocator);
+    var matches = try std.ArrayList([]const u8).initCapacity(allocator, rawMatches.numberOfGroups());
     errdefer {
         for (matches.items) |match| allocator.free(match);
-        matches.deinit();
+        matches.deinit(allocator);
     }
     for (0..rawMatches.numberOfGroups()) |i| {
         // The regex groups point into a transient line buffer. Copy them so the
@@ -149,19 +148,20 @@ pub fn createFindMatch(allocator: Allocator, range: Range, rawMatches: SearchRes
         // A group that did not participate matches JS `undefined`, which the
         // replacement builder treats like the empty string.
         const group = rawMatches.groupNOrNull(i) orelse "";
-        try matches.append(try allocator.dupe(u8, group));
+        matches.appendAssumeCapacity(try allocator.dupe(u8, group));
     }
-    return FindMatch.init(range, try matches.toOwnedSlice());
+    return FindMatch.init(range, try matches.toOwnedSlice(allocator));
 }
 
 pub const LineFeedCounter = struct {
-    _lineFeedsOffsets: ArrayList(usize),
+    _lineFeedsOffsets: std.ArrayList(usize),
 
     pub fn init(allocator: Allocator, text: []const u8) !LineFeedCounter {
-        var lineFeedsOffsets = ArrayList(usize).init(allocator);
+        var lineFeedsOffsets: std.ArrayList(usize) = .empty;
+        errdefer lineFeedsOffsets.deinit(allocator);
         for (0..text.len) |i| {
             if (text[i] == '\n') {
-                try lineFeedsOffsets.append(i);
+                try lineFeedsOffsets.append(allocator, i);
             }
         }
         return LineFeedCounter{
@@ -169,8 +169,8 @@ pub const LineFeedCounter = struct {
         };
     }
 
-    pub fn deinit(self: *LineFeedCounter) void {
-        self._lineFeedsOffsets.deinit();
+    pub fn deinit(self: *LineFeedCounter, allocator: Allocator) void {
+        self._lineFeedsOffsets.deinit(allocator);
     }
 
     // offset is exclusive
@@ -210,7 +210,7 @@ pub const LineFeedCounter = struct {
 
 test "LineFeedCounter" {
     var lineFeedCounter = try LineFeedCounter.init(std.testing.allocator, "1\n2\n");
-    defer lineFeedCounter.deinit();
+    defer lineFeedCounter.deinit(std.testing.allocator);
     try std.testing.expectEqual(0, lineFeedCounter.findLineFeedCountBeforeOffset(0));
     try std.testing.expectEqual(0, lineFeedCounter.findLineFeedCountBeforeOffset(1));
     try std.testing.expectEqual(1, lineFeedCounter.findLineFeedCountBeforeOffset(2));
@@ -220,7 +220,7 @@ test "LineFeedCounter" {
 }
 
 pub const TextModelSearch = struct {
-    pub fn findMatches(model: *TextModel, searchParams: SearchParams, searchRange: Range, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    pub fn findMatches(model: *TextModel, searchParams: SearchParams, searchRange: Range, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         const allocator = model.getAllocator();
         var params = searchParams;
         if (try params.parseSearchRequest(allocator)) |searchData| {
@@ -231,7 +231,7 @@ pub const TextModelSearch = struct {
             return _doFindMatchesLineByLine(model, searchRange, searchData, captureMatches, limitResultCount);
         }
 
-        return ArrayList(FindMatch).init(allocator);
+        return .empty;
     }
 
     // Multiline search always executes on the lines concatenated with \n.
@@ -270,7 +270,7 @@ pub const TextModelSearch = struct {
         return text[start..end];
     }
 
-    fn _doFindMatchesMultiline(model: *TextModel, searchRange: Range, searcher: Searcher, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    fn _doFindMatchesMultiline(model: *TextModel, searchRange: Range, searcher: Searcher, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         const allocator = model.getAllocator();
         const deltaOffset = model.getOffsetAt(searchRange.getStartPosition());
         // We always execute multiline search over the lines joined with \n
@@ -280,16 +280,18 @@ pub const TextModelSearch = struct {
         defer value.deinit();
         const text = value.items;
         var lf_counter: ?LineFeedCounter = if (model.getEOL() == .CRLF) try LineFeedCounter.init(allocator, text) else null;
-        defer if (lf_counter) |*counter| counter.deinit();
+        defer if (lf_counter) |*counter| counter.deinit(allocator);
         const lf_counter_ptr: ?*LineFeedCounter = if (lf_counter) |*counter| counter else null;
 
-        var result = ArrayList(FindMatch).init(allocator);
+        var result: std.ArrayList(FindMatch) = .empty;
+        errdefer FindMatch.freeList(&result, allocator);
 
         var local_searcher = searcher;
         local_searcher.reset(text, 0);
         while (local_searcher.next()) |m| {
             const matchRange = try _getMultilineMatchRange(model, deltaOffset, text, lf_counter_ptr, m.index(), m.groupN(0));
-            try result.append(try createFindMatch(allocator, matchRange, m, captureMatches));
+            try result.ensureUnusedCapacity(allocator, 1);
+            result.appendAssumeCapacity(try createFindMatch(allocator, matchRange, m, captureMatches));
             if (result.items.len >= limitResultCount) {
                 return result;
             }
@@ -298,16 +300,17 @@ pub const TextModelSearch = struct {
         return result;
     }
 
-    fn _doFindMatchesLineByLine(model: *TextModel, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    fn _doFindMatchesLineByLine(model: *TextModel, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         const allocator = model.getAllocator();
-        var result = ArrayList(FindMatch).init(allocator);
+        var result: std.ArrayList(FindMatch) = .empty;
+        errdefer FindMatch.freeList(&result, allocator);
 
         // Early case for a search range that starts & stops on the same line number
         if (searchRange.startLineNumber == searchRange.endLineNumber) {
             const lineContent = try model.getLineContent(searchRange.startLineNumber);
             defer lineContent.deinit();
             const text = sliceClamped(lineContent.items, searchRange.startColumn - 1, searchRange.endColumn - 1);
-            try _findMatchesInLine(searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
             return result;
         }
 
@@ -315,14 +318,14 @@ pub const TextModelSearch = struct {
         const lineContent = try model.getLineContent(searchRange.startLineNumber);
         defer lineContent.deinit();
         const text = sliceClamped(lineContent.items, searchRange.startColumn - 1, lineContent.items.len);
-        try _findMatchesInLine(searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
+        try _findMatchesInLine(allocator, searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
 
         // Collect results from middle lines
         for (searchRange.startLineNumber + 1..searchRange.endLineNumber) |lineNumber| {
             if (result.items.len >= limitResultCount) break;
             const text2 = try model.getLineContent(lineNumber);
             defer text2.deinit();
-            try _findMatchesInLine(searchData, text2.items, lineNumber, 0, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, text2.items, lineNumber, 0, &result, captureMatches, limitResultCount);
         }
 
         // Collect results from last line
@@ -330,13 +333,13 @@ pub const TextModelSearch = struct {
             const lineContent2 = try model.getLineContent(searchRange.endLineNumber);
             defer lineContent2.deinit();
             const text2 = lineContent2.items[0 .. searchRange.endColumn - 1];
-            try _findMatchesInLine(searchData, text2, searchRange.endLineNumber, 0, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, text2, searchRange.endLineNumber, 0, &result, captureMatches, limitResultCount);
         }
 
         return result;
     }
 
-    fn _findMatchesInLine(searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
+    fn _findMatchesInLine(allocator: Allocator, searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *std.ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
         const wordSeparators = searchData.wordSeparators;
         if (!captureMatches and searchData.simpleSearch != null) {
             const searchString = searchData.simpleSearch.?;
@@ -350,7 +353,7 @@ pub const TextModelSearch = struct {
                 lastMatchIndex = absolute_match_index + searchStringLen;
 
                 if (wordSeparators == null or isValidMatch(wordSeparators.?, text, textLength, absolute_match_index, searchStringLen)) {
-                    try result.append(FindMatch.init(Range.init(lineNumber, absolute_match_index + 1 + deltaOffset, lineNumber, absolute_match_index + searchStringLen + 1 + deltaOffset), null));
+                    try result.append(allocator, FindMatch.init(Range.init(lineNumber, absolute_match_index + 1 + deltaOffset, lineNumber, absolute_match_index + searchStringLen + 1 + deltaOffset), null));
                     if (result.items.len >= limitResultCount) {
                         return;
                     }
@@ -359,13 +362,13 @@ pub const TextModelSearch = struct {
             return;
         }
 
-        const allocator = result.allocator;
         var searcher = Searcher.init(searchData.wordSeparators, &searchData.regex, text, 0);
         // Reset regex to search from the beginning
         while (searcher.next()) |m| {
             const index = m.index();
             const mLength = m.length();
-            try result.append(try createFindMatch(allocator, Range.init(lineNumber, index + 1 + deltaOffset, lineNumber, index + 1 + mLength + deltaOffset), m, captureMatches));
+            try result.ensureUnusedCapacity(allocator, 1);
+            result.appendAssumeCapacity(try createFindMatch(allocator, Range.init(lineNumber, index + 1 + deltaOffset, lineNumber, index + 1 + mLength + deltaOffset), m, captureMatches));
             if (result.items.len >= limitResultCount) {
                 break;
             }
@@ -400,7 +403,7 @@ pub const TextModelSearch = struct {
         defer value.deinit();
         const text = value.items;
         var lf_counter: ?LineFeedCounter = if (model.getEOL() == .CRLF) try LineFeedCounter.init(allocator, text) else null;
-        defer if (lf_counter) |*counter| counter.deinit();
+        defer if (lf_counter) |*counter| counter.deinit(allocator);
         const lf_counter_ptr: ?*LineFeedCounter = if (lf_counter) |*counter| counter else null;
         var local_searcher = searcher;
         // Upstream starts scanning at the cursor column inside the joined text.
@@ -476,10 +479,10 @@ pub const TextModelSearch = struct {
         if (matches.items.len > 0) {
             const result = matches.items[matches.items.len - 1];
             for (matches.items[0 .. matches.items.len - 1]) |match| match.free(allocator);
-            matches.deinit();
+            matches.deinit(allocator);
             return result;
         }
-        matches.deinit();
+        matches.deinit(allocator);
 
         const lineCount = model.getLineCount();
         if (searchStart.lineNumber != lineCount or searchStart.column != model.getLineMaxColumn(lineCount)) {
@@ -679,7 +682,7 @@ test "findMatches: regex matches do not overlap" {
     var matches = try test_model.model.findMatches("aa", null, true, true, null, false, 100);
     defer {
         for (matches.items) |*match| match.free(allocator);
-        matches.deinit();
+        matches.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 2), matches.items.len);
     try std.testing.expectEqualDeep(Range.init(1, 1, 1, 3), matches.items[0].range);
@@ -695,7 +698,7 @@ test "findMatches: optional capture groups are empty, not a panic" {
     var matches = try test_model.model.findMatches("(foo)?bar", null, true, true, null, true, 100);
     defer {
         for (matches.items) |*match| match.free(allocator);
-        matches.deinit();
+        matches.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 1), matches.items.len);
     try std.testing.expect(matches.items[0].matches != null);
@@ -737,7 +740,7 @@ test "findMatches: case-insensitive non-ASCII uses the regex path" {
     var matches = try test_model.model.findMatches("\u{00E4}", null, false, false, null, false, 100);
     defer {
         for (matches.items) |*match| match.free(allocator);
-        matches.deinit();
+        matches.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 1), matches.items.len);
     try std.testing.expectEqualDeep(Range.init(1, 1, 1, 3), matches.items[0].range);
@@ -756,10 +759,10 @@ test "findMatchesLineByLine: reversed and oversized ranges do not panic" {
     // TextModelSearch's line-by-line path clamps reversed/oversized ranges like
     // JS substring.
     var reversed = try TextModelSearch.findMatches(test_model.model, SearchParams.init("cd", false, true, null), Range.init(1, 4, 1, 2), false, 10);
-    defer reversed.deinit();
+    defer reversed.deinit(allocator);
 
     var oversized = try TextModelSearch.findMatches(test_model.model, SearchParams.init("cd", false, true, null), Range.init(1, 2, 1, 99), false, 10);
-    defer oversized.deinit();
+    defer oversized.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), oversized.items.len);
     try std.testing.expectEqualDeep(Range.init(1, 3, 1, 5), oversized.items[0].range);
 }

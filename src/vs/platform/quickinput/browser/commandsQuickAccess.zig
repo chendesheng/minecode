@@ -49,26 +49,26 @@ pub const CommandPickSource = struct {
 
 pub const CommandsHistory = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed([]u8),
+    entries: std.ArrayList([]u8),
     max: usize = 50,
 
     pub fn init(allocator: Allocator) CommandsHistory {
         return .{
             .allocator = allocator,
-            .entries = std.array_list.Managed([]u8).init(allocator),
+            .entries = .empty,
         };
     }
 
     pub fn deinit(self: *CommandsHistory) void {
         for (self.entries.items) |entry| self.allocator.free(entry);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn push(self: *CommandsHistory, command_id: []const u8) !void {
         self.remove(command_id);
         const copy = try self.allocator.dupe(u8, command_id);
         errdefer self.allocator.free(copy);
-        try self.entries.insert(0, copy);
+        try self.entries.insert(self.allocator, 0, copy);
         while (self.entries.items.len > self.max) {
             const removed = self.entries.pop().?;
             self.allocator.free(removed);

@@ -168,7 +168,7 @@ pub const SearchView = struct {
     model: *SearchModel,
     widget: *SearchWidget,
     rows: std.array_list.Managed(Row),
-    depths: std.array_list.Managed(usize),
+    depths: std.ArrayList(usize),
     collapsed: OwnedStringSet,
     collapse_seen: OwnedStringSet,
     selected: usize = 0,
@@ -226,7 +226,7 @@ pub const SearchView = struct {
             .model = undefined,
             .widget = widget,
             .rows = std.array_list.Managed(Row).init(allocator),
-            .depths = std.array_list.Managed(usize).init(allocator),
+            .depths = .empty,
             .collapsed = OwnedStringSet.init(allocator),
             .collapse_seen = OwnedStringSet.init(allocator),
         };
@@ -301,7 +301,7 @@ pub const SearchView = struct {
         self.controller.deinit();
         self.widget.deinit();
         self.rows.deinit();
-        self.depths.deinit();
+        self.depths.deinit(self.allocator);
         self.collapsed.deinit();
         self.collapse_seen.deinit();
         if (self.keybindings) |service| service.deinit();
@@ -728,7 +728,7 @@ pub const SearchView = struct {
         }) catch return;
         for (visible) |row| {
             self.rows.append(row.node) catch return;
-            self.depths.append(row.depth) catch return;
+            self.depths.append(self.allocator, row.depth) catch return;
         }
         self.clampSelection();
         self.ensureSelectionVisible();
@@ -2228,7 +2228,6 @@ pub const SearchWindow = struct {
     title_pane: *PaneCompositePart,
     dialog_service: *DialogService,
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-    view_factory: @import("../../../browser/parts/editor/editorPane.zig").EditorViewFactory,
     host: struct {
         context: *anyopaque,
         ensure_configuration: *const fn (*anyopaque) anyerror!void,
@@ -2263,7 +2262,6 @@ pub const SearchWindow = struct {
             .part = self.part,
             .workspace = self.workspace,
             .configuration = self.configuration,
-            .view_factory = self.view_factory,
             .window = self.window,
             .host = .{
                 .context = self,
@@ -2435,14 +2433,14 @@ pub const SearchWindow = struct {
 
     fn searchOpenFiles(context: *anyopaque, allocator: Allocator) anyerror![][]u8 {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        var paths = std.array_list.Managed([]u8).init(allocator);
+        var paths: std.ArrayList([]u8) = .empty;
         errdefer {
             for (paths.items) |path| allocator.free(path);
-            paths.deinit();
+            paths.deinit(allocator);
         }
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.search_editor_input != null) continue;
+                if (tab.text_editor_header != null) continue;
                 var duplicate = false;
                 for (paths.items) |existing| {
                     if (std.mem.eql(u8, existing, tab.editor.path)) {
@@ -2450,22 +2448,22 @@ pub const SearchWindow = struct {
                         break;
                     }
                 }
-                if (!duplicate) try paths.append(try allocator.dupe(u8, tab.editor.path));
+                if (!duplicate) try paths.append(allocator, try allocator.dupe(u8, tab.editor.path));
             }
         }
-        return try paths.toOwnedSlice();
+        return try paths.toOwnedSlice(allocator);
     }
 
     fn searchExtraFiles(context: *anyopaque, allocator: Allocator) anyerror![][]u8 {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        var paths = std.array_list.Managed([]u8).init(allocator);
+        var paths: std.ArrayList([]u8) = .empty;
         errdefer {
             for (paths.items) |path| allocator.free(path);
-            paths.deinit();
+            paths.deinit(allocator);
         }
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.search_editor_input != null) continue;
+                if (tab.text_editor_header != null) continue;
                 if (self.workspace.isInsideWorkspace(tab.editor.path)) continue;
                 var duplicate = false;
                 for (paths.items) |existing| {
@@ -2474,10 +2472,10 @@ pub const SearchWindow = struct {
                         break;
                     }
                 }
-                if (!duplicate) try paths.append(try allocator.dupe(u8, tab.editor.path));
+                if (!duplicate) try paths.append(allocator, try allocator.dupe(u8, tab.editor.path));
             }
         }
-        return try paths.toOwnedSlice();
+        return try paths.toOwnedSlice(allocator);
     }
 
     fn searchFreePaths(_: *anyopaque, allocator: Allocator, paths: [][]u8) void {

@@ -162,30 +162,30 @@ pub fn saveConfirmPrompt(allocator: Allocator, file_names: []const []const u8) !
 }
 
 fn buildFileNamesDetail(allocator: Allocator, file_names: []const []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
 
     const shown = @min(file_names.len, max_confirm_files);
     for (file_names[0..shown]) |name| {
-        try out.appendSlice(name);
-        try out.append('\n');
+        try out.appendSlice(allocator, name);
+        try out.append(allocator, '\n');
     }
 
     if (file_names.len > max_confirm_files) {
         const hidden = file_names.len - max_confirm_files;
         if (hidden == 1) {
-            try out.appendSlice("...1 additional file not shown");
+            try out.appendSlice(allocator, "...1 additional file not shown");
         } else {
-            try out.print("...{d} additional files not shown", .{hidden});
+            try out.print(allocator, "...{d} additional files not shown", .{hidden});
         }
-        try out.append('\n');
+        try out.append(allocator, '\n');
     }
 
     // Upstream appends an empty name, so the detail has a blank line between
     // the file list and the save description.
-    try out.append('\n');
-    try out.appendSlice(detail_text);
-    return out.toOwnedSlice();
+    try out.append(allocator, '\n');
+    try out.appendSlice(allocator, detail_text);
+    return out.toOwnedSlice(allocator);
 }
 
 test "saveConfirmPrompt: empty list shows no dialog" {

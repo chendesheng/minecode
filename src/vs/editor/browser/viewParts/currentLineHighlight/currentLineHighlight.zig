@@ -60,7 +60,7 @@ pub const AbstractLineHighlightOverlay = struct {
     render_line_highlight_only_when_focus: bool,
     focused: bool,
     /// Unique sorted view line numbers which have cursors sitting on them.
-    cursor_line_numbers: std.array_list.Managed(usize),
+    cursor_line_numbers: std.ArrayList(usize),
     selections: []const Selection,
     render_result: ?[]LineHighlightRenderData,
     render_start_line_number: usize,
@@ -86,19 +86,19 @@ pub const AbstractLineHighlightOverlay = struct {
             .selection_is_empty = true,
             .render_line_highlight_only_when_focus = false,
             .focused = false,
-            .cursor_line_numbers = std.array_list.Managed(usize).init(allocator),
+            .cursor_line_numbers = .empty,
             .selections = &.{},
             .render_result = null,
             .render_start_line_number = 1,
         };
-        self.cursor_line_numbers.append(1) catch {};
+        self.cursor_line_numbers.append(self.allocator, 1) catch {};
         self.readConfig();
         self.base.initWithHandlerContext(context, self, callbacks(), prepareRenderCallback, renderCallback);
     }
 
     pub fn deinit(self: *AbstractLineHighlightOverlay) void {
         self.base.deinit();
-        self.cursor_line_numbers.deinit();
+        self.cursor_line_numbers.deinit(self.allocator);
         self.clearRenderResult();
     }
 
@@ -116,8 +116,8 @@ pub const AbstractLineHighlightOverlay = struct {
         var has_changed = false;
 
         // Unique, sorted cursor view line numbers.
-        var line_numbers = std.array_list.Managed(usize).init(self.allocator);
-        defer line_numbers.deinit();
+        var line_numbers: std.ArrayList(usize) = .empty;
+        defer line_numbers.deinit(self.allocator);
         for (self.selections) |selection| {
             const line_number = selection.positionLineNumber;
             var found = false;
@@ -127,12 +127,12 @@ pub const AbstractLineHighlightOverlay = struct {
                     break;
                 }
             }
-            if (!found) line_numbers.append(line_number) catch {};
+            if (!found) line_numbers.append(self.allocator, line_number) catch {};
         }
         std.mem.sort(usize, line_numbers.items, {}, std.sort.asc(usize));
         if (!std.mem.eql(usize, self.cursor_line_numbers.items, line_numbers.items)) {
             self.cursor_line_numbers.clearRetainingCapacity();
-            self.cursor_line_numbers.appendSlice(line_numbers.items) catch {};
+            self.cursor_line_numbers.appendSlice(self.allocator, line_numbers.items) catch {};
             has_changed = true;
         }
 

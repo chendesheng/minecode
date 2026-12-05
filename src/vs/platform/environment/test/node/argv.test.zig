@@ -69,11 +69,11 @@ fn expectParsed(parsed: *const argv.Parsed, fields: []const Field) !void {
 
 const RecordingReporter = struct {
     allocator: std.mem.Allocator,
-    result: *std.array_list.Managed([]const u8),
+    result: *std.ArrayList([]const u8),
     prefix: []const u8,
     children: std.array_list.Managed(*RecordingReporter),
 
-    fn create(allocator: std.mem.Allocator, result: *std.array_list.Managed([]const u8), prefix: []const u8) !*RecordingReporter {
+    fn create(allocator: std.mem.Allocator, result: *std.ArrayList([]const u8), prefix: []const u8) !*RecordingReporter {
         const self = try allocator.create(RecordingReporter);
         self.* = .{
             .allocator = allocator,
@@ -93,7 +93,7 @@ const RecordingReporter = struct {
     }
 
     fn record(self: *RecordingReporter, comptime fmt: []const u8, args: anytype) !void {
-        try self.result.append(try std.fmt.allocPrint(self.allocator, fmt, args));
+        try self.result.append(self.allocator, try std.fmt.allocPrint(self.allocator, fmt, args));
     }
 
     fn onDeprecated(context: *anyopaque, id: []const u8, message: []const u8) void {
@@ -145,7 +145,7 @@ fn assertParse(
 ) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var reporter_result = std.array_list.Managed([]const u8).init(arena.allocator());
+    var reporter_result: std.ArrayList([]const u8) = .empty;
     const recorder = try RecordingReporter.create(arena.allocator(), &reporter_result, "");
     const parsed = try argv.parseArgs(arena.allocator(), input, options, recorder.reporter());
     try expectParsed(&parsed, expected_fields);
@@ -195,29 +195,29 @@ test "formatOptions: text should revert to the condensed view when the terminal 
 
 test "formatOptions: addArg" {
     const allocator = std.testing.allocator;
-    var list = std.array_list.Managed([]const u8).init(allocator);
-    defer list.deinit();
-    try helper.addArg(&list, &.{"foo"});
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(allocator);
+    try helper.addArg(allocator, &list, &.{"foo"});
     try expectStringSlices(&.{"foo"}, list.items);
-    try helper.addArg(&list, &.{"bar"});
+    try helper.addArg(allocator, &list, &.{"bar"});
     try expectStringSlices(&.{ "foo", "bar" }, list.items);
 
-    var wait = std.array_list.Managed([]const u8).init(allocator);
-    defer wait.deinit();
-    try wait.append("--wait");
-    try helper.addArg(&wait, &.{"bar"});
+    var wait: std.ArrayList([]const u8) = .empty;
+    defer wait.deinit(allocator);
+    try wait.append(allocator, "--wait");
+    try helper.addArg(allocator, &wait, &.{"bar"});
     try expectStringSlices(&.{ "--wait", "bar" }, wait.items);
 
-    var marked = std.array_list.Managed([]const u8).init(allocator);
-    defer marked.deinit();
-    try marked.appendSlice(&.{ "--wait", "--", "--foo" });
-    try helper.addArg(&marked, &.{"bar"});
+    var marked: std.ArrayList([]const u8) = .empty;
+    defer marked.deinit(allocator);
+    try marked.appendSlice(allocator, &.{ "--wait", "--", "--foo" });
+    try helper.addArg(allocator, &marked, &.{"bar"});
     try expectStringSlices(&.{ "--wait", "bar", "--", "--foo" }, marked.items);
 
-    var only_marker = std.array_list.Managed([]const u8).init(allocator);
-    defer only_marker.deinit();
-    try only_marker.appendSlice(&.{ "--", "--foo" });
-    try helper.addArg(&only_marker, &.{"bar"});
+    var only_marker: std.ArrayList([]const u8) = .empty;
+    defer only_marker.deinit(allocator);
+    try only_marker.appendSlice(allocator, &.{ "--", "--foo" });
+    try helper.addArg(allocator, &only_marker, &.{"bar"});
     try expectStringSlices(&.{ "bar", "--", "--foo" }, only_marker.items);
 }
 
@@ -279,7 +279,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         const parsed = try argv.parseArgs(arena.allocator(), &.{ "testcmd", "--testArg=foo" }, &options1, recorder.reporter());
         try std.testing.expectEqualStrings("testcmd", parsed.subcommand.?);
@@ -292,7 +292,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         _ = try argv.parseArgs(arena.allocator(), &.{ "testcmd", "--testArg=foo", "--testX" }, &options1, recorder.reporter());
         try expectStringSlices(&.{"testcmd-onUnknownOption testX"}, errors.items);
@@ -300,7 +300,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         const parsed = try argv.parseArgs(arena.allocator(), &.{ "--testArg=foo", "testcmd", "--testX" }, &options1, recorder.reporter());
         try std.testing.expectEqualStrings("foo", parsed.subcommand_values.?.getString("testArg").?);
@@ -309,7 +309,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         const parsed = try argv.parseArgs(arena.allocator(), &.{ "--testArg=foo", "testcmd" }, &options1, recorder.reporter());
         try std.testing.expectEqualStrings("foo", parsed.subcommand_values.?.getString("testArg").?);
@@ -318,7 +318,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         const parsed = try argv.parseArgs(arena.allocator(), &.{ "--testArg", "foo", "testcmd" }, &options1, recorder.reporter());
         try std.testing.expectEqualStrings("foo", parsed.subcommand_values.?.getString("testArg").?);
@@ -335,7 +335,7 @@ test "parseArgs: subcommands" {
     {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
-        var errors = std.array_list.Managed([]const u8).init(arena.allocator());
+        var errors: std.ArrayList([]const u8) = .empty;
         const recorder = try RecordingReporter.create(arena.allocator(), &errors, "");
         const parsed = try argv.parseArgs(arena.allocator(), &.{ "testcmd", "--testArg=foo", "--testX" }, &options2, recorder.reporter());
         const sub = parsed.subcommand_values.?;

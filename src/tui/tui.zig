@@ -2,7 +2,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
 const posix = std.posix;
 const Allocator = std.mem.Allocator;
 
@@ -530,18 +529,18 @@ pub fn installSigWinch() !void {
     posix.sigaction(posix.SIG.WINCH, &sa, null);
 }
 
-pub fn readFd(io: Io, fd: anytype, buffer: *ArrayList(u8)) ![]const u8 {
+pub fn readFd(allocator: std.mem.Allocator, io: Io, fd: anytype, buffer: *std.ArrayList(u8)) ![]const u8 {
     if (is_windows) {
         var tmp: [4096]u8 = undefined;
         const n = Io.File.stdin().readStreaming(io, &.{tmp[0..]}) catch 0;
-        if (n > 0) try buffer.appendSlice(tmp[0..n]);
+        if (n > 0) try buffer.appendSlice(allocator, tmp[0..n]);
         return buffer.items;
     }
     var tmp: [4096]u8 = undefined;
     while (true) {
         const n = try posix.read(fd, &tmp);
         if (n > 0) {
-            try buffer.appendSlice(tmp[0..n]);
+            try buffer.appendSlice(allocator, tmp[0..n]);
         } else {
             break;
         }

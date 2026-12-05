@@ -66,41 +66,41 @@ const Parser = struct {
 
     fn unescape(self: *Parser, text: []const u8) ParseError![]const u8 {
         if (std.mem.indexOfScalar(u8, text, '&') == null) return text;
-        var out = std.array_list.Managed(u8).init(self.allocator);
-        defer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
         var index: usize = 0;
         while (index < text.len) {
             if (text[index] == '&') {
                 if (std.mem.startsWith(u8, text[index..], "&lt;")) {
-                    try out.append('<');
+                    try out.append(self.allocator, '<');
                     index += 4;
                     continue;
                 }
                 if (std.mem.startsWith(u8, text[index..], "&gt;")) {
-                    try out.append('>');
+                    try out.append(self.allocator, '>');
                     index += 4;
                     continue;
                 }
                 if (std.mem.startsWith(u8, text[index..], "&amp;")) {
-                    try out.append('&');
+                    try out.append(self.allocator, '&');
                     index += 5;
                     continue;
                 }
                 if (std.mem.startsWith(u8, text[index..], "&quot;")) {
-                    try out.append('"');
+                    try out.append(self.allocator, '"');
                     index += 6;
                     continue;
                 }
                 if (std.mem.startsWith(u8, text[index..], "&apos;")) {
-                    try out.append('\'');
+                    try out.append(self.allocator, '\'');
                     index += 6;
                     continue;
                 }
             }
-            try out.append(text[index]);
+            try out.append(self.allocator, text[index]);
             index += 1;
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(self.allocator);
     }
 
     fn parseValue(self: *Parser) ParseError!std.json.Value {
@@ -161,7 +161,7 @@ const Parser = struct {
     }
 
     fn parseArray(self: *Parser) ParseError!std.json.Value {
-        var array = std.array_list.Managed(std.json.Value).init(self.allocator);
+        var array = std.json.Array.init(self.allocator);
         while (true) {
             self.skipMisc();
             if (self.startsWith("</array>")) {

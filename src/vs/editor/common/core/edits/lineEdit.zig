@@ -58,14 +58,14 @@ pub const LineReplacement = struct {
     pub fn fromSingleTextEdit(allocator: Allocator, edit: TextReplacement, initial_value: *AbstractText) !Self {
         const transformer = try initial_value.getTransformer();
 
-        var new_lines = ArrayList([]const u8).init(allocator);
+        var new_lines: std.ArrayList([]const u8) = .empty;
         errdefer {
             for (new_lines.items) |line| allocator.free(line);
-            new_lines.deinit();
+            new_lines.deinit(allocator);
         }
-        const split = try strings.splitLines(allocator, edit.text);
-        defer split.deinit();
-        try new_lines.ensureTotalCapacity(split.items.len);
+        var split = try strings.splitLines(allocator, edit.text);
+        defer split.deinit(allocator);
+        try new_lines.ensureTotalCapacity(allocator, split.items.len);
         // Own every returned line so `LineReplacement.deinit` has a clear contract.
         for (split.items) |line| {
             new_lines.appendAssumeCapacity(try allocator.dupe(u8, line));
@@ -115,7 +115,7 @@ pub const LineReplacement = struct {
             allocator.free(removed_last);
         }
 
-        const owned_lines = try new_lines.toOwnedSlice();
+        const owned_lines = try new_lines.toOwnedSlice(allocator);
         return .{
             .lineRange = LineRange.init(start_line_number, end_line_number_ex),
             .newLines = owned_lines,
@@ -174,27 +174,27 @@ pub const LineReplacement = struct {
             const insertion_line = self.lineRange.startLineNumber;
             var end_line_number: usize = undefined;
             var column: usize = undefined;
-            var text = ArrayList(u8).init(allocator);
-            errdefer text.deinit();
+            var text: std.ArrayList(u8) = .empty;
+            errdefer text.deinit(allocator);
 
             if (insertion_line == transformer.textLength().lineCount + 2) {
                 end_line_number = insertion_line - 1;
                 column = transformer.getLineLength(end_line_number) + 1;
                 for (self.newLines) |line| {
-                    try text.append('\n');
-                    try text.appendSlice(line);
+                    try text.append(allocator, '\n');
+                    try text.appendSlice(allocator, line);
                 }
             } else {
                 end_line_number = insertion_line;
                 column = 1;
                 for (self.newLines) |line| {
-                    try text.appendSlice(line);
-                    try text.append('\n');
+                    try text.appendSlice(allocator, line);
+                    try text.append(allocator, '\n');
                 }
             }
             return TextReplacement.init(
                 range.fromPositions(Position.init(end_line_number, column), null),
-                try text.toOwnedSlice(),
+                try text.toOwnedSlice(allocator),
             );
         }
 
@@ -207,13 +207,13 @@ pub const LineReplacement = struct {
             end_line_number_max_column,
         );
 
-        var text = ArrayList(u8).init(allocator);
-        errdefer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(allocator);
         for (self.newLines, 0..) |line, i| {
-            if (i > 0) try text.append('\n');
-            try text.appendSlice(line);
+            if (i > 0) try text.append(allocator, '\n');
+            try text.appendSlice(allocator, line);
         }
-        return TextReplacement.init(text_range, try text.toOwnedSlice());
+        return TextReplacement.init(text_range, try text.toOwnedSlice(allocator));
     }
 
     pub fn toSingleEdit(self: Self, allocator: Allocator, initial_value: *AbstractText) !StringReplacement {
@@ -501,40 +501,41 @@ pub const LineEdit = struct {
     }
 
     pub fn humanReadablePatch(self: *const Self, allocator: Allocator, original_lines: []const []const u8) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
         var line_delta: isize = 0;
         var first = true;
 
         const pushLine = struct {
             fn call(
-                out: *ArrayList(u8),
+                list_allocator: Allocator,
+                out: *std.ArrayList(u8),
                 original_line_number: ?usize,
                 modified_line_number: ?usize,
                 kind: u8,
                 content: ?[]const u8,
             ) !void {
-                try out.append(kind);
-                try out.append(' ');
+                try out.append(list_allocator, kind);
+                try out.append(list_allocator, ' ');
                 if (original_line_number) |number| {
-                    try padNumber(out, number);
+                    try padNumber(list_allocator, out, number);
                 } else {
-                    try out.appendSlice("   ");
+                    try out.appendSlice(list_allocator, "   ");
                 }
-                try out.append(' ');
+                try out.append(list_allocator, ' ');
                 if (modified_line_number) |number| {
-                    try padNumber(out, number);
+                    try padNumber(list_allocator, out, number);
                 } else {
-                    try out.appendSlice("   ");
+                    try out.appendSlice(list_allocator, "   ");
                 }
-                try out.append(' ');
+                try out.append(list_allocator, ' ');
                 if (content) |value| {
-                    try out.appendSlice(value);
+                    try out.appendSlice(list_allocator, value);
                 } else {
-                    try out.appendSlice("[[[[[ WARNING: LINE DOES NOT EXIST ]]]]]");
+                    try out.appendSlice(list_allocator, "[[[[[ WARNING: LINE DOES NOT EXIST ]]]]]");
                 }
-                try out.append('\n');
+                try out.append(list_allocator, '\n');
             }
         }.call;
 
@@ -548,7 +549,7 @@ pub const LineEdit = struct {
             }
 
             if (!first) {
-                try result.appendSlice("---\n");
+                try result.appendSlice(allocator, "---\n");
             } else {
                 first = false;
             }
@@ -559,18 +560,19 @@ pub const LineEdit = struct {
                 var line_number: isize = @max(1, last_line_number);
                 while (line_number < @as(isize, @intCast(replacement.lineRange.startLineNumber))) : (line_number += 1) {
                     if (line_number >= 1 and @as(usize, @intCast(line_number)) <= original_lines.len) {
-                        try pushLine(&result, @intCast(line_number), @intCast(line_number + line_delta), ' ', original_lines[@as(usize, @intCast(line_number)) - 1]);
+                        try pushLine(allocator, &result, @intCast(line_number), @intCast(line_number + line_delta), ' ', original_lines[@as(usize, @intCast(line_number)) - 1]);
                     }
                 }
 
                 var replace_line_number = replacement.lineRange.startLineNumber;
                 while (replace_line_number < replacement.lineRange.endLineNumberExclusive) : (replace_line_number += 1) {
                     const line = if (replace_line_number >= 1 and replace_line_number <= original_lines.len) original_lines[replace_line_number - 1] else null;
-                    try pushLine(&result, replace_line_number, null, '-', line);
+                    try pushLine(allocator, &result, replace_line_number, null, '-', line);
                 }
 
                 for (replacement.newLines, 0..) |line, i| {
                     try pushLine(
+                        allocator,
                         &result,
                         null,
                         @intCast(@as(isize, @intCast(replacement.lineRange.startLineNumber)) + line_delta + @as(isize, @intCast(i))),
@@ -587,7 +589,7 @@ pub const LineEdit = struct {
             var i = last_line_number;
             while (i <= last_limit) : (i += 1) {
                 if (i >= 1) {
-                    try pushLine(&result, @intCast(i), @intCast(i + line_delta), ' ', original_lines[@as(usize, @intCast(i)) - 1]);
+                    try pushLine(allocator, &result, @intCast(i), @intCast(i + line_delta), ' ', original_lines[@as(usize, @intCast(i)) - 1]);
                 }
             }
 
@@ -598,27 +600,27 @@ pub const LineEdit = struct {
         if (result.items.len > 0 and result.items[result.items.len - 1] == '\n') {
             _ = result.pop();
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn apply(self: *const Self, allocator: Allocator, lines: []const []const u8) ![]const []const u8 {
-        var result = ArrayList([]const u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList([]const u8) = .empty;
+        errdefer result.deinit(allocator);
 
         var current_line_index: usize = 0;
         for (self.replacements) |replacement| {
             while (current_line_index < replacement.lineRange.startLineNumber - 1) {
-                try result.append(lines[current_line_index]);
+                try result.append(allocator, lines[current_line_index]);
                 current_line_index += 1;
             }
-            try result.appendSlice(replacement.newLines);
+            try result.appendSlice(allocator, replacement.newLines);
             current_line_index = replacement.lineRange.endLineNumberExclusive - 1;
         }
         while (current_line_index < lines.len) {
-            try result.append(lines[current_line_index]);
+            try result.append(allocator, lines[current_line_index]);
             current_line_index += 1;
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn inverse(self: *const Self, allocator: Allocator, original_lines: []const []const u8) !Self {
@@ -640,13 +642,13 @@ pub const LineEdit = struct {
     }
 };
 
-fn padNumber(out: *ArrayList(u8), number: usize) !void {
+fn padNumber(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), number: usize) !void {
     var buffer: [20]u8 = undefined;
     const text = try std.fmt.bufPrint(&buffer, "{d}", .{number});
     if (text.len < 3) {
-        try out.appendNTimes(' ', 3 - text.len);
+        try out.appendNTimes(list_allocator, ' ', 3 - text.len);
     }
-    try out.appendSlice(text);
+    try out.appendSlice(list_allocator, text);
 }
 
 test "LineEdit: fromTextEdit, toEdit round trip" {

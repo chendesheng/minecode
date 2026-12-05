@@ -12,8 +12,8 @@ const RunOnceScheduler = async_mod.RunOnceScheduler;
 pub const ExperimentalSettingsService = struct {
     allocator: Allocator,
     assignments: std.StringHashMap(void),
-    requested_keys: std.StringHashMap(std.array_list.Managed([]u8)),
-    pending_changes: std.array_list.Managed([]u8),
+    requested_keys: std.StringHashMap(std.ArrayList([]u8)),
+    pending_changes: std.ArrayList([]u8),
     on_did_change_assignments: Emitter([]const []const u8),
     on_did_request_keys: Emitter([]const u8),
     change_scheduler: RunOnceScheduler(*ExperimentalSettingsService),
@@ -22,8 +22,8 @@ pub const ExperimentalSettingsService = struct {
         self.* = .{
             .allocator = allocator,
             .assignments = std.StringHashMap(void).init(allocator),
-            .requested_keys = std.StringHashMap(std.array_list.Managed([]u8)).init(allocator),
-            .pending_changes = std.array_list.Managed([]u8).init(allocator),
+            .requested_keys = std.StringHashMap(std.ArrayList([]u8)).init(allocator),
+            .pending_changes = .empty,
             .on_did_change_assignments = Emitter([]const []const u8).init(allocator),
             .on_did_request_keys = Emitter([]const u8).init(allocator),
             .change_scheduler = undefined,
@@ -39,12 +39,12 @@ pub const ExperimentalSettingsService = struct {
         var requested_iterator = self.requested_keys.iterator();
         while (requested_iterator.next()) |entry| {
             for (entry.value_ptr.items) |key| self.allocator.free(key);
-            entry.value_ptr.deinit();
+            entry.value_ptr.deinit(self.allocator);
             self.allocator.free(entry.key_ptr.*);
         }
         self.requested_keys.deinit();
         for (self.pending_changes.items) |key| self.allocator.free(key);
-        self.pending_changes.deinit();
+        self.pending_changes.deinit(self.allocator);
         self.on_did_change_assignments.deinit();
         self.on_did_request_keys.deinit();
     }
@@ -76,7 +76,7 @@ pub const ExperimentalSettingsService = struct {
                 break;
             }
         }
-        if (!already_pending) try self.pending_changes.append(try self.allocator.dupe(u8, setting));
+        if (!already_pending) try self.pending_changes.append(self.allocator, try self.allocator.dupe(u8, setting));
         if (!self.change_scheduler.isScheduled()) self.change_scheduler.schedule(0, 0);
     }
 
@@ -84,7 +84,7 @@ pub const ExperimentalSettingsService = struct {
         const entry = try self.requested_keys.getOrPut(setting);
         if (!entry.found_existing) {
             entry.key_ptr.* = try self.allocator.dupe(u8, setting);
-            entry.value_ptr.* = std.array_list.Managed([]u8).init(self.allocator);
+            entry.value_ptr.* = .empty;
         }
         const size = entry.value_ptr.items.len;
         for (keys) |key| {
@@ -95,7 +95,7 @@ pub const ExperimentalSettingsService = struct {
                     break;
                 }
             }
-            if (!present) try entry.value_ptr.append(try self.allocator.dupe(u8, key));
+            if (!present) try entry.value_ptr.append(self.allocator, try self.allocator.dupe(u8, key));
         }
         if (entry.value_ptr.items.len != size) try self.on_did_request_keys.fire(setting);
     }
@@ -113,12 +113,12 @@ pub const ExperimentalSettingsService = struct {
 
     fn firePendingChanges(self: *ExperimentalSettingsService) void {
         if (self.pending_changes.items.len == 0) return;
-        const changes = self.pending_changes.toOwnedSlice() catch return;
+        const changes = self.pending_changes.toOwnedSlice(self.allocator) catch return;
         defer {
             for (changes) |key| self.allocator.free(key);
             self.allocator.free(changes);
         }
-        self.pending_changes = std.array_list.Managed([]u8).init(self.allocator);
+        self.pending_changes = .empty;
         self.on_did_change_assignments.fire(changes) catch {};
     }
 };

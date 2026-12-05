@@ -87,12 +87,12 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
 
     if (edits.len == 0) return allocator.alloc(T, 0);
 
-    var adjacency = try allocator.alloc(std.array_list.Managed(usize), edits.len);
+    var adjacency = try allocator.alloc(std.ArrayList(usize), edits.len);
     defer {
-        for (adjacency) |*list| list.deinit();
+        for (adjacency) |*list| list.deinit(allocator);
         allocator.free(adjacency);
     }
-    for (adjacency) |*list| list.* = std.array_list.Managed(usize).init(allocator);
+    for (adjacency) |*list| list.* = .empty;
 
     var has_edges = false;
     for (edits, 0..) |edit, edit_index| {
@@ -101,7 +101,7 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
             for (edits, 0..) |other, other_index| {
                 if (other_index == edit_index) continue;
                 if (yieldsTo(yield_to, other.yieldMetadata())) {
-                    try adjacency[edit_index].append(other_index);
+                    try adjacency[edit_index].append(allocator, other_index);
                     has_edges = true;
                 }
             }
@@ -113,7 +113,7 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
     const Sorter = struct {
         allocator: Allocator,
         edits: []const T,
-        adjacency: []const std.array_list.Managed(usize),
+        adjacency: []const std.ArrayList(usize),
         visited: []bool,
         temp: []bool,
         result: std.array_list.Managed(T),

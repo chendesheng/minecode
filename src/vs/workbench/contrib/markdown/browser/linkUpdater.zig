@@ -436,22 +436,22 @@ fn buildPrompt(
             .{new_resources.len},
         );
 
-    var detail = std.array_list.Managed(u8).init(arena);
+    var detail: std.ArrayList(u8) = .empty;
     if (new_resources.len > 1) {
         const shown = @min(new_resources.len, dialogs.max_confirm_files);
         for (new_resources[0..shown]) |resource| {
-            try detail.appendSlice(try basenameOf(arena, resource));
-            try detail.append('\n');
+            try detail.appendSlice(arena, try basenameOf(arena, resource));
+            try detail.append(arena, '\n');
         }
         if (new_resources.len > dialogs.max_confirm_files) {
             const hidden = new_resources.len - dialogs.max_confirm_files;
             if (hidden == 1) {
-                try detail.appendSlice("...1 additional file not shown\n");
+                try detail.appendSlice(arena, "...1 additional file not shown\n");
             } else {
-                try detail.print("...{d} additional files not shown\n", .{hidden});
+                try detail.print(arena, "...{d} additional files not shown\n", .{hidden});
             }
         }
-        try detail.append('\n');
+        try detail.append(arena, '\n');
     }
 
     return .{

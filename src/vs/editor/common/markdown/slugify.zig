@@ -61,8 +61,8 @@ pub const SlugBuilder = struct {
 /// Converts a heading's plain text to the fragment used by `#heading` links.
 pub fn slugify(allocator: Allocator, heading: []const u8) ![]const u8 {
     const trimmed = trimJsWhitespace(heading);
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
 
     var offset: usize = 0;
     while (offset < trimmed.len) {
@@ -83,29 +83,29 @@ pub fn slugify(allocator: Allocator, heading: []const u8) ![]const u8 {
         for (cps[0..count]) |cp| {
             if (removedCodepoint(cp)) continue;
             if (isJsWhitespaceCodepoint(cp)) {
-                try out.append('-');
+                try out.append(allocator, '-');
                 continue;
             }
-            try appendCodepoint(&out, cp);
+            try appendCodepoint(allocator, &out, cp);
         }
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 /// Lowercase `text` without applying the GitHub punctuation/emoji removal.
 /// Used by `fromFragment` (`normalizeFragment`) and the table-of-contents
 /// lookup equality.
 pub fn lowercase(allocator: Allocator, text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var offset: usize = 0;
     while (offset < text.len) {
         const decoded = decodeAt(text, offset);
         if (decoded.len == 0) break;
         offset += decoded.len;
-        try appendLowered(&out, decoded.cp);
+        try appendLowered(allocator, &out, decoded.cp);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 /// Normalizes a link fragment (`#Usage` -> `usage`) for lookup.
@@ -150,19 +150,19 @@ const LoweredIter = struct {
     }
 };
 
-fn appendLowered(out: *std.array_list.Managed(u8), cp: u21) !void {
+fn appendLowered(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), cp: u21) !void {
     if (cp == 0x130) {
-        try out.append('i');
-        try appendCodepoint(out, 0x307);
+        try out.append(list_allocator, 'i');
+        try appendCodepoint(list_allocator, out, 0x307);
         return;
     }
-    try appendCodepoint(out, lowercaseCodepoint(cp) orelse cp);
+    try appendCodepoint(list_allocator, out, lowercaseCodepoint(cp) orelse cp);
 }
 
-fn appendCodepoint(out: *std.array_list.Managed(u8), cp: u21) !void {
+fn appendCodepoint(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), cp: u21) !void {
     var buffer: [4]u8 = undefined;
     const length = std.unicode.utf8Encode(cp, &buffer) catch return;
-    try out.appendSlice(buffer[0..length]);
+    try out.appendSlice(list_allocator, buffer[0..length]);
 }
 
 const Decoded = struct { cp: u21, len: usize };

@@ -5,7 +5,6 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 
 const ContiguousMultilineTokens = @import("./contiguousMultilineTokens.zig").ContiguousMultilineTokens;
@@ -56,11 +55,11 @@ pub const ContiguousMultilineTokensBuilder = struct {
         return self._tokens.items;
     }
 
-    pub fn serialize(self: *const ContiguousMultilineTokensBuilder) !ArrayList(u8) {
+    pub fn serialize(self: *const ContiguousMultilineTokensBuilder) !std.ArrayList(u8) {
         const size = try self._serializeSize();
-        var result = ArrayList(u8).init(self.allocator);
-        errdefer result.deinit();
-        try result.resize(size);
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(self.allocator);
+        try result.resize(self.allocator, size);
         try self._serialize(result.items);
         return result;
     }

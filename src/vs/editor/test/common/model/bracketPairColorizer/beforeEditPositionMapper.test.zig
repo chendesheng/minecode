@@ -19,27 +19,27 @@ const Edit = struct {
     text: []const u8,
 };
 
-fn splitLines(allocator: Allocator, text: []const u8) !ArrayList([]const u8) {
-    var result = ArrayList([]const u8).init(allocator);
-    errdefer result.deinit();
+fn splitLines(allocator: Allocator, text: []const u8) !std.ArrayList([]const u8) {
+    var result: std.ArrayList([]const u8) = .empty;
+    errdefer result.deinit(allocator);
     var start: usize = 0;
     var i: usize = 0;
     while (i < text.len) : (i += 1) {
         if (text[i] == '\n') {
-            try result.append(text[start..i]);
+            try result.append(allocator, text[start..i]);
             start = i + 1;
         }
     }
-    try result.append(text[start..]);
+    try result.append(allocator, text[start..]);
     return result;
 }
 
-fn lineStartOffsets(allocator: Allocator, text: []const u8) !ArrayList(usize) {
-    var starts = ArrayList(usize).init(allocator);
-    errdefer starts.deinit();
-    try starts.append(0);
+fn lineStartOffsets(allocator: Allocator, text: []const u8) !std.ArrayList(usize) {
+    var starts: std.ArrayList(usize) = .empty;
+    errdefer starts.deinit(allocator);
+    try starts.append(allocator, 0);
     for (text, 0..) |ch, i| {
-        if (ch == '\n') try starts.append(i + 1);
+        if (ch == '\n') try starts.append(allocator, i + 1);
     }
     return starts;
 }
@@ -50,7 +50,7 @@ fn lengthToOffset(starts: []const usize, length: tree.Length) usize {
 
 fn applyEdits(allocator: Allocator, text: []const u8, edits: []const Edit) ![]u8 {
     var starts = try lineStartOffsets(allocator, text);
-    defer starts.deinit();
+    defer starts.deinit(allocator);
 
     var offsets = ArrayList(struct { start: usize, end: usize, edit: *const Edit }).init(allocator);
     defer offsets.deinit();
@@ -67,36 +67,36 @@ fn applyEdits(allocator: Allocator, text: []const u8, edits: []const Edit) ![]u8
         }
     }.lessThan);
 
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var cursor: usize = 0;
     for (offsets.items) |entry| {
-        try result.appendSlice(text[cursor..entry.start]);
-        try result.appendSlice(entry.edit.text);
+        try result.appendSlice(allocator, text[cursor..entry.start]);
+        try result.appendSlice(allocator, entry.edit.text);
         cursor = entry.end;
     }
-    try result.appendSlice(text[cursor..]);
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, text[cursor..]);
+    return result.toOwnedSlice(allocator);
 }
 
-fn rightPad(list: *ArrayList(u8), value: []const u8) !void {
-    try list.appendSlice(value);
+fn rightPad(list_allocator: std.mem.Allocator, list: *std.ArrayList(u8), value: []const u8) !void {
+    try list.appendSlice(list_allocator, value);
     var len = value.len;
-    while (len < 3) : (len += 1) try list.append(' ');
+    while (len < 3) : (len += 1) try list.append(list_allocator, ' ');
 }
 
 fn compute(allocator: Allocator, input_lines: []const []const u8, edits: []const Edit) ![][]u8 {
-    var input = ArrayList(u8).init(allocator);
-    defer input.deinit();
+    var input: std.ArrayList(u8) = .empty;
+    defer input.deinit(allocator);
     for (input_lines, 0..) |line, i| {
-        if (i > 0) try input.append('\n');
-        try input.appendSlice(line);
+        if (i > 0) try input.append(allocator, '\n');
+        try input.appendSlice(allocator, line);
     }
 
     const new_text = try applyEdits(allocator, input.items, edits);
     defer allocator.free(new_text);
     var lines = try splitLines(allocator, new_text);
-    defer lines.deinit();
+    defer lines.deinit(allocator);
 
     var infos = ArrayList(TextEditInfo).init(allocator);
     defer infos.deinit();
@@ -106,23 +106,23 @@ fn compute(allocator: Allocator, input_lines: []const []const u8, edits: []const
     var mapper = try BeforeEditPositionMapper.init(allocator, infos.items);
     defer mapper.deinit();
 
-    var result = ArrayList([]u8).init(allocator);
+    var result: std.ArrayList([]u8) = .empty;
     errdefer {
         for (result.items) |line| allocator.free(line);
-        result.deinit();
+        result.deinit(allocator);
     }
 
     for (lines.items, 0..) |line, line_idx| {
-        var line_str = ArrayList(u8).init(allocator);
-        errdefer line_str.deinit();
-        var line_line = ArrayList(u8).init(allocator);
-        errdefer line_line.deinit();
-        var col_line = ArrayList(u8).init(allocator);
-        errdefer col_line.deinit();
-        var line_dist = ArrayList(u8).init(allocator);
-        errdefer line_dist.deinit();
-        var col_dist = ArrayList(u8).init(allocator);
-        errdefer col_dist.deinit();
+        var line_str: std.ArrayList(u8) = .empty;
+        errdefer line_str.deinit(allocator);
+        var line_line: std.ArrayList(u8) = .empty;
+        errdefer line_line.deinit(allocator);
+        var col_line: std.ArrayList(u8) = .empty;
+        errdefer col_line.deinit(allocator);
+        var line_dist: std.ArrayList(u8) = .empty;
+        errdefer line_dist.deinit(allocator);
+        var col_dist: std.ArrayList(u8) = .empty;
+        errdefer col_dist.deinit(allocator);
 
         var col_idx: usize = 0;
         while (col_idx <= line.len) : (col_idx += 1) {
@@ -131,30 +131,30 @@ fn compute(allocator: Allocator, input_lines: []const []const u8, edits: []const
             const before_obj = tree.lengthToObj(before);
             if (col_idx < line.len) {
                 const ch = line[col_idx .. col_idx + 1];
-                try rightPad(&line_str, ch);
+                try rightPad(allocator, &line_str, ch);
             }
             var buffer: [32]u8 = undefined;
-            try rightPad(&line_line, try std.fmt.bufPrint(&buffer, "{d}", .{before_obj.lineCount}));
-            try rightPad(&col_line, try std.fmt.bufPrint(&buffer, "{d}", .{before_obj.columnCount}));
+            try rightPad(allocator, &line_line, try std.fmt.bufPrint(&buffer, "{d}", .{before_obj.lineCount}));
+            try rightPad(allocator, &col_line, try std.fmt.bufPrint(&buffer, "{d}", .{before_obj.columnCount}));
 
             if (mapper.getDistanceToNextChange(position)) |distance| {
                 const dist = tree.lengthToObj(distance);
-                try rightPad(&line_dist, try std.fmt.bufPrint(&buffer, "{d}", .{dist.lineCount}));
-                try rightPad(&col_dist, try std.fmt.bufPrint(&buffer, "{d}", .{dist.columnCount}));
+                try rightPad(allocator, &line_dist, try std.fmt.bufPrint(&buffer, "{d}", .{dist.lineCount}));
+                try rightPad(allocator, &col_dist, try std.fmt.bufPrint(&buffer, "{d}", .{dist.columnCount}));
             } else {
-                try line_dist.appendSlice("∞  ");
-                try col_dist.appendSlice("∞  ");
+                try line_dist.appendSlice(allocator, "∞  ");
+                try col_dist.appendSlice(allocator, "∞  ");
             }
         }
 
-        try result.append(try line_str.toOwnedSlice());
-        try result.append(try line_line.toOwnedSlice());
-        try result.append(try col_line.toOwnedSlice());
-        try result.append(try line_dist.toOwnedSlice());
-        try result.append(try col_dist.toOwnedSlice());
+        try result.append(allocator, try line_str.toOwnedSlice(allocator));
+        try result.append(allocator, try line_line.toOwnedSlice(allocator));
+        try result.append(allocator, try col_line.toOwnedSlice(allocator));
+        try result.append(allocator, try line_dist.toOwnedSlice(allocator));
+        try result.append(allocator, try col_dist.toOwnedSlice(allocator));
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn expectComputed(allocator: Allocator, input: []const []const u8, edits: []const Edit, expected: []const []const u8) !void {

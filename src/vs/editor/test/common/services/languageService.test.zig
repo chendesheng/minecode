@@ -18,11 +18,11 @@ test "LanguageSelection falls back to plaintext and tracks registry changes" {
     defer selection.deinit();
     try std.testing.expectEqualStrings("plaintext", selection.interface().languageId());
 
-    var events = std.array_list.Managed([]const u8).init(allocator);
-    defer events.deinit();
+    var events: std.ArrayList([]const u8) = .empty;
+    defer events.deinit(allocator);
     const Listener = struct {
-        fn onChange(value: []const u8, list: *std.array_list.Managed([]const u8)) anyerror!void {
-            try list.append(value);
+        fn onChange(value: []const u8, list: *std.ArrayList([]const u8)) anyerror!void {
+            try list.append(std.testing.allocator, value);
         }
     };
     _ = try selection.emitter.listen(&events, Listener.onChange);

@@ -360,31 +360,31 @@ pub const StatusbarModel = struct {
         if (count < 2) return;
 
         // Stable insertion order for equal priorities.
-        var order = std.array_list.Managed(usize).init(self.allocator);
-        defer order.deinit();
-        try order.ensureTotalCapacity(count);
+        var order: std.ArrayList(usize) = .empty;
+        defer order.deinit(self.allocator);
+        try order.ensureTotalCapacity(self.allocator, count);
         for (0..count) |index| order.appendAssumeCapacity(index);
 
-        var numbered = std.array_list.Managed(usize).init(self.allocator);
-        defer numbered.deinit();
-        var relative = std.StringHashMap(std.array_list.Managed(usize)).init(self.allocator);
+        var numbered: std.ArrayList(usize) = .empty;
+        defer numbered.deinit(self.allocator);
+        var relative = std.StringHashMap(std.ArrayList(usize)).init(self.allocator);
         defer {
             var iterator = relative.valueIterator();
-            while (iterator.next()) |list| list.deinit();
+            while (iterator.next()) |list| list.deinit(self.allocator);
             relative.deinit();
         }
 
         for (self.entries_list.items, 0..) |entry, index| {
             const primary = entry.priority.primary;
             if (primary == .number or self.entryIndex(primary.location.location.id) == null) {
-                try numbered.append(index);
+                try numbered.append(self.allocator, index);
                 continue;
             }
             const root = self.resolveReferenceRoot(primary.location.location.id);
             const key = if (root) |id| id else primary.location.location.id;
             const result = try relative.getOrPut(key);
-            if (!result.found_existing) result.value_ptr.* = std.array_list.Managed(usize).init(self.allocator);
-            try result.value_ptr.append(index);
+            if (!result.found_existing) result.value_ptr.* = .empty;
+            try result.value_ptr.append(self.allocator, index);
         }
 
         const sort_context = SortContext{
@@ -416,11 +416,11 @@ pub const StatusbarModel = struct {
         var iterator = relative.iterator();
         while (iterator.next()) |pair| {
             if (handled.contains(pair.key_ptr.*)) continue;
-            var remaining = std.array_list.Managed(usize).init(self.allocator);
-            defer remaining.deinit();
+            var remaining: std.ArrayList(usize) = .empty;
+            defer remaining.deinit(self.allocator);
             for (pair.value_ptr.items) |index| {
                 if (!handled.contains(self.entries_list.items[index].id)) {
-                    try remaining.append(index);
+                    try remaining.append(self.allocator, index);
                 }
             }
             std.mem.sort(usize, remaining.items, self.entries_list.items, relativeLessThan);
@@ -452,13 +452,13 @@ pub const StatusbarModel = struct {
         indices: []const usize,
         alignment: StatusbarAlignment,
     ) !void {
-        var selected = std.array_list.Managed(usize).init(self.allocator);
-        defer selected.deinit();
+        var selected: std.ArrayList(usize) = .empty;
+        defer selected.deinit(self.allocator);
         for (indices) |index| {
             const entry = self.entries_list.items[index];
             if (entry.priority.primary != .location) continue;
             if (entry.priority.primary.location.alignment != alignment) continue;
-            try selected.append(index);
+            try selected.append(self.allocator, index);
         }
         std.mem.sort(usize, selected.items, self.entries_list.items, relativeLessThan);
         for (selected.items) |index| try sorted.append(self.allocator, self.entries_list.items[index]);

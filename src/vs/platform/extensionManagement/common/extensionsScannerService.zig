@@ -75,10 +75,10 @@ pub fn scanExtensionsFromLocation(
     };
     defer dir.close(io);
 
-    var candidates: std.array_list.Managed([]u8) = .init(allocator);
+    var candidates: std.ArrayList([]u8) = .empty;
     defer {
         for (candidates.items) |path| allocator.free(path);
-        candidates.deinit();
+        candidates.deinit(allocator);
     }
 
     var iterator = dir.iterate();
@@ -99,7 +99,7 @@ pub fn scanExtensionsFromLocation(
         }
         const child = try std.fs.path.join(allocator, &.{ location, entry.name });
         errdefer allocator.free(child);
-        try candidates.append(child);
+        try candidates.append(allocator, child);
     }
 
     var extensions: std.ArrayList(ScannedExtension) = .empty;
@@ -380,16 +380,16 @@ fn scanExtension(
     const description = try allocator.dupe(u8, resolveNls(nls_object, raw_description orelse ""));
     errdefer allocator.free(description);
 
-    var categories: std.array_list.Managed([]u8) = .init(allocator);
+    var categories: std.ArrayList([]u8) = .empty;
     errdefer {
         for (categories.items) |category| allocator.free(category);
-        categories.deinit();
+        categories.deinit(allocator);
     }
     if (object.get("categories")) |items| {
         if (items == .array) for (items.array.items) |item| {
             if (item != .string) continue;
             const category = try allocator.dupe(u8, item.string);
-            categories.append(category) catch |err| {
+            categories.append(allocator, category) catch |err| {
                 allocator.free(category);
                 return err;
             };
@@ -405,7 +405,7 @@ fn scanExtension(
         .version = owned_version,
         .display_name = display_name,
         .description = description,
-        .categories = try categories.toOwnedSlice(),
+        .categories = try categories.toOwnedSlice(allocator),
         .extension_type = extension_type,
         .manifest = manifest,
     };

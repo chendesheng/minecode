@@ -71,8 +71,8 @@ pub const Query = struct {
 
     pub fn parse(allocator: std.mem.Allocator, input: []const u8) !Query {
         var sort_by: []const u8 = "";
-        var cleaned: std.array_list.Managed(u8) = .init(allocator);
-        errdefer cleaned.deinit();
+        var cleaned: std.ArrayList(u8) = .empty;
+        errdefer cleaned.deinit(allocator);
 
         var index: usize = 0;
         while (index < input.len) {
@@ -91,7 +91,7 @@ pub const Query = struct {
                     continue;
                 }
             }
-            try cleaned.append(input[index]);
+            try cleaned.append(allocator, input[index]);
             index += 1;
         }
 
@@ -99,7 +99,7 @@ pub const Query = struct {
         const value = try allocator.dupe(u8, trimmed);
         errdefer allocator.free(value);
         const owned_sort = try allocator.dupe(u8, sort_by);
-        cleaned.deinit();
+        cleaned.deinit(allocator);
         return .{ .value = value, .sort_by = owned_sort };
     }
 

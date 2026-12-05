@@ -298,35 +298,36 @@ pub fn createUriListSnippet(
 }
 
 const SnippetBuilder = struct {
-    list: std.array_list.Managed(u8),
+    allocator: Allocator,
+    list: std.ArrayList(u8),
 
     fn init(arena: Allocator) SnippetBuilder {
-        return .{ .list = std.array_list.Managed(u8).init(arena) };
+        return .{ .allocator = arena, .list = .empty };
     }
 
     fn appendRaw(self: *SnippetBuilder, text: []const u8) !void {
-        try self.list.appendSlice(text);
+        try self.list.appendSlice(self.allocator, text);
     }
 
     /// `SnippetString.appendText`: escapes `$`, `}` and `\`.
     fn appendText(self: *SnippetBuilder, text: []const u8) !void {
         for (text) |ch| {
-            if (ch == '$' or ch == '}' or ch == '\\') try self.list.append('\\');
-            try self.list.append(ch);
+            if (ch == '$' or ch == '}' or ch == '\\') try self.list.append(self.allocator, '\\');
+            try self.list.append(self.allocator, ch);
         }
     }
 
     /// `SnippetString.appendPlaceholder`: escapes the value, then wraps it.
     fn appendPlaceholder(self: *SnippetBuilder, text: []const u8, number: usize) !void {
-        try self.list.appendSlice("${");
-        try self.list.print("{d}", .{number});
-        try self.list.append(':');
+        try self.list.appendSlice(self.allocator, "${");
+        try self.list.print(self.allocator, "{d}", .{number});
+        try self.list.append(self.allocator, ':');
         try self.appendText(text);
-        try self.list.append('}');
+        try self.list.append(self.allocator, '}');
     }
 
     fn toOwnedSlice(self: *SnippetBuilder) ![]const u8 {
-        return try self.list.toOwnedSlice();
+        return try self.list.toOwnedSlice(self.allocator);
     }
 };
 
@@ -402,23 +403,23 @@ fn getRelativeMdPath(arena: Allocator, dir: ?URI, file: URI) !?[]const u8 {
 fn escapeMarkdownLinkPath(arena: Allocator, md_path: []const u8) ![]const u8 {
     if (!needsBracketLink(md_path)) return md_path;
 
-    var out = std.array_list.Managed(u8).init(arena);
-    try out.append('<');
+    var out: std.ArrayList(u8) = .empty;
+    try out.append(arena, '<');
     for (md_path) |ch| {
-        if (ch == '<' or ch == '>') try out.append('\\');
-        try out.append(ch);
+        if (ch == '<' or ch == '>') try out.append(arena, '\\');
+        try out.append(arena, ch);
     }
-    try out.append('>');
-    return out.toOwnedSlice();
+    try out.append(arena, '>');
+    return out.toOwnedSlice(arena);
 }
 
 fn escapeBrackets(arena: Allocator, value: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
+    var out: std.ArrayList(u8) = .empty;
     for (value) |ch| {
-        if (ch == '[' or ch == ']') try out.append('\\');
-        try out.append(ch);
+        if (ch == '[' or ch == ']') try out.append(arena, '\\');
+        try out.append(arena, ch);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 fn isWhitespaceOrControl(ch: u8) bool {

@@ -510,10 +510,10 @@ pub const StickyScrollController = struct {
         }
         const end_visible = @min(view_line_count, top + text_height -| 1);
 
-        var starts = std.array_list.Managed(usize).init(self.allocator);
-        defer starts.deinit();
-        var ends = std.array_list.Managed(usize).init(self.allocator);
-        defer ends.deinit();
+        var starts: std.ArrayList(usize) = .empty;
+        defer starts.deinit(self.allocator);
+        var ends: std.ArrayList(usize) = .empty;
+        defer ends.deinit(self.allocator);
 
         var last_line_relative_position: isize = 0;
         // Candidate ranges are model-line ranges (like upstream
@@ -538,8 +538,8 @@ pub const StickyScrollController = struct {
             const sticky_view_line = top + candidate.top;
             if (sticky_view_line <= start_view) continue;
 
-            try starts.append(candidate.start_line_number);
-            try ends.append(candidate.end_line_number + 1);
+            try starts.append(self.allocator, candidate.start_line_number);
+            try ends.append(self.allocator, candidate.end_line_number + 1);
             const available_height = end_view - sticky_view_line + 1;
             if (candidate.height > available_height) {
                 last_line_relative_position = -@as(isize, @intCast(candidate.height - available_height));

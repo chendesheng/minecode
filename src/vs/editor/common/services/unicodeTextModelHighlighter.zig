@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Range = @import("../core/range.zig").Range;
 const strings = @import("../../../base/common/strings.zig");
@@ -202,15 +201,15 @@ const CodePointHighlighter = struct {
 
 /// Builds a `[...]` character class matching every given code point.
 pub fn buildRegExpCharClassExpr(allocator: Allocator, code_points: []const u32) ![]u8 {
-    var utf8 = ArrayList(u8).init(allocator);
-    defer utf8.deinit();
+    var utf8: std.ArrayList(u8) = .empty;
+    defer utf8.deinit(allocator);
     var buffer: [4]u8 = undefined;
     for (code_points) |code_point| {
         const length = std.unicode.utf8Encode(@intCast(code_point), &buffer) catch continue;
-        try utf8.appendSlice(buffer[0..length]);
+        try utf8.appendSlice(allocator, buffer[0..length]);
     }
     var escaped = try strings.escapeRegExpCharacters(allocator, utf8.items);
-    defer escaped.deinit();
+    defer escaped.deinit(allocator);
     return std.fmt.allocPrint(allocator, "[{s}]", .{escaped.items});
 }
 
@@ -326,26 +325,26 @@ pub const UnicodeTextModelHighlighter = struct {
                 const code_point = decodeFirstCodePoint(character);
                 const primary_confusable = highlighter.ambiguous_characters.getPrimaryConfusable(code_point) orelse return null;
 
-                var not_ambiguous_in_locales = ArrayList([]const u8).init(allocator);
-                errdefer not_ambiguous_in_locales.deinit();
+                var not_ambiguous_in_locales: std.ArrayList([]const u8) = .empty;
+                errdefer not_ambiguous_in_locales.deinit(allocator);
 
-                var locales = ArrayList([]const u8).init(allocator);
-                defer locales.deinit();
-                try locales.appendSlice(options.allowedLocales);
+                var locales: std.ArrayList([]const u8) = .empty;
+                defer locales.deinit(allocator);
+                try locales.appendSlice(allocator, options.allowedLocales);
 
                 for (unicodeCharacters.AmbiguousCharacters.getLocales()) |locale| {
-                    try locales.append(locale);
+                    try locales.append(allocator, locale);
                     var set = try unicodeCharacters.AmbiguousCharacters.getInstance(allocator, locales.items);
                     defer set.deinit();
                     if (!set.isAmbiguous(code_point)) {
-                        try not_ambiguous_in_locales.append(locale);
+                        try not_ambiguous_in_locales.append(allocator, locale);
                     }
                     _ = locales.pop();
                 }
 
                 return UnicodeHighlighterReason{ .Ambiguous = .{
                     .confusableWith = primary_confusable,
-                    .notAmbiguousInLocales = try not_ambiguous_in_locales.toOwnedSlice(),
+                    .notAmbiguousInLocales = try not_ambiguous_in_locales.toOwnedSlice(allocator),
                 } };
             },
         }

@@ -49,7 +49,7 @@ pub const TextualDocumentHighlightProvider = struct {
             false,
             std.math.maxInt(usize),
         );
-        defer matches.deinit();
+        defer matches.deinit(model.getAllocator());
 
         for (matches.items) |match| {
             try result.append(.{ .range = match.range, .kind = .Text });
@@ -141,12 +141,15 @@ test "textual provider: all whole-word occurrences, case-sensitive" {
     var ctx = try TestModel.init(testing.allocator, "word word Word sword\nword", "plaintext");
     defer ctx.deinit();
 
+    // The provider's output allocator can be a request-local arena while the
+    // model allocates the intermediate matches from its own allocator.
+    var request = std.heap.ArenaAllocator.init(testing.allocator);
+    defer request.deinit();
     const highlights = try TextualDocumentHighlightProvider.provideDocumentHighlights(
-        testing.allocator,
+        request.allocator(),
         ctx.model,
         Position.init(1, 2),
     );
-    defer testing.allocator.free(highlights);
 
     try testing.expectEqual(@as(usize, 3), highlights.len);
     try testing.expectEqual(Range.init(1, 1, 1, 5), highlights[0].range);

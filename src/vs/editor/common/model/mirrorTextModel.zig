@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/model/mirrorTextModel.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const strings = @import("../../../base/common/strings.zig");
 const String = strings.String;
 const Position = @import("../core/position.zig").Position;
@@ -18,21 +17,21 @@ const PrefixSumComputer = @import("./prefixSumComputer.zig").PrefixSumComputer;
 pub const MirrorTextModel = struct {
     allocator: Allocator,
     _uri: []const u8,
-    _lines: ArrayList([]u8),
+    _lines: std.ArrayList([]u8),
     _eol: EOL,
     _versionId: i64,
     _lineStarts: ?PrefixSumComputer,
     _cachedTextValue: ?[]u8,
 
     pub fn init(allocator: Allocator, uri: []const u8, lines: []const []const u8, eol: EOL, versionId: i64) !MirrorTextModel {
-        var owned_lines = ArrayList([]u8).init(allocator);
+        var owned_lines: std.ArrayList([]u8) = .empty;
         errdefer {
             for (owned_lines.items) |line| allocator.free(line);
-            owned_lines.deinit();
+            owned_lines.deinit(allocator);
         }
 
         for (lines) |line| {
-            try owned_lines.append(try allocator.dupe(u8, line));
+            try owned_lines.append(allocator, try allocator.dupe(u8, line));
         }
 
         return .{
@@ -50,7 +49,7 @@ pub const MirrorTextModel = struct {
         for (self._lines.items) |line| {
             self.allocator.free(line);
         }
-        self._lines.deinit();
+        self._lines.deinit(self.allocator);
         if (self._lineStarts) |*line_starts| {
             line_starts.deinit();
         }
@@ -73,18 +72,18 @@ pub const MirrorTextModel = struct {
 
     pub fn getText(self: *MirrorTextModel) ![]const u8 {
         if (self._cachedTextValue == null) {
-            var result = ArrayList(u8).init(self.allocator);
-            errdefer result.deinit();
+            var result: std.ArrayList(u8) = .empty;
+            errdefer result.deinit(self.allocator);
 
             const eol = eolToString(self._eol);
             for (self._lines.items, 0..) |line, i| {
                 if (i > 0) {
-                    try result.appendSlice(eol);
+                    try result.appendSlice(self.allocator, eol);
                 }
-                try result.appendSlice(line);
+                try result.appendSlice(self.allocator, line);
             }
 
-            self._cachedTextValue = try result.toOwnedSlice();
+            self._cachedTextValue = try result.toOwnedSlice(self.allocator);
         }
         return self._cachedTextValue.?;
     }
@@ -174,7 +173,7 @@ pub const MirrorTextModel = struct {
         for (self._lines.items[range.startLineNumber .. range.startLineNumber + delete_count]) |line| {
             self.allocator.free(line);
         }
-        self._lines.replaceRange(range.startLineNumber, delete_count, &.{}) catch unreachable;
+        self._lines.replaceRange(self.allocator, range.startLineNumber, delete_count, &.{}) catch unreachable;
         if (self._lineStarts) |*line_starts| {
             _ = line_starts.removeValues(range.startLineNumber, delete_count);
         }
@@ -187,7 +186,7 @@ pub const MirrorTextModel = struct {
         }
 
         var insertLines = try strings.splitLines(self.allocator, insertText);
-        defer insertLines.deinit();
+        defer insertLines.deinit(self.allocator);
 
         if (insertLines.items.len == 1) {
             const line = self._lines.items[position.lineNumber - 1];
@@ -221,7 +220,7 @@ pub const MirrorTextModel = struct {
 
         for (insertLines.items[1..], 0..) |line, i| {
             const owned = try self.allocator.dupe(u8, if (i == insertLines.items.len - 2) lastInserted else line);
-            try self._lines.insert(position.lineNumber + i, owned);
+            try self._lines.insert(self.allocator, position.lineNumber + i, owned);
             newLengths[i] = owned.len + eolToString(self._eol).len;
         }
 
@@ -248,7 +247,7 @@ fn makeChange(allocator: Allocator, range: Range, text: []const u8) !ModelConten
         .range = range,
         .rangeOffset = 0,
         .rangeLength = 0,
-        .text = String.initOwned(ArrayList(u8).fromOwnedSlice(allocator, owned)),
+        .text = String.initOwnedSlice(allocator, owned),
     };
 }
 
@@ -268,8 +267,8 @@ test "mirrorTextModel: insert text on one line" {
     var model = try MirrorTextModel.init(allocator, "inmemory://model/1", &[_][]const u8{"hello"}, .LF, 1);
     defer model.deinit();
 
-    var changes = ArrayList(ModelContentChange).init(allocator);
-    try changes.append(try makeChange(allocator, Range.init(1, 3, 1, 3), "XY"));
+    var changes: std.ArrayList(ModelContentChange) = .empty;
+    try changes.append(allocator, try makeChange(allocator, Range.init(1, 3, 1, 3), "XY"));
 
     var event = ModelContentChangedEvent{
         .changes = changes,
@@ -280,7 +279,7 @@ test "mirrorTextModel: insert text on one line" {
         .isFlush = false,
         .isEolChange = false,
     };
-    defer event.deinit();
+    defer event.deinit(allocator);
 
     try model.onEvents(&event);
     try std.testing.expectEqualStrings("heXYllo", try model.getText());
@@ -292,8 +291,8 @@ test "mirrorTextModel: delete across lines" {
     var model = try MirrorTextModel.init(allocator, "inmemory://model/1", &[_][]const u8{ "hello", "beautiful", "world" }, .LF, 1);
     defer model.deinit();
 
-    var changes = ArrayList(ModelContentChange).init(allocator);
-    try changes.append(try makeChange(allocator, Range.init(1, 3, 2, 5), ""));
+    var changes: std.ArrayList(ModelContentChange) = .empty;
+    try changes.append(allocator, try makeChange(allocator, Range.init(1, 3, 2, 5), ""));
 
     var event = ModelContentChangedEvent{
         .changes = changes,
@@ -304,7 +303,7 @@ test "mirrorTextModel: delete across lines" {
         .isFlush = false,
         .isEolChange = false,
     };
-    defer event.deinit();
+    defer event.deinit(allocator);
 
     try model.onEvents(&event);
     // "he" + "tiful" + "\n" + "world"
@@ -316,8 +315,8 @@ test "mirrorTextModel: insert multiple lines" {
     var model = try MirrorTextModel.init(allocator, "inmemory://model/1", &[_][]const u8{ "hello", "world" }, .LF, 1);
     defer model.deinit();
 
-    var changes = ArrayList(ModelContentChange).init(allocator);
-    try changes.append(try makeChange(allocator, Range.init(1, 6, 1, 6), "\nnew\nlines"));
+    var changes: std.ArrayList(ModelContentChange) = .empty;
+    try changes.append(allocator, try makeChange(allocator, Range.init(1, 6, 1, 6), "\nnew\nlines"));
 
     var event = ModelContentChangedEvent{
         .changes = changes,
@@ -328,7 +327,7 @@ test "mirrorTextModel: insert multiple lines" {
         .isFlush = false,
         .isEolChange = false,
     };
-    defer event.deinit();
+    defer event.deinit(allocator);
 
     try model.onEvents(&event);
     try std.testing.expectEqualStrings("hello\nnew\nlines\nworld", try model.getText());

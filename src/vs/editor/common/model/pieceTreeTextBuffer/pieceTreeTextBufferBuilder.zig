@@ -51,9 +51,9 @@ pub const PieceTreeTextBufferFactory = struct {
         if (self._normalizeEOL and ((eol == .CRLF and (self._cr > 0 or self._lf > 0)) or (eol == .LF and (self._cr > 0 or self._crlf > 0)))) {
             // Normalize Pieces
             for (chunks.items) |*chunk| {
-                try replaceEOL(&chunk.buffer, eol);
+                try replaceEOL(chunk.allocator, &chunk.buffer, eol);
                 const new_line_starts = try createLineStartsFast(self._allocator, chunk.buffer.items);
-                chunk.lineStarts.deinit();
+                chunk.lineStarts.deinit(self._allocator);
                 chunk.lineStarts = new_line_starts;
             }
         }
@@ -88,7 +88,7 @@ pub const PieceTreeBufferBuilder = struct {
     // since UTF-8 has at most 4 bytes, 3 is enough for a partial sequence
     _previousCharLen: u2,
     _previousChar: [3]u8,
-    // _tmpLineStarts: ArrayList(usize),  -- this is not needed anymore, because the createLineStarts no needs to have UintArray
+    // _tmpLineStarts: std.ArrayList(usize),  -- this is not needed anymore, because the createLineStarts no needs to have UintArray
 
     cr: usize,
     lf: usize,
@@ -162,13 +162,14 @@ pub const PieceTreeBufferBuilder = struct {
     }
 
     fn _acceptChunk2(self: *PieceTreeBufferBuilder, chunk: []const u8) !void {
-        var buffer = ArrayList(u8).init(self.chunks.allocator);
+        var buffer: std.ArrayList(u8) = .empty;
         if (self._getPreviousChar()) |previousChar| {
-            try buffer.appendSlice(previousChar);
+            try buffer.appendSlice(self.chunks.allocator, previousChar);
         }
-        try buffer.appendSlice(chunk);
+        try buffer.appendSlice(self.chunks.allocator, chunk);
 
         var stringBuffer = StringBuffer{
+            .allocator = self.chunks.allocator,
             .buffer = buffer,
             .lineStarts = undefined,
         };
@@ -226,10 +227,10 @@ pub const PieceTreeBufferBuilder = struct {
             // append to (and free) the copy instead of the stored chunk.
             self._previousCharLen = 0;
             const lastChunk = &self.chunks.items[self.chunks.items.len - 1];
-            try lastChunk.buffer.appendSlice(previousChar);
+            try lastChunk.buffer.appendSlice(lastChunk.allocator, previousChar);
 
             const newLineStarts = try createLineStartsFast(self.chunks.allocator, lastChunk.buffer.items);
-            lastChunk.lineStarts.deinit();
+            lastChunk.lineStarts.deinit(self.chunks.allocator);
             lastChunk.lineStarts = newLineStarts;
             if (previousChar[0] == '\r') {
                 self.cr += 1;

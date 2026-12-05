@@ -124,9 +124,9 @@ pub const VimEngine = struct {
     last_find: ?Find = null,
     insert_group: bool = false,
     insert_register: bool = false,
-    command_buffer: ArrayList(u8),
-    search_buffer: ArrayList(u8),
-    last_search: ArrayList(u8),
+    command_buffer: std.ArrayList(u8),
+    search_buffer: std.ArrayList(u8),
+    last_search: std.ArrayList(u8),
     search_forward: bool = true,
     search_is_regex: bool = true,
     last_search_match: ?Range = null,
@@ -192,9 +192,9 @@ pub const VimEngine = struct {
             .editor = editor,
             .window = window,
             .commands = commands,
-            .command_buffer = ArrayList(u8).init(allocator),
-            .search_buffer = ArrayList(u8).init(allocator),
-            .last_search = ArrayList(u8).init(allocator),
+            .command_buffer = .empty,
+            .search_buffer = .empty,
+            .last_search = .empty,
             .pending_keys = ArrayList(RecordedKey).init(allocator),
             .last_change = ArrayList(RecordedKey).init(allocator),
             .replace_undo = ArrayList(ReplaceUndo).init(allocator),
@@ -207,9 +207,9 @@ pub const VimEngine = struct {
     pub fn deinit(self: *VimEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
-        self.command_buffer.deinit();
-        self.search_buffer.deinit();
-        self.last_search.deinit();
+        self.command_buffer.deinit(self.allocator);
+        self.search_buffer.deinit(self.allocator);
+        self.last_search.deinit(self.allocator);
         for (&self.macros) |*macro| {
             if (macro.*) |*list| {
                 self.clearRecorded(list);
@@ -1264,7 +1264,7 @@ pub const VimEngine = struct {
         while (end < line.items.len and isWordByte(line.items[end])) end += 1;
         if (end <= start) return;
         self.last_search.clearRetainingCapacity();
-        try self.last_search.appendSlice(line.items[start..end]);
+        try self.last_search.appendSlice(self.allocator, line.items[start..end]);
         self.last_search_match = null;
         const was_regex = self.search_is_regex;
         self.search_is_regex = false;
@@ -1333,10 +1333,10 @@ pub const VimEngine = struct {
         if (content.items.len == 0) return;
         const info = indentInfo(content.items);
         const target = if (indent) info.width + VIM_SHIFT_WIDTH else info.width -| VIM_SHIFT_WIDTH;
-        var prefix = ArrayList(u8).init(self.allocator);
-        defer prefix.deinit();
-        try prefix.appendNTimes('\t', target / VIM_TAB_STOP);
-        try prefix.appendNTimes(' ', target % VIM_TAB_STOP);
+        var prefix: std.ArrayList(u8) = .empty;
+        defer prefix.deinit(self.allocator);
+        try prefix.appendNTimes(self.allocator, '\t', target / VIM_TAB_STOP);
+        try prefix.appendNTimes(self.allocator, ' ', target % VIM_TAB_STOP);
         try self.editor.applyEdits(
             &[_]modal_host.ITextEdit{.{ .range = Range.init(line_number, 1, line_number, 1 + info.prefix_len), .text = prefix.items }},
             &[_]Position{Position.init(line_number, 1)},
@@ -1664,12 +1664,12 @@ pub const VimEngine = struct {
             .backspace => {
                 if (self.command_buffer.items.len > 0) self.command_buffer.items.len -= 1;
             },
-            .text => |text| try self.command_buffer.appendSlice(text),
+            .text => |text| try self.command_buffer.appendSlice(self.allocator, text),
             .char => |char| {
                 if (event.mods.ctrl) return false;
                 var buffer: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.command_buffer.appendSlice(buffer[0..len]);
+                try self.command_buffer.appendSlice(self.allocator, buffer[0..len]);
             },
             else => return false,
         }
@@ -1690,7 +1690,7 @@ pub const VimEngine = struct {
                 const forward = self.mode == .search_forward;
                 if (self.search_buffer.items.len > 0) {
                     self.last_search.clearRetainingCapacity();
-                    try self.last_search.appendSlice(self.search_buffer.items);
+                    try self.last_search.appendSlice(self.allocator, self.search_buffer.items);
                 }
                 self.mode = .normal;
                 self.recordJump();
@@ -1708,14 +1708,14 @@ pub const VimEngine = struct {
                 try self.updateSearchPreview();
             },
             .text => |text| {
-                try self.search_buffer.appendSlice(text);
+                try self.search_buffer.appendSlice(self.allocator, text);
                 try self.updateSearchPreview();
             },
             .char => |char| {
                 if (event.mods.ctrl) return false;
                 var buffer: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.search_buffer.appendSlice(buffer[0..len]);
+                try self.search_buffer.appendSlice(self.allocator, buffer[0..len]);
                 try self.updateSearchPreview();
             },
             else => return false,
@@ -1817,10 +1817,7 @@ pub const VimEngine = struct {
             false,
             SEARCH_HIGHLIGHT_LIMIT,
         );
-        defer {
-            for (matches.items) |*match| match.free(self.allocator);
-            matches.deinit();
-        }
+        defer matches.deinit(self.editor.model.getAllocator());
 
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
@@ -2207,16 +2204,16 @@ pub const VimEngine = struct {
         const bounds = self.blockBounds();
         const start = Position.init(bounds.start_line, bounds.start_col);
         if (operator == .yank) {
-            var register_text = ArrayList(u8).init(self.allocator);
-            defer register_text.deinit();
+            var register_text: std.ArrayList(u8) = .empty;
+            defer register_text.deinit(self.allocator);
             var line = bounds.start_line;
             while (line <= bounds.end_line) : (line += 1) {
                 const max_column = self.lineMaxColumn(line);
                 const range = Range.init(line, @min(bounds.start_col, max_column), line, @min(bounds.end_col, max_column));
                 const text = try self.rangeText(range);
                 defer self.allocator.free(text);
-                if (line != bounds.start_line) try register_text.append('\n');
-                try register_text.appendSlice(text);
+                if (line != bounds.start_line) try register_text.append(self.allocator, '\n');
+                try register_text.appendSlice(self.allocator, text);
             }
             try self.registers.set(self.selectedRegister(), register_text.items, false);
             self.mode = .normal;
@@ -2357,10 +2354,10 @@ pub const VimEngine = struct {
         const register = self.registers.get(self.pending_register orelse 0) orelse return;
         self.did_change = true;
         self.pending_register = null;
-        var text = ArrayList(u8).init(self.allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
         var i: usize = 0;
-        while (i < count) : (i += 1) try text.appendSlice(register.text);
+        while (i < count) : (i += 1) try text.appendSlice(self.allocator, register.text);
 
         const cursor = self.editor.cursorPosition();
         try self.rememberLine(cursor.lineNumber);
@@ -2461,10 +2458,10 @@ pub const VimEngine = struct {
         try self.rememberLine(cursor.lineNumber);
         var buffer: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(char, &buffer) catch return;
-        var replacement = ArrayList(u8).init(self.allocator);
-        defer replacement.deinit();
+        var replacement: std.ArrayList(u8) = .empty;
+        defer replacement.deinit(self.allocator);
         var remaining = count;
-        while (remaining > 0) : (remaining -= 1) try replacement.appendSlice(buffer[0..len]);
+        while (remaining > 0) : (remaining -= 1) try replacement.appendSlice(self.allocator, buffer[0..len]);
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
         try self.editor.applyEdits(

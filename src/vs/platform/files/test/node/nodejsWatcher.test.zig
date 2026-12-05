@@ -130,12 +130,12 @@ test "nodejs watcher: missing file is suspended and resumes" {
 
 const ContentsRecorder = struct {
     allocator: std.mem.Allocator,
-    data: std.array_list.Managed(u8),
+    data: std.ArrayList(u8),
     ready: bool = false,
 
     fn onData(ctx: *anyopaque, chunk: []const u8) void {
         const self: *ContentsRecorder = @ptrCast(@alignCast(ctx));
-        self.data.appendSlice(chunk) catch {};
+        self.data.appendSlice(self.allocator, chunk) catch {};
     }
     fn onReady(ctx: *anyopaque) void {
         const self: *ContentsRecorder = @ptrCast(@alignCast(ctx));
@@ -157,8 +157,8 @@ test "watchFileContents: delivers appended data" {
     const path = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "log.txt" });
     defer allocator.free(path);
 
-    var recorder = ContentsRecorder{ .allocator = allocator, .data = std.array_list.Managed(u8).init(allocator) };
-    defer recorder.data.deinit();
+    var recorder = ContentsRecorder{ .allocator = allocator, .data = .empty };
+    defer recorder.data.deinit(allocator);
     var handle = try nodejs_mod.watchFileContents(
         allocator,
         io,

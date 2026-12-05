@@ -163,25 +163,25 @@ pub const DecorationSegment = struct {
 
 const Stack = struct {
     allocator: Allocator,
-    stopOffsets: ArrayList(usize),
-    classNames: ArrayList([]const u8),
-    metadata: ArrayList(u8),
+    stopOffsets: std.ArrayList(usize),
+    classNames: std.ArrayList([]const u8),
+    metadata: std.ArrayList(u8),
     count: usize,
 
     fn init(allocator: Allocator) Stack {
         return .{
             .allocator = allocator,
-            .stopOffsets = ArrayList(usize).init(allocator),
-            .classNames = ArrayList([]const u8).init(allocator),
-            .metadata = ArrayList(u8).init(allocator),
+            .stopOffsets = .empty,
+            .classNames = .empty,
+            .metadata = .empty,
             .count = 0,
         };
     }
 
     fn deinit(self: *Stack) void {
-        self.stopOffsets.deinit();
-        self.classNames.deinit();
-        self.metadata.deinit();
+        self.stopOffsets.deinit(self.allocator);
+        self.classNames.deinit(self.allocator);
+        self.metadata.deinit(self.allocator);
     }
 
     fn metadataOf(metadata: []const u8) u8 {
@@ -193,16 +193,16 @@ const Stack = struct {
     }
 
     fn joinClassNames(allocator: Allocator, classNames: []const []const u8) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
         for (classNames, 0..) |name, i| {
             if (i > 0) {
-                try result.append(' ');
+                try result.append(allocator, ' ');
             }
-            try result.appendSlice(name);
+            try result.appendSlice(allocator, name);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn consumeLowerThan(self: *Stack, maxStopOffset: usize, nextStartOffset_: usize, result: *ArrayList(DecorationSegment)) !usize {
@@ -230,9 +230,9 @@ const Stack = struct {
             nextStartOffset = self.stopOffsets.items[i] + 1;
 
             // Consume them.
-            _ = self.stopOffsets.replaceRange(0, i + 1, &.{}) catch unreachable;
-            _ = self.classNames.replaceRange(0, i + 1, &.{}) catch unreachable;
-            _ = self.metadata.replaceRange(0, i + 1, &.{}) catch unreachable;
+            _ = self.stopOffsets.replaceRange(self.allocator, 0, i + 1, &.{}) catch unreachable;
+            _ = self.classNames.replaceRange(self.allocator, 0, i + 1, &.{}) catch unreachable;
+            _ = self.metadata.replaceRange(self.allocator, 0, i + 1, &.{}) catch unreachable;
             self.count -= i + 1;
         }
 
@@ -253,16 +253,16 @@ const Stack = struct {
     fn insert(self: *Stack, stopOffset: usize, className: []const u8, metadata: u8) !void {
         if (self.count == 0 or self.stopOffsets.items[self.count - 1] <= stopOffset) {
             // Insert at the end.
-            try self.stopOffsets.append(stopOffset);
-            try self.classNames.append(className);
-            try self.metadata.append(metadata);
+            try self.stopOffsets.append(self.allocator, stopOffset);
+            try self.classNames.append(self.allocator, className);
+            try self.metadata.append(self.allocator, metadata);
         } else {
             // Find the insertion position for `stopOffset`.
             for (0..self.count) |i| {
                 if (self.stopOffsets.items[i] >= stopOffset) {
-                    try self.stopOffsets.insert(i, stopOffset);
-                    try self.classNames.insert(i, className);
-                    try self.metadata.insert(i, metadata);
+                    try self.stopOffsets.insert(self.allocator, i, stopOffset);
+                    try self.classNames.insert(self.allocator, i, className);
+                    try self.metadata.insert(self.allocator, i, metadata);
                     break;
                 }
             }

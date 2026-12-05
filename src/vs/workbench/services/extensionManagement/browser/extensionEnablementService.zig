@@ -11,7 +11,7 @@ const management = @import("../common/extensionManagement.zig");
 const EnablementState = management.EnablementState;
 const Workspace = @import("../../../../platform/workspace/common/workspace.zig").Workspace;
 const storage = @import("../../../../platform/storage/common/storage.zig");
-const Ids = std.array_list.Managed([]u8);
+const Ids = std.ArrayList([]u8);
 
 /// Native persistence boundary. `load` returns the raw stored JSON value or
 /// null when no value has been stored; `save` stores the raw JSON value.
@@ -27,7 +27,7 @@ pub const ExtensionEnablementService = struct {
     allocator: Allocator,
     store: ?Store = null,
     /// Owned identifiers of globally disabled extensions; comparisons are case-insensitive.
-    disabled: std.array_list.Managed([]u8),
+    disabled: std.ArrayList([]u8),
     on_did_change: Emitter([]const u8),
     workspace_io: ?std.Io = null,
     workspace_storage_root: ?[]u8 = null,
@@ -43,10 +43,10 @@ pub const ExtensionEnablementService = struct {
         self.* = .{
             .allocator = allocator,
             .store = store,
-            .disabled = std.array_list.Managed([]u8).init(allocator),
+            .disabled = .empty,
             .on_did_change = Emitter([]const u8).init(allocator),
-            .workspace_enabled = .init(allocator),
-            .workspace_disabled = .init(allocator),
+            .workspace_enabled = .empty,
+            .workspace_disabled = .empty,
         };
         errdefer self.deinitContents();
         try self.load();
@@ -81,7 +81,7 @@ pub const ExtensionEnablementService = struct {
             if (self.find(entry.id) != null) continue;
             const owned = try self.allocator.dupe(u8, entry.id);
             errdefer self.allocator.free(owned);
-            try self.disabled.append(owned);
+            try self.disabled.append(self.allocator, owned);
         }
     }
 
@@ -132,15 +132,15 @@ pub const ExtensionEnablementService = struct {
         var own_path = true;
         defer if (own_path) if (path) |value| self.allocator.free(value);
         if (has_workspace == self.has_workspace and samePath(self.workspace_key, key) and samePath(self.workspace_path, path)) return false;
-        var enabled: Ids = .init(self.allocator);
+        var enabled: Ids = .empty;
         errdefer freeIds(self.allocator, &enabled);
-        var disabled: Ids = .init(self.allocator);
+        var disabled: Ids = .empty;
         errdefer freeIds(self.allocator, &disabled);
         if (path) |value| {
             if (try storage.readStateFile(WorkspaceState, self.allocator, self.workspace_io.?, value)) |parsed| {
                 defer parsed.deinit();
-                for (parsed.value.@"extensionsIdentifiers/enabled") |id| try appendUnique(&enabled, id.id);
-                for (parsed.value.@"extensionsIdentifiers/disabled") |id| try appendUnique(&disabled, id.id);
+                for (parsed.value.@"extensionsIdentifiers/enabled") |id| try appendUnique(self.allocator, &enabled, id.id);
+                for (parsed.value.@"extensionsIdentifiers/disabled") |id| try appendUnique(self.allocator, &disabled, id.id);
             }
         }
         freeIds(self.allocator, &self.workspace_enabled);
@@ -167,23 +167,23 @@ pub const ExtensionEnablementService = struct {
         return false;
     }
 
-    fn appendUnique(ids: *Ids, identifier: []const u8) !void {
+    fn appendUnique(allocator: Allocator, ids: *Ids, identifier: []const u8) !void {
         if (identifier.len == 0 or contains(ids.items, identifier)) return;
-        const value = try ids.allocator.dupe(u8, identifier);
-        errdefer ids.allocator.free(value);
-        try ids.append(value);
+        const value = try allocator.dupe(u8, identifier);
+        errdefer allocator.free(value);
+        try ids.append(allocator, value);
     }
 
     fn freeIds(allocator: Allocator, ids: *Ids) void {
         for (ids.items) |id| allocator.free(id);
-        ids.deinit();
+        ids.deinit(allocator);
     }
 
     fn withId(self: *ExtensionEnablementService, ids: []const []u8, identifier: []const u8, included: bool) !Ids {
-        var next: Ids = .init(self.allocator);
+        var next: Ids = .empty;
         errdefer freeIds(self.allocator, &next);
-        for (ids) |id| if (!util.areSameExtensions(id, identifier)) try appendUnique(&next, id);
-        if (included) try appendUnique(&next, identifier);
+        for (ids) |id| if (!util.areSameExtensions(id, identifier)) try appendUnique(self.allocator, &next, id);
+        if (included) try appendUnique(self.allocator, &next, identifier);
         return next;
     }
 

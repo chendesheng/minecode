@@ -2,7 +2,6 @@ const std = @import("std");
 const StringHashMap = std.StringHashMap;
 const Allocator = std.mem.Allocator;
 const unicode = std.unicode;
-const ArrayList = std.array_list.Managed;
 const BUILD_MODE = @import("builtin").mode;
 
 // Translated from `oniguruma.h` by the build system (see build.zig).
@@ -641,11 +640,11 @@ test "SearchResultIterator" {
 
     var iter = regex.searchIterator("12345", 0);
 
-    var matches = ArrayList([]const u8).init(std.testing.allocator);
-    defer matches.deinit();
+    var matches: std.ArrayList([]const u8) = .empty;
+    defer matches.deinit(std.testing.allocator);
     while (iter.next()) |current| {
         defer current.deinit();
-        try matches.append(current.groupN(0));
+        try matches.append(std.testing.allocator, current.groupN(0));
     }
 
     // Like JS `RegExp.exec` with /g, the next search starts after the match.
@@ -725,14 +724,15 @@ test "error" {
     try std.testing.expectError(Error.ErrEndPatternWithUnmatchedParenthesis, RegExp.init("(aa", .{}));
 }
 
-pub fn escapeRegExp(allocator: Allocator, input: []const u8) !ArrayList(u8) {
-    var result = ArrayList(u8).init(allocator);
+pub fn escapeRegExp(allocator: Allocator, input: []const u8) !std.ArrayList(u8) {
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     for (input) |ch| {
         if (ch == '(' or ch == ')' or ch == '[' or ch == ']' or ch == '{' or ch == '}' or ch == '.' or ch == '+' or ch == '?' or ch == '|' or ch == '\\' or ch == '^' or ch == '$') {
-            try result.append('\\');
+            try result.append(allocator, '\\');
         }
-        try result.append(ch);
+        try result.append(allocator, ch);
     }
 
     return result;
@@ -742,7 +742,19 @@ test "escapeRegExp" {
     try initialize(null);
     defer uninitialize();
 
-    const escaped = try escapeRegExp(std.testing.allocator, "ab(c)");
-    defer escaped.deinit();
+    var escaped = try escapeRegExp(std.testing.allocator, "ab(c)");
+    defer escaped.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("ab\\(c\\)", escaped.items);
+}
+
+test "escapeRegExp releases its buffer on growth failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn check(allocator: Allocator) !void {
+            var pattern: [256]u8 = undefined;
+            @memset(&pattern, '.');
+            var result = try escapeRegExp(allocator, &pattern);
+            defer result.deinit(allocator);
+            try std.testing.expectEqual(2 * pattern.len, result.items.len);
+        }
+    }.check, .{});
 }

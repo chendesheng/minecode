@@ -3906,11 +3906,11 @@ pub const TerminalWorkbench = struct {
         const ignore_links: []const []const u8 = blk: {
             const value = self.configuration_api.getValueWithOverrides("markdown.validate.ignoredLinks", .{ .resource = resource }) orelse break :blk &.{};
             if (value.* != .array) break :blk &.{};
-            var list = std.array_list.Managed([]const u8).init(arena);
+            var list: std.ArrayList([]const u8) = .empty;
             for (value.array.items) |item| {
-                if (item == .string) list.append(item.string) catch break :blk &.{};
+                if (item == .string) list.append(arena, item.string) catch break :blk &.{};
             }
-            break :blk list.toOwnedSlice() catch &.{};
+            break :blk list.toOwnedSlice(arena) catch &.{};
         };
         return .{
             .validate_references = markdownDiagnosticLevelFor(self, "markdown.validate.referenceLinks.enabled", resource),

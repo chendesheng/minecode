@@ -159,7 +159,7 @@ pub const SCMHistoryViewPane = struct {
     history_exhausted: bool = false,
     view_models: []const history.ISCMHistoryItemViewModel = &.{},
     filter_kind: FilterKind = .auto,
-    filter_ids: std.array_list.Managed([]u8),
+    filter_ids: std.ArrayList([]u8),
     filter_refs: []const history.ISCMHistoryItemRef = &.{},
     merge_base: ?[]const u8 = null,
     view_mode: ViewMode = .list,
@@ -207,7 +207,7 @@ pub const SCMHistoryViewPane = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .changes_arena = std.heap.ArenaAllocator.init(allocator),
             .graph_arena = std.heap.ArenaAllocator.init(allocator),
-            .filter_ids = std.array_list.Managed([]u8).init(allocator),
+            .filter_ids = .empty,
             .rows = std.array_list.Managed(Row).init(allocator),
             .expanded = std.StringHashMap(void).init(allocator),
             .collapsed_folders = std.StringHashMap(void).init(allocator),
@@ -230,7 +230,7 @@ pub const SCMHistoryViewPane = struct {
         self.collapsed_folders.deinit();
         self.changes.deinit();
         for (self.filter_ids.items) |id| self.allocator.free(id);
-        self.filter_ids.deinit();
+        self.filter_ids.deinit(self.allocator);
         self.clearHover();
         if (self.surface) |*surface| surface.deinit();
         self.arena.deinit();
@@ -373,7 +373,7 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn setFilterRefs(self: *SCMHistoryViewPane, ids: []const []const u8) !void {
         self.clearFilterIds();
-        for (ids) |id| try self.filter_ids.append(try self.allocator.dupe(u8, id));
+        for (ids) |id| try self.filter_ids.append(self.allocator, try self.allocator.dupe(u8, id));
         self.filter_kind = .selected;
         self.resetAndRefresh();
     }
@@ -475,9 +475,9 @@ pub const SCMHistoryViewPane = struct {
             }
         }
 
-        var ref_ids = std.array_list.Managed([]const u8).init(arena);
+        var ref_ids: std.ArrayList([]const u8) = .empty;
         for (filter_refs) |ref| {
-            try ref_ids.append(ref.revision orelse ref.id);
+            try ref_ids.append(arena, ref.revision orelse ref.id);
         }
         const all_refs = self.filter_kind == .all;
         const page_size = @max(self.config.page_size, 1);
@@ -837,14 +837,14 @@ pub const SCMHistoryViewPane = struct {
             return;
         }
         var current = node;
-        var compressed = std.array_list.Managed(u8).init(self.changes_arena.allocator());
-        try compressed.appendSlice(current.name);
+        var compressed: std.ArrayList(u8) = .empty;
+        try compressed.appendSlice(self.changes_arena.allocator(), current.name);
         if (self.config.compact_folders) {
             while (current.childrenCount() == 1) {
                 const only = current.childNodes()[0];
                 if (only.element != null) break;
-                try compressed.append('/');
-                try compressed.appendSlice(only.name);
+                try compressed.append(self.changes_arena.allocator(), '/');
+                try compressed.appendSlice(self.changes_arena.allocator(), only.name);
                 current = only;
             }
         }
@@ -1838,12 +1838,12 @@ fn appendGlyphs(
     var index: usize = 0;
     while (index < glyphs.len) {
         const color = glyphs[index].color;
-        var run = std.array_list.Managed(u8).init(doc.allocator);
-        defer run.deinit();
+        var run: std.ArrayList(u8) = .empty;
+        defer run.deinit(doc.allocator);
         while (index < glyphs.len and optionalColorEql(glyphs[index].color, color)) : (index += 1) {
             var buffer: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(glyphs[index].cp, &buffer) catch 0;
-            try run.appendSlice(buffer[0..len]);
+            try run.appendSlice(doc.allocator, buffer[0..len]);
         }
         const span = try doc.createElement(.span);
         span.setStyle(.{ .white_space = .pre, .color = if (color) |id| resolveColorId(theme, id) else null });

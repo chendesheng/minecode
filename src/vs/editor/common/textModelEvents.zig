@@ -35,7 +35,7 @@ pub const ModelContentChange = struct {
 // An event describing a change in the text of a model.
 pub const ModelContentChangedEvent = struct {
     // The changes are ordered from the end of the document to the beginning, so they should be safe to apply in sequence.
-    changes: ArrayList(ModelContentChange),
+    changes: std.ArrayList(ModelContentChange),
     // The (new) end-of-line character.
     eol: EOL,
     // The new version id the model has transitioned to.
@@ -50,11 +50,11 @@ pub const ModelContentChangedEvent = struct {
     // Flag that indicates that this event describes an eol change.
     isEolChange: bool,
 
-    pub fn deinit(self: *const ModelContentChangedEvent) void {
+    pub fn deinit(self: *ModelContentChangedEvent, allocator: Allocator) void {
         for (self.changes.items) |*change| {
             change.deinit();
         }
-        self.changes.deinit();
+        self.changes.deinit(allocator);
     }
 };
 
@@ -112,21 +112,49 @@ pub const LineInjectedText = struct {
 
     /// Caller owns the returned source with the injections applied.
     pub fn applyInjectedText(allocator: Allocator, line_text: []const u8, injected_texts: []const LineInjectedText) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         var last_offset: usize = 0;
         for (injected_texts) |injected| {
             const offset = @min(injected.column -| 1, line_text.len);
-            try result.appendSlice(line_text[last_offset..offset]);
-            try result.appendSlice(injected.options.content);
+            try result.appendSlice(allocator, line_text[last_offset..offset]);
+            try result.appendSlice(allocator, injected.options.content);
             last_offset = offset;
         }
-        try result.appendSlice(line_text[last_offset..]);
-        return result.toOwnedSlice();
+        try result.appendSlice(allocator, line_text[last_offset..]);
+        return result.toOwnedSlice(allocator);
+    }
+
+    /// Deferred listeners can outlive the decoration strings. attachedData
+    /// retains the provider's opaque identity, as in the model decoration.
+    pub fn cloneForEvent(allocator: Allocator, injected: []const LineInjectedText) ![]LineInjectedText {
+        const copy = try allocator.alloc(LineInjectedText, injected.len);
+        errdefer allocator.free(copy);
+        var initialized: usize = 0;
+        errdefer for (copy[0..initialized]) |item| item.freeEventStrings(allocator);
+        for (injected, copy) |source, *item| {
+            item.* = source;
+            item.options.content = try allocator.dupe(u8, source.options.content);
+            errdefer allocator.free(item.options.content);
+            if (source.options.inlineClassName) |class| item.options.inlineClassName = try allocator.dupe(u8, class);
+            initialized += 1;
+        }
+        return copy;
+    }
+
+    fn freeEventStrings(self: LineInjectedText, allocator: Allocator) void {
+        allocator.free(self.options.content);
+        if (self.options.inlineClassName) |class| allocator.free(class);
+    }
+
+    pub fn freeEventCopy(allocator: Allocator, copy: []const LineInjectedText) void {
+        for (copy) |item| item.freeEventStrings(allocator);
+        allocator.free(copy);
     }
 
     pub fn fromDecorations(allocator: Allocator, decorations: []const ModelDecoration) !ArrayList(LineInjectedText) {
         var result = ArrayList(LineInjectedText).init(allocator);
+        errdefer result.deinit();
         for (decorations) |decoration| {
             if (decoration.options.before) |before| {
                 if (before.content.len > 0) {
@@ -210,7 +238,7 @@ pub const ModelRawLineChanged = struct {
 
     pub fn deinit(self: *const ModelRawLineChanged) void {
         if (self.injected_text_allocator) |alloc| {
-            if (self.injectedText) |injected| alloc.free(injected);
+            if (self.injectedText) |injected| LineInjectedText.freeEventCopy(alloc, injected);
         }
         self.detail.deinit();
     }
@@ -257,7 +285,7 @@ pub const ModelRawLinesInserted = struct {
         for (self.detail.items) |line| line.deinit();
         self.detail.deinit();
         for (self.injectedTexts.items) |maybe_injected| {
-            if (maybe_injected) |injected| self.injectedTexts.allocator.free(injected);
+            if (maybe_injected) |injected| LineInjectedText.freeEventCopy(self.injectedTexts.allocator, injected);
         }
         self.injectedTexts.deinit();
     }
@@ -299,7 +327,7 @@ pub const ModelRawChange = union(RawContentChangedType) {
 
 // An event describing a change in the text of a model.
 pub const ModelRawContentChangedEvent = struct {
-    changes: ArrayList(ModelRawChange),
+    changes: std.ArrayList(ModelRawChange),
     // The new version id the model has transitioned to.
     versionId: i64,
     // Flag that indicates that this event was generated while undoing.
@@ -309,7 +337,7 @@ pub const ModelRawContentChangedEvent = struct {
 
     resultingSelection: ?[]Selection,
 
-    pub fn init(changes: ArrayList(ModelRawChange), versionId: i64, isUndoing: bool, isRedoing: bool) ModelRawContentChangedEvent {
+    pub fn init(changes: std.ArrayList(ModelRawChange), versionId: i64, isUndoing: bool, isRedoing: bool) ModelRawContentChangedEvent {
         return ModelRawContentChangedEvent{
             .changes = changes,
             .versionId = versionId,
@@ -328,10 +356,10 @@ pub const ModelRawContentChangedEvent = struct {
         return false;
     }
 
-    pub fn merge(a: ModelRawContentChangedEvent, b: ModelRawContentChangedEvent) !ModelRawContentChangedEvent {
-        var changes = ArrayList(ModelRawChange).init(a.changes.allocator);
-        try changes.appendSlice(a.changes.items);
-        try changes.appendSlice(b.changes.items);
+    pub fn merge(allocator: Allocator, a: ModelRawContentChangedEvent, b: ModelRawContentChangedEvent) !ModelRawContentChangedEvent {
+        var changes = try std.ArrayList(ModelRawChange).initCapacity(allocator, a.changes.items.len + b.changes.items.len);
+        changes.appendSliceAssumeCapacity(a.changes.items);
+        changes.appendSliceAssumeCapacity(b.changes.items);
 
         const versionId = b.versionId;
         const isUndoing = (a.isUndoing or b.isUndoing);
@@ -443,40 +471,29 @@ pub const InternalModelContentChangeEvent = struct {
         };
     }
 
-    /// Merges a deferred change with a newer one. Both events must own their
-    /// change lists: the content change payloads are moved into the result and
-    /// the two list buffers are released here. The raw change elements stay
-    /// borrowed from the model and are not freed.
-    pub fn merge(self: InternalModelContentChangeEvent, other: InternalModelContentChangeEvent) !InternalModelContentChangeEvent {
+    pub fn deinit(self: *InternalModelContentChangeEvent, allocator: Allocator) void {
+        for (self.rawContentChangedEvent.changes.items) |*change| change.deinit();
+        self.rawContentChangedEvent.changes.deinit(allocator);
+        self.contentChangedEvent.deinit(allocator);
+    }
+
+    /// On success both lists and their payloads transfer to the merged event.
+    /// On allocation failure both input events retain ownership.
+    pub fn merge(self: InternalModelContentChangeEvent, other: InternalModelContentChangeEvent, allocator: Allocator) !InternalModelContentChangeEvent {
         var a = self;
         var b = other;
-
-        var raw_changes = ArrayList(ModelRawChange).init(a.rawContentChangedEvent.changes.allocator);
-        errdefer raw_changes.deinit();
-        try raw_changes.ensureTotalCapacity(a.rawContentChangedEvent.changes.items.len + b.rawContentChangedEvent.changes.items.len);
-        raw_changes.appendSliceAssumeCapacity(a.rawContentChangedEvent.changes.items);
-        raw_changes.appendSliceAssumeCapacity(b.rawContentChangedEvent.changes.items);
-        a.rawContentChangedEvent.changes.deinit();
-        b.rawContentChangedEvent.changes.deinit();
-
-        var content_changes = ArrayList(ModelContentChange).init(a.contentChangedEvent.changes.allocator);
-        errdefer {
-            for (content_changes.items) |*change| change.deinit();
-            content_changes.deinit();
-        }
-        try content_changes.ensureTotalCapacity(a.contentChangedEvent.changes.items.len + b.contentChangedEvent.changes.items.len);
+        var raw = try ModelRawContentChangedEvent.merge(allocator, a.rawContentChangedEvent, b.rawContentChangedEvent);
+        errdefer raw.changes.deinit(allocator);
+        var content_changes = try std.ArrayList(ModelContentChange).initCapacity(allocator, a.contentChangedEvent.changes.items.len + b.contentChangedEvent.changes.items.len);
         content_changes.appendSliceAssumeCapacity(a.contentChangedEvent.changes.items);
         content_changes.appendSliceAssumeCapacity(b.contentChangedEvent.changes.items);
-        a.contentChangedEvent.changes.deinit();
-        b.contentChangedEvent.changes.deinit();
+        a.rawContentChangedEvent.changes.deinit(allocator);
+        b.rawContentChangedEvent.changes.deinit(allocator);
+        a.contentChangedEvent.changes.deinit(allocator);
+        b.contentChangedEvent.changes.deinit(allocator);
 
         return InternalModelContentChangeEvent{
-            .rawContentChangedEvent = ModelRawContentChangedEvent.init(
-                raw_changes,
-                b.rawContentChangedEvent.versionId,
-                a.rawContentChangedEvent.isUndoing or b.rawContentChangedEvent.isUndoing,
-                a.rawContentChangedEvent.isRedoing or b.rawContentChangedEvent.isRedoing,
-            ),
+            .rawContentChangedEvent = raw,
             .contentChangedEvent = ModelContentChangedEvent{
                 .changes = content_changes,
                 .eol = b.contentChangedEvent.eol,

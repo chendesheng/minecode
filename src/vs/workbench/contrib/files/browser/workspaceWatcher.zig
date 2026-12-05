@@ -114,17 +114,17 @@ pub const WorkspaceWatcher = struct {
     }
 
     fn watchWorkspace(self: *WorkspaceWatcher, folder: *const @import("../../../../platform/workspace/common/workspace.zig").WorkspaceFolder) !void {
-        var excludes = std.array_list.Managed([]const u8).init(self.allocator);
+        var excludes: std.ArrayList([]const u8) = .empty;
         defer {
             for (excludes.items) |value| self.allocator.free(value);
-            excludes.deinit();
+            excludes.deinit(self.allocator);
         }
         try self.collectExcludes(folder.resource, &excludes);
 
-        var paths = std.array_list.Managed([]u8).init(self.allocator);
+        var paths: std.ArrayList([]u8) = .empty;
         defer {
             for (paths.items) |path| self.allocator.free(path);
-            paths.deinit();
+            paths.deinit(self.allocator);
         }
         try self.collectPaths(folder, &paths);
 
@@ -146,7 +146,7 @@ pub const WorkspaceWatcher = struct {
         try self.watched.put(key, .{ .handles = handles });
     }
 
-    fn collectExcludes(self: *WorkspaceWatcher, folder: []const u8, out: *std.array_list.Managed([]const u8)) !void {
+    fn collectExcludes(self: *WorkspaceWatcher, folder: []const u8, out: *std.ArrayList([]const u8)) !void {
         const value = self.configuration.getValue("files.watcherExclude", .{ .resource = folder }) orelse return;
         if (value.* != .object) return;
         var iterator = value.object.iterator();
@@ -158,7 +158,7 @@ pub const WorkspaceWatcher = struct {
             };
             if (!enabled) continue;
             const pattern = try self.allocator.dupe(u8, entry.key_ptr.*);
-            out.append(pattern) catch |err| {
+            out.append(self.allocator, pattern) catch |err| {
                 self.allocator.free(pattern);
                 return err;
             };
@@ -168,9 +168,9 @@ pub const WorkspaceWatcher = struct {
     fn collectPaths(
         self: *WorkspaceWatcher,
         folder: *const @import("../../../../platform/workspace/common/workspace.zig").WorkspaceFolder,
-        out: *std.array_list.Managed([]u8),
+        out: *std.ArrayList([]u8),
     ) !void {
-        try out.append(try std.fs.path.resolve(self.allocator, &.{folder.resource}));
+        try out.append(self.allocator, try std.fs.path.resolve(self.allocator, &.{folder.resource}));
 
         const value = self.configuration.getValue("files.watcherInclude", .{ .resource = folder.resource }) orelse return;
         if (value.* != .array) return;
@@ -193,7 +193,7 @@ pub const WorkspaceWatcher = struct {
                 self.allocator.free(candidate);
                 continue;
             }
-            out.append(candidate) catch |err| {
+            out.append(self.allocator, candidate) catch |err| {
                 self.allocator.free(candidate);
                 return err;
             };
@@ -201,10 +201,10 @@ pub const WorkspaceWatcher = struct {
     }
 
     fn unwatchAll(self: *WorkspaceWatcher) void {
-        var keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer keys.deinit();
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
         var iterator = self.watched.keyIterator();
-        while (iterator.next()) |key| keys.append(key.*) catch {};
+        while (iterator.next()) |key| keys.append(self.allocator, key.*) catch {};
         for (keys.items) |key| {
             const removed = self.watched.fetchRemove(key) orelse continue;
             var value = removed.value;

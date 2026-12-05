@@ -110,7 +110,7 @@ pub fn detectUnixProfiles(
         }
     }
 
-    var paths: std.array_list.Managed([]const u8) = .init(arena_alloc);
+    var paths: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, contents, '\n');
     while (lines.next()) |raw_line| {
         const line = blk: {
@@ -119,7 +119,7 @@ pub fn detectUnixProfiles(
         };
         if (line.len == 0) continue;
         if (!std.fs.path.isAbsolute(line)) continue;
-        try paths.append(line);
+        try paths.append(arena_alloc, line);
     }
 
     const items = try arena_alloc.alloc(terminal.ITerminalProfile, paths.items.len);

@@ -107,7 +107,7 @@ pub const ExtensionsListView = struct {
     focused: bool = false,
     /// Filtered rows; the list elements point at these entries.
     rows: []const *const IExtension = &.{},
-    selected_id: std.array_list.Managed(u8),
+    selected_id: std.ArrayList(u8),
     listener: ?SignalSubscription = null,
     recommendations_listener: ?SignalSubscription = null,
     search_request_listener: ?SignalSubscription = null,
@@ -146,7 +146,7 @@ pub const ExtensionsListView = struct {
                 .get_template_id = delegateTemplateId,
             }, null),
             .input_box = input_box,
-            .selected_id = std.array_list.Managed(u8).init(allocator),
+            .selected_id = .empty,
         };
         errdefer self.deinitContents();
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
@@ -177,7 +177,7 @@ pub const ExtensionsListView = struct {
         self.empty_body = null;
         self.allocator.free(self.rows);
         self.rows = &.{};
-        self.selected_id.deinit();
+        self.selected_id.deinit(self.allocator);
     }
 
     pub fn setService(self: *ExtensionsListView, service: ?*service_mod.ExtensionsWorkbenchService) !void {
@@ -461,7 +461,7 @@ pub const ExtensionsListView = struct {
         if (self.list.selection()) |index| {
             if (index < self.rows.len) {
                 self.selected_id.clearRetainingCapacity();
-                try self.selected_id.appendSlice(self.rows[index].identifier);
+                try self.selected_id.appendSlice(self.allocator, self.rows[index].identifier);
             }
         }
         const local = if (self.service) |service| service.queryLocal() else &[_]IExtension{};
@@ -954,8 +954,8 @@ pub const ExtensionsListView = struct {
         const allocator = self.allocator;
         if (max_width == 0) return allocator.dupe(u8, "");
         if (ui.text.width(text) <= max_width) return allocator.dupe(u8, text);
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
         var width: usize = 0;
         var offset: usize = 0;
         while (offset < text.len) {
@@ -963,12 +963,12 @@ pub const ExtensionsListView = struct {
             if (decoded.len == 0) break;
             const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
             if (width + cell_width + 1 > max_width) break;
-            try out.appendSlice(text[offset .. offset + decoded.len]);
+            try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
             width += cell_width;
             offset += decoded.len;
         }
-        try out.appendSlice("…");
-        return out.toOwnedSlice();
+        try out.appendSlice(allocator, "…");
+        return out.toOwnedSlice(allocator);
     }
 
     const ExtensionDomTemplate = struct {
@@ -1521,11 +1521,11 @@ const ParsedFilter = struct {
 
 fn parseFilter(arena: Allocator, value: []const u8) !ParsedFilter {
     var result = ParsedFilter{};
-    var text: std.array_list.Managed(u8) = .init(arena);
-    var ids: std.array_list.Managed([]const u8) = .init(arena);
-    var included: std.array_list.Managed([]const u8) = .init(arena);
-    var excluded: std.array_list.Managed([]const u8) = .init(arena);
-    var tags: std.array_list.Managed([]const u8) = .init(arena);
+    var text: std.ArrayList(u8) = .empty;
+    var ids: std.ArrayList([]const u8) = .empty;
+    var included: std.ArrayList([]const u8) = .empty;
+    var excluded: std.ArrayList([]const u8) = .empty;
+    var tags: std.ArrayList([]const u8) = .empty;
 
     var index: usize = 0;
     while (index < value.len) {
@@ -1551,9 +1551,9 @@ fn parseFilter(arena: Allocator, value: []const u8) !ParsedFilter {
             const name = if (is_excluded) category[1..] else category;
             const owned = try std.ascii.allocLowerString(arena, name);
             if (is_excluded) {
-                try excluded.append(owned);
+                try excluded.append(arena, owned);
             } else {
-                try included.append(owned);
+                try included.append(arena, owned);
             }
             continue;
         }
@@ -1564,7 +1564,7 @@ fn parseFilter(arena: Allocator, value: []const u8) !ParsedFilter {
             if (quoted) index += 1;
             const start = index;
             while (index < value.len and (if (quoted) value[index] != '"' else !std.ascii.isWhitespace(value[index]))) : (index += 1) {}
-            if (index > start) try tags.append(value[start..index]);
+            if (index > start) try tags.append(arena, value[start..index]);
             if (quoted and index < value.len) index += 1;
             continue;
         }
@@ -1588,7 +1588,7 @@ fn parseFilter(arena: Allocator, value: []const u8) !ParsedFilter {
             index += "@id:".len;
             const start = index;
             while (index < value.len and !std.ascii.isWhitespace(value[index])) : (index += 1) {}
-            if (index > start) try ids.append(try std.ascii.allocLowerString(arena, value[start..index]));
+            if (index > start) try ids.append(arena, try std.ascii.allocLowerString(arena, value[start..index]));
             continue;
         }
         const word_end = blk: {
@@ -1638,16 +1638,16 @@ fn parseFilter(arena: Allocator, value: []const u8) !ParsedFilter {
             result.disabled = true;
             continue;
         }
-        if (text.items.len > 0) try text.append(' ');
-        try text.appendSlice(if (startsWithIgnoreCase(word, "@ext:")) word[1..] else word);
+        if (text.items.len > 0) try text.append(arena, ' ');
+        try text.appendSlice(arena, if (startsWithIgnoreCase(word, "@ext:")) word[1..] else word);
     }
 
     result.text = try std.ascii.allocLowerString(arena, text.items);
-    result.tags = try tags.toOwnedSlice();
+    result.tags = try tags.toOwnedSlice(arena);
     if (query_mod.Query.isSortInstalled(value)) result.installed = true;
-    result.ids = try ids.toOwnedSlice();
-    result.included_categories = try included.toOwnedSlice();
-    result.excluded_categories = try excluded.toOwnedSlice();
+    result.ids = try ids.toOwnedSlice(arena);
+    result.included_categories = try included.toOwnedSlice(arena);
+    result.excluded_categories = try excluded.toOwnedSlice(arena);
     return result;
 }
 

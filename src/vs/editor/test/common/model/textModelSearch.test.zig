@@ -34,7 +34,7 @@ fn check(model: *@import("../../../common/model/textModel.zig").TextModel, param
     var actual = try TextModelSearch.findMatches(model, params, model.getFullModelRange(), false, 1000);
     defer {
         freeMatches(allocator, actual.items);
-        actual.deinit();
+        actual.deinit(allocator);
     }
     try std.testing.expectEqual(expected.len, actual.items.len);
     for (expected, actual.items) |want, got| try std.testing.expectEqualDeep(want, got.range);
@@ -175,7 +175,7 @@ test "textModelSearch: capturing matches" {
     var actual = try TextModelSearch.findMatches(model.model, params, model.model.getFullModelRange(), true, 100);
     defer {
         freeMatches(allocator, actual.items);
-        actual.deinit();
+        actual.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 3), actual.items.len);
     const expected_ranges = [_]Range{ Range.init(1, 5, 1, 9), Range.init(1, 10, 1, 14), Range.init(2, 5, 2, 9) };

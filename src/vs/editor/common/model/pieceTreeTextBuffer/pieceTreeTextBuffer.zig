@@ -329,11 +329,11 @@ pub const PieceTreeTextBuffer = struct {
                 if (strEOL == .Unknown or strEOL == expectedStrEOL) {
                     validText = text.move();
                 } else {
-                    var temp = try std.array_list.Managed(u8).initCapacity(allocator, text.items.len);
-                    errdefer temp.deinit();
+                    var temp = try std.ArrayList(u8).initCapacity(allocator, text.items.len);
+                    errdefer temp.deinit(allocator);
                     temp.appendSliceAssumeCapacity(text.items);
-                    try replaceEOL(&temp, bufferEOL);
-                    validText = String.initOwned(temp);
+                    try replaceEOL(allocator, &temp, bufferEOL);
+                    validText = String.initOwned(allocator, temp);
                     text.deinit();
                 }
             }
@@ -441,6 +441,10 @@ pub const PieceTreeTextBuffer = struct {
         }
 
         var reverseEdits: ?ArrayList(ValidEditOperation) = null;
+        errdefer if (reverseEdits) |edits| {
+            for (edits.items) |*edit| edit.deinit();
+            edits.deinit();
+        };
         if (computeUndoEdits) {
             var reverseRangeDeltaOffset: isize = 0;
             var reverseOperations = try ArrayList(ValidEditOperation).initCapacity(allocator, ops_slice.len);
@@ -483,16 +487,21 @@ pub const PieceTreeTextBuffer = struct {
         self._mightContainUnusualLineTerminators = mightContainUnusualLineTerminators;
         self._mightContainNonBasicASCII = mightContainNonBasicASCII;
 
-        const contentChanges = try self._doApplyEdits(ops_slice);
+        var contentChanges = try self._doApplyEdits(ops_slice);
+        errdefer {
+            for (contentChanges.items) |*change| change.modelContentChange.deinit();
+            contentChanges.deinit(allocator);
+        }
 
-        var trimAutoWhitespaceLineNumbers: ?ArrayList(usize) = null;
+        var trimAutoWhitespaceLineNumbers: ?std.ArrayList(usize) = null;
         if (recordTrimAutoWhitespace and newTrimAutoWhitespaceCandidates.items.len > 0) {
             // sort line numbers auto whitespace removal candidates for next edit descending
             if (newTrimAutoWhitespaceCandidates.items.len > 1) {
                 std.sort.heap(TrimAutoWhitespaceCandidate, newTrimAutoWhitespaceCandidates.items, {}, _sortTrimAutoWhitespaceCandidatesDescending);
             }
 
-            var _trimAutoWhitespaceLineNumbers = ArrayList(usize).init(allocator);
+            var _trimAutoWhitespaceLineNumbers: std.ArrayList(usize) = .empty;
+            errdefer _trimAutoWhitespaceLineNumbers.deinit(allocator);
             for (newTrimAutoWhitespaceCandidates.items, 0..) |candidate, i| {
                 const lineNumber = candidate.lineNumber;
                 if (i > 0 and newTrimAutoWhitespaceCandidates.items[i - 1].lineNumber == lineNumber) {
@@ -508,13 +517,14 @@ pub const PieceTreeTextBuffer = struct {
                     continue;
                 }
 
-                try _trimAutoWhitespaceLineNumbers.append(lineNumber);
+                try _trimAutoWhitespaceLineNumbers.append(allocator, lineNumber);
             }
 
             trimAutoWhitespaceLineNumbers = _trimAutoWhitespaceLineNumbers;
         }
 
         return ApplyEditsResult{
+            .allocator = allocator,
             .reverseEdits = reverseEdits,
             .changes = contentChanges,
             .trimAutoWhitespaceLineNumbers = trimAutoWhitespaceLineNumbers,
@@ -559,8 +569,8 @@ pub const PieceTreeTextBuffer = struct {
         var lastEndLineNumber = firstEditRange.startLineNumber;
         var lastEndColumn = firstEditRange.startColumn;
 
-        var result = ArrayList([]const u8).init(allocator);
-        defer result.deinit();
+        var result: std.ArrayList([]const u8) = .empty;
+        defer result.deinit(allocator);
 
         // Keep every fetched old-text buffer alive until after the join; the
         // slices in `result` point into these allocations.
@@ -581,11 +591,11 @@ pub const PieceTreeTextBuffer = struct {
                 .endLineNumber = range.startLineNumber,
                 .endColumn = range.startColumn,
             }, .TextDefined));
-            try result.append(oldTexts.items[oldTexts.items.len - 1].items);
+            try result.append(allocator, oldTexts.items[oldTexts.items.len - 1].items);
 
             // (2) -- Push new text
             if (!operation.text.isEmpty()) {
-                try result.append(operation.text.items);
+                try result.append(allocator, operation.text.items);
             }
 
             // (3) -- Update last end line number and column
@@ -611,16 +621,16 @@ pub const PieceTreeTextBuffer = struct {
         };
     }
 
-    fn _doApplyEdits(self: *PieceTreeTextBuffer, operations: []ValidatedEditOperation) !ArrayList(InternalModelContentChange) {
+    fn _doApplyEdits(self: *PieceTreeTextBuffer, operations: []ValidatedEditOperation) !std.ArrayList(InternalModelContentChange) {
         const allocator = self._pieceTree.allocator;
         const sortedOperations = operations;
         if (sortedOperations.len > 1) {
             std.sort.heap(ValidatedEditOperation, sortedOperations, {}, _sortOpDescending);
         }
-        var contentChanges = try ArrayList(InternalModelContentChange).initCapacity(allocator, sortedOperations.len);
+        var contentChanges = try std.ArrayList(InternalModelContentChange).initCapacity(allocator, sortedOperations.len);
         errdefer {
             for (contentChanges.items) |*change| change.modelContentChange.deinit();
-            contentChanges.deinit();
+            contentChanges.deinit(allocator);
         }
 
         // operations are from bottom to top
@@ -664,7 +674,7 @@ pub const PieceTreeTextBuffer = struct {
         return contentChanges;
     }
 
-    pub fn findMatchesLineByLine(self: *PieceTreeTextBuffer, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    pub fn findMatchesLineByLine(self: *PieceTreeTextBuffer, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         return self._pieceTree.findMatchesLineByLine(searchRange, searchData, captureMatches, limitResultCount);
     }
 
@@ -974,10 +984,10 @@ test "applyEdits: collapses 1000+ operations without losing text" {
 
     var content = try test_model.model.getLineContent(1);
     defer content.deinit();
-    var expected = std.array_list.Managed(u8).init(allocator);
-    defer expected.deinit();
+    var expected: std.ArrayList(u8) = .empty;
+    defer expected.deinit(allocator);
     for (0..2000) |i| {
-        try expected.append(if (i % 2 == 0) 'b' else 'a');
+        try expected.append(allocator, if (i % 2 == 0) 'b' else 'a');
     }
     try std.testing.expectEqualStrings(expected.items, content.items);
 }

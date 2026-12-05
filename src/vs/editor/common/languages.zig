@@ -3,7 +3,6 @@ const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const codicons = @import("../../base/common/codicons.zig");
 const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
 const Position = @import("./core/position.zig").Position;
 const ContiguousMultilineTokens = @import("./tokens/contiguousMultilineTokens.zig").ContiguousMultilineTokens;
@@ -20,12 +19,12 @@ pub const NULL_LANGUAGE_ID = "nullLanguage";
 
 // @internal
 pub const LanguageIdCodec = struct {
-    _languageIdToLanguage: ArrayList([]const u8),
+    _languageIdToLanguage: std.ArrayList([]const u8),
     _languageToLanguageId: std.StringHashMap(u8),
 
     pub fn init(allocator: Allocator) !LanguageIdCodec {
         var codec = LanguageIdCodec{
-            ._languageIdToLanguage = ArrayList([]const u8).init(allocator),
+            ._languageIdToLanguage = .empty,
             ._languageToLanguageId = std.StringHashMap(u8).init(allocator),
         };
         errdefer codec.deinit();
@@ -35,12 +34,12 @@ pub const LanguageIdCodec = struct {
     }
 
     pub fn deinit(self: *LanguageIdCodec) void {
-        self._languageIdToLanguage.deinit();
+        self._languageIdToLanguage.deinit(self._languageToLanguageId.allocator);
         self._languageToLanguageId.deinit();
     }
 
     fn _register(self: *LanguageIdCodec, language: []const u8, languageId: u8) !void {
-        try self._languageIdToLanguage.append(language);
+        try self._languageIdToLanguage.append(self._languageToLanguageId.allocator, language);
         errdefer _ = self._languageIdToLanguage.pop();
         try self._languageToLanguageId.put(language, languageId);
     }

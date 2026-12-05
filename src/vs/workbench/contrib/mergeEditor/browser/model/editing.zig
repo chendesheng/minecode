@@ -6,7 +6,6 @@
 // is owned by a cache on `ModifiedBaseRange`; `deinit` is then a no-op.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const IdentifiedSingleEditOperation = @import("../../../../../editor/common/model.zig").IdentifiedSingleEditOperation;
 const String = @import("../../../../../base/common/strings.zig").String;
@@ -135,33 +134,33 @@ pub fn freeEditOperationsSlice(edits: []IdentifiedSingleEditOperation, allocator
 }
 
 fn linesWithLineBreaks(allocator: Allocator, lines: []const []const u8) !?String {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     for (lines) |line| {
-        try text.appendSlice(line);
-        try text.append('\n');
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
     }
-    return String.initOwned(text);
+    return String.initOwned(allocator, text);
 }
 
 fn linesWithLeadingLineBreaks(allocator: Allocator, lines: []const []const u8) !?String {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     for (lines) |line| {
-        try text.append('\n');
-        try text.appendSlice(line);
+        try text.append(allocator, '\n');
+        try text.appendSlice(allocator, line);
     }
-    return String.initOwned(text);
+    return String.initOwned(allocator, text);
 }
 
 fn joinWith(allocator: Allocator, lines: []const []const u8, separator: []const u8) !?String {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     for (lines, 0..) |line, i| {
-        if (i > 0) try text.appendSlice(separator);
-        try text.appendSlice(line);
+        if (i > 0) try text.appendSlice(allocator, separator);
+        try text.appendSlice(allocator, line);
     }
-    return String.initOwned(text);
+    return String.initOwned(allocator, text);
 }
 
 test "LineRangeEdit: toEdits inside the document" {

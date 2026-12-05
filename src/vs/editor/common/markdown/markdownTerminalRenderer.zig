@@ -364,9 +364,9 @@ fn headingStyle(kind: BlockKind) ui.Style {
 fn headingAnchor(ctx: Context, node: *const Node) !?[]const u8 {
     if (ctx.mode != .document) return null;
     const state = ctx.state orelse return null;
-    var text = std.array_list.Managed(u8).init(ctx.state.?.slugs.allocator);
-    defer text.deinit();
-    try flattenText(&text, node);
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(state.slugs.allocator);
+    try flattenText(state.slugs.allocator, &text, node);
     const trimmed = std.mem.trim(u8, text.items, " \t\r\n");
     if (trimmed.len == 0) return null;
     return try state.slugs.add(trimmed);
@@ -428,15 +428,15 @@ fn expandTabs(allocator: Allocator, text: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, text, '\t') == null) {
         return try allocator.dupe(u8, text);
     }
-    var out = std.array_list.Managed(u8).init(allocator);
+    var out: std.ArrayList(u8) = .empty;
     for (text) |ch| {
         if (ch == '\t') {
-            try out.appendNTimes(' ', tab_width);
+            try out.appendNTimes(allocator, ' ', tab_width);
         } else {
-            try out.append(ch);
+            try out.append(allocator, ch);
         }
     }
-    return try out.toOwnedSlice();
+    return try out.toOwnedSlice(allocator);
 }
 
 fn renderBlocks(
@@ -970,17 +970,17 @@ fn borderSpans(
     right: []const u8,
     widths: []const usize,
 ) ![]Span {
-    var text = std.array_list.Managed(u8).init(allocator);
-    try text.appendSlice(left);
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, left);
     for (widths, 0..) |width, index| {
         var count: usize = 0;
-        while (count < width + 2) : (count += 1) try text.appendSlice("─");
-        if (index + 1 < widths.len) try text.appendSlice(middle);
+        while (count < width + 2) : (count += 1) try text.appendSlice(allocator, "─");
+        if (index + 1 < widths.len) try text.appendSlice(allocator, middle);
     }
-    try text.appendSlice(right);
+    try text.appendSlice(allocator, right);
 
     const spans = try allocator.alloc(Span, 1);
-    spans[0] = .{ .text = try text.toOwnedSlice(), .style = .{ .color = rule_color } };
+    spans[0] = .{ .text = try text.toOwnedSlice(allocator), .style = .{ .color = rule_color } };
     return spans;
 }
 
@@ -1242,24 +1242,24 @@ fn appendLinkUrl(
     node: *const Node,
     url: []const u8,
 ) !void {
-    var label = std.array_list.Managed(u8).init(allocator);
-    try flattenText(&label, node);
+    var label: std.ArrayList(u8) = .empty;
+    try flattenText(allocator, &label, node);
     if (std.mem.eql(u8, url, label.items)) return;
     const suffix = try std.fmt.allocPrint(allocator, " ({s})", .{url});
     try builder.appendText(suffix, .{ .dim = true, .color = link_color });
 }
 
-fn flattenText(out: *std.array_list.Managed(u8), node: *const Node) RenderError!void {
+fn flattenText(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), node: *const Node) RenderError!void {
     switch (node.data) {
-        .text => |text| try out.appendSlice(text),
-        .inline_code, .inline_math => |code| try out.appendSlice(code),
-        .image => |image| try out.appendSlice(image.alt),
-        .break_ => try out.append(' '),
+        .text => |text| try out.appendSlice(list_allocator, text),
+        .inline_code, .inline_math => |code| try out.appendSlice(list_allocator, code),
+        .image => |image| try out.appendSlice(list_allocator, image.alt),
+        .break_ => try out.append(list_allocator, ' '),
         else => {},
     }
     var child = node.first_child;
     while (child) |current| : (child = current.next) {
-        try flattenText(out, current);
+        try flattenText(list_allocator, out, current);
     }
 }
 
@@ -1409,9 +1409,9 @@ fn findLine(content: *const Content, needle: []const u8) ?Line {
 }
 
 fn lineContains(allocator: Allocator, line: Line, needle: []const u8) bool {
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
-    for (line.spans) |span| text.appendSlice(span.text) catch return false;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (line.spans) |span| text.appendSlice(allocator, span.text) catch return false;
     return std.mem.indexOf(u8, text.items, needle) != null;
 }
 
@@ -1724,16 +1724,16 @@ test "markdown: quote and list continuations keep their prefix" {
 
     const quote = findLine(&content, "quoted").?;
     try testing.expectEqual(@as(usize, 2), quote.indent);
-    var quote_continuation = std.array_list.Managed(u8).init(testing.allocator);
-    defer quote_continuation.deinit();
-    for (quote.continuation) |span| try quote_continuation.appendSlice(span.text);
+    var quote_continuation: std.ArrayList(u8) = .empty;
+    defer quote_continuation.deinit(testing.allocator);
+    for (quote.continuation) |span| try quote_continuation.appendSlice(testing.allocator, span.text);
     try testing.expectEqualStrings("│ ", quote_continuation.items);
 
     const list = findTextLine(testing.allocator, &content, "listed").?;
     try testing.expectEqual(@as(usize, 2), list.indent);
-    var list_continuation = std.array_list.Managed(u8).init(testing.allocator);
-    defer list_continuation.deinit();
-    for (list.continuation) |span| try list_continuation.appendSlice(span.text);
+    var list_continuation: std.ArrayList(u8) = .empty;
+    defer list_continuation.deinit(testing.allocator);
+    for (list.continuation) |span| try list_continuation.appendSlice(testing.allocator, span.text);
     try testing.expectEqualStrings("  ", list_continuation.items);
 }
 

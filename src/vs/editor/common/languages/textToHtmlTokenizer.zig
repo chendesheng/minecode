@@ -13,7 +13,6 @@
 //  * Offsets are byte offsets (UTF-8) rather than UTF-16 code unit offsets.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const char_code = @import("../../../base/common/charCode.zig");
 const CharCode = char_code.CharCode;
@@ -110,10 +109,10 @@ pub fn tokenizeLineToHTML(
     tab_size: usize,
     use_nbsp: bool,
 ) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
-    try result.appendSlice("<div>");
+    try result.appendSlice(allocator, "<div>");
     var char_index: usize = 0;
     var width: usize = 0;
     var prev_is_space = true;
@@ -123,8 +122,8 @@ pub fn tokenizeLineToHTML(
     while (token_index < token_count) : (token_index += 1) {
         const token_end_index = view_line_tokens.getEndOffset(token_index);
 
-        var part_content = ArrayList(u8).init(allocator);
-        defer part_content.deinit();
+        var part_content: std.ArrayList(u8) = .empty;
+        defer part_content.deinit(allocator);
 
         while (char_index < token_end_index and char_index < end_offset) {
             const sequence_length = std.unicode.utf8ByteSequenceLength(text[char_index]) catch 1;
@@ -154,50 +153,50 @@ pub fn tokenizeLineToHTML(
                     var spaces_remaining = insert_spaces_count;
                     while (spaces_remaining > 0) : (spaces_remaining -= 1) {
                         if (use_nbsp and prev_is_space) {
-                            try part_content.appendSlice("&#160;");
+                            try part_content.appendSlice(allocator, "&#160;");
                             prev_is_space = false;
                         } else {
-                            try part_content.append(' ');
+                            try part_content.append(allocator, ' ');
                             prev_is_space = true;
                         }
                     }
                 },
                 CharCode.LessThan => {
-                    try part_content.appendSlice("&lt;");
+                    try part_content.appendSlice(allocator, "&lt;");
                     prev_is_space = false;
                 },
                 CharCode.GreaterThan => {
-                    try part_content.appendSlice("&gt;");
+                    try part_content.appendSlice(allocator, "&gt;");
                     prev_is_space = false;
                 },
                 CharCode.Ampersand => {
-                    try part_content.appendSlice("&amp;");
+                    try part_content.appendSlice(allocator, "&amp;");
                     prev_is_space = false;
                 },
                 CharCode.Null => {
-                    try part_content.appendSlice("&#00;");
+                    try part_content.appendSlice(allocator, "&#00;");
                     prev_is_space = false;
                 },
                 CharCode.UTF8_BOM, CharCode.LINE_SEPARATOR, CharCode.PARAGRAPH_SEPARATOR, CharCode.NEXT_LINE => {
-                    try part_content.appendSlice("\u{FFFD}");
+                    try part_content.appendSlice(allocator, "\u{FFFD}");
                     prev_is_space = false;
                 },
                 CharCode.CarriageReturn => {
                     // zero width space, because carriage return would introduce a line break
-                    try part_content.appendSlice("&#8203");
+                    try part_content.appendSlice(allocator, "&#8203");
                     prev_is_space = false;
                 },
                 CharCode.Space => {
                     if (use_nbsp and prev_is_space) {
-                        try part_content.appendSlice("&#160;");
+                        try part_content.appendSlice(allocator, "&#160;");
                         prev_is_space = false;
                     } else {
-                        try part_content.append(' ');
+                        try part_content.append(allocator, ' ');
                         prev_is_space = true;
                     }
                 },
                 else => {
-                    try part_content.appendSlice(text[char_index..][0..safe_sequence_length]);
+                    try part_content.appendSlice(allocator, text[char_index..][0..safe_sequence_length]);
                     prev_is_space = false;
                 },
             }
@@ -211,19 +210,19 @@ pub fn tokenizeLineToHTML(
 
         var inline_style = try view_line_tokens.getInlineStyle(token_index, color_map);
         defer inline_style.deinit();
-        try result.appendSlice("<span style=\"");
-        try result.appendSlice(inline_style.items);
-        try result.appendSlice("\">");
-        try result.appendSlice(part_content.items);
-        try result.appendSlice("</span>");
+        try result.appendSlice(allocator, "<span style=\"");
+        try result.appendSlice(allocator, inline_style.items);
+        try result.appendSlice(allocator, "\">");
+        try result.appendSlice(allocator, part_content.items);
+        try result.appendSlice(allocator, "</span>");
 
         if (token_end_index > end_offset or char_index >= end_offset or start_offset >= end_offset) {
             break;
         }
     }
 
-    try result.appendSlice("</div>");
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, "</div>");
+    return result.toOwnedSlice(allocator);
 }
 
 /// Tokenizes every line of `text` and renders the tokens as HTML.
@@ -234,18 +233,18 @@ pub fn _tokenizeToString(
     language_id_codec: *LanguageIdCodec,
     tokenization_support: IReducedTokenizationSupport,
 ) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
-    try result.appendSlice("<div class=\"monaco-tokenized-source\">");
+    try result.appendSlice(allocator, "<div class=\"monaco-tokenized-source\">");
 
     var lines = try strings.splitLines(allocator, text);
-    defer lines.deinit();
+    defer lines.deinit(allocator);
 
     var current_state = try tokenization_support.getInitialState(allocator);
     for (lines.items, 0..) |line, i| {
         if (i > 0) {
-            try result.appendSlice("<br/>");
+            try result.appendSlice(allocator, "<br/>");
         }
 
         const tokenization_result = try tokenization_support.tokenizeEncoded(io, allocator, line, true, current_state);
@@ -257,11 +256,11 @@ pub fn _tokenizeToString(
         errdefer tokens.deinit(allocator);
         try tokens.appendSlice(allocator, tokenization_result.tokens);
 
-        var line_text = ArrayList(u8).init(allocator);
-        errdefer line_text.deinit();
-        try line_text.appendSlice(line);
+        var line_text: std.ArrayList(u8) = .empty;
+        errdefer line_text.deinit(allocator);
+        try line_text.appendSlice(allocator, line);
 
-        var tokens_of_line = LineTokens.init(tokens, line_text, language_id_codec);
+        var tokens_of_line = LineTokens.init(allocator, tokens, line_text, language_id_codec);
         defer tokens_of_line.deinit();
 
         const view_line_tokens = tokens_of_line.inflate();
@@ -270,27 +269,27 @@ pub fn _tokenizeToString(
         var j: usize = 0;
         while (j < view_line_tokens.getCount()) : (j += 1) {
             var class_name = try view_line_tokens.getClassName(j);
-            defer class_name.deinit();
+            defer class_name.deinit(allocator);
 
             const end_index = view_line_tokens.getEndOffset(j);
 
-            try result.appendSlice("<span class=\"");
-            try result.appendSlice(class_name.items);
-            try result.appendSlice("\">");
+            try result.appendSlice(allocator, "<span class=\"");
+            try result.appendSlice(allocator, class_name.items);
+            try result.appendSlice(allocator, "\">");
 
             const escaped = try strings.escape(allocator, line[start_offset..end_index]);
             defer allocator.free(escaped);
-            try result.appendSlice(escaped);
+            try result.appendSlice(allocator, escaped);
 
-            try result.appendSlice("</span>");
+            try result.appendSlice(allocator, "</span>");
             start_offset = end_index;
         }
 
         current_state = tokenization_result.endState;
     }
 
-    try result.appendSlice("</div>");
-    return result.toOwnedSlice();
+    try result.appendSlice(allocator, "</div>");
+    return result.toOwnedSlice(allocator);
 }
 
 test "IReducedTokenizationSupport: falls back to the null tokenizer" {

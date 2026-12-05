@@ -51,51 +51,51 @@ pub const URI = struct {
     }
 
     pub fn toString(self: *const URI, allocator: Allocator) ![]u8 {
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
         if (self.scheme.len > 0) {
-            try out.appendSlice(self.scheme);
-            try out.append(':');
+            try out.appendSlice(allocator, self.scheme);
+            try out.append(allocator, ':');
         }
         if (self.authority.len > 0 or std.mem.eql(u8, self.scheme, "file")) {
-            try out.appendSlice("//");
-            try out.appendSlice(self.authority);
+            try out.appendSlice(allocator, "//");
+            try out.appendSlice(allocator, self.authority);
         }
-        try out.appendSlice(self.path);
+        try out.appendSlice(allocator, self.path);
         if (self.query.len > 0) {
-            try out.append('?');
-            try out.appendSlice(self.query);
+            try out.append(allocator, '?');
+            try out.appendSlice(allocator, self.query);
         }
         if (self.fragment.len > 0) {
-            try out.append('#');
-            try out.appendSlice(self.fragment);
+            try out.append(allocator, '#');
+            try out.appendSlice(allocator, self.fragment);
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(allocator);
     }
 
     /// Percent-encodes the path/query/fragment (terminal URIs keep raw bytes
     /// internally; this is the display/serialization form).
     pub fn toStringEncoded(self: *const URI, allocator: Allocator) ![]u8 {
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
         if (self.scheme.len > 0) {
-            try out.appendSlice(self.scheme);
-            try out.append(':');
+            try out.appendSlice(allocator, self.scheme);
+            try out.append(allocator, ':');
         }
         if (self.authority.len > 0 or std.mem.eql(u8, self.scheme, "file")) {
-            try out.appendSlice("//");
-            try out.appendSlice(self.authority);
+            try out.appendSlice(allocator, "//");
+            try out.appendSlice(allocator, self.authority);
         }
-        try appendEncoded(&out, self.path, "/:");
+        try appendEncoded(allocator, &out, self.path, "/:");
         if (self.query.len > 0) {
-            try out.append('?');
-            try appendEncoded(&out, self.query, "");
+            try out.append(allocator, '?');
+            try appendEncoded(allocator, &out, self.query, "");
         }
         if (self.fragment.len > 0) {
-            try out.append('#');
-            try appendEncoded(&out, self.fragment, "");
+            try out.append(allocator, '#');
+            try appendEncoded(allocator, &out, self.fragment, "");
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(allocator);
     }
 
     pub fn toJson(self: *const URI, allocator: Allocator) ![]u8 {
@@ -151,12 +151,12 @@ pub const URI = struct {
 
     pub fn joinPath(self: *const URI, allocator: Allocator, segments: []const []const u8) !URI {
         if (self.path.len == 0) return error.UriWithoutPath;
-        var path = std.array_list.Managed(u8).init(allocator);
-        defer path.deinit();
-        try path.appendSlice(self.path);
+        var path: std.ArrayList(u8) = .empty;
+        defer path.deinit(allocator);
+        try path.appendSlice(allocator, self.path);
         for (segments) |segment| {
-            if (path.items.len > 0 and path.items[path.items.len - 1] != '/') try path.append('/');
-            try path.appendSlice(segment);
+            if (path.items.len > 0 and path.items[path.items.len - 1] != '/') try path.append(allocator, '/');
+            try path.appendSlice(allocator, segment);
         }
         const changes = Components{ .path = path.items };
         return self.with(allocator, changes);
@@ -250,23 +250,23 @@ pub fn extname(uri: *const URI) []const u8 {
 }
 
 pub fn uriToFsPath(uri: *const URI, allocator: Allocator) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < uri.path.len) {
         if (uri.path[index] == '%' and index + 2 < uri.path.len) {
             const high = std.fmt.charToDigit(uri.path[index + 1], 16) catch 255;
             const low = std.fmt.charToDigit(uri.path[index + 2], 16) catch 255;
             if (high != 255 and low != 255) {
-                try out.append(high * 16 + low);
+                try out.append(allocator, high * 16 + low);
                 index += 3;
                 continue;
             }
         }
-        try out.append(uri.path[index]);
+        try out.append(allocator, uri.path[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 pub fn isUriComponents(value: Components) bool {
@@ -280,16 +280,16 @@ fn stringField(object: std.json.ObjectMap, name: []const u8) []const u8 {
     return "";
 }
 
-fn appendEncoded(out: *std.array_list.Managed(u8), text: []const u8, extra_allowed: []const u8) !void {
+fn appendEncoded(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8, extra_allowed: []const u8) !void {
     const digits = "0123456789ABCDEF";
     for (text) |ch| {
         const unreserved = std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.' or ch == '~';
         if (unreserved or std.mem.indexOfScalar(u8, extra_allowed, ch) != null) {
-            try out.append(ch);
+            try out.append(list_allocator, ch);
         } else {
-            try out.append('%');
-            try out.append(digits[ch >> 4]);
-            try out.append(digits[ch & 0xF]);
+            try out.append(list_allocator, '%');
+            try out.append(list_allocator, digits[ch >> 4]);
+            try out.append(list_allocator, digits[ch & 0xF]);
         }
     }
 }
@@ -351,9 +351,9 @@ fn makeComponents(allocator: Allocator, components: Components, strict: bool) !U
 }
 
 fn filePath(allocator: Allocator, path: []const u8) !URI {
-    var normalized = std.array_list.Managed(u8).init(allocator);
-    defer normalized.deinit();
-    for (path) |ch| try normalized.append(if (ch == '\\') '/' else ch);
+    var normalized: std.ArrayList(u8) = .empty;
+    defer normalized.deinit(allocator);
+    for (path) |ch| try normalized.append(allocator, if (ch == '\\') '/' else ch);
     return makeComponents(allocator, .{ .scheme = "file", .path = normalized.items }, true);
 }
 

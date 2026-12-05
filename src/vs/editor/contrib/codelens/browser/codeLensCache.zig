@@ -180,7 +180,7 @@ pub const CodeLensCache = struct {
         const a = scratch.allocator();
         var object = std.json.ObjectMap{};
         for (self.entries.items) |entry| {
-            var lines = std.array_list.Managed(std.json.Value).init(a);
+            var lines = std.json.Array.init(a);
             var seen = std.AutoHashMap(usize, void).init(a);
             for (entry.model.lenses.items) |item| {
                 const line = item.symbol.range.startLineNumber;

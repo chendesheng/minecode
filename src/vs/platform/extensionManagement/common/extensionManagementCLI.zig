@@ -170,15 +170,15 @@ pub const ExtensionManagementCLI = struct {
         builtin_input: []const []const u8,
         options: InstallOptions,
     ) !void {
-        var failed: std.array_list.Managed([]const u8) = .init(self.allocator);
-        defer failed.deinit();
+        var failed: std.ArrayList([]const u8) = .empty;
+        defer failed.deinit(self.allocator);
 
         if (gallery_input.len > 0) {
             self.output.info("Installing extensions...");
         }
 
-        var vsix_paths: std.array_list.Managed([]const u8) = .init(self.allocator);
-        defer vsix_paths.deinit();
+        var vsix_paths: std.ArrayList([]const u8) = .empty;
+        defer vsix_paths.deinit(self.allocator);
         var gallery_installs: std.array_list.Managed(GalleryInstall) = .init(self.allocator);
         defer {
             for (gallery_installs.items) |install| install.deinit(self.allocator);
@@ -290,9 +290,9 @@ pub const ExtensionManagementCLI = struct {
             return;
         }
 
-        var identifiers: std.array_list.Managed([]const u8) = .init(self.allocator);
-        defer identifiers.deinit();
-        for (updates.items) |update| try identifiers.append(update.extension.identifier);
+        var identifiers: std.ArrayList([]const u8) = .empty;
+        defer identifiers.deinit(self.allocator);
+        for (updates.items) |update| try identifiers.append(self.allocator, update.extension.identifier);
         const joined = try std.mem.join(self.allocator, ", ", identifiers.items);
         defer self.allocator.free(joined);
         try self.infoFmt("Updating extensions: {s}", .{joined});
@@ -342,11 +342,11 @@ pub const ExtensionManagementCLI = struct {
         input: []const u8,
         is_builtin: bool,
         options: InstallOptions,
-        vsix_paths: *std.array_list.Managed([]const u8),
+        vsix_paths: *std.ArrayList([]const u8),
         gallery_installs: *std.array_list.Managed(GalleryInstall),
     ) !void {
         if (isVSIXPath(input)) {
-            try vsix_paths.append(input);
+            try vsix_paths.append(self.allocator, input);
             return;
         }
         var parsed = try util.getIdAndVersion(self.allocator, input);
@@ -374,7 +374,7 @@ pub const ExtensionManagementCLI = struct {
         installs: []const GalleryInstall,
         installed: []const *const scanner.ScannedExtension,
         force: bool,
-        failed: *std.array_list.Managed([]const u8),
+        failed: *std.ArrayList([]const u8),
     ) !void {
         for (vsix_paths) |path| try self.installVSIX(path, force, installed, failed);
         try self.installGallery(installs, installed, force, failed);
@@ -385,13 +385,13 @@ pub const ExtensionManagementCLI = struct {
         path: []const u8,
         force: bool,
         installed: []const *const scanner.ScannedExtension,
-        failed: *std.array_list.Managed([]const u8),
+        failed: *std.ArrayList([]const u8),
     ) !void {
         const identity = management.readVSIXIdentity(self.allocator, self.io, path) catch |err| {
             // Upstream `getManifest` failure is logged and the path is
             // collected; the identifier is not known at this point.
             try self.errorFmt("Error while installing extension {s}: {s}", .{ path, @errorName(err) });
-            try failed.append(path);
+            try failed.append(self.allocator, path);
             return;
         };
         defer identity.deinit(self.allocator);
@@ -405,7 +405,7 @@ pub const ExtensionManagementCLI = struct {
 
         management.installVSIXFile(self.allocator, self.io, self.location.user, self.location.system, "", path) catch |err| {
             try self.errorFmt("Error while installing extension {s}: {s}", .{ identity.identifier, @errorName(err) });
-            try failed.append(path);
+            try failed.append(self.allocator, path);
             return;
         };
         try self.infoFmt("Extension '{s}' was successfully installed.", .{std.fs.path.basename(path)});
@@ -422,7 +422,7 @@ pub const ExtensionManagementCLI = struct {
         installs: []const GalleryInstall,
         installed: []const *const scanner.ScannedExtension,
         force: bool,
-        failed: *std.array_list.Managed([]const u8),
+        failed: *std.ArrayList([]const u8),
     ) !void {
         var pending: std.array_list.Managed(PendingInstall) = .init(self.allocator);
         defer {
@@ -467,7 +467,7 @@ pub const ExtensionManagementCLI = struct {
                 const message = try std.fmt.allocPrint(self.allocator, "Extension '{s}' not found.\n{s}", .{ display, use_id });
                 defer self.allocator.free(message);
                 self.output.err(message);
-                try failed.append(install.id);
+                try failed.append(self.allocator, install.id);
                 continue;
             }
             const selected = package.?;
@@ -519,7 +519,7 @@ pub const ExtensionManagementCLI = struct {
                 false,
             ) catch |err| {
                 try self.errorFmt("Error while installing extension {s}: {s}", .{ install.id, @errorName(err) });
-                try failed.append(install.id);
+                try failed.append(self.allocator, install.id);
                 continue;
             };
             try self.infoFmt("Extension '{s}' v{s} was successfully installed.", .{ install.id, install.package.version });

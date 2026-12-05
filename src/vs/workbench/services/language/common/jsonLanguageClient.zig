@@ -88,10 +88,10 @@ pub const OwnedTextBuffer = struct {
     list: std.ArrayListUnmanaged(u8),
 
     pub fn fromString(fallback_allocator: Allocator, s: *strings.String) Allocator.Error!OwnedTextBuffer {
-        var managed = try s.toArrayList(fallback_allocator);
+        const allocator = s.allocator orelse fallback_allocator;
         return .{
-            .allocator = managed.allocator,
-            .list = managed.moveToUnmanaged(),
+            .allocator = allocator,
+            .list = try s.toArrayList(allocator),
         };
     }
 

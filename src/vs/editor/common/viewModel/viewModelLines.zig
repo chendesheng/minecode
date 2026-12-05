@@ -80,8 +80,8 @@ pub const ProjectedViewModelLines = struct {
     // Scratch storage used by the cursor interface and the renderer. Data
     // returned by `getLineContent`/`getViewLineData` is borrowed until the next
     // call of the same method.
-    cursor_line_content: ArrayList(u8),
-    view_line_content: ArrayList(u8),
+    cursor_line_content: std.ArrayList(u8),
+    view_line_content: std.ArrayList(u8),
     view_line_tokens: ?LineTokens,
     view_line_inline_decorations: std.ArrayList(InlineDecoration),
 
@@ -120,8 +120,8 @@ pub const ProjectedViewModelLines = struct {
             .wrapping_indent = wrapping_indent,
             .word_break = word_break,
             .hidden_ranges = .empty,
-            .cursor_line_content = ArrayList(u8).init(allocator),
-            .view_line_content = ArrayList(u8).init(allocator),
+            .cursor_line_content = .empty,
+            .view_line_content = .empty,
             .view_line_tokens = null,
             .view_line_inline_decorations = .empty,
         };
@@ -140,8 +140,8 @@ pub const ProjectedViewModelLines = struct {
         self.hidden_ranges.deinit(self.allocator);
         self.model.getAllocator().free(self.hidden_decoration_ids);
         self.classifier.deinit();
-        self.cursor_line_content.deinit();
-        self.view_line_content.deinit();
+        self.cursor_line_content.deinit(self.allocator);
+        self.view_line_content.deinit(self.allocator);
         self.view_line_inline_decorations.deinit(self.allocator);
         if (self.view_line_tokens) |*tokens| tokens.deinit();
         self.view_line_tokens = null;
@@ -247,12 +247,12 @@ pub const ProjectedViewModelLines = struct {
             new_projections.deinit(self.allocator);
         };
 
-        var counts = ArrayList(usize).init(self.allocator);
-        defer counts.deinit();
+        var counts: std.ArrayList(usize) = .empty;
+        defer counts.deinit(self.allocator);
 
         const line_count = self.model.getLineCount();
         try new_projections.ensureTotalCapacityPrecise(self.allocator, line_count);
-        try counts.ensureTotalCapacityPrecise(line_count);
+        try counts.ensureTotalCapacityPrecise(self.allocator, line_count);
         const decorations = try self.model.getInjectedTextDecorations(0);
         defer self.model.getAllocator().free(decorations);
         var injected = try LineInjectedText.fromDecorations(self.allocator, decorations);
@@ -269,7 +269,7 @@ pub const ProjectedViewModelLines = struct {
                 projection.deinit();
                 return err;
             };
-            try counts.append(view_line_count);
+            try counts.append(self.allocator, view_line_count);
         }
 
         const new_prefix = try ConstantTimePrefixSumComputer.init(self.allocator, counts.items);
@@ -371,8 +371,8 @@ pub const ProjectedViewModelLines = struct {
             new_projections.deinit(self.allocator);
         };
 
-        var counts = ArrayList(usize).init(self.allocator);
-        defer counts.deinit();
+        var counts: std.ArrayList(usize) = .empty;
+        defer counts.deinit(self.allocator);
 
         var line_number = from_line;
         while (line_number <= to_line) : (line_number += 1) {
@@ -382,7 +382,7 @@ pub const ProjectedViewModelLines = struct {
                 projection.deinit();
                 return err;
             };
-            try counts.append(view_line_count);
+            try counts.append(self.allocator, view_line_count);
         }
 
         try self.projections.insertSlice(self.allocator, start_index, new_projections.items);
@@ -515,6 +515,7 @@ pub const ProjectedViewModelLines = struct {
     pub fn getLineContent(self: *ProjectedViewModelLines, view_line_number: usize) []const u8 {
         const info = self.getViewLineInfo(view_line_number);
         self.projections.items[info.model_line - 1].fillViewLineContent(
+            self.allocator,
             self.model,
             info.model_line,
             info.output_index,
@@ -880,10 +881,10 @@ pub const ProjectedViewModelLines = struct {
             self.getLineMaxColumn(end_line_number),
         );
 
-        var result = ArrayList(usize).init(allocator);
-        defer result.deinit();
-        var result_repeat_count = ArrayList(usize).init(allocator);
-        defer result_repeat_count.deinit();
+        var result: std.ArrayList(usize) = .empty;
+        defer result.deinit(allocator);
+        var result_repeat_count: std.ArrayList(usize) = .empty;
+        defer result_repeat_count.deinit(allocator);
         var result_repeat_option = ArrayList(IndentGuideRepeatOption).init(allocator);
         defer result_repeat_option.deinit();
 
@@ -913,7 +914,7 @@ pub const ProjectedViewModelLines = struct {
                     // Wrapped lines should block indent guides.
                     option = if (view_line_start_index == 0) .block_subsequent else .block_all;
                 }
-                try result_repeat_count.append(count);
+                try result_repeat_count.append(allocator, count);
                 try result_repeat_option.append(option);
                 if (request_start == null) request_start = model_line_index + 1;
             } else if (request_start != null) {
@@ -923,7 +924,7 @@ pub const ProjectedViewModelLines = struct {
                     model_line_index,
                 );
                 defer allocator.free(counts);
-                try result.appendSlice(counts);
+                try result.appendSlice(allocator, counts);
                 request_start = null;
             }
         }
@@ -934,7 +935,7 @@ pub const ProjectedViewModelLines = struct {
                 model_end.lineNumber,
             );
             defer allocator.free(counts);
-            try result.appendSlice(counts);
+            try result.appendSlice(allocator, counts);
         }
 
         const view_line_count = end_line_number - start_line_number + 1;

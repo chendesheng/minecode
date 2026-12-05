@@ -37,22 +37,22 @@ const ErasedObservable = ob.ErasedObservable;
 /// formatted entries live as long as the test.
 const Log = struct {
     arena: std.heap.ArenaAllocator,
-    entries: std.array_list.Managed([]const u8),
+    entries: std.ArrayList([]const u8),
 
     fn init(allocator: Allocator) Log {
         return .{
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .entries = std.array_list.Managed([]const u8).init(allocator),
+            .entries = .empty,
         };
     }
 
     fn deinit(self: *Log) void {
-        self.entries.deinit();
+        self.entries.deinit(self.arena.child_allocator);
         self.arena.deinit();
     }
 
     fn log(self: *Log, comptime fmt: []const u8, args: anytype) void {
-        self.entries.append(self.format(fmt, args)) catch @panic("observable test log append failed");
+        self.entries.append(self.arena.child_allocator, self.format(fmt, args)) catch @panic("observable test log append failed");
     }
 
     fn format(self: *Log, comptime fmt: []const u8, args: anytype) []const u8 {
@@ -589,7 +589,7 @@ const SignalMsgsTracker = struct {
     const Self = @This();
     const Summary = struct {
         allocator: Allocator,
-        msgs: std.array_list.Managed([]const u8),
+        msgs: std.ArrayList([]const u8),
     };
 
     allocator: Allocator,
@@ -598,7 +598,7 @@ const SignalMsgsTracker = struct {
     fn create(self: Self) Summary {
         return .{
             .allocator = self.allocator,
-            .msgs = std.array_list.Managed([]const u8).init(self.allocator),
+            .msgs = .empty,
         };
     }
 
@@ -612,7 +612,7 @@ const SignalMsgsTracker = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         if (change_context.didChange(self.signal.erased)) {
             if (change_context.changeAs(SignalMessage)) |change| {
-                try summary.msgs.append(change.msg);
+                try summary.msgs.append(summary.allocator, change.msg);
             }
         }
         return true;
@@ -625,7 +625,7 @@ const SignalMsgsTracker = struct {
     }
 
     fn destroySummary(_: *anyopaque, summary: *Summary) void {
-        summary.msgs.deinit();
+        summary.msgs.deinit(summary.allocator);
     }
 
     fn interface(self: *Self) ob.IChangeTracker(Summary) {
@@ -657,10 +657,10 @@ test "observables tutorial: autorun that receives deltas of signals" {
         fn run(context: *@This(), reader: *ob.AutorunReader, summary: *SignalMsgsTracker.Summary) anyerror!void {
             // When handling the change, make sure to read the signal!
             _ = reader.read(void, context.signal.observable());
-            var buffer: std.array_list.Managed(u8) = std.array_list.Managed(u8).init(context.log.arena.allocator());
+            var buffer: std.ArrayList(u8) = .empty;
             for (summary.msgs.items, 0..) |msg, index| {
-                if (index > 0) buffer.appendSlice(", ") catch @panic("log join failed");
-                buffer.appendSlice(msg) catch @panic("log join failed");
+                if (index > 0) buffer.appendSlice(context.log.arena.allocator(), ", ") catch @panic("log join failed");
+                buffer.appendSlice(context.log.arena.allocator(), msg) catch @panic("log join failed");
             }
             context.log.log("msgs: {s}", .{buffer.items});
         }
@@ -2507,26 +2507,26 @@ test "observables derivedHandleChanges with reportChanges" {
         }
 
         fn computeCombined(context: *@This(), reader: *ob.DerivedReader([]const u8), summary: *DerivedChangesTracker.Summary) anyerror!void {
-            var buffer = std.array_list.Managed(u8).init(context.log.arena.allocator());
+            var buffer: std.ArrayList(u8) = .empty;
             for (summary.changes.items, 0..) |entry, index| {
-                if (index > 0) try buffer.appendSlice(", ");
-                try buffer.appendSlice(@tagName(entry.key));
-                try buffer.appendSlice(": ");
-                try buffer.appendSlice(entry.message);
+                if (index > 0) try buffer.appendSlice(context.log.arena.allocator(), ", ");
+                try buffer.appendSlice(context.log.arena.allocator(), @tagName(entry.key));
+                try buffer.appendSlice(context.log.arena.allocator(), ": ");
+                try buffer.appendSlice(context.log.arena.allocator(), entry.message);
             }
             reader.reportChange(buffer.items);
         }
 
         fn onChange(context: *@This(), _: void, _: void, deltas: []const []const u8) anyerror!void {
-            var buffer = std.array_list.Managed(u8).init(context.log.arena.allocator());
-            try buffer.append('[');
+            var buffer: std.ArrayList(u8) = .empty;
+            try buffer.append(context.log.arena.allocator(), '[');
             for (deltas, 0..) |delta, index| {
-                if (index > 0) try buffer.append(',');
-                try buffer.append('"');
-                try buffer.appendSlice(delta);
-                try buffer.append('"');
+                if (index > 0) try buffer.append(context.log.arena.allocator(), ',');
+                try buffer.append(context.log.arena.allocator(), '"');
+                try buffer.appendSlice(context.log.arena.allocator(), delta);
+                try buffer.append(context.log.arena.allocator(), '"');
             }
-            try buffer.append(']');
+            try buffer.append(context.log.arena.allocator(), ']');
             context.log.log("runOnChange {s}", .{buffer.items});
         }
     };

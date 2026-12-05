@@ -143,7 +143,7 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             const strings = @import("../../../../base/common/strings.zig");
             const source = if (strings.startsWithUTF8BOM(text)) text[strings.UTF8_BOM_CHARACTER.len..] else text;
             var lines = try strings.splitLines(allocator, source);
-            return lines.toOwnedSlice();
+            return lines.toOwnedSlice(allocator);
         }
 
         fn compute(message: *worker.Request) void {

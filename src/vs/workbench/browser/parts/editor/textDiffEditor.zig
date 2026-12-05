@@ -415,7 +415,7 @@ pub const DiffView = struct {
         const strings = @import("../../../../base/common/strings.zig");
         const source = if (strings.startsWithUTF8BOM(text)) text[strings.UTF8_BOM_CHARACTER.len..] else text;
         var lines = strings.splitLines(allocator, source) catch return false;
-        defer lines.deinit();
+        defer lines.deinit(allocator);
         if (lines.items.len != model.getLineCount()) return false;
         for (lines.items, 1..) |line, number| {
             const model_line = model.getLineContent(number) catch return false;

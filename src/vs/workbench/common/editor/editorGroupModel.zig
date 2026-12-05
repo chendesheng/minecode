@@ -707,11 +707,11 @@ pub const EditorGroupModel = struct {
             }
         }
 
-        var serializable_mru = std.array_list.Managed(usize).init(allocator);
-        errdefer serializable_mru.deinit();
+        var serializable_mru: std.ArrayList(usize) = .empty;
+        errdefer serializable_mru.deinit(allocator);
         for (self.mru.items) |input| {
             if (self.indexOfIn(.{ .input = input }, serializable_editors.items, .{})) |index| {
-                try serializable_mru.append(index);
+                try serializable_mru.append(allocator, index);
             }
         }
 
@@ -719,7 +719,7 @@ pub const EditorGroupModel = struct {
             .id = self.id,
             .locked = self.locked,
             .editors = try serialized_editors.toOwnedSlice(allocator),
-            .mru = try serializable_mru.toOwnedSlice(),
+            .mru = try serializable_mru.toOwnedSlice(allocator),
             .preview = serializable_preview,
             .sticky = if (serializable_sticky >= 0) serializable_sticky else null,
         };
@@ -728,10 +728,8 @@ pub const EditorGroupModel = struct {
     /// Restore the group identity before constructing its grid leaf. Editor
     /// inputs themselves are deserialized after EditorFactoryRegistry.start.
     pub fn restoreIdentity(self: *EditorGroupModel, id: GroupIdentifier) void {
-        if (id > 0) {
-            self.id = id;
-            next_group_id = @max(next_group_id, id +% 1);
-        }
+        self.id = id;
+        next_group_id = @max(next_group_id, id +% 1);
     }
 
     /// Mirrors upstream `deserialize`: restore editors through the registry,

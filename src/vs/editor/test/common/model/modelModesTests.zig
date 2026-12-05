@@ -12,27 +12,27 @@ const TokenPacked = @import("../../../common/tokens/lineTokens.zig").TokenPacked
 
 const CallLog = struct {
     allocator: Allocator,
-    lines: ArrayList(ArrayList(u8)),
+    lines: ArrayList(std.ArrayList(u8)),
 
     fn init(allocator: Allocator) CallLog {
-        return .{ .allocator = allocator, .lines = ArrayList(ArrayList(u8)).init(allocator) };
+        return .{ .allocator = allocator, .lines = ArrayList(std.ArrayList(u8)).init(allocator) };
     }
 
     fn deinit(self: *CallLog) void {
-        for (self.lines.items) |*line| line.deinit();
+        for (self.lines.items) |*line| line.deinit(self.lines.allocator);
         self.lines.deinit();
     }
 
     fn add(self: *CallLog, line: []const u8) !void {
-        var copy = ArrayList(u8).init(self.allocator);
-        errdefer copy.deinit();
-        try copy.appendSlice(line);
+        var copy: std.ArrayList(u8) = .empty;
+        errdefer copy.deinit(self.allocator);
+        try copy.appendSlice(self.allocator, line);
         try self.lines.append(copy);
     }
 
-    fn take(self: *CallLog) ArrayList(ArrayList(u8)) {
+    fn take(self: *CallLog) ArrayList(std.ArrayList(u8)) {
         const result = self.lines;
-        self.lines = ArrayList(ArrayList(u8)).init(self.allocator);
+        self.lines = ArrayList(std.ArrayList(u8)).init(self.allocator);
         return result;
     }
 };
@@ -40,7 +40,7 @@ const CallLog = struct {
 fn expectCalls(log: *CallLog, expected: []const []const u8) !void {
     var actual = log.take();
     defer {
-        for (actual.items) |*line| line.deinit();
+        for (actual.items) |*line| line.deinit(actual.allocator);
         actual.deinit();
     }
     try std.testing.expectEqual(expected.len, actual.items.len);

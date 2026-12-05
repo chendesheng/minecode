@@ -13,24 +13,24 @@ fn createTree(allocator: Allocator, text: []const u8) !PieceTreeBase {
     return PieceTreeBase.init(allocator, null, &chunks, .LF, false);
 }
 
-fn splitLines(allocator: Allocator, text: []const u8) !ArrayList(ArrayList(u8)) {
-    var result = ArrayList(ArrayList(u8)).init(allocator);
+fn splitLines(allocator: Allocator, text: []const u8) !ArrayList(std.ArrayList(u8)) {
+    var result = ArrayList(std.ArrayList(u8)).init(allocator);
     errdefer result.deinit();
-    var line = ArrayList(u8).init(allocator);
-    errdefer line.deinit();
+    var line: std.ArrayList(u8) = .empty;
+    errdefer line.deinit(allocator);
     var i: usize = 0;
     while (i < text.len) {
         if (text[i] == '\r') {
             try result.append(line);
-            line = ArrayList(u8).init(allocator);
+            line = .empty;
             i += 1;
             if (i < text.len and text[i] == '\n') i += 1;
         } else if (text[i] == '\n') {
             try result.append(line);
-            line = ArrayList(u8).init(allocator);
+            line = .empty;
             i += 1;
         } else {
-            try line.append(text[i]);
+            try line.append(allocator, text[i]);
             i += 1;
         }
     }
@@ -41,7 +41,7 @@ fn splitLines(allocator: Allocator, text: []const u8) !ArrayList(ArrayList(u8)) 
 fn verify(allocator: Allocator, tree: *PieceTreeBase, ref: []const u8) !void {
     var expected = try splitLines(allocator, ref);
     defer {
-        for (expected.items) |line| line.deinit();
+        for (expected.items) |*line| line.deinit(allocator);
         expected.deinit();
     }
     try std.testing.expectEqual(expected.items.len, tree.getLineCount());
@@ -84,8 +84,8 @@ test "piece tree: deterministic random insert/delete over CR/LF alphabet" {
 
     var tree = try createTree(allocator, "");
     defer tree.deinit();
-    var ref = ArrayList(u8).init(allocator);
-    defer ref.deinit();
+    var ref: std.ArrayList(u8) = .empty;
+    defer ref.deinit(allocator);
 
     var step: usize = 0;
     while (step < 500) : (step += 1) {
@@ -95,12 +95,12 @@ test "piece tree: deterministic random insert/delete over CR/LF alphabet" {
             const len = rng.uintLessThan(usize, 9);
             for (text[0..len]) |*ch| ch.* = alphabet[rng.uintLessThan(usize, alphabet.len)];
             try tree.insert(offset, text[0..len], false);
-            try ref.insertSlice(offset, text[0..len]);
+            try ref.insertSlice(allocator, offset, text[0..len]);
         } else {
             const offset = rng.uintLessThan(usize, ref.items.len);
             const count = 1 + rng.uintLessThan(usize, @min(@as(usize, 8), ref.items.len - offset));
             try tree.delete(offset, count);
-            try ref.replaceRange(offset, count, &.{});
+            try ref.replaceRange(allocator, offset, count, &.{});
         }
         try verify(allocator, &tree, ref.items);
     }

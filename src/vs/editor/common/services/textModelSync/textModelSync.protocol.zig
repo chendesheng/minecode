@@ -81,7 +81,7 @@ test "textModelSync.protocol: dispatches to the implementation" {
     try std.testing.expectEqualStrings("file:///a", recorder.last_url);
 
     var event = ModelContentChangedEvent{
-        .changes = std.array_list.Managed(textModelEvents.ModelContentChange).init(std.testing.allocator),
+        .changes = .empty,
         .eol = .LF,
         .versionId = 2,
         .isUndoing = false,
@@ -89,7 +89,7 @@ test "textModelSync.protocol: dispatches to the implementation" {
         .isFlush = false,
         .isEolChange = false,
     };
-    defer event.deinit();
+    defer event.deinit(std.testing.allocator);
     channel.acceptModelChanged("file:///b", &event);
     try std.testing.expectEqual(@as(usize, 1), recorder.changed_models);
     try std.testing.expectEqualStrings("file:///b", recorder.last_url);

@@ -37,11 +37,11 @@ fn wholeEdit(allocator: Allocator, original: []const u8, text: []u8) !MinimalEdi
 }
 
 pub fn computeMoreMinimalEdits(allocator: Allocator, original: []const u8, value: []const u8, eol: eol_counter.EOL, pretty: bool) !MinimalEdits {
-    var normalized = std.array_list.Managed(u8).init(allocator);
-    defer normalized.deinit();
-    try normalized.appendSlice(value);
-    try eol_counter.replaceEOL(&normalized, eol);
-    const text = try normalized.toOwnedSlice();
+    var normalized: std.ArrayList(u8) = .empty;
+    defer normalized.deinit(allocator);
+    try normalized.appendSlice(allocator, value);
+    try eol_counter.replaceEOL(allocator, &normalized, eol);
+    const text = try normalized.toOwnedSlice(allocator);
     errdefer allocator.free(text);
     if (std.mem.eql(u8, original, text)) return .{ .text = text, .changes = try allocator.alloc(diff.DiffChange, 0) };
     if (@max(utf16Length(original), utf16Length(text)) > diff_limit) return wholeEdit(allocator, original, text);

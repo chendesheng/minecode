@@ -45,7 +45,7 @@ pub const TerminalHostLoop = struct {
     worker_wake: *WakeSignal,
     workbench: *Workbench,
     output: *std.Io.Writer,
-    input_buffer: std.array_list.Managed(u8),
+    input_buffer: std.ArrayList(u8),
     awaiting_continuation: bool = false,
     watched: std.MultiArrayList(Watch) = .empty,
 
@@ -55,10 +55,10 @@ pub const TerminalHostLoop = struct {
     };
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
-        var buffer = try std.array_list.Managed(u8).initCapacity(workbench.allocator, 4096);
-        errdefer buffer.deinit();
-        if (border_probe_bytes) |bytes| try buffer.appendSlice(bytes);
-        if (image_probe_bytes) |bytes| try buffer.appendSlice(bytes);
+        var buffer = try std.ArrayList(u8).initCapacity(workbench.allocator, 4096);
+        errdefer buffer.deinit(workbench.allocator);
+        if (border_probe_bytes) |bytes| try buffer.appendSlice(workbench.allocator, bytes);
+        if (image_probe_bytes) |bytes| try buffer.appendSlice(workbench.allocator, bytes);
         const wake = try workbench.allocator.create(WakeSignal);
         errdefer workbench.allocator.destroy(wake);
         wake.* = try WakeSignal.init();
@@ -83,7 +83,7 @@ pub const TerminalHostLoop = struct {
         self.workbench.allocator.destroy(self.worker_wake);
         self.workbench.frame_scheduler = null;
         self.watched.deinit(self.workbench.allocator);
-        self.input_buffer.deinit();
+        self.input_buffer.deinit(self.workbench.allocator);
     }
 
     pub fn hasBufferedInput(self: *const TerminalHostLoop) bool {
@@ -169,7 +169,7 @@ pub const TerminalHostLoop = struct {
 
     pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !Batch {
         const w = self.workbench;
-        if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.io, 0, &self.input_buffer);
+        if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.allocator, w.io, 0, &self.input_buffer);
         var pasted = false;
         if (w.terminalAcceptsPaste()) {
             while (true) {
@@ -1554,9 +1554,9 @@ pub fn handleTerminalKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 
     if (try handleGlobalKey(self, event)) return true;
 
-    var out = std.array_list.Managed(u8).init(self.allocator);
-    defer out.deinit();
-    self.terminal_input.key(&instance.emulator, event.*, &out) catch return true;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(self.allocator);
+    self.terminal_input.key(self.allocator, &instance.emulator, event.*, &out) catch return true;
     if (out.items.len > 0) {
         instance.writeInput(out.items);
         instance.scrollToBottom();
@@ -1633,9 +1633,10 @@ fn routeTerminalMouse(self: *Workbench, instance: *terminal_service_mod.Terminal
         }
         return true;
     }
-    var out = std.array_list.Managed(u8).init(self.allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(self.allocator);
     const written = self.terminal_input.mouse(
+        self.allocator,
         &instance.emulator,
         local,
         instance.cols,
@@ -2547,8 +2548,8 @@ pub fn handleWatermarkKey(self: *Workbench, event: *const ui.KeyEvent) bool {
 
 pub fn pasteTerminal(self: *Workbench, content: []const u8) !void {
     const instance = self.focusedTerminal() orelse return;
-    var out = std.array_list.Managed(u8).init(self.allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(self.allocator);
     try self.terminal_input.paste(&instance.emulator, self.allocator, content, &out);
     if (out.items.len == 0) return;
     instance.writeInput(out.items);

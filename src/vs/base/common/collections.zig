@@ -1,5 +1,4 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 const Allocator = std.mem.Allocator;
 
 fn isSlice(comptime T: type) bool {
@@ -24,16 +23,15 @@ pub fn Set(comptime T: type) type {
 
     return struct {
         const Self = @This();
-        list: ArrayList(T),
+        allocator: Allocator,
+        list: std.ArrayList(T) = .empty,
 
         pub fn init(allocator: Allocator) Self {
-            return Self{
-                .list = ArrayList(T).init(allocator),
-            };
+            return .{ .allocator = allocator };
         }
 
-        pub fn deinit(self: *const Self) void {
-            self.list.deinit();
+        pub fn deinit(self: *Self) void {
+            self.list.deinit(self.allocator);
         }
 
         pub fn add(self: *Self, item: T) !void {
@@ -43,13 +41,13 @@ pub fn Set(comptime T: type) type {
                 }
             }
 
-            _ = try self.list.append(item);
+            try self.list.append(self.allocator, item);
         }
 
         pub fn delete(self: *Self, item: T) void {
-            for (self.list.items) |i| {
-                if (equal(i, item)) {
-                    _ = self.list.items.swapRemove(item);
+            for (self.list.items, 0..) |existing, index| {
+                if (equal(existing, item)) {
+                    _ = self.list.orderedRemove(index);
                     return;
                 }
             }
@@ -196,4 +194,7 @@ test "Set values" {
     try set.add(3);
 
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2, 3 }, set.values());
+    set.delete(1);
+    set.delete(42);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 2, 3 }, set.values());
 }

@@ -49,39 +49,40 @@ pub const ModifierLabelProvider = struct {
         if (chords.len == 0) return null;
 
         const modifier_labels = self.labelsFor(os);
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
         for (chords, labels, 0..) |chord, label, index| {
             const key_label = label orelse return null;
-            if (index > 0) try result.append(' ');
-            try simpleAsString(&result, chord, key_label, modifier_labels);
+            if (index > 0) try result.append(allocator, ' ');
+            try simpleAsString(allocator, &result, chord, key_label, modifier_labels);
         }
 
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 };
 
 fn simpleAsString(
-    result: *std.array_list.Managed(u8),
+    list_allocator: std.mem.Allocator,
+    result: *std.ArrayList(u8),
     modifiers: anytype,
     key: []const u8,
     labels: ModifierLabels,
 ) !void {
     var first = true;
     const append = struct {
-        fn part(list: *std.array_list.Managed(u8), value: []const u8, separator: []const u8, first_ptr: *bool) !void {
-            if (!first_ptr.*) try list.appendSlice(separator);
-            try list.appendSlice(value);
+        fn part(allocator: std.mem.Allocator, list: *std.ArrayList(u8), value: []const u8, separator: []const u8, first_ptr: *bool) !void {
+            if (!first_ptr.*) try list.appendSlice(allocator, separator);
+            try list.appendSlice(allocator, value);
             first_ptr.* = false;
         }
     };
 
-    if (modifiers.ctrl_key) try append.part(result, labels.ctrl_key, labels.separator, &first);
-    if (modifiers.shift_key) try append.part(result, labels.shift_key, labels.separator, &first);
-    if (modifiers.alt_key) try append.part(result, labels.alt_key, labels.separator, &first);
-    if (modifiers.meta_key) try append.part(result, labels.meta_key, labels.separator, &first);
-    if (key.len != 0) try append.part(result, key, labels.separator, &first);
+    if (modifiers.ctrl_key) try append.part(list_allocator, result, labels.ctrl_key, labels.separator, &first);
+    if (modifiers.shift_key) try append.part(list_allocator, result, labels.shift_key, labels.separator, &first);
+    if (modifiers.alt_key) try append.part(list_allocator, result, labels.alt_key, labels.separator, &first);
+    if (modifiers.meta_key) try append.part(list_allocator, result, labels.meta_key, labels.separator, &first);
+    if (key.len != 0) try append.part(list_allocator, result, key, labels.separator, &first);
 }
 
 /// A label provider that prints modifiers in a suitable format for the UI.
@@ -116,10 +117,10 @@ pub const UserSettingsLabelProvider = ModifierLabelProvider.init(
 test "simpleAsString skips an empty key and ends without the separator" {
     const allocator = std.testing.allocator;
     const labels = UILabelProvider.labelsFor(.Windows);
-    var result = std.array_list.Managed(u8).init(allocator);
-    defer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    defer result.deinit(allocator);
 
     const modifiers = @import("keybindings.zig").KeyCodeChord.init(true, false, true, false, .Alt);
-    try simpleAsString(&result, modifiers, "", labels);
+    try simpleAsString(allocator, &result, modifiers, "", labels);
     try std.testing.expectEqualStrings("Ctrl+Alt", result.items);
 }

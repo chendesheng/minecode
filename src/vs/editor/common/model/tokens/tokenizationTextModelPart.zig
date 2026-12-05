@@ -302,12 +302,12 @@ pub const TokenizationTextModelPart = struct {
     }
 
     fn makeOwnedWord(allocator: std.mem.Allocator, match: wordHelper.IWordAtPosition) ?WordAtPosition {
-        var word = ArrayList(u8).init(allocator);
-        word.appendSlice(match.word) catch {
-            word.deinit();
+        var word: std.ArrayList(u8) = .empty;
+        word.appendSlice(allocator, match.word) catch {
+            word.deinit(allocator);
             return null;
         };
-        return .{ .word = word, .startColumn = match.startColumn, .endColumn = match.endColumn };
+        return .{ .allocator = allocator, .word = word, .startColumn = match.startColumn, .endColumn = match.endColumn };
     }
 
     fn findLanguageBoundaries(lineTokens: *const LineTokens, tokenIndex: usize) [2]usize {
@@ -334,12 +334,13 @@ pub const TokenizationTextModelPart = struct {
             var word = wordAtPosition;
             defer word.deinit();
             const len = @min(word.word.items.len, position.column - word.startColumn);
-            var result = ArrayList(u8).init(allocator);
-            result.appendSlice(word.word.items[0..len]) catch {};
-            return .{ .word = result, .startColumn = word.startColumn, .endColumn = position.column };
+            var result: std.ArrayList(u8) = .empty;
+            result.appendSlice(allocator, word.word.items[0..len]) catch {};
+            return .{ .allocator = allocator, .word = result, .startColumn = word.startColumn, .endColumn = position.column };
         }
         return .{
-            .word = ArrayList(u8).init(allocator),
+            .allocator = allocator,
+            .word = .empty,
             .startColumn = position.column,
             .endColumn = position.column,
         };

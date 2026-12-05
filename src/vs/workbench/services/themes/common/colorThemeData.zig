@@ -264,9 +264,9 @@ pub const ColorThemeData = struct {
             if (rule.settings.background) |value| copy.settings.background = try allocator.dupe(u8, value);
             if (rule.settings.font_style) |value| copy.settings.font_style = try allocator.dupe(u8, value);
             if (rule.scope) |scopes| {
-                var scopes_copy = std.array_list.Managed([]const u8).init(allocator);
-                for (scopes) |scope| try scopes_copy.append(try allocator.dupe(u8, scope));
-                copy.scope = try scopes_copy.toOwnedSlice();
+                var scopes_copy: std.ArrayList([]const u8) = .empty;
+                for (scopes) |scope| try scopes_copy.append(allocator, try allocator.dupe(u8, scope));
+                copy.scope = try scopes_copy.toOwnedSlice(allocator);
             }
             try result.append(copy);
         }
@@ -735,7 +735,7 @@ pub const ColorThemeData = struct {
         try root.put(allocator, "id", .{ .string = self.id });
         try root.put(allocator, "label", .{ .string = self.label });
         try root.put(allocator, "settingsId", .{ .string = self.settings_id });
-        try root.put(allocator, "themeTokenColors", .{ .array = std.array_list.Managed(std.json.Value).init(allocator) });
+        try root.put(allocator, "themeTokenColors", .{ .array = std.json.Array.init(allocator) });
         var colors = std.json.ObjectMap{};
         var iterator = self.color_map.iterator();
         while (iterator.next()) |entry| {
@@ -856,20 +856,20 @@ fn scopeNameMatcher(_: *anyopaque, names: []const []const u8, scope: scope_match
 fn parseScopeValue(allocator: Allocator, value: std.json.Value) !?[]const []const u8 {
     switch (value) {
         .string => |scope| {
-            var parts = std.array_list.Managed([]const u8).init(allocator);
+            var parts: std.ArrayList([]const u8) = .empty;
             var iterator = std.mem.splitScalar(u8, scope, ',');
             while (iterator.next()) |part| {
                 const trimmed = std.mem.trim(u8, part, " \t");
-                if (trimmed.len > 0) try parts.append(try allocator.dupe(u8, trimmed));
+                if (trimmed.len > 0) try parts.append(allocator, try allocator.dupe(u8, trimmed));
             }
-            return try parts.toOwnedSlice();
+            return try parts.toOwnedSlice(allocator);
         },
         .array => |items| {
-            var parts = std.array_list.Managed([]const u8).init(allocator);
+            var parts: std.ArrayList([]const u8) = .empty;
             for (items.items) |item| {
-                if (item == .string) try parts.append(try allocator.dupe(u8, item.string));
+                if (item == .string) try parts.append(allocator, try allocator.dupe(u8, item.string));
             }
-            return try parts.toOwnedSlice();
+            return try parts.toOwnedSlice(allocator);
         },
         else => return null,
     }

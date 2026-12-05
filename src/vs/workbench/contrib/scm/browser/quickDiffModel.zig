@@ -296,7 +296,7 @@ pub const QuickDiffModel = struct {
     all_changes: std.array_list.Managed(QuickDiffChange),
     changes: std.array_list.Managed(QuickDiffChange),
     /// Visible-change indices per provider id.
-    quick_diff_changes: std.StringHashMap(std.array_list.Managed(usize)),
+    quick_diff_changes: std.StringHashMap(std.ArrayList(usize)),
     changes_version_id: u32,
     on_did_change: Emitter(void),
     due_at: ?i64 = null,
@@ -492,7 +492,7 @@ pub const QuickDiffModel = struct {
             .options = options,
             .all_changes = std.array_list.Managed(QuickDiffChange).init(allocator),
             .changes = std.array_list.Managed(QuickDiffChange).init(allocator),
-            .quick_diff_changes = std.StringHashMap(std.array_list.Managed(usize)).init(allocator),
+            .quick_diff_changes = std.StringHashMap(std.ArrayList(usize)).init(allocator),
             .changes_version_id = model.getVersionId(),
             .on_did_change = Emitter(void).init(allocator),
         };
@@ -537,7 +537,7 @@ pub const QuickDiffModel = struct {
         self.all_changes.deinit();
         self.changes.deinit();
         var iterator = self.quick_diff_changes.iterator();
-        while (iterator.next()) |entry| entry.value_ptr.deinit();
+        while (iterator.next()) |entry| entry.value_ptr.deinit(self.allocator);
         self.quick_diff_changes.deinit();
         self.freeQuickDiffs();
         self.on_did_change.deinit();
@@ -697,7 +697,7 @@ pub const QuickDiffModel = struct {
         for (self.changes.items) |*change| change.deinit(self.allocator);
         self.changes.clearRetainingCapacity();
         var iterator = self.quick_diff_changes.iterator();
-        while (iterator.next()) |entry| entry.value_ptr.deinit();
+        while (iterator.next()) |entry| entry.value_ptr.deinit(self.allocator);
         self.quick_diff_changes.clearRetainingCapacity();
     }
 
@@ -776,16 +776,16 @@ pub const QuickDiffModel = struct {
         std.mem.sort(QuickDiffChange, all_changes.items, {}, changeLessThan);
         std.mem.sort(QuickDiffChange, visible_changes.items, {}, changeLessThan);
 
-        var by_provider = std.StringHashMap(std.array_list.Managed(usize)).init(self.allocator);
+        var by_provider = std.StringHashMap(std.ArrayList(usize)).init(self.allocator);
         errdefer {
             var indices = by_provider.valueIterator();
-            while (indices.next()) |list| list.deinit();
+            while (indices.next()) |list| list.deinit(self.allocator);
             by_provider.deinit();
         }
         for (visible_changes.items, 0..) |change, index| {
             const entry = try by_provider.getOrPut(change.provider_id);
-            if (!entry.found_existing) entry.value_ptr.* = std.array_list.Managed(usize).init(self.allocator);
-            try entry.value_ptr.append(index);
+            if (!entry.found_existing) entry.value_ptr.* = .empty;
+            try entry.value_ptr.append(self.allocator, index);
         }
 
         // Publish the complete result atomically after all allocations succeed.
@@ -879,15 +879,15 @@ fn quick_diff_change_from_mapping(mapping: DetailedLineRangeMapping) IChange {
 }
 
 fn splitLines(allocator: Allocator, content: []const u8) ![][]const u8 {
-    var lines = std.array_list.Managed([]const u8).init(allocator);
-    errdefer lines.deinit();
+    var lines: std.ArrayList([]const u8) = .empty;
+    errdefer lines.deinit(allocator);
     var iterator = std.mem.splitScalar(u8, content, '\n');
     while (iterator.next()) |line| {
         // A trailing newline produces a final empty line in the model; the
         // split already yields it, so keep every element.
-        try lines.append(line);
+        try lines.append(allocator, line);
     }
-    return lines.toOwnedSlice();
+    return lines.toOwnedSlice(allocator);
 }
 
 fn lineRangeTextEquals(a_lines: []const []const u8, a_range: LineRange, b_lines: []const []const u8, b_range: LineRange) bool {

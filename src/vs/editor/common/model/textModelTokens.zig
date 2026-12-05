@@ -189,11 +189,11 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const lineContent = try self.textModel().getLineContent(position.lineNumber);
         defer lineContent.deinit();
 
-        var text = ArrayList(u8).init(self.textModel().getAllocator());
-        errdefer text.deinit();
-        try text.appendSlice(lineContent.items[0 .. position.column - 1]);
-        try text.appendSlice(character);
-        try text.appendSlice(lineContent.items[position.column - 1 ..]);
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(self.textModel().getAllocator());
+        try text.appendSlice(self.textModel().getAllocator(), lineContent.items[0 .. position.column - 1]);
+        try text.appendSlice(self.textModel().getAllocator(), character);
+        try text.appendSlice(self.textModel().getAllocator(), lineContent.items[position.column - 1 ..]);
 
         self.super.resetScratch();
         const scratch = self.super.scratchAllocator();
@@ -205,7 +205,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         var tokens: std.ArrayList(TokenPacked) = .empty;
         errdefer tokens.deinit(token_allocator);
         try tokens.appendSlice(token_allocator, r.tokens);
-        var lineTokens = LineTokens.init(tokens, text, self._languageIdCodec);
+        var lineTokens = LineTokens.init(token_allocator, tokens, text, self._languageIdCodec);
         defer lineTokens.deinit();
 
         if (lineTokens.getCount() == 0) return StandardTokenType.Other;
@@ -232,10 +232,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             var tokens: std.ArrayList(TokenPacked) = .empty;
             errdefer tokens.deinit(allocator);
             try tokens.appendSlice(allocator, r.tokens);
-            var text = ArrayList(u8).init(allocator);
-            errdefer text.deinit();
-            try text.appendSlice(line);
-            try result.append(LineTokens.init(tokens, text, self._languageIdCodec));
+            var text: std.ArrayList(u8) = .empty;
+            errdefer text.deinit(allocator);
+            try text.appendSlice(allocator, line);
+            try result.append(LineTokens.init(allocator, tokens, text, self._languageIdCodec));
             state = r.endState;
         }
 
@@ -668,11 +668,11 @@ test "forceTokenizeRange does not record guessed end states as accurate" {
     const allocator = std.testing.allocator;
     const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
 
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
     for (0..60) |i| {
-        if (i > 0) try text.append('\n');
-        try text.appendSlice("x = 1;");
+        if (i > 0) try text.append(allocator, '\n');
+        try text.appendSlice(allocator, "x = 1;");
     }
 
     const TokenizationRegistry = @import("../tokenizationRegistry.zig").TokenizationRegistry;

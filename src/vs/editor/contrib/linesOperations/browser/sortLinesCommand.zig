@@ -24,12 +24,12 @@ const SortData = struct {
     start_line_number: usize,
     end_line_number: usize,
     lines: ArrayList(String),
-    sorted: ArrayList([]const u8),
+    sorted: std.ArrayList([]const u8),
 
     fn deinit(self: *SortData) void {
         for (self.lines.items) |line| line.deinit();
+        self.sorted.deinit(self.lines.allocator);
         self.lines.deinit();
-        self.sorted.deinit();
     }
 };
 
@@ -56,14 +56,14 @@ fn getSortData(allocator: Allocator, model: *TextModel, selection: Selection, de
         .start_line_number = start_line_number,
         .end_line_number = end_line_number,
         .lines = ArrayList(String).init(allocator),
-        .sorted = ArrayList([]const u8).init(allocator),
+        .sorted = .empty,
     };
     errdefer data.deinit();
 
     var line_number = start_line_number;
     while (line_number <= end_line_number) : (line_number += 1) {
         try data.lines.append(try model.getLineContent(line_number));
-        try data.sorted.append(data.lines.items[data.lines.items.len - 1].items);
+        try data.sorted.append(allocator, data.lines.items[data.lines.items.len - 1].items);
     }
 
     if (descending) {
@@ -78,13 +78,13 @@ fn sortLines(allocator: Allocator, model: *TextModel, selection: Selection, desc
     var data = (try getSortData(allocator, model, selection, descending)) orelse return null;
     defer data.deinit();
 
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     for (data.sorted.items, 0..) |line, i| {
-        if (i > 0) try result.append('\n');
-        try result.appendSlice(line);
+        if (i > 0) try result.append(allocator, '\n');
+        try result.appendSlice(allocator, line);
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 pub const SortLinesCommand = struct {
@@ -123,11 +123,11 @@ pub const SortLinesCommand = struct {
         };
         defer data.deinit();
 
-        var text = ArrayList(u8).init(self.allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
         for (data.sorted.items, 0..) |line, i| {
-            if (i > 0) try text.append('\n');
-            try text.appendSlice(line);
+            if (i > 0) try text.append(self.allocator, '\n');
+            try text.appendSlice(self.allocator, line);
         }
 
         try builder.addEditOperation(

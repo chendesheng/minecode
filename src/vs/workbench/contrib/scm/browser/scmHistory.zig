@@ -908,55 +908,55 @@ pub fn placeholderWidth(columns: []const history.ISCMHistoryItemGraphNode) usize
 // Hover content
 // ---------------------------------------------------------------------------
 
-fn appendTimestamp(list: *std.array_list.Managed(u8), timestamp_ms: i64) !void {
+fn appendTimestamp(list_allocator: std.mem.Allocator, list: *std.ArrayList(u8), timestamp_ms: i64) !void {
     const seconds = @divFloor(timestamp_ms, 1000);
     const epoch_seconds = std.time.epoch.EpochSeconds{ .secs = @intCast(seconds) };
     const day_seconds = epoch_seconds.getDaySeconds();
     const year_day = epoch_seconds.getEpochDay().calculateYearDay();
     const month_day = year_day.calculateMonthDay();
-    const text = try std.fmt.allocPrint(list.allocator, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2} UTC", .{
+    const text = try std.fmt.allocPrint(list_allocator, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2} UTC", .{
         year_day.year,
         month_day.month.numeric(),
         month_day.day_index + 1,
         day_seconds.getHoursIntoDay(),
         day_seconds.getMinutesIntoHour(),
     });
-    defer list.allocator.free(text);
-    try list.appendSlice(text);
+    defer list_allocator.free(text);
+    try list.appendSlice(list_allocator, text);
 }
 
 /// Builds the compact terminal hover: identity line, author/date, message,
 /// statistics and references. The view wraps the result to its overlay width.
 pub fn buildHistoryItemHover(allocator: Allocator, item: history.ISCMHistoryItem) ![]u8 {
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
-    try result.appendSlice(item.display_id orelse item.id);
-    try result.append(' ');
-    try result.appendSlice(item.subject);
-    try result.append('\n');
+    try result.appendSlice(allocator, item.display_id orelse item.id);
+    try result.append(allocator, ' ');
+    try result.appendSlice(allocator, item.subject);
+    try result.append(allocator, '\n');
 
     var has_author_line = false;
     if (item.author) |author| {
-        try result.appendSlice(author);
+        try result.appendSlice(allocator, author);
         has_author_line = true;
     }
     if (item.author_email) |email| {
-        if (has_author_line) try result.appendSlice(" <");
-        try result.appendSlice(email);
-        if (has_author_line) try result.append('>');
+        if (has_author_line) try result.appendSlice(allocator, " <");
+        try result.appendSlice(allocator, email);
+        if (has_author_line) try result.append(allocator, '>');
         has_author_line = true;
     }
     if (item.timestamp) |timestamp| {
-        if (has_author_line) try result.appendSlice(", ");
-        try appendTimestamp(&result, timestamp);
+        if (has_author_line) try result.appendSlice(allocator, ", ");
+        try appendTimestamp(allocator, &result, timestamp);
         has_author_line = true;
     }
-    if (has_author_line) try result.append('\n');
+    if (has_author_line) try result.append(allocator, '\n');
 
     if (item.message.len > 0) {
-        try result.appendSlice(item.message);
-        if (item.message[item.message.len - 1] != '\n') try result.append('\n');
+        try result.appendSlice(allocator, item.message);
+        if (item.message[item.message.len - 1] != '\n') try result.append(allocator, '\n');
     }
 
     const stats = item.statistics;
@@ -967,19 +967,19 @@ pub fn buildHistoryItemHover(allocator: Allocator, item: history.ISCMHistoryItem
             .{ stats.files, if (stats.files == 1) "" else "s", stats.insertions, stats.deletions },
         );
         defer allocator.free(stats_line);
-        try result.appendSlice(stats_line);
+        try result.appendSlice(allocator, stats_line);
     }
 
     if (item.references.len > 0) {
-        try result.appendSlice("refs: ");
+        try result.appendSlice(allocator, "refs: ");
         for (item.references, 0..) |reference, index| {
-            if (index > 0) try result.appendSlice(", ");
-            try result.appendSlice(reference.name);
+            if (index > 0) try result.appendSlice(allocator, ", ");
+            try result.appendSlice(allocator, reference.name);
         }
-        try result.append('\n');
+        try result.append(allocator, '\n');
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 // ---------------------------------------------------------------------------

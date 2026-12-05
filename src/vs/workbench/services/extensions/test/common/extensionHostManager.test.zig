@@ -27,7 +27,7 @@ const Activation = struct {
 };
 
 const Doc = struct {
-    lines: std.array_list.Managed([]u8),
+    lines: std.ArrayList([]u8),
     version: u32 = 1,
     cursor_line: usize = 1,
     cursor_column: usize = 1,
@@ -35,7 +35,7 @@ const Doc = struct {
 
     fn deinit(self: *Doc, allocator: std.mem.Allocator) void {
         for (self.lines.items) |line| allocator.free(line);
-        self.lines.deinit();
+        self.lines.deinit(allocator);
     }
 };
 
@@ -47,7 +47,7 @@ const ActorSlot = struct {
     host: ?*manager.HostManager = null,
 
     fn insertAtCursor(self: *ActorSlot, arena: std.mem.Allocator, text: []const u8) !void {
-        if (self.doc.lines.items.len == 0) try self.doc.lines.append(try self.allocator.dupe(u8, ""));
+        if (self.doc.lines.items.len == 0) try self.doc.lines.append(self.allocator, try self.allocator.dupe(u8, ""));
         const line_index = @min(self.doc.cursor_line - 1, self.doc.lines.items.len - 1);
         const old_line = self.doc.lines.items[line_index];
         const column = @min(self.doc.cursor_column - 1, old_line.len);

@@ -60,7 +60,7 @@ const PosixPtyProcess = struct {
     allocator: Allocator,
     master: posix.fd_t,
     pid: posix.pid_t,
-    pending: std.array_list.Managed(u8),
+    pending: std.ArrayList(u8),
     exit: ?Exit = null,
     master_open: bool = true,
     exit_fd: posix.fd_t,
@@ -121,12 +121,12 @@ const PosixPtyProcess = struct {
             .exit_fd = monitor.fd,
             .exit_waiter = monitor.waiter,
             .pid = @intCast(pid),
-            .pending = std.array_list.Managed(u8).init(allocator),
+            .pending = .empty,
         };
     }
 
     pub fn deinit(self: *PosixPtyProcess) void {
-        self.pending.deinit();
+        self.pending.deinit(self.allocator);
         if (comptime is_windows) return;
         self.closeMaster();
         if (self.exit == null) {
@@ -174,7 +174,7 @@ const PosixPtyProcess = struct {
         if (bytes.len == 0) return;
         if (self.exit != null or !self.master_open) return;
         if (self.pending.items.len + bytes.len > max_pending_write) return error.WriteFailed;
-        try self.pending.appendSlice(bytes);
+        try self.pending.appendSlice(self.allocator, bytes);
         try self.flush();
     }
 
@@ -422,8 +422,8 @@ test "pty: spawn a shell, read output, resize and reap" {
     };
     defer process.deinit();
 
-    var output: std.array_list.Managed(u8) = .init(allocator);
-    defer output.deinit();
+    var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(allocator);
     var buffer: [4096]u8 = undefined;
     var fds = [_]posix.pollfd{
         .{ .fd = process.master, .events = posix.POLL.IN, .revents = 0 },
@@ -435,7 +435,7 @@ test "pty: spawn a shell, read output, resize and reap" {
             while (true) {
                 const n = try process.read(&buffer);
                 if (n == 0) break;
-                try output.appendSlice(buffer[0..n]);
+                try output.appendSlice(allocator, buffer[0..n]);
             }
             fds[0].fd = process.fd() orelse -1;
         }

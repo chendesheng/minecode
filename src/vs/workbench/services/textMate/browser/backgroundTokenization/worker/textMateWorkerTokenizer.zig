@@ -55,7 +55,7 @@ pub const Tokenizer = struct {
         data: *const protocol.RawModelData,
     ) !*Tokenizer {
         var line_list = try strings.splitLines(allocator, data.text.get().?.items());
-        defer line_list.deinit();
+        defer line_list.deinit(allocator);
 
         const self = try allocator.create(Tokenizer);
         errdefer allocator.destroy(self);
@@ -98,18 +98,18 @@ pub const Tokenizer = struct {
     }
 
     pub fn acceptChange(self: *Tokenizer, event: *const protocol.ModelChanged) void {
-        var changes = ArrayList(ModelContentChange).init(self.allocator);
+        var changes = std.ArrayList(ModelContentChange).initCapacity(self.allocator, event.changes.len) catch return;
         defer {
             for (changes.items) |*change| change.text.deinit();
-            changes.deinit();
+            changes.deinit(self.allocator);
         }
         for (event.changes) |change| {
-            changes.append(.{
+            changes.appendAssumeCapacity(.{
                 .range = change.range,
                 .rangeOffset = 0,
                 .rangeLength = 0,
                 .text = String.initBorrowed(change.text.slice()),
-            }) catch return;
+            });
         }
         var model_event = ModelContentChangedEvent{
             .changes = changes,
@@ -255,8 +255,8 @@ pub const Tokenizer = struct {
             return null;
         };
         builder.deinit();
-        const token_bytes = serialized.toOwnedSlice() catch {
-            serialized.deinit();
+        const token_bytes = serialized.toOwnedSlice(self.allocator) catch {
+            serialized.deinit(self.allocator);
             delta_builder.deinit();
             return null;
         };

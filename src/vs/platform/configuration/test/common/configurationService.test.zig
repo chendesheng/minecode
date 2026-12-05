@@ -185,21 +185,21 @@ test "configuration changes emit the changed source and keys" {
     // that keeps the change must copy both the key array and its strings.
     const RecordedChange = struct {
         source: configuration.ConfigurationTarget,
-        keys: std.array_list.Managed([]u8),
+        keys: std.ArrayList([]u8),
 
         fn record(allocator_: std.mem.Allocator, change: configuration.Change) !@This() {
             var recorded = @This(){
                 .source = change.source,
-                .keys = std.array_list.Managed([]u8).init(allocator_),
+                .keys = .empty,
             };
             errdefer recorded.deinit(allocator_);
-            for (change.keys) |key| try recorded.keys.append(try allocator_.dupe(u8, key));
+            for (change.keys) |key| try recorded.keys.append(allocator_, try allocator_.dupe(u8, key));
             return recorded;
         }
 
         fn deinit(self: *@This(), allocator_: std.mem.Allocator) void {
             for (self.keys.items) |key| allocator_.free(key);
-            self.keys.deinit();
+            self.keys.deinit(allocator_);
         }
     };
 

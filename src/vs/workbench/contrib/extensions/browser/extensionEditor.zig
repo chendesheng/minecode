@@ -792,8 +792,8 @@ const EllipsizedText = struct {
 /// matching the cell renderer.
 fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usize) !EllipsizedText {
     if (value.len == 0 or max_width == 0) return .{ .text = "", .used = 0 };
-    var out = std.array_list.Managed(u8).init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
     var iterator = grapheme.GraphemeIterator.init(value);
     var column: usize = 0;
     var last_start: usize = 0;
@@ -805,7 +805,7 @@ fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usi
         const control = cluster.len == 1 and (cluster[0] < 0x20 or cluster[0] == 0x7f);
         const cluster_width: usize = if (control) 1 else ui.text.width(cluster);
         if (cluster_width == 0) {
-            if (column > 0) try out.appendSlice(cluster);
+            if (column > 0) try out.appendSlice(allocator, cluster);
             continue;
         }
         if (column + cluster_width > max_width) {
@@ -813,7 +813,7 @@ fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usi
             break;
         }
         last_start = out.items.len;
-        if (control) try out.append(' ') else try out.appendSlice(cluster);
+        if (control) try out.append(allocator, ' ') else try out.appendSlice(allocator, cluster);
         column += cluster_width;
     }
     if (!truncated) {
@@ -821,7 +821,7 @@ fn ellipsizeText(allocator: std.mem.Allocator, value: []const u8, max_width: usi
         return .{ .text = try allocator.dupe(u8, out.items), .used = column };
     }
     out.shrinkRetainingCapacity(last_start);
-    try out.appendSlice("…");
+    try out.appendSlice(allocator, "…");
     return .{ .text = try allocator.dupe(u8, out.items), .used = last_start + 1 };
 }
 

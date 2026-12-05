@@ -24,32 +24,34 @@ pub const FoldingLimitReporter = struct {
 };
 
 pub const RangesCollector = struct {
-    start_indexes: ArrayList(usize),
-    end_indexes: ArrayList(usize),
-    indent_occurrences: ArrayList(usize),
+    allocator: Allocator,
+    start_indexes: std.ArrayList(usize),
+    end_indexes: std.ArrayList(usize),
+    indent_occurrences: std.ArrayList(usize),
     limit_reporter: *FoldingLimitReporter,
 
     pub fn init(allocator: Allocator, limit_reporter: *FoldingLimitReporter) RangesCollector {
         return .{
-            .start_indexes = ArrayList(usize).init(allocator),
-            .end_indexes = ArrayList(usize).init(allocator),
-            .indent_occurrences = ArrayList(usize).init(allocator),
+            .allocator = allocator,
+            .start_indexes = .empty,
+            .end_indexes = .empty,
+            .indent_occurrences = .empty,
             .limit_reporter = limit_reporter,
         };
     }
 
     pub fn deinit(self: *RangesCollector) void {
-        self.start_indexes.deinit();
-        self.end_indexes.deinit();
-        self.indent_occurrences.deinit();
+        self.start_indexes.deinit(self.allocator);
+        self.end_indexes.deinit(self.allocator);
+        self.indent_occurrences.deinit(self.allocator);
     }
 
     pub fn insertFirst(self: *RangesCollector, start_line: usize, end_line: usize, indent: usize) !void {
         if (start_line > MAX_LINE_NUMBER or end_line > MAX_LINE_NUMBER) return;
-        try self.start_indexes.append(start_line);
-        try self.end_indexes.append(end_line);
+        try self.start_indexes.append(self.allocator, start_line);
+        try self.end_indexes.append(self.allocator, end_line);
         if (indent < 1000) {
-            while (self.indent_occurrences.items.len <= indent) try self.indent_occurrences.append(0);
+            while (self.indent_occurrences.items.len <= indent) try self.indent_occurrences.append(self.allocator, 0);
             self.indent_occurrences.items[indent] += 1;
         }
     }

@@ -97,7 +97,7 @@ pub const OutlinePane = struct {
     marker_listener: ?SignalSubscription = null,
     view_handler: ViewEventHandler = .{},
     handler_attached: bool = false,
-    filter_text: std.array_list.Managed(u8),
+    filter_text: std.ArrayList(u8),
     message: ?[]const u8 = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     focused: bool = false,
@@ -131,7 +131,7 @@ pub const OutlinePane = struct {
                 .onLinesDeleted = onLinesDeleted,
                 .onFlushed = onFlushed,
             }),
-            .filter_text = std.array_list.Managed(u8).init(allocator),
+            .filter_text = .empty,
         };
         errdefer self.list_focus.deinit();
         self.root = .{ .element = @ptrCast(self), .label = "" };
@@ -158,7 +158,7 @@ pub const OutlinePane = struct {
         if (self.dom_body) |*body| body.deinit();
         self.view_state.deinit();
         self.tree_arena.deinit();
-        self.filter_text.deinit();
+        self.filter_text.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -664,14 +664,14 @@ pub const OutlinePane = struct {
         const indent_width = (node.depth -| 1) * 2;
         if (col < width and indent_width > 0) {
             const indent_cells = @min(indent_width, width - col);
-            var indent_text = std.array_list.Managed(u8).init(self.allocator);
-            defer indent_text.deinit();
-            try indent_text.ensureTotalCapacity(indent_cells * 3);
+            var indent_text: std.ArrayList(u8) = .empty;
+            defer indent_text.deinit(self.allocator);
+            try indent_text.ensureTotalCapacity(self.allocator, indent_cells * 3);
             for (0..indent_cells) |cell| {
                 if (details.render_indent_guides and cell % 2 == 0) {
-                    try indent_text.appendSlice("\u{2502}");
+                    try indent_text.appendSlice(self.allocator, "\u{2502}");
                 } else {
-                    try indent_text.append(' ');
+                    try indent_text.append(self.allocator, ' ');
                 }
             }
             const indent_color = if (details.render_indent_guides) self.guideColor() else paint.fg;
@@ -802,7 +802,7 @@ pub const OutlinePane = struct {
                     var buf: [4]u8 = undefined;
                     const len = std.unicode.utf8Encode(ch, &buf) catch 0;
                     if (len > 0) {
-                        try self.filter_text.appendSlice(buf[0..len]);
+                        try self.filter_text.appendSlice(self.allocator, buf[0..len]);
                         try self.rebuildInput();
                     }
                     return true;
@@ -1040,8 +1040,8 @@ fn appendCellText(
 /// cross `max_width`, then append an ellipsis when the text was cut short.
 fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
     if (max_width == 0) return allocator.dupe(u8, "");
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var width: usize = 0;
     var offset: usize = 0;
     while (offset < text.len and width < max_width) {
@@ -1049,12 +1049,12 @@ fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: b
         if (decoded.len == 0) break;
         const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
         if (width + cell_width > max_width) break;
-        try out.appendSlice(text[offset .. offset + decoded.len]);
+        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
         width += cell_width;
         offset += decoded.len;
     }
-    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice("\u{2026}");
-    return out.toOwnedSlice();
+    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice(allocator, "\u{2026}");
+    return out.toOwnedSlice(allocator);
 }
 
 fn matchesFilter(filter: []const u8, label: []const u8) bool {
@@ -1224,7 +1224,7 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     try std.testing.expectEqualStrings("alpha", pane.rowLabel(1).?);
     try std.testing.expectEqualStrings("zeta", pane.rowLabel(2).?);
 
-    try pane.filter_text.appendSlice("zet");
+    try pane.filter_text.appendSlice(pane.allocator, "zet");
     try pane.rebuildInput();
     try std.testing.expectEqual(@as(usize, 2), pane.rowCount());
     try std.testing.expectEqualStrings("Root", pane.rowLabel(0).?);

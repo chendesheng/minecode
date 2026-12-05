@@ -1,5 +1,4 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 const LineTokens = @import("../../../common/tokens/lineTokens.zig").LineTokens;
 const TokenPacked = @import("../../../common/tokens/lineTokens.zig").TokenPacked;
 const LanguageIdCodec = @import("../../../common/languages.zig").LanguageIdCodec;
@@ -9,9 +8,9 @@ const TokenDef = struct { start: usize, foreground: u9 };
 const ExpectedToken = struct { end: usize, foreground: u9 };
 
 fn createLineTokens(allocator: std.mem.Allocator, text: []const u8, defs: []const TokenDef, codec: *LanguageIdCodec) !LineTokens {
-    var textList = ArrayList(u8).init(allocator);
-    errdefer textList.deinit();
-    try textList.appendSlice(text);
+    var textList: std.ArrayList(u8) = .empty;
+    errdefer textList.deinit(allocator);
+    try textList.appendSlice(allocator, text);
 
     var tokens: std.ArrayList(TokenPacked) = .empty;
     errdefer tokens.deinit(allocator);
@@ -21,7 +20,7 @@ fn createLineTokens(allocator: std.mem.Allocator, text: []const u8, defs: []cons
         metadata.foreground = def.foreground;
         try tokens.append(allocator, TokenPacked.init(@intCast(end), metadata));
     }
-    return LineTokens.init(tokens, textList, codec);
+    return LineTokens.init(allocator, tokens, textList, codec);
 }
 
 fn createTestLineTokens(allocator: std.mem.Allocator, codec: *LanguageIdCodec) !LineTokens {

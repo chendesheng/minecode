@@ -49,10 +49,10 @@ pub fn fixBracketsInLine(
     var document = try parseTokens(allocator, scanner.takeTokens());
     defer document.deinit();
 
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     _ = try processNode(&scanner, document.root, lengthZero(), line_content, &result);
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// The parts of the whole-document bracket tokenizer that a single line needs.
@@ -82,7 +82,7 @@ const Scanner = struct {
         var it = self.brackets.valueIterator();
         while (it.next()) |language_brackets| {
             language_brackets.defs.deinit();
-            language_brackets.all.deinit();
+            language_brackets.all.deinit(self.allocator);
         }
         self.brackets.deinit();
         self.tokens.deinit();
@@ -221,7 +221,7 @@ fn processNode(
     node: *AstNode,
     offset: Length,
     line_content: []const u8,
-    result: *ArrayList(u8),
+    result: *std.ArrayList(u8),
 ) !Length {
     switch (node.data) {
         .pair => |pair| {
@@ -234,7 +234,7 @@ fn processNode(
             } else {
                 const opening_info = pair.opening.data.bracket.info;
                 if (try scanner.findClosingTokenText(opening_info.language_id, opening_info.bracket_text)) |closing_token_text| {
-                    try result.appendSlice(closing_token_text);
+                    try result.appendSlice(scanner.allocator, closing_token_text);
                 }
             }
             return current;
@@ -248,7 +248,7 @@ fn processNode(
             const start = lengthGetColumnCountIfZeroLineCount(offset);
             const end = lengthGetColumnCountIfZeroLineCount(lengthAdd(offset, node.length));
             if (start < end and end <= line_content.len) {
-                try result.appendSlice(line_content[start..end]);
+                try result.appendSlice(scanner.allocator, line_content[start..end]);
             }
             return lengthAdd(offset, node.length);
         },

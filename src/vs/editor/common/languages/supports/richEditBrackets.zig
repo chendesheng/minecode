@@ -185,28 +185,28 @@ fn groupFuzzyBrackets(allocator: Allocator, raw_brackets: []const CharacterPair)
     var result = ArrayList(InternalBracket).init(allocator);
     errdefer result.deinit();
     for (0..count) |group_index| {
-        var open = ArrayList([]const u8).init(allocator);
-        errdefer open.deinit();
-        var close = ArrayList([]const u8).init(allocator);
-        errdefer close.deinit();
+        var open: std.ArrayList([]const u8) = .empty;
+        errdefer open.deinit(allocator);
+        var close: std.ArrayList([]const u8) = .empty;
+        errdefer close.deinit(allocator);
 
         for (0..count) |i| {
             if (groups[i] != group_index) continue;
-            try open.append(brackets[i][0]);
-            try close.append(brackets[i][1]);
+            try open.append(allocator, brackets[i][0]);
+            try close.append(allocator, brackets[i][1]);
         }
 
         if (open.items.len == 0) continue;
         try result.append(.{
-            .open = try open.toOwnedSlice(),
-            .close = try close.toOwnedSlice(),
+            .open = try open.toOwnedSlice(allocator),
+            .close = try close.toOwnedSlice(allocator),
         });
     }
 
     return try result.toOwnedSlice();
 }
 
-fn collectSuperstrings(pieces: *ArrayList([]const u8), brackets: []const InternalBracket, current_index: usize) !void {
+fn collectSuperstrings(allocator: std.mem.Allocator, pieces: *std.ArrayList([]const u8), brackets: []const InternalBracket, current_index: usize) !void {
     // Only inspect the original delimiters. The longer matches appended
     // below already contain one of them.
     for (0..pieces.items.len) |i| {
@@ -214,10 +214,10 @@ fn collectSuperstrings(pieces: *ArrayList([]const u8), brackets: []const Interna
         for (brackets, 0..) |bracket, index| {
             if (index == current_index) continue;
             for (bracket.open) |candidate| {
-                if (std.mem.indexOf(u8, candidate, piece) != null) try pieces.append(candidate);
+                if (std.mem.indexOf(u8, candidate, piece) != null) try pieces.append(allocator, candidate);
             }
             for (bracket.close) |candidate| {
-                if (std.mem.indexOf(u8, candidate, piece) != null) try pieces.append(candidate);
+                if (std.mem.indexOf(u8, candidate, piece) != null) try pieces.append(allocator, candidate);
             }
         }
     }
@@ -225,14 +225,14 @@ fn collectSuperstrings(pieces: *ArrayList([]const u8), brackets: []const Interna
 
 fn uniquePieces(allocator: Allocator, pieces: []const []const u8) ![][]const u8 {
     var seen = StringHashMap(void).init(allocator);
-    var result = ArrayList([]const u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList([]const u8) = .empty;
+    errdefer result.deinit(allocator);
     for (pieces) |piece| {
         if (seen.contains(piece)) continue;
         try seen.put(piece, {});
-        try result.append(piece);
+        try result.append(allocator, piece);
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 fn compareByLength(_: void, a: []const u8, b: []const u8) bool {
@@ -246,11 +246,11 @@ fn bracketPieces(
     brackets: []const InternalBracket,
     current_index: usize,
 ) ![][]const u8 {
-    var pieces = ArrayList([]const u8).init(allocator);
-    defer pieces.deinit();
-    try pieces.appendSlice(open);
-    try pieces.appendSlice(close);
-    try collectSuperstrings(&pieces, brackets, current_index);
+    var pieces: std.ArrayList([]const u8) = .empty;
+    defer pieces.deinit(allocator);
+    try pieces.appendSlice(allocator, open);
+    try pieces.appendSlice(allocator, close);
+    try collectSuperstrings(allocator, &pieces, brackets, current_index);
 
     const unique = try uniquePieces(allocator, pieces.items);
     std.sort.heap([]const u8, unique, {}, compareByLength);
@@ -259,16 +259,16 @@ fn bracketPieces(
 }
 
 fn reversedString(allocator: Allocator, text: []const u8) ![]const u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var i = text.len;
     while (i > 0) {
         var start = i - 1;
         while (start > 0 and (text[start] & 0xC0) == 0x80) start -= 1;
-        try result.appendSlice(text[start..i]);
+        try result.appendSlice(allocator, text[start..i]);
         i = start;
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 fn reversedPieces(allocator: Allocator, pieces: []const []const u8) ![][]const u8 {
@@ -300,32 +300,32 @@ fn createReversedRegexForBracketPair(
     return createBracketOrRegExp(allocator, reversed, .{});
 }
 
-fn allBracketPieces(allocator: Allocator, brackets: []const RichEditBracket) !ArrayList([]const u8) {
-    var result = ArrayList([]const u8).init(allocator);
-    errdefer result.deinit();
+fn allBracketPieces(allocator: Allocator, brackets: []const RichEditBracket) !std.ArrayList([]const u8) {
+    var result: std.ArrayList([]const u8) = .empty;
+    errdefer result.deinit(allocator);
     for (brackets) |bracket| {
-        try result.appendSlice(bracket.open);
-        try result.appendSlice(bracket.close);
+        try result.appendSlice(allocator, bracket.open);
+        try result.appendSlice(allocator, bracket.close);
     }
     return result;
 }
 
 fn getRegexForBrackets(allocator: Allocator, brackets: []const RichEditBracket) !RegExp {
     var pieces = try allBracketPieces(allocator, brackets);
-    defer pieces.deinit();
+    defer pieces.deinit(allocator);
     const unique = try uniquePieces(allocator, pieces.items);
     return createBracketOrRegExp(allocator, unique, .{});
 }
 
 fn getReversedRegexForBrackets(allocator: Allocator, brackets: []const RichEditBracket) !RegExp {
     var pieces = try allBracketPieces(allocator, brackets);
-    defer pieces.deinit();
+    defer pieces.deinit(allocator);
     const unique = try uniquePieces(allocator, pieces.items);
     const reversed = try reversedPieces(allocator, unique);
     return createBracketOrRegExp(allocator, reversed, .{});
 }
 
-fn prepareBracketForRegExp(allocator: Allocator, text: []const u8) !ArrayList(u8) {
+fn prepareBracketForRegExp(allocator: Allocator, text: []const u8) !std.ArrayList(u8) {
     if (text.len == 0) return error.EmptyBracket;
     // This bracket pair uses letters like e.g. "begin" - "end"
     var wordReg = try RegExp.init("^[\\w ]+$", .{});
@@ -333,8 +333,8 @@ fn prepareBracketForRegExp(allocator: Allocator, text: []const u8) !ArrayList(u8
     const insertWordBoundaries = wordReg.isMatch(text);
     var escaped = try escapeRegExp(allocator, text);
     if (insertWordBoundaries) {
-        try escaped.insertSlice(0, "\\b");
-        try escaped.appendSlice("\\b");
+        try escaped.insertSlice(allocator, 0, "\\b");
+        try escaped.appendSlice(allocator, "\\b");
     }
     return escaped;
 }
@@ -342,17 +342,17 @@ fn prepareBracketForRegExp(allocator: Allocator, text: []const u8) !ArrayList(u8
 pub fn createBracketOrRegExp(allocator: Allocator, pieces: []const []const u8, options: RegExpOptions) !RegExp {
     if (pieces.len == 0) return error.EmptyBrackets;
 
-    var regexStr = ArrayList(u8).init(allocator);
-    defer regexStr.deinit();
+    var regexStr: std.ArrayList(u8) = .empty;
+    defer regexStr.deinit(allocator);
 
-    try regexStr.append('(');
+    try regexStr.append(allocator, '(');
     for (pieces, 0..) |piece, index| {
-        if (index > 0) try regexStr.appendSlice(")|(");
+        if (index > 0) try regexStr.appendSlice(allocator, ")|(");
         var escaped = try prepareBracketForRegExp(allocator, piece);
-        defer escaped.deinit();
-        try regexStr.appendSlice(escaped.items);
+        defer escaped.deinit(allocator);
+        try regexStr.appendSlice(allocator, escaped.items);
     }
-    try regexStr.append(')');
+    try regexStr.append(allocator, ')');
 
     return RegExp.init(regexStr.items, options);
 }

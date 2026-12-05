@@ -169,10 +169,10 @@ pub const HelixEngine = struct {
     surround: ?SurroundState = null,
     last_find: ?Find = null,
     last_macro: ?usize = null,
-    command_buffer: ArrayList(u8),
-    search_buffer: ArrayList(u8),
-    regex_buffer: ArrayList(u8),
-    last_search: ArrayList(u8),
+    command_buffer: std.ArrayList(u8),
+    search_buffer: std.ArrayList(u8),
+    regex_buffer: std.ArrayList(u8),
+    last_search: std.ArrayList(u8),
     search_forward: bool = true,
     search_is_regex: bool = true,
     case_mode: CaseMode = .smart,
@@ -195,8 +195,8 @@ pub const HelixEngine = struct {
     /// always search from this head, and Escape restores these selections.
     search_origin: ?[]Selection = null,
     last_selections: std.ArrayList(Selection),
-    last_insert_text: ArrayList(u8),
-    insert_buffer: ArrayList(u8),
+    last_insert_text: std.ArrayList(u8),
+    insert_buffer: std.ArrayList(u8),
     insert_segment: ?InsertSegment = null,
     /// Helix insert-mode ranges while an insert session is active. They are
     /// mapped through the typed edits so Esc can produce the same selection
@@ -238,15 +238,15 @@ pub const HelixEngine = struct {
             .editor = editor,
             .window = window,
             .commands = commands,
-            .command_buffer = ArrayList(u8).init(allocator),
-            .search_buffer = ArrayList(u8).init(allocator),
-            .regex_buffer = ArrayList(u8).init(allocator),
-            .last_search = ArrayList(u8).init(allocator),
+            .command_buffer = .empty,
+            .search_buffer = .empty,
+            .regex_buffer = .empty,
+            .last_search = .empty,
             .last_selections = .empty,
             .selections = .empty,
             .projected = .empty,
-            .last_insert_text = ArrayList(u8).init(allocator),
-            .insert_buffer = ArrayList(u8).init(allocator),
+            .last_insert_text = .empty,
+            .insert_buffer = .empty,
             .insert_ranges = ArrayList(helixSelection.Range).init(allocator),
             .registers = registers,
             .owns_registers = shared_registers == null,
@@ -259,16 +259,16 @@ pub const HelixEngine = struct {
     pub fn deinit(self: *HelixEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
-        self.command_buffer.deinit();
-        self.search_buffer.deinit();
-        self.regex_buffer.deinit();
-        self.last_search.deinit();
+        self.command_buffer.deinit(self.allocator);
+        self.search_buffer.deinit(self.allocator);
+        self.regex_buffer.deinit(self.allocator);
+        self.last_search.deinit(self.allocator);
         self.freeSearchOrigin();
         self.last_selections.deinit(self.allocator);
         self.selections.deinit(self.allocator);
         self.projected.deinit(self.allocator);
-        self.last_insert_text.deinit();
-        self.insert_buffer.deinit();
+        self.last_insert_text.deinit(self.allocator);
+        self.insert_buffer.deinit(self.allocator);
         self.insert_ranges.deinit();
         for (&self.macros) |*macro| {
             if (macro.*) |*list| {
@@ -1073,8 +1073,8 @@ pub const HelixEngine = struct {
         var old = try self.modelValue();
         defer old.deinit();
 
-        var output = ArrayList(u8).init(self.allocator);
-        defer output.deinit();
+        var output: std.ArrayList(u8) = .empty;
+        defer output.deinit(self.allocator);
 
         const final_starts = try self.allocator.alloc(usize, edits.len);
         defer self.allocator.free(final_starts);
@@ -1084,13 +1084,13 @@ pub const HelixEngine = struct {
         var cursor: usize = 0;
         for (order) |item| {
             if (item.start < cursor) return error.OverlappingEdits;
-            try output.appendSlice(old.items[cursor..item.start]);
+            try output.appendSlice(self.allocator, old.items[cursor..item.start]);
             final_starts[item.index] = output.items.len;
-            try output.appendSlice(edits[item.index].text);
+            try output.appendSlice(self.allocator, edits[item.index].text);
             final_ends[item.index] = output.items.len;
             cursor = item.end;
         }
-        try output.appendSlice(old.items[cursor..]);
+        try output.appendSlice(self.allocator, old.items[cursor..]);
 
         const starts = try self.allocator.alloc(Position, edits.len);
         defer self.allocator.free(starts);
@@ -1942,7 +1942,7 @@ pub const HelixEngine = struct {
     // Registers and editing
     // ------------------------------------------------------------------
 
-    fn setRegisterFromRanges(self: *HelixEngine, selections: []const Selection, ranges: []const Range, texts: *ArrayList([]u8)) !bool {
+    fn setRegisterFromRanges(self: *HelixEngine, selections: []const Selection, ranges: []const Range, texts: *std.ArrayList([]u8)) !bool {
         if (selections.len != ranges.len) return false;
         var entries = ArrayList(RegisterEntry).init(self.allocator);
         defer entries.deinit();
@@ -1951,7 +1951,7 @@ pub const HelixEngine = struct {
             if (range.isEmpty()) continue;
             const text = try self.rangeText(range);
             errdefer self.allocator.free(text);
-            try texts.append(text);
+            try texts.append(self.allocator, text);
             try entries.append(.{ .text = text, .linewise = self.isLinewiseSelection(selection) });
         }
         if (entries.items.len == 0) return false;
@@ -1972,10 +1972,10 @@ pub const HelixEngine = struct {
         defer ranges.deinit(self.allocator);
         var range_selections: std.ArrayList(Selection) = .empty;
         defer range_selections.deinit(self.allocator);
-        var texts = ArrayList([]u8).init(self.allocator);
+        var texts: std.ArrayList([]u8) = .empty;
         defer {
             for (texts.items) |text| self.allocator.free(text);
-            texts.deinit();
+            texts.deinit(self.allocator);
         }
 
         for (normalized) |selection| {
@@ -2015,10 +2015,10 @@ pub const HelixEngine = struct {
         defer ranges.deinit(self.allocator);
         var range_selections: std.ArrayList(Selection) = .empty;
         defer range_selections.deinit(self.allocator);
-        var texts = ArrayList([]u8).init(self.allocator);
+        var texts: std.ArrayList([]u8) = .empty;
         defer {
             for (texts.items) |text| self.allocator.free(text);
-            texts.deinit();
+            texts.deinit(self.allocator);
         }
 
         for (normalized) |selection| {
@@ -2088,10 +2088,10 @@ pub const HelixEngine = struct {
         for (normalized) |selection| {
             try ranges.append(self.allocator, try self.effectiveRange(selection));
         }
-        var texts = ArrayList([]u8).init(self.allocator);
+        var texts: std.ArrayList([]u8) = .empty;
         defer {
             for (texts.items) |text| self.allocator.free(text);
-            texts.deinit();
+            texts.deinit(self.allocator);
         }
         _ = try self.setRegisterFromRanges(normalized, ranges.items, &texts);
     }
@@ -2106,10 +2106,10 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
 
         for (normalized, 0..) |selection, index| {
@@ -2122,16 +2122,16 @@ pub const HelixEngine = struct {
                 if (after) {
                     if (end_line < self.editor.model.getLineCount()) {
                         const text = try self.withTrailingNewline(entry.text, true, false);
-                        try owned.append(text);
+                        try owned.append(self.allocator, text);
                         try edits.append(.{ .range = Range.init(end_line + 1, 1, end_line + 1, 1), .text = text });
                     } else {
                         const text = try self.withTrailingNewline(entry.text, true, true);
-                        try owned.append(text);
+                        try owned.append(self.allocator, text);
                         try edits.append(.{ .range = Range.init(end_line, self.lineMaxColumn(end_line), end_line, self.lineMaxColumn(end_line)), .text = text });
                     }
                 } else {
                     const text = try self.withTrailingNewline(entry.text, true, false);
-                    try owned.append(text);
+                    try owned.append(self.allocator, text);
                     try edits.append(.{ .range = Range.init(start_line, 1, start_line, 1), .text = text });
                 }
             } else {
@@ -2149,14 +2149,14 @@ pub const HelixEngine = struct {
     }
 
     fn withTrailingNewline(self: *HelixEngine, text: []const u8, trailing: bool, leading: bool) ![]u8 {
-        var output = ArrayList(u8).init(self.allocator);
-        errdefer output.deinit();
-        if (leading) try output.append('\n');
-        try output.appendSlice(text);
+        var output: std.ArrayList(u8) = .empty;
+        errdefer output.deinit(self.allocator);
+        if (leading) try output.append(self.allocator, '\n');
+        try output.appendSlice(self.allocator, text);
         if (trailing and (output.items.len == 0 or output.items[output.items.len - 1] != '\n')) {
-            try output.append('\n');
+            try output.append(self.allocator, '\n');
         }
-        return output.toOwnedSlice();
+        return output.toOwnedSlice(self.allocator);
     }
 
     fn replaceWithYanked(self: *HelixEngine) !void {
@@ -2169,10 +2169,10 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
         for (normalized, 0..) |selection, index| {
             const entry = register.entries.items[if (register.entries.items.len == 1) 0 else @min(index, register.entries.items.len - 1)];
@@ -2183,7 +2183,7 @@ pub const HelixEngine = struct {
                 range = try self.linewiseRange(selection.startLineNumber, end_line - selection.startLineNumber + 1);
             }
             const text = try self.withTrailingNewline(entry.text, entry.linewise, false);
-            try owned.append(text);
+            try owned.append(self.allocator, text);
             try edits.append(.{ .range = range, .text = text });
         }
         if (edits.items.len == 0) return;
@@ -2203,30 +2203,30 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
             const text = try self.rangeText(range);
             defer self.allocator.free(text);
-            var replacement = ArrayList(u8).init(self.allocator);
-            errdefer replacement.deinit();
+            var replacement: std.ArrayList(u8) = .empty;
+            errdefer replacement.deinit(self.allocator);
             var index: usize = 0;
             while (index < text.len) {
                 if (text[index] == '\n') {
-                    try replacement.append('\n');
+                    try replacement.append(self.allocator, '\n');
                     index += 1;
                     continue;
                 }
-                try replacement.appendSlice(encoded[0..len]);
+                try replacement.appendSlice(self.allocator, encoded[0..len]);
                 index += std.unicode.utf8ByteSequenceLength(text[index]) catch 1;
             }
-            if (replacement.items.len == 0) try replacement.appendSlice(encoded[0..len]);
-            const slice = try replacement.toOwnedSlice();
-            try owned.append(slice);
+            if (replacement.items.len == 0) try replacement.appendSlice(self.allocator, encoded[0..len]);
+            const slice = try replacement.toOwnedSlice(self.allocator);
+            try owned.append(self.allocator, slice);
             try edits.append(.{ .range = range, .text = slice });
         }
         if (edits.items.len == 0) return;
@@ -2246,10 +2246,10 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
@@ -2269,7 +2269,7 @@ pub const HelixEngine = struct {
                 }
             }
             const copy = try self.allocator.dupe(u8, text);
-            try owned.append(copy);
+            try owned.append(self.allocator, copy);
             try edits.append(.{ .range = range, .text = copy });
         }
         if (edits.items.len == 0) return;
@@ -2411,7 +2411,7 @@ pub const HelixEngine = struct {
         }
         if (self.insert_buffer.items.len > 0) {
             self.last_insert_text.clearRetainingCapacity();
-            try self.last_insert_text.appendSlice(self.insert_buffer.items);
+            try self.last_insert_text.appendSlice(self.allocator, self.insert_buffer.items);
         }
         self.resetInsertRecording();
         self.mode = .normal;
@@ -2512,7 +2512,7 @@ pub const HelixEngine = struct {
             if (start > segment.model_start + length) continue;
             const first = start -| segment.model_start;
             const last = @min(end -| segment.model_start, length);
-            try self.insert_buffer.replaceRange(segment.buffer_start + first, last - first, text);
+            try self.insert_buffer.replaceRange(self.allocator, segment.buffer_start + first, last - first, text);
             segment.model_start = @min(segment.model_start, start);
         }
     }
@@ -2675,21 +2675,21 @@ pub const HelixEngine = struct {
     fn insertRegisterAt(self: *HelixEngine, name: u8) !void {
         const register = self.registers.get(name) orelse return;
         if (register.entries.items.len == 0) return;
-        var text = ArrayList(u8).init(self.allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
         for (register.entries.items, 0..) |entry, index| {
-            if (index > 0) try text.append('\n');
-            try text.appendSlice(entry.text);
+            if (index > 0) try text.append(self.allocator, '\n');
+            try text.appendSlice(self.allocator, entry.text);
         }
         try self.editor.insertText(text.items);
     }
 
     fn repeatInsert(self: *HelixEngine, count: usize) !void {
         if (self.last_insert_text.items.len == 0) return;
-        var text = ArrayList(u8).init(self.allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
         var remaining = @max(count, 1);
-        while (remaining > 0) : (remaining -= 1) try text.appendSlice(self.last_insert_text.items);
+        while (remaining > 0) : (remaining -= 1) try text.appendSlice(self.allocator, self.last_insert_text.items);
         if (text.items.len == 0) return;
 
         const selections = try self.getSelections();
@@ -2779,8 +2779,8 @@ pub const HelixEngine = struct {
     fn searchSelection(self: *HelixEngine, word_boundary: bool, raw_regex: bool, forward: bool) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
-        var pattern = ArrayList(u8).init(self.allocator);
-        defer pattern.deinit();
+        var pattern: std.ArrayList(u8) = .empty;
+        defer pattern.deinit(self.allocator);
 
         var selected_text: ?[]u8 = null;
         defer if (selected_text) |text| self.allocator.free(text);
@@ -2809,16 +2809,16 @@ pub const HelixEngine = struct {
         }
         const text = selected_text orelse return;
         if (raw_regex) {
-            try pattern.appendSlice(text);
+            try pattern.appendSlice(self.allocator, text);
         } else if (word_boundary and text.len > 0 and isWordByte(text[0]) and isWordByte(text[text.len - 1])) {
-            try pattern.appendSlice("\\b");
-            try appendRegexEscaped(&pattern, text);
-            try pattern.appendSlice("\\b");
+            try pattern.appendSlice(self.allocator, "\\b");
+            try appendRegexEscaped(self.allocator, &pattern, text);
+            try pattern.appendSlice(self.allocator, "\\b");
         } else {
-            try appendRegexEscaped(&pattern, text);
+            try appendRegexEscaped(self.allocator, &pattern, text);
         }
         self.last_search.clearRetainingCapacity();
-        try self.last_search.appendSlice(pattern.items);
+        try self.last_search.appendSlice(self.allocator, pattern.items);
         self.search_is_regex = true;
         self.search_forward = forward;
         self.last_search_match = null;
@@ -3005,9 +3005,9 @@ pub const HelixEngine = struct {
                 if (event.mods.alt) return true;
                 var buffer: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.command_buffer.appendSlice(buffer[0..len]);
+                try self.command_buffer.appendSlice(self.allocator, buffer[0..len]);
             },
-            .text => |text| try self.command_buffer.appendSlice(text),
+            .text => |text| try self.command_buffer.appendSlice(self.allocator, text),
             else => return false,
         }
         return true;
@@ -3028,7 +3028,7 @@ pub const HelixEngine = struct {
                 const forward = self.mode == .search_forward;
                 if (self.search_buffer.items.len > 0) {
                     self.last_search.clearRetainingCapacity();
-                    try self.last_search.appendSlice(self.search_buffer.items);
+                    try self.last_search.appendSlice(self.allocator, self.search_buffer.items);
                 }
                 self.finishPrompt();
                 self.recordJump();
@@ -3056,11 +3056,11 @@ pub const HelixEngine = struct {
                 if (event.mods.alt) return true;
                 var buffer: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.search_buffer.appendSlice(buffer[0..len]);
+                try self.search_buffer.appendSlice(self.allocator, buffer[0..len]);
                 try self.updateSearchPreview();
             },
             .text => |text| {
-                try self.search_buffer.appendSlice(text);
+                try self.search_buffer.appendSlice(self.allocator, text);
                 try self.updateSearchPreview();
             },
             else => return false,
@@ -3166,10 +3166,7 @@ pub const HelixEngine = struct {
             false,
             SEARCH_HIGHLIGHT_LIMIT,
         );
-        defer {
-            for (matches.items) |*match| match.free(self.allocator);
-            matches.deinit();
-        }
+        defer matches.deinit(self.editor.model.getAllocator());
 
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
@@ -3213,9 +3210,9 @@ pub const HelixEngine = struct {
                 if (event.mods.alt) return true;
                 var buffer: [4]u8 = undefined;
                 const len = std.unicode.utf8Encode(char, &buffer) catch return false;
-                try self.regex_buffer.appendSlice(buffer[0..len]);
+                try self.regex_buffer.appendSlice(self.allocator, buffer[0..len]);
             },
-            .text => |text| try self.regex_buffer.appendSlice(text),
+            .text => |text| try self.regex_buffer.appendSlice(self.allocator, text),
             else => return false,
         }
         return true;
@@ -4074,10 +4071,10 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
         const amount = delta * @as(i64, @intCast(@max(count, 1)));
         for (normalized) |selection| {
@@ -4106,7 +4103,7 @@ pub const HelixEngine = struct {
             var buffer: [64]u8 = undefined;
             const replacement = std.fmt.bufPrint(&buffer, "{d}", .{found.value + amount}) catch continue;
             const copy = try self.allocator.dupe(u8, replacement);
-            try owned.append(copy);
+            try owned.append(self.allocator, copy);
             try edits.append(.{ .range = range, .text = copy });
         }
         if (edits.items.len == 0) return;
@@ -4247,10 +4244,10 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
@@ -4260,7 +4257,7 @@ pub const HelixEngine = struct {
             defer self.allocator.free(trimmed);
             if (std.mem.eql(u8, trimmed, text)) continue;
             const copy = try self.allocator.dupe(u8, trimmed);
-            try owned.append(copy);
+            try owned.append(self.allocator, copy);
             try edits.append(.{ .range = range, .text = copy });
         }
         if (edits.items.len == 0) return;
@@ -4445,25 +4442,25 @@ pub const HelixEngine = struct {
 
         var edits = ArrayList(PendingEdit).init(self.allocator);
         defer edits.deinit();
-        var owned = ArrayList([]u8).init(self.allocator);
+        var owned: std.ArrayList([]u8) = .empty;
         defer {
             for (owned.items) |text| self.allocator.free(text);
-            owned.deinit();
+            owned.deinit(self.allocator);
         }
 
         if (kind == .add) {
             for (normalized) |selection| {
                 const range = try self.effectiveRange(selection);
                 const pair = surroundPair(from);
-                var text = ArrayList(u8).init(self.allocator);
-                errdefer text.deinit();
-                try text.append(pair.open);
+                var text: std.ArrayList(u8) = .empty;
+                errdefer text.deinit(self.allocator);
+                try text.append(self.allocator, pair.open);
                 const inner = try self.rangeText(range);
                 defer self.allocator.free(inner);
-                try text.appendSlice(inner);
-                try text.append(pair.close);
-                const slice = try text.toOwnedSlice();
-                try owned.append(slice);
+                try text.appendSlice(self.allocator, inner);
+                try text.append(self.allocator, pair.close);
+                const slice = try text.toOwnedSlice(self.allocator);
+                try owned.append(self.allocator, slice);
                 try edits.append(.{ .range = range, .text = slice });
             }
             if (edits.items.len == 0) return;
@@ -4480,8 +4477,8 @@ pub const HelixEngine = struct {
 
         var original_ranges = ArrayList(helixSelection.Range).init(self.allocator);
         defer original_ranges.deinit();
-        var found = ArrayList(usize).init(self.allocator);
-        defer found.deinit();
+        var found: std.ArrayList(usize) = .empty;
+        defer found.deinit(self.allocator);
         var changes = ArrayList(helixSelection.Change).init(self.allocator);
         defer changes.deinit();
 
@@ -4495,7 +4492,7 @@ pub const HelixEngine = struct {
             const pair = try self.findSurroundOffsets(text, range, lookup) orelse continue;
             if (pair.open + 1 > pair.close or pair.close + 1 > text.len) continue;
             try original_ranges.append(range);
-            try found.append(index);
+            try found.append(self.allocator, index);
             if (kind == .delete) {
                 try edits.append(.{ .range = Range.fromPositions(
                     self.editor.model.getPositionAt(pair.open),
@@ -4508,13 +4505,13 @@ pub const HelixEngine = struct {
                 try changes.append(.{ .start = pair.open, .end = pair.open + 1, .inserted_len = 0 });
                 try changes.append(.{ .start = pair.close, .end = pair.close + 1, .inserted_len = 0 });
             } else {
-                var replacement = ArrayList(u8).init(self.allocator);
-                errdefer replacement.deinit();
-                try replacement.appendSlice(&replace_open);
-                try replacement.appendSlice(text[pair.open + 1 .. pair.close]);
-                try replacement.appendSlice(&replace_close);
-                const slice = try replacement.toOwnedSlice();
-                try owned.append(slice);
+                var replacement: std.ArrayList(u8) = .empty;
+                errdefer replacement.deinit(self.allocator);
+                try replacement.appendSlice(self.allocator, &replace_open);
+                try replacement.appendSlice(self.allocator, text[pair.open + 1 .. pair.close]);
+                try replacement.appendSlice(self.allocator, &replace_close);
+                const slice = try replacement.toOwnedSlice(self.allocator);
+                try owned.append(self.allocator, slice);
                 try edits.append(.{
                     .range = Range.fromPositions(
                         self.editor.model.getPositionAt(pair.open),
@@ -4615,14 +4612,14 @@ fn isMacroStopKey(event: *const KeyInputEvent) bool {
     };
 }
 
-fn removeLastCodepoint(buffer: *ArrayList(u8)) void {
+fn removeLastCodepoint(buffer: *std.ArrayList(u8)) void {
     if (buffer.items.len == 0) return;
     var index = buffer.items.len - 1;
     while (index > 0 and (buffer.items[index] & 0xC0) == 0x80) index -= 1;
     buffer.items.len = index;
 }
 
-fn removeLastWord(buffer: *ArrayList(u8)) void {
+fn removeLastWord(buffer: *std.ArrayList(u8)) void {
     if (buffer.items.len == 0) return;
     var index = buffer.items.len;
     while (index > 0) {
@@ -4656,13 +4653,13 @@ fn containsUppercase(text: []const u8) bool {
     return false;
 }
 
-fn appendRegexEscaped(buffer: *ArrayList(u8), text: []const u8) !void {
+fn appendRegexEscaped(list_allocator: std.mem.Allocator, buffer: *std.ArrayList(u8), text: []const u8) !void {
     for (text) |byte| {
         switch (byte) {
-            '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}' => try buffer.append('\\'),
+            '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}' => try buffer.append(list_allocator, '\\'),
             else => {},
         }
-        try buffer.append(byte);
+        try buffer.append(list_allocator, byte);
     }
 }
 
@@ -4703,16 +4700,16 @@ fn isPair(open: u8, close: u8) bool {
 }
 
 fn trimSelectionText(allocator: Allocator, text: []const u8) ![]u8 {
-    var output = ArrayList(u8).init(allocator);
-    errdefer output.deinit();
+    var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
     var iterator = std.mem.splitScalar(u8, text, '\n');
     var first = true;
     while (iterator.next()) |line| {
-        if (!first) try output.append('\n');
+        if (!first) try output.append(allocator, '\n');
         first = false;
-        try output.appendSlice(std.mem.trim(u8, line, " \t\r"));
+        try output.appendSlice(allocator, std.mem.trim(u8, line, " \t\r"));
     }
-    return output.toOwnedSlice();
+    return output.toOwnedSlice(allocator);
 }
 
 fn isEscaped(line: []const u8, index: usize) bool {

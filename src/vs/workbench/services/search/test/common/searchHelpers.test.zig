@@ -6,9 +6,9 @@ const FindMatch = @import("../../../../../editor/common/model.zig").FindMatch;
 const allocator = std.testing.allocator;
 
 const Model = struct {
-    pub fn getLineContent(_: Model, number: usize) !std.array_list.Managed(u8) {
+    pub fn getLineContent(_: Model, number: usize) !@import("../../../../../base/common/strings.zig").String {
         if (number < 1 or number > 100) return error.InvalidLine;
-        return .fromOwnedSlice(allocator, try std.fmt.allocPrint(allocator, "{d}", .{number}));
+        return .initOwnedSlice(allocator, try std.fmt.allocPrint(allocator, "{d}", .{number}));
     }
 
     pub fn getLineCount(_: Model) usize {

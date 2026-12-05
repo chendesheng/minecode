@@ -25,9 +25,9 @@ const Harness = struct {
     resolved: std.array_list.Managed(*@import("../../common/usLayoutResolvedKeybinding.zig").USLayoutResolvedKeybinding),
     items: std.array_list.Managed(*item_mod.ResolvedKeybindingItem),
     resolver: resolver_mod.KeybindingResolver,
-    executed: std.array_list.Managed([]const u8),
-    statuses: std.array_list.Managed([]const u8),
-    statuses_closed: std.array_list.Managed([]const u8),
+    executed: std.ArrayList([]const u8),
+    statuses: std.ArrayList([]const u8),
+    statuses_closed: std.ArrayList([]const u8),
     service: abstract_mod.AbstractKeybindingService,
 
     fn init(allocator: Allocator, encoded_keybindings: []const u32) !*Harness {
@@ -39,9 +39,9 @@ const Harness = struct {
             .resolved = std.array_list.Managed(*@import("../../common/usLayoutResolvedKeybinding.zig").USLayoutResolvedKeybinding).init(allocator),
             .items = std.array_list.Managed(*item_mod.ResolvedKeybindingItem).init(allocator),
             .resolver = undefined,
-            .executed = std.array_list.Managed([]const u8).init(allocator),
-            .statuses = std.array_list.Managed([]const u8).init(allocator),
-            .statuses_closed = std.array_list.Managed([]const u8).init(allocator),
+            .executed = .empty,
+            .statuses = .empty,
+            .statuses_closed = .empty,
             .service = undefined,
         };
         for (encoded_keybindings, 0..) |encoded, index| {
@@ -97,9 +97,9 @@ const Harness = struct {
             self.allocator.destroy(resolved);
         }
         self.resolved.deinit();
-        self.executed.deinit();
-        self.statuses.deinit();
-        self.statuses_closed.deinit();
+        self.executed.deinit(self.allocator);
+        self.statuses.deinit(self.allocator);
+        self.statuses_closed.deinit(self.allocator);
         self.context_service.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -107,7 +107,7 @@ const Harness = struct {
 
     fn executeCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
         const self: *Harness = @ptrCast(@alignCast(context));
-        try self.executed.append(command_id);
+        try self.executed.append(self.allocator, command_id);
     }
 
     fn setWhen(self: *Harness, index: usize, when: ?*const contextkey.Expr) void {
@@ -195,14 +195,14 @@ fn status(context: *anyopaque, message: notification_mod.NotificationMessage, _:
         else => "",
     };
     const copy = self.arena.allocator().dupe(u8, text) catch "";
-    self.statuses.append(copy) catch {};
+    self.statuses.append(self.allocator, copy) catch {};
     return .{ .context = self, .close_fn = closeStatus };
 }
 fn closeStatus(context: *anyopaque) void {
     const self: *Harness = @ptrCast(@alignCast(context));
     if (self.statuses.items.len > 0) {
         const last = self.statuses.items[self.statuses.items.len - 1];
-        self.statuses_closed.append(last) catch {};
+        self.statuses_closed.append(self.allocator, last) catch {};
     }
 }
 

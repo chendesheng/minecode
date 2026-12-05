@@ -73,23 +73,23 @@ pub const Validator = struct {
     pub fn validate(self: *const Validator, arena: Allocator, value: json.Value) !?[]u8 {
         if (self.schema.isNullable() and isNullOrEmpty(value)) return null;
 
-        var errors = std.array_list.Managed(u8).init(arena);
+        var errors: std.ArrayList(u8) = .empty;
 
         if (self.schema.canBeType("boolean") and value != .bool) {
-            try appendMessage(&errors, "Incorrect type. Expected \"boolean\".");
+            try appendMessage(arena, &errors, "Incorrect type. Expected \"boolean\".");
         }
 
         if (self.schema.isNumeric()) {
             if (numericValue(value)) |number| {
                 try self.appendNumericErrors(arena, &errors, number);
             } else {
-                try appendMessage(&errors, "Value must be a number.");
+                try appendMessage(arena, &errors, "Value must be a number.");
             }
         }
 
         if (self.schema.canBeType("string")) {
             if (value != .string) {
-                try appendMessage(&errors, "Incorrect type. Expected \"string\".");
+                try appendMessage(arena, &errors, "Incorrect type. Expected \"string\".");
             } else {
                 try self.appendStringErrors(arena, &errors, value.string);
             }
@@ -108,7 +108,7 @@ pub const Validator = struct {
         return null;
     }
 
-    fn appendNumericErrors(self: *const Validator, arena: Allocator, errors: *std.array_list.Managed(u8), number: f64) !void {
+    fn appendNumericErrors(self: *const Validator, arena: Allocator, errors: *std.ArrayList(u8), number: f64) !void {
         if (self.schema.exclusive_maximum) |maximum| {
             if (number >= maximum) try appendFmt(arena, errors, "Value must be strictly less than {d}.", .{maximum});
         } else if (self.schema.maximum) |maximum| {
@@ -125,11 +125,11 @@ pub const Validator = struct {
             }
         }
         if (self.schema.isIntegral() and @floor(number) != number) {
-            try appendMessage(errors, "Value must be an integer.");
+            try appendMessage(arena, errors, "Value must be an integer.");
         }
     }
 
-    fn appendStringErrors(self: *const Validator, arena: Allocator, errors: *std.array_list.Managed(u8), text: []const u8) !void {
+    fn appendStringErrors(self: *const Validator, arena: Allocator, errors: *std.ArrayList(u8), text: []const u8) !void {
         if (self.schema.max_length) |maximum| {
             if (text.len > maximum) try appendFmt(arena, errors, "Value must be {d} or fewer characters long.", .{maximum});
         }
@@ -142,7 +142,7 @@ pub const Validator = struct {
                 defer expression.deinit();
                 if (!expression.isMatch(text)) {
                     if (self.schema.pattern_error_message) |message| {
-                        try appendMessage(errors, message);
+                        try appendMessage(arena, errors, message);
                     } else {
                         try appendFmt(arena, errors, "Value must match regex `{s}`.", .{pattern});
                     }
@@ -158,17 +158,17 @@ pub const Validator = struct {
                 }
             }
             if (!found) {
-                var list = std.array_list.Managed(u8).init(arena);
+                var list: std.ArrayList(u8) = .empty;
                 for (values, 0..) |value, index| {
-                    if (index > 0) try list.appendSlice(", ");
-                    try list.appendSlice(try std.fmt.allocPrint(arena, "\"{s}\"", .{value}));
+                    if (index > 0) try list.appendSlice(arena, ", ");
+                    try list.appendSlice(arena, try std.fmt.allocPrint(arena, "\"{s}\"", .{value}));
                 }
                 try appendFmt(arena, errors, "Value is not accepted. Valid values: {s}.", .{list.items});
             }
         }
     }
 
-    fn appendArrayErrors(self: *const Validator, arena: Allocator, errors: *std.array_list.Managed(u8), array: json.Array) !void {
+    fn appendArrayErrors(self: *const Validator, arena: Allocator, errors: *std.ArrayList(u8), array: json.Array) !void {
         if (self.schema.min_items) |minimum| {
             if (array.items.len < minimum) try appendFmt(arena, errors, "Array must have at least {d} items", .{minimum});
         }
@@ -179,7 +179,7 @@ pub const Validator = struct {
             for (array.items, 0..) |item, index| {
                 for (array.items[0..index]) |previous| {
                     if (jsonValueEquals(item, previous)) {
-                        try appendMessage(errors, "Array has duplicate items");
+                        try appendMessage(arena, errors, "Array has duplicate items");
                         return;
                     }
                 }
@@ -198,27 +198,27 @@ pub fn getInvalidTypeError(arena: Allocator, value: json.Value, types: []const [
     for (types) |ty| {
         if (valueValidatesAsType(value, ty)) return null;
     }
-    var rendered = std.array_list.Managed(u8).init(arena);
+    var rendered: std.ArrayList(u8) = .empty;
     if (types.len == 1) {
-        try rendered.appendSlice(try std.fmt.allocPrint(arena, "\"{s}\"", .{types[0]}));
+        try rendered.appendSlice(arena, try std.fmt.allocPrint(arena, "\"{s}\"", .{types[0]}));
     } else {
-        try rendered.append('[');
+        try rendered.append(arena, '[');
         for (types, 0..) |ty, index| {
-            if (index > 0) try rendered.append(',');
-            try rendered.appendSlice(try std.fmt.allocPrint(arena, "\"{s}\"", .{ty}));
+            if (index > 0) try rendered.append(arena, ',');
+            try rendered.appendSlice(arena, try std.fmt.allocPrint(arena, "\"{s}\"", .{ty}));
         }
-        try rendered.append(']');
+        try rendered.append(arena, ']');
     }
     return try std.fmt.allocPrint(arena, "Setting has an invalid type, expected {s}. Fix in JSON.", .{rendered.items});
 }
 
-fn appendMessage(errors: *std.array_list.Managed(u8), message: []const u8) !void {
-    if (errors.items.len > 0) try errors.append(' ');
-    try errors.appendSlice(message);
+fn appendMessage(list_allocator: std.mem.Allocator, errors: *std.ArrayList(u8), message: []const u8) !void {
+    if (errors.items.len > 0) try errors.append(list_allocator, ' ');
+    try errors.appendSlice(list_allocator, message);
 }
 
-fn appendFmt(arena: Allocator, errors: *std.array_list.Managed(u8), comptime format: []const u8, args: anytype) !void {
-    try appendMessage(errors, try std.fmt.allocPrint(arena, format, args));
+fn appendFmt(arena: Allocator, errors: *std.ArrayList(u8), comptime format: []const u8, args: anytype) !void {
+    try appendMessage(arena, errors, try std.fmt.allocPrint(arena, format, args));
 }
 
 fn jsonValueEquals(a: json.Value, b: json.Value) bool {

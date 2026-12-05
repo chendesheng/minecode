@@ -338,7 +338,7 @@ fn deinitBracketsMap(brackets: *std.StringHashMap(LanguageBrackets)) void {
     var it = brackets.valueIterator();
     while (it.next()) |b| {
         b.defs.deinit();
-        b.all.deinit();
+        b.all.deinit(brackets.allocator);
     }
     brackets.deinit();
 }

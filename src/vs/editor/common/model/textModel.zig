@@ -132,8 +132,8 @@ pub const TextModelSnapshot = struct {
         }
 
         const allocator = self._source.allocator;
-        var result = ArrayList([]const u8).init(allocator);
-        defer result.deinit();
+        var result: std.ArrayList([]const u8) = .empty;
+        defer result.deinit(allocator);
         var result_len: usize = 0;
 
         while (true) {
@@ -150,7 +150,7 @@ pub const TextModelSnapshot = struct {
 
             if (tmp) |_tmp| {
                 if (_tmp.len > 0) {
-                    try result.append(_tmp);
+                    try result.append(allocator, _tmp);
                     result_len += _tmp.len;
                 }
             }
@@ -191,7 +191,7 @@ pub const TextModel = struct {
     _commandManager: EditStack,
     _isUndoing: bool,
     _isRedoing: bool,
-    _trimAutoWhitespaceLines: ?ArrayList(usize),
+    _trimAutoWhitespaceLines: ?std.ArrayList(usize),
     //#endregion
 
     //#region Decorations
@@ -220,9 +220,6 @@ pub const TextModel = struct {
     _onDidChangeInjectedText: Emitter(ModelInjectedTextChangedEvent),
     _onDidChangeLineHeight: Emitter(ModelLineHeightChangedEvent),
     _eventEmitter: DidChangeContentEmitter,
-    // Keeps the raw changes of the most recent edit alive until the next edit.
-    // Deferred content events may otherwise observe freed detail buffers.
-    _last_raw_changes: ?ArrayList(ModelRawChange),
     //#endregion
 
     pub fn tokenization(self: *TextModel) *TokenizationTextModelPart {
@@ -259,6 +256,14 @@ pub const TextModel = struct {
 
     pub fn onDidChangeLanguageConfiguration(self: *TextModel, ctx: anytype, callback: fn (ModelLanguageConfigurationChangedEvent, @TypeOf(ctx)) anyerror!void) !void {
         try self._tokenizationTextModelPart.onDidChangeLanguageConfiguration(ctx, callback);
+    }
+
+    pub fn listenDidChangeLanguageConfiguration(self: *TextModel, ctx: anytype, callback: fn (ModelLanguageConfigurationChangedEvent, @TypeOf(ctx)) anyerror!void) !usize {
+        return self._tokenizationTextModelPart._onDidChangeLanguageConfiguration.listen(ctx, callback);
+    }
+
+    pub fn removeDidChangeLanguageConfigurationListener(self: *TextModel, id: usize) void {
+        self._tokenizationTextModelPart._onDidChangeLanguageConfiguration.unlisten(id);
     }
 
     pub fn getBackgroundTokenizationState(self: *TextModel) BackgroundTokenizationState {
@@ -510,7 +515,6 @@ pub const TextModel = struct {
             ._onDidChangeInjectedText = Emitter(ModelInjectedTextChangedEvent).init(allocator),
             ._onDidChangeLineHeight = Emitter(ModelLineHeightChangedEvent).init(allocator),
             ._eventEmitter = DidChangeContentEmitter.init(allocator),
-            ._last_raw_changes = null,
             ._tokenizationTextModelPart = TokenizationTextModelPart.init(model, languageId, languageService, null),
             ._attachedViews = attachedViews,
             ._languageService = languageService,
@@ -552,6 +556,7 @@ pub const TextModel = struct {
         self.__isDisposing = true;
         self._onWillDispose.fire({}) catch {};
         const allocator = self._buffer.getAllocator();
+        if (self._trimAutoWhitespaceLines) |*lines| lines.deinit(allocator);
         self._buffer.deinit();
         self._decorationsTree.deinit();
         self._decorations.deinit();
@@ -570,11 +575,6 @@ pub const TextModel = struct {
         self._onDidChangeInjectedText.deinit();
         self._onDidChangeLineHeight.deinit();
         self._eventEmitter.deinit();
-        if (self._last_raw_changes) |*changes| {
-            for (changes.items) |*change| change.deinit();
-            changes.deinit();
-            self._last_raw_changes = null;
-        }
         self._tokenizationTextModelPart.deinit();
         self._bracketPairs.deinit();
         self._guides.dispose();
@@ -723,8 +723,8 @@ pub const TextModel = struct {
     }
 
     pub fn removeUnusualLineTerminators(self: *TextModel, selections: ?[]Selection) !void {
-        const matches = try self.findMatches(strings.UNUSUAL_LINE_TERMINATORS, null, true, false, null, false, std.math.maxInt(usize));
-        defer matches.deinit();
+        var matches = try self.findMatches(strings.UNUSUAL_LINE_TERMINATORS, null, true, false, null, false, std.math.maxInt(usize));
+        defer matches.deinit(self.getAllocator());
 
         self._buffer.resetMightContainUnusualLineTerminators();
 
@@ -797,11 +797,11 @@ pub const TextModel = struct {
             const bom = self._buffer.getBOM();
             if (bom.len > 0) {
                 errdefer fullModelValue.deinit();
-                var with_bom = try ArrayList(u8).initCapacity(self.getAllocator(), bom.len + fullModelValue.items.len);
+                var with_bom = try std.ArrayList(u8).initCapacity(self.getAllocator(), bom.len + fullModelValue.items.len);
                 with_bom.appendSliceAssumeCapacity(bom);
                 with_bom.appendSliceAssumeCapacity(fullModelValue.items);
                 fullModelValue.deinit();
-                return String.initOwned(with_bom);
+                return String.initOwned(self.getAllocator(), with_bom);
             }
         }
 
@@ -1098,17 +1098,17 @@ pub const TextModel = struct {
         return Range.init(1, 1, lineCount, self.getLineMaxColumn(lineCount));
     }
 
-    pub fn findMatchesLineByLine(self: *TextModel, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    pub fn findMatchesLineByLine(self: *TextModel, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         return self._buffer.findMatchesLineByLine(searchRange, searchData, captureMatches, limitResultCount);
     }
 
-    pub fn findMatches(self: *TextModel, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) !ArrayList(FindMatch) {
+    pub fn findMatches(self: *TextModel, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         const allocator = self.getAllocator();
         if (rawSearchScope == null or rawSearchScope.?.len == 0) {
             const full_range = self.getFullModelRange();
             if (!isRegex and !strings.containsLF(searchString)) {
                 var searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
-                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return ArrayList(FindMatch).init(allocator);
+                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return .empty;
                 defer search_data.regex.deinit();
                 return try self.findMatchesLineByLine(full_range, search_data, captureMatches, limitResultCount);
             }
@@ -1150,7 +1150,7 @@ pub const TextModel = struct {
             const searchRange = uniqueSearchRanges.items[0];
             if (!isRegex and !strings.containsLF(searchString)) {
                 var searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
-                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return ArrayList(FindMatch).init(allocator);
+                const search_data = (try searchParams.parseSearchRequest(allocator)) orelse return .empty;
                 defer search_data.regex.deinit();
                 return try self.findMatchesLineByLine(searchRange, search_data, captureMatches, limitResultCount);
             }
@@ -1158,7 +1158,8 @@ pub const TextModel = struct {
             return try TextModelSearch.findMatches(self, searchParams, searchRange, captureMatches, limitResultCount);
         }
 
-        var result = ArrayList(FindMatch).init(allocator);
+        var result: std.ArrayList(FindMatch) = .empty;
+        errdefer FindMatch.freeList(&result, allocator);
         if (!isRegex and !strings.containsLF(searchString)) {
             // not regex, not multi line
             var searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
@@ -1167,17 +1168,19 @@ pub const TextModel = struct {
 
             for (uniqueSearchRanges.items) |searchRange| {
                 // FIXME: limitResultCount seems wrong here
-                const tmp = try self.findMatchesLineByLine(searchRange, search_data, captureMatches, limitResultCount);
-                defer tmp.deinit();
-                try result.appendSlice(tmp.items);
+                var tmp = try self.findMatchesLineByLine(searchRange, search_data, captureMatches, limitResultCount);
+                defer FindMatch.freeList(&tmp, allocator);
+                try result.appendSlice(allocator, tmp.items);
+                tmp.clearRetainingCapacity();
             }
         } else {
             for (uniqueSearchRanges.items) |searchRange| {
                 const searchParams = SearchParams.init(searchString, isRegex, matchCase, wordSeparators);
                 // FIXME: limitResultCount seems wrong here
-                const tmp = try TextModelSearch.findMatches(self, searchParams, searchRange, captureMatches, limitResultCount);
-                defer tmp.deinit();
-                try result.appendSlice(tmp.items);
+                var tmp = try TextModelSearch.findMatches(self, searchParams, searchRange, captureMatches, limitResultCount);
+                defer FindMatch.freeList(&tmp, allocator);
+                try result.appendSlice(allocator, tmp.items);
+                tmp.clearRetainingCapacity();
             }
         }
 
@@ -1194,15 +1197,15 @@ pub const TextModel = struct {
 
                 const lineCount = self.getLineCount();
                 const searchRange = Range.init(searchStart.lineNumber, searchStart.column, lineCount, self.getLineMaxColumn(lineCount));
-                const ret = try self.findMatchesLineByLine(searchRange, searchData, captureMatches, 1);
-                defer ret.deinit();
+                var ret = try self.findMatchesLineByLine(searchRange, searchData, captureMatches, 1);
+                defer ret.deinit(self.getAllocator());
                 if (ret.items.len > 0) {
                     return ret.items[0];
                 }
 
                 const searchRange2 = Range.init(1, 1, searchStart.lineNumber, self.getLineMaxColumn(searchStart.lineNumber));
-                const ret2 = try self.findMatchesLineByLine(searchRange2, searchData, captureMatches, 1);
-                defer ret2.deinit();
+                var ret2 = try self.findMatchesLineByLine(searchRange2, searchData, captureMatches, 1);
+                defer ret2.deinit(self.getAllocator());
 
                 if (ret2.items.len > 0) {
                     return ret2.items[0];
@@ -1389,6 +1392,7 @@ pub const TextModel = struct {
                 }
             }
 
+            self._trimAutoWhitespaceLines.?.deinit(self.getAllocator());
             self._trimAutoWhitespaceLines = null;
         }
         try self.ensureInitialUndoRedoSnapshot();
@@ -1467,24 +1471,24 @@ pub const TextModel = struct {
         return self._buffer.getAllocator();
     }
 
-    fn _emitContentChangedEvent(self: *TextModel, rawChange: ModelRawContentChangedEvent, change: ModelContentChangedEvent) void {
+    fn _emitContentChangedEvent(self: *TextModel, rawChange: ModelRawContentChangedEvent, change: ModelContentChangedEvent) !void {
+        var event = InternalModelContentChangeEvent.init(rawChange, change);
         if (self.__isDisposing) {
             // Do not confuse listeners by emitting any event after disposing.
             // The caller transferred ownership of the change payload to us.
-            change.deinit();
+            event.deinit(self.getAllocator());
             return;
         }
         self._tokenizationTextModelPart.handleDidChangeContent(change);
         self._bracketPairs.handleDidChangeContent(change);
-        self._eventEmitter.fire(InternalModelContentChangeEvent.init(rawChange, change));
+        try self._eventEmitter.fire(event);
     }
 
     fn _createContentChanged2(self: *TextModel, range: Range, rangeOffset: usize, rangeLength: usize, rangeEndPosition: Position, text: String, isUndoing: bool, isRedoing: bool, isFlush: bool, isEolChange: bool) !ModelContentChangedEvent {
         _ = rangeEndPosition;
         var owned_text = text;
         errdefer owned_text.deinit();
-        var changes = ArrayList(ModelContentChange).init(self.getAllocator());
-        try changes.ensureTotalCapacity(1);
+        var changes = try std.ArrayList(ModelContentChange).initCapacity(self.getAllocator(), 1);
         changes.appendAssumeCapacity(.{
             .range = range,
             .rangeOffset = rangeOffset,
@@ -1518,27 +1522,28 @@ pub const TextModel = struct {
         self._increaseVersionId();
         try self._onAfterEOLChange();
 
-        var rawChanges = ArrayList(ModelRawChange).init(self.getAllocator());
-        defer rawChanges.deinit();
-        try rawChanges.append(.{ .eolChanged = ModelRawEOLChanged.init() });
+        var rawChanges: std.ArrayList(ModelRawChange) = .empty;
+        errdefer rawChanges.deinit(self.getAllocator());
+        try rawChanges.append(self.getAllocator(), .{ .eolChanged = ModelRawEOLChanged.init() });
 
         var eol_value = try self.getValue(null, false);
         errdefer eol_value.deinit();
         try eol_value.ensureOwned(self.getAllocator());
-        const contentChanged = try self._createContentChanged2(
+        var contentChanged = try self._createContentChanged2(
             Range.init(1, 1, endLineNumber, endColumn),
             0,
             oldModelValueLength,
             Position.init(endLineNumber, endColumn),
-            eol_value,
+            eol_value.move(),
             false,
             false,
             false,
             true,
         );
+        errdefer contentChanged.deinit(self.getAllocator());
         // Ownership transfers to the emitter; it frees the event after the
         // deferred listeners run.
-        self._emitContentChangedEvent(ModelRawContentChangedEvent.init(rawChanges, self._versionId, false, false), contentChanged);
+        try self._emitContentChangedEvent(ModelRawContentChangedEvent.init(rawChanges, self._versionId, false, false), contentChanged);
     }
 
     fn _onBeforeEOLChange(self: *TextModel) !void {
@@ -1603,6 +1608,14 @@ pub const TextModel = struct {
         return if (computeUndoEdits) result else null;
     }
 
+    // A listener may edit again before the deferred batch is delivered. A
+    // borrowed slice of the piece tree's append buffer could be invalidated.
+    fn lineForContentEvent(self: *TextModel, line_number: usize) !String {
+        var line = try self.getLineContent(line_number);
+        try line.ensureOwned(self.getAllocator());
+        return line;
+    }
+
     fn _doApplyEdits(self: *TextModel, rawOperations: []ValidAnnotatedEditOperation, computeUndoEdits: bool) !?ArrayList(ValidEditOperation) {
         const allocator = self.getAllocator();
         const oldLineCount = self._buffer.getLineCount();
@@ -1612,6 +1625,7 @@ pub const TextModel = struct {
         const newLineCount = self._buffer.getLineCount();
 
         const contentChanges = result.changes.items;
+        if (self._trimAutoWhitespaceLines) |*lines| lines.deinit(allocator);
         self._trimAutoWhitespaceLines = result.trimAutoWhitespaceLineNumbers;
         result.trimAutoWhitespaceLineNumbers = null;
 
@@ -1634,10 +1648,10 @@ pub const TextModel = struct {
                 }
                 if (!self.__isDisposing) {
                     var changes_fallback = StackFallbackAllocator(4 * @sizeOf(ModelContentChange)).init(allocator);
-                    var changes = try ArrayList(ModelContentChange).initCapacity(changes_fallback.get(), contentChanges.len);
+                    var changes = try std.ArrayList(ModelContentChange).initCapacity(changes_fallback.get(), contentChanges.len);
                     defer {
                         for (changes.items) |*change| change.deinit();
-                        changes.deinit();
+                        changes.deinit(changes_fallback.get());
                     }
                     for (contentChanges) |*change| {
                         var copy = change.modelContentChange;
@@ -1657,18 +1671,11 @@ pub const TextModel = struct {
                     self._bracketPairs.handleDidChangeContent(changedEvent);
                 }
             } else {
-                if (self._last_raw_changes) |*previous| {
-                    for (previous.items) |*change| change.deinit();
-                    previous.deinit();
-                    self._last_raw_changes = null;
-                }
-
-                var rawContentChanges = ArrayList(ModelRawChange).init(allocator);
-                var raw_changes_owned = true;
-                defer if (raw_changes_owned) {
+                var rawContentChanges: std.ArrayList(ModelRawChange) = .empty;
+                errdefer {
                     for (rawContentChanges.items) |*change| change.deinit();
-                    rawContentChanges.deinit();
-                };
+                    rawContentChanges.deinit(allocator);
+                }
 
                 const has_injected_decorations = self._decorationsTree._injectedTextDecorationsTree.root != @import("intervalTree.zig").SENTINEL;
                 var lineCount = oldLineCount;
@@ -1725,16 +1732,17 @@ pub const TextModel = struct {
                                         return r.lineNumber == ctx;
                                     }
                                 }.predicate);
-                                break :blk if (decorationsInCurrentLine) |slice| try allocator.dupe(LineInjectedText, slice) else null;
+                                break :blk if (decorationsInCurrentLine) |slice| try LineInjectedText.cloneForEvent(allocator, slice) else null;
                             } else null;
+                            errdefer if (copied_injected) |slice| LineInjectedText.freeEventCopy(allocator, slice);
                             var line_changed = ModelRawLineChanged.init(
                                 editLineNumber,
-                                try self.getLineContent(currentEditLineNumber),
+                                try self.lineForContentEvent(currentEditLineNumber),
                                 copied_injected,
                             );
                             line_changed.injected_text_allocator = if (copied_injected != null) allocator else null;
-                            errdefer line_changed.deinit();
-                            try rawContentChanges.append(.{ .lineChanged = line_changed });
+                            errdefer line_changed.detail.deinit();
+                            try rawContentChanges.append(allocator, .{ .lineChanged = line_changed });
 
                             if (j == 0) break;
                             j -= 1;
@@ -1744,7 +1752,7 @@ pub const TextModel = struct {
                     if (editingLinesCnt < deletingLinesCnt) {
                         // Must delete some lines
                         const spliceStartLineNumber = startLineNumber + editingLinesCnt;
-                        try rawContentChanges.append(.{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber) });
+                        try rawContentChanges.append(allocator, .{ .linesDeleted = ModelRawLinesDeleted.init(spliceStartLineNumber + 1, endLineNumber) });
                     }
 
                     if (editingLinesCnt < insertingLinesCnt) {
@@ -1754,11 +1762,19 @@ pub const TextModel = struct {
                         const cnt = insertingLinesCnt - editingLinesCnt;
                         const fromLineNumber = currentEditStartLineNumber + editingLinesCnt + 1;
                         var injectedTexts = try ArrayList(?[]const LineInjectedText).initCapacity(allocator, cnt);
+                        errdefer {
+                            for (injectedTexts.items) |maybe_slice| if (maybe_slice) |slice| LineInjectedText.freeEventCopy(allocator, slice);
+                            injectedTexts.deinit();
+                        }
                         var newLines = try ArrayList(String).initCapacity(allocator, cnt);
+                        errdefer {
+                            for (newLines.items) |line| line.deinit();
+                            newLines.deinit();
+                        }
                         var i: usize = 0;
                         while (i < cnt) : (i += 1) {
                             const lineNumber = fromLineNumber + i;
-                            newLines.appendAssumeCapacity(try self.getLineContent(lineNumber));
+                            newLines.appendAssumeCapacity(try self.lineForContentEvent(lineNumber));
 
                             const copied_injected: ?[]const LineInjectedText = if (injectedTextInEditedRange.items.len > 0) blk: {
                                 _ = injectedTextInEditedRangeQueue.takeWhile(usize, lineNumber, struct {
@@ -1771,21 +1787,20 @@ pub const TextModel = struct {
                                         return r.lineNumber == ctx;
                                     }
                                 }.predicate);
-                                break :blk if (line_injected) |slice| try allocator.dupe(LineInjectedText, slice) else null;
+                                break :blk if (line_injected) |slice| try LineInjectedText.cloneForEvent(allocator, slice) else null;
                             } else null;
                             injectedTexts.appendAssumeCapacity(copied_injected);
                         }
 
-                        var inserted_event = ModelRawLinesInserted.init(spliceLineNumber + 1, startLineNumber + insertingLinesCnt, newLines, injectedTexts);
-                        errdefer inserted_event.deinit();
-                        try rawContentChanges.append(.{ .linesInserted = inserted_event });
+                        const inserted_event = ModelRawLinesInserted.init(spliceLineNumber + 1, startLineNumber + insertingLinesCnt, newLines, injectedTexts);
+                        try rawContentChanges.append(allocator, .{ .linesInserted = inserted_event });
                     }
                 }
 
-                var changes = try ArrayList(ModelContentChange).initCapacity(allocator, contentChanges.len);
+                var changes = try std.ArrayList(ModelContentChange).initCapacity(allocator, contentChanges.len);
                 errdefer {
                     for (changes.items) |*change| change.deinit();
-                    changes.deinit();
+                    changes.deinit(allocator);
                 }
                 for (contentChanges) |*change| {
                     var copy = change.modelContentChange;
@@ -1808,12 +1823,10 @@ pub const TextModel = struct {
                 };
                 // Ownership of `changedEvent` transfers to the emitter, which
                 // releases it after the (possibly deferred) listeners run.
-                self._emitContentChangedEvent(
+                try self._emitContentChangedEvent(
                     ModelRawContentChangedEvent.init(rawContentChanges, self.getVersionId(), self._isUndoing, self._isRedoing),
                     changedEvent,
                 );
-                self._last_raw_changes = rawContentChanges;
-                raw_changes_owned = false;
             }
         }
 
@@ -1853,10 +1866,16 @@ pub const TextModel = struct {
                     lineChangeEvents.deinit();
                 }
 
+                try lineChangeEvents.ensureTotalCapacity(affectedLines.items.len);
                 for (affectedLines.items) |lineNumber| {
-                    var event = ModelRawLineChanged.init(lineNumber, try self.getLineContent(lineNumber), try self.getInjectedTextInLine(lineNumber));
-                    event.injected_text_allocator = self.getAllocator();
-                    try lineChangeEvents.append(event);
+                    const allocator = self.getAllocator();
+                    const injected = try self.getInjectedTextInLine(lineNumber);
+                    defer allocator.free(injected);
+                    const detail = try self.lineForContentEvent(lineNumber);
+                    errdefer detail.deinit();
+                    var event = ModelRawLineChanged.init(lineNumber, detail, try LineInjectedText.cloneForEvent(allocator, injected));
+                    event.injected_text_allocator = allocator;
+                    lineChangeEvents.appendAssumeCapacity(event);
                 }
                 try self._onDidChangeInjectedText.fire(ModelInjectedTextChangedEvent.init(lineChangeEvents.items));
             }
@@ -2474,22 +2493,22 @@ fn createTestTextModel(allocator: Allocator, text: []const u8, undoRedoService: 
 }
 
 fn makeOwnedContentChangedEvent(allocator: Allocator, text: []const u8) !ModelContentChangedEvent {
-    var changes = ArrayList(ModelContentChange).init(allocator);
+    var changes: std.ArrayList(ModelContentChange) = .empty;
     errdefer {
         for (changes.items) |*change| change.deinit();
-        changes.deinit();
+        changes.deinit(allocator);
     }
-    try changes.ensureTotalCapacity(1);
+    try changes.ensureTotalCapacity(allocator, 1);
 
-    var owned_text = ArrayList(u8).init(allocator);
-    errdefer owned_text.deinit();
-    try owned_text.appendSlice(text);
+    var owned_text: std.ArrayList(u8) = .empty;
+    errdefer owned_text.deinit(allocator);
+    try owned_text.appendSlice(allocator, text);
 
     changes.appendAssumeCapacity(.{
         .range = Range.init(1, 1, 1, 1),
         .rangeOffset = 0,
         .rangeLength = 0,
-        .text = String.initOwned(owned_text),
+        .text = String.initOwned(allocator, owned_text),
     });
     return .{
         .changes = changes,
@@ -2718,23 +2737,66 @@ test "DidChangeContentEmitter merges deferred content changes" {
     };
     try emitter.slowEvent({}, Listener.onDidChangeContent);
 
-    // The raw change lists are borrowed; only the content changes transfer
-    // ownership to the emitter.
-    var raw_a = ArrayList(ModelRawChange).init(allocator);
-    defer raw_a.deinit();
-    var raw_b = ArrayList(ModelRawChange).init(allocator);
-    defer raw_b.deinit();
-
     emitter.beginDeferredEmit();
-    emitter.fire(InternalModelContentChangeEvent.init(
-        ModelRawContentChangedEvent.init(raw_a, 1, false, false),
+    try emitter.fire(InternalModelContentChangeEvent.init(
+        ModelRawContentChangedEvent.init(.empty, 1, false, false),
         try makeOwnedContentChangedEvent(allocator, "a"),
     ));
-    emitter.fire(InternalModelContentChangeEvent.init(
-        ModelRawContentChangedEvent.init(raw_b, 2, false, false),
+    try emitter.fire(InternalModelContentChangeEvent.init(
+        ModelRawContentChangedEvent.init(.empty, 2, false, false),
         try makeOwnedContentChangedEvent(allocator, "b"),
     ));
     emitter.endDeferredEmit(null);
+}
+
+test "deferred content listeners receive each raw line as it was edited" {
+    const allocator = std.testing.allocator;
+    var undo = UndoRedoService.init(allocator);
+    defer undo.deinit();
+    const model = try createTestTextModel(allocator, "ab", &undo);
+    defer allocator.destroy(model);
+    defer model.deinit();
+
+    var label = "old".*;
+    var class = "one".*;
+    var options = ModelDecorationOptions.init("deferred injection", .NeverGrowsWhenTypingAtEdges);
+    options.after = .{
+        .content = &label,
+        .inlineClassName = &class,
+        .inlineClassNameAffectsLetterSpacing = false,
+        .attachedData = null,
+        .cursorStops = null,
+    };
+    const ids = try model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &options }}, 0);
+    defer allocator.free(ids);
+
+    var delivered = false;
+    try model.onDidChangeContentWithContext(&delivered, struct {
+        fn listen(event: InternalModelContentChangeEvent, success: *bool) !void {
+            const changes = event.rawContentChangedEvent.changes.items;
+            try std.testing.expectEqual(2, changes.len);
+            try std.testing.expectEqualStrings("aXb", changes[0].lineChanged.detail.items);
+            try std.testing.expectEqualStrings("aXYb", changes[1].lineChanged.detail.items);
+            const first = changes[0].lineChanged.injectedText.?[0].options;
+            const second = changes[1].lineChanged.injectedText.?[0].options;
+            try std.testing.expectEqualStrings("old", first.content);
+            try std.testing.expectEqualStrings("one", first.inlineClassName.?);
+            try std.testing.expectEqualStrings("new", second.content);
+            try std.testing.expectEqualStrings("two", second.inlineClassName.?);
+            success.* = true;
+        }
+    }.listen);
+
+    model._eventEmitter.beginDeferredEmit();
+    var first = [_]IdentifiedSingleEditOperation{.init(Range.init(1, 2, 1, 2), String.initBorrowed("X"))};
+    _ = try model.applyEdits(&first, false);
+    label = "new".*;
+    class = "two".*;
+    var second = [_]IdentifiedSingleEditOperation{.init(Range.init(1, 3, 1, 3), String.initBorrowed("Y"))};
+    _ = try model.applyEdits(&second, false);
+    try std.testing.expect(!delivered);
+    model._eventEmitter.endDeferredEmit(null);
+    try std.testing.expect(delivered);
 }
 
 test "UndoRedoService.restoreSnapshot keeps the recorded elements" {
@@ -3313,7 +3375,7 @@ const DidChangeDecorationsEmitter = struct {
                 self.doFire();
             }
 
-            if (self._affectedInjectedTextLines) |set| {
+            if (self._affectedInjectedTextLines) |*set| {
                 set.deinit();
             }
             self._affectedInjectedTextLines = null;
@@ -3386,9 +3448,7 @@ pub const DidChangeContentEmitter = struct {
 
     _allocator: Allocator,
     _deferredCnt: usize,
-    // While deferred, this event owns its content change list (and the text in
-    // it) plus a copy of the raw change list. The raw change elements
-    // themselves stay borrowed from the model.
+    // The deferred event owns both lists until the last listener returns.
     _deferredEvent: ?InternalModelContentChangeEvent,
 
     pub fn init(allocator: Allocator) DidChangeContentEmitter {
@@ -3405,17 +3465,10 @@ pub const DidChangeContentEmitter = struct {
         if (self._deferredEvent) |evt| {
             var e = evt;
             self._deferredEvent = null;
-            e.contentChangedEvent.deinit();
-            e.rawContentChangedEvent.changes.deinit();
+            e.deinit(self._allocator);
         }
         self._fastEmitter.deinit();
         self._slowEmitter.deinit();
-    }
-
-    fn cloneRawChangeList(allocator: Allocator, changes: []const ModelRawChange) !ArrayList(ModelRawChange) {
-        var copy = try ArrayList(ModelRawChange).initCapacity(allocator, changes.len);
-        copy.appendSliceAssumeCapacity(changes);
-        return copy;
     }
 
     pub fn fastEvent(self: *DidChangeContentEmitter, context: anytype, callback: fn (InternalModelContentChangeEvent, @TypeOf(context)) anyerror!void) !void {
@@ -3452,35 +3505,24 @@ pub const DidChangeContentEmitter = struct {
                 self._deferredEvent = null;
                 self._fastEmitter.fire(e) catch {};
                 self._slowEmitter.fire(e) catch {};
-                e.contentChangedEvent.deinit();
-                e.rawContentChangedEvent.changes.deinit();
+                e.deinit(self._allocator);
             }
         }
     }
 
-    /// Takes ownership of `e.contentChangedEvent`. The event is released after
-    /// the listeners run, which may be deferred to the end of the outermost
-    /// deferred-emit scope. `e.rawContentChangedEvent` is borrowed.
-    pub fn fire(self: *DidChangeContentEmitter, e: InternalModelContentChangeEvent) void {
+    /// Takes ownership of both change lists and their payloads on success.
+    pub fn fire(self: *DidChangeContentEmitter, event: InternalModelContentChangeEvent) !void {
         if (self._deferredCnt > 0) {
-            var stored = e;
-            // The raw change list is owned by the model and is replaced by the
-            // next edit, while the deferred event is dispatched later. Copy
-            // the list buffer (not the elements) so the dispatch stays valid.
-            stored.rawContentChangedEvent.changes = cloneRawChangeList(
-                self._allocator,
-                e.rawContentChangedEvent.changes.items,
-            ) catch unreachable;
-            if (self._deferredEvent) |evt| {
-                self._deferredEvent = evt.merge(stored) catch unreachable;
-            } else {
-                self._deferredEvent = stored;
-            }
+            self._deferredEvent = if (self._deferredEvent) |previous|
+                try previous.merge(event, self._allocator)
+            else
+                event;
             return;
         }
+        var e = event;
+        defer e.deinit(self._allocator);
         self._fastEmitter.fire(e) catch {};
         self._slowEmitter.fire(e) catch {};
-        e.contentChangedEvent.deinit();
     }
 };
 

@@ -129,22 +129,22 @@ pub fn discover(allocator: Allocator, env: Environment) !Profile {
     profile.vscode_user_dir = try vscodeUserDir(allocator, env);
     profile.user_data_dir = try userDataDir(allocator, env);
 
-    var settings_paths = std.array_list.Managed([]const u8).init(allocator);
+    var settings_paths: std.ArrayList([]const u8) = .empty;
     errdefer freePathList(allocator, &settings_paths);
-    var keybindings_paths = std.array_list.Managed([]const u8).init(allocator);
+    var keybindings_paths: std.ArrayList([]const u8) = .empty;
     errdefer freePathList(allocator, &keybindings_paths);
 
     if (profile.vscode_user_dir) |dir| {
-        try settings_paths.append(try std.fs.path.join(allocator, &.{ dir, "settings.json" }));
-        try keybindings_paths.append(try std.fs.path.join(allocator, &.{ dir, "keybindings.json" }));
+        try settings_paths.append(allocator, try std.fs.path.join(allocator, &.{ dir, "settings.json" }));
+        try keybindings_paths.append(allocator, try std.fs.path.join(allocator, &.{ dir, "keybindings.json" }));
     }
     if (profile.user_data_dir) |dir| {
-        try settings_paths.append(try std.fs.path.join(allocator, &.{ dir, "User", "settings.json" }));
-        try keybindings_paths.append(try std.fs.path.join(allocator, &.{ dir, "User", "keybindings.json" }));
+        try settings_paths.append(allocator, try std.fs.path.join(allocator, &.{ dir, "User", "settings.json" }));
+        try keybindings_paths.append(allocator, try std.fs.path.join(allocator, &.{ dir, "User", "keybindings.json" }));
     }
 
-    profile.settings_paths = try settings_paths.toOwnedSlice();
-    profile.keybindings_paths = try keybindings_paths.toOwnedSlice();
+    profile.settings_paths = try settings_paths.toOwnedSlice(allocator);
+    profile.keybindings_paths = try keybindings_paths.toOwnedSlice(allocator);
 
     if (env.home != null or env.cli_extensions_dir != null or env.env_extensions != null or env.env_portable != null) {
         // `extensionsPath` ports the CLI/env/portable precedence upstream uses.
@@ -222,9 +222,9 @@ fn freePaths(allocator: Allocator, paths: []const []const u8) void {
     if (paths.len > 0) allocator.free(paths);
 }
 
-fn freePathList(allocator: Allocator, paths: *std.array_list.Managed([]const u8)) void {
+fn freePathList(allocator: Allocator, paths: *std.ArrayList([]const u8)) void {
     for (paths.items) |path| allocator.free(path);
-    paths.deinit();
+    paths.deinit(allocator);
 }
 
 /// Test roots are spelled the way the host spells an absolute path. The

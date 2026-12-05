@@ -183,28 +183,31 @@ const BenchEnv = struct {
 /// Generate a realistic Markdown document with headings, inline/reference/angle/HTML/auto links,
 /// inline code, fenced code blocks, GFM tables, and HTML id anchors.
 fn generateMarkdownDocument(allocator: Allocator, sections: usize, doc_index: usize, total_docs: usize) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
 
-    try out.print("# Document {d} Overview\n\n", .{doc_index});
-    try out.appendSlice("Introductory paragraph with **bold**, *italic*, `inline_code()` and a <https://example.com/guide> autolink.\n\n");
+    try out.print(allocator, "# Document {d} Overview\n\n", .{doc_index});
+    try out.appendSlice(allocator, "Introductory paragraph with **bold**, *italic*, `inline_code()` and a <https://example.com/guide> autolink.\n\n");
 
     for (0..sections) |i| {
         const next_doc = (doc_index + 1) % @max(total_docs, 1);
         const prev_section = if (i > 0) i - 1 else 0;
-        try out.print("## Section {d} Topic Alpha\n\n", .{i});
+        try out.print(allocator, "## Section {d} Topic Alpha\n\n", .{i});
         try out.print(
+            allocator,
             "See [prev section](#section-{d}-topic-alpha), [sibling doc](./doc-{d}.md#section-{d}-topic-alpha), " ++
                 "and [reference link][ref-{d}] plus ![diagram](./assets/img-{d}.png).\n\n",
             .{ prev_section, next_doc, i % 10, i, i % 8 },
         );
         try out.print(
+            allocator,
             "Also check <a href=\"./doc-{d}.md#anchor-{d}\">HTML link</a> and <span id=\"anchor-{d}\">Anchor {d}</span> " ++
                 "with `ignored [link](#fake)` inside code.\n\n",
             .{ next_doc, i % 10, i, i },
         );
         if (i % 4 == 0) {
             try out.appendSlice(
+                allocator,
                 "| Column A | Column B | Link |\n" ++
                     "| --- | --- | --- |\n" ++
                     "| `a \\| b` | value | [ext](https://example.org/docs) |\n\n",
@@ -212,6 +215,7 @@ fn generateMarkdownDocument(allocator: Allocator, sections: usize, doc_index: us
         }
         if (i % 5 == 0) {
             try out.appendSlice(
+                allocator,
                 "```zig\n" ++
                     "const x = \"[not a link](foo.md)\";\n" ++
                     "// # Not a heading\n" ++
@@ -224,10 +228,10 @@ fn generateMarkdownDocument(allocator: Allocator, sections: usize, doc_index: us
     var rev = sections;
     while (rev > 0) {
         rev -= 1;
-        try out.print("[ref-{d}]: <https://example.com/ref/{d}> \"Reference {d}\"\n", .{ rev, rev, rev });
+        try out.print(allocator, "[ref-{d}]: <https://example.com/ref/{d}> \"Reference {d}\"\n", .{ rev, rev, rev });
     }
-    try out.appendSlice("[unused-def-1]: https://unused.example.com/one\n");
-    return out.toOwnedSlice();
+    try out.appendSlice(allocator, "[unused-def-1]: https://unused.example.com/one\n");
+    return out.toOwnedSlice(allocator);
 }
 
 const BenchWorkspace = struct {

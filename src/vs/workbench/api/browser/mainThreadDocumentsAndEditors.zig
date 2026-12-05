@@ -423,7 +423,7 @@ const MirroredDocument = struct {
     retained: bool,
     copy: WorkingCopy,
     key: []const u8,
-    lines: std.array_list.Managed([]u8),
+    lines: std.ArrayList([]u8),
     eol: EOL,
     content_listener: ?usize = null,
     language_listener: ?usize = null,
@@ -437,7 +437,7 @@ const MirroredDocument = struct {
             a.destroy(self);
             return err;
         };
-        self.* = .{ .owner = owner, .document = document, .retained = retained, .copy = text_file_model.workingCopyInterface(document), .key = owned, .lines = .init(a), .eol = document.model.getEOL() };
+        self.* = .{ .owner = owner, .document = document, .retained = retained, .copy = text_file_model.workingCopyInterface(document), .key = owned, .lines = .empty, .eol = document.model.getEOL() };
         if (retained) self.document.retain();
         errdefer self.deinit();
         self.lines = try captureLines(a, document.model);
@@ -529,20 +529,20 @@ const MirroredDocument = struct {
     }
 };
 
-pub fn freeLines(allocator: Allocator, lines: *std.array_list.Managed([]u8)) void {
+pub fn freeLines(allocator: Allocator, lines: *std.ArrayList([]u8)) void {
     for (lines.items) |line| allocator.free(line);
-    lines.deinit();
+    lines.deinit(allocator);
 }
 
-pub fn captureLines(allocator: Allocator, model: *TextModel) !std.array_list.Managed([]u8) {
-    var lines = std.array_list.Managed([]u8).init(allocator);
+pub fn captureLines(allocator: Allocator, model: *TextModel) !std.ArrayList([]u8) {
+    var lines: std.ArrayList([]u8) = .empty;
     errdefer freeLines(allocator, &lines);
     for (1..model.getLineCount() + 1) |number| {
         var content = try model.getLineContent(number);
         defer content.deinit();
         const copy = try allocator.dupe(u8, content.items);
         errdefer allocator.free(copy);
-        try lines.append(copy);
+        try lines.append(allocator, copy);
     }
     return lines;
 }
@@ -558,32 +558,32 @@ fn offsetForLines(lines: []const []u8, line: usize, utf16_column: usize, eol_wid
     return offset + utf16_column -| 1;
 }
 
-pub fn applyLineChange(allocator: Allocator, lines: *std.array_list.Managed([]u8), range: @import("../../../editor/common/core/range.zig").Range, text: []const u8) !void {
+pub fn applyLineChange(allocator: Allocator, lines: *std.ArrayList([]u8), range: @import("../../../editor/common/core/range.zig").Range, text: []const u8) !void {
     const start = range.startLineNumber;
     const end = range.endLineNumber;
     if (start < 1 or end < start or end > lines.items.len) return error.InvalidChange;
     const start_column = @min(@max(range.startColumn, 1), lines.items[start - 1].len + 1);
     const end_column = @min(@max(range.endColumn, 1), lines.items[end - 1].len + 1);
-    var segment = std.array_list.Managed(u8).init(allocator);
-    defer segment.deinit();
-    try segment.appendSlice(lines.items[start - 1][0 .. start_column - 1]);
-    try segment.appendSlice(text);
-    try segment.appendSlice(lines.items[end - 1][end_column - 1 ..]);
-    var replacement = std.array_list.Managed([]u8).init(allocator);
+    var segment: std.ArrayList(u8) = .empty;
+    defer segment.deinit(allocator);
+    try segment.appendSlice(allocator, lines.items[start - 1][0 .. start_column - 1]);
+    try segment.appendSlice(allocator, text);
+    try segment.appendSlice(allocator, lines.items[end - 1][end_column - 1 ..]);
+    var replacement: std.ArrayList([]u8) = .empty;
     errdefer freeLines(allocator, &replacement);
     var split = std.mem.splitScalar(u8, segment.items, '\n');
     while (split.next()) |line| {
         const content = if (split.peek() != null and std.mem.endsWith(u8, line, "\r")) line[0 .. line.len - 1] else line;
         const copy = try allocator.dupe(u8, content);
         errdefer allocator.free(copy);
-        try replacement.append(copy);
+        try replacement.append(allocator, copy);
     }
     const count = end - start + 1;
     const removed = try allocator.dupe([]u8, lines.items[start - 1 .. end]);
     defer allocator.free(removed);
-    try lines.replaceRange(start - 1, count, replacement.items);
+    try lines.replaceRange(allocator, start - 1, count, replacement.items);
     for (removed) |line| allocator.free(line);
-    replacement.deinit();
+    replacement.deinit(allocator);
 }
 
 test "documentsAndEditors: diff model resources survive editor focus changes and mirror nonfocused edits" {

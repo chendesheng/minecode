@@ -14,38 +14,38 @@ fn parseToStr(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     var parser = Parser.init(arena.allocator(), .{});
     defer parser.deinit();
 
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     if (try parser.parse(input)) |expr| {
         const serialized = try expr.serialize(allocator);
         defer allocator.free(serialized);
-        try result.appendSlice(serialized);
-        return result.toOwnedSlice();
+        try result.appendSlice(allocator, serialized);
+        return result.toOwnedSlice(allocator);
     }
 
     const lexing_errors = parser.lexingErrors();
     const parsing_errors = parser.parsingErrors();
     if (lexing_errors.len > 0) {
-        try result.appendSlice("Lexing errors:\n\n");
+        try result.appendSlice(allocator, "Lexing errors:\n\n");
         for (lexing_errors) |entry| {
-            try result.appendSlice("Unexpected token '");
-            try result.appendSlice(entry.lexeme);
-            try result.print("' at offset {d}. ", .{entry.offset});
-            if (entry.additional_info) |info| try result.appendSlice(info);
-            try result.append('\n');
+            try result.appendSlice(allocator, "Unexpected token '");
+            try result.appendSlice(allocator, entry.lexeme);
+            try result.print(allocator, "' at offset {d}. ", .{entry.offset});
+            if (entry.additional_info) |info| try result.appendSlice(allocator, info);
+            try result.append(allocator, '\n');
         }
     }
     if (parsing_errors.len > 0) {
-        if (lexing_errors.len > 0) try result.appendSlice("\n --- \n");
-        try result.appendSlice("Parsing errors:\n\n");
+        if (lexing_errors.len > 0) try result.appendSlice(allocator, "\n --- \n");
+        try result.appendSlice(allocator, "Parsing errors:\n\n");
         for (parsing_errors) |entry| {
-            try result.appendSlice("Unexpected '");
-            try result.appendSlice(entry.lexeme);
-            try result.print("' at offset {d}.\n", .{entry.offset});
+            try result.appendSlice(allocator, "Unexpected '");
+            try result.appendSlice(allocator, entry.lexeme);
+            try result.print(allocator, "' at offset {d}.\n", .{entry.offset});
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn expectParse(input: []const u8, expected: []const u8) !void {

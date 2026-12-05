@@ -53,7 +53,6 @@ const WordHighlighterContribution = @import("../vs/editor/contrib/wordHighlighte
 const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 const WordBasedCompletionProvider = @import("../vs/editor/contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
 const TuiHoverProvider = @import("../vs/editor/contrib/hover/browser/terminalHoverProvider.zig").TuiHoverProvider;
-const ArrayList = std.array_list.Managed;
 
 /// Process-wide `std.log` sink. The TUI owns the terminal, so engine
 /// diagnostics (libghostty-vt's parser included) must never reach stderr while
@@ -191,9 +190,9 @@ fn workspaceStoragePath(
     return @import("workspaceStorage.zig").statePath(allocator, io, profile, workspace_folders.items, session_path, "state.vscdb");
 }
 
-fn appendDefaultPath(paths: *ArrayList([]const u8), session_path: ?[]const u8) !void {
+fn appendDefaultPath(allocator: std.mem.Allocator, paths: *std.ArrayList([]const u8), session_path: ?[]const u8) !void {
     if (paths.items.len != 0 or session_path != null) return;
-    try paths.append(".");
+    try paths.append(allocator, ".");
 }
 
 /// `--goto` operands are already syntax-checked by argvHelper; this applies
@@ -215,7 +214,7 @@ fn openGotoPath(allocator: std.mem.Allocator, workbench: *Workbench, path: []con
 /// Splits the command-line paths into workspace folders (existing directories)
 /// and files. A path that does not exist stays a file so opening it reports
 /// the missing-file error instead of silently becoming a folder.
-fn classifyPaths(allocator: std.mem.Allocator, io: Io, cwd_path: []const u8, paths: []const []const u8, folders: *ArrayList([]u8), files: *ArrayList([]const u8)) !void {
+fn classifyPaths(allocator: std.mem.Allocator, io: Io, cwd_path: []const u8, paths: []const []const u8, folders: *std.ArrayList([]u8), files: *std.ArrayList([]const u8)) !void {
     const cwd = Io.Dir.cwd();
     for (paths) |path| {
         const stat = cwd.statFile(io, path, .{}) catch |err| switch (err) {
@@ -224,11 +223,11 @@ fn classifyPaths(allocator: std.mem.Allocator, io: Io, cwd_path: []const u8, pat
         };
         if (stat) |info| {
             if (info.kind == .directory) {
-                try folders.append(try std.fs.path.resolveAlloc(allocator, &.{ cwd_path, path }));
+                try folders.append(allocator, try std.fs.path.resolveAlloc(allocator, &.{ cwd_path, path }));
                 continue;
             }
         }
-        try files.append(path);
+        try files.append(allocator, path);
     }
 }
 
@@ -267,21 +266,21 @@ test "app: Ghostty and Rex environments enable Unicode placeholders" {
 }
 
 test "app: a path-less command line opens the current directory" {
-    var paths = ArrayList([]const u8).init(std.testing.allocator);
-    defer paths.deinit();
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
 
-    try appendDefaultPath(&paths, null);
+    try appendDefaultPath(std.testing.allocator, &paths, null);
     try std.testing.expectEqual(@as(usize, 1), paths.items.len);
     try std.testing.expectEqualStrings(".", paths.items[0]);
 
     // An explicit path is never replaced.
-    try appendDefaultPath(&paths, null);
+    try appendDefaultPath(std.testing.allocator, &paths, null);
     try std.testing.expectEqual(@as(usize, 1), paths.items.len);
 
     // `--session` supplies its own editor group even without a path.
-    var session_paths = ArrayList([]const u8).init(std.testing.allocator);
-    defer session_paths.deinit();
-    try appendDefaultPath(&session_paths, "session.json");
+    var session_paths: std.ArrayList([]const u8) = .empty;
+    defer session_paths.deinit(std.testing.allocator);
+    try appendDefaultPath(std.testing.allocator, &session_paths, "session.json");
     try std.testing.expectEqual(@as(usize, 0), session_paths.items.len);
 }
 
@@ -292,17 +291,17 @@ test "app: a path-less command line resolves the current directory as a folder" 
     const cwd_path = cwd_buffer[0..cwd_len];
     try std.testing.expect(cwd_len != 0);
 
-    var paths = ArrayList([]const u8).init(std.testing.allocator);
-    defer paths.deinit();
-    try appendDefaultPath(&paths, null);
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
+    try appendDefaultPath(std.testing.allocator, &paths, null);
 
-    var folders = ArrayList([]u8).init(std.testing.allocator);
+    var folders: std.ArrayList([]u8) = .empty;
     defer {
         for (folders.items) |folder| std.testing.allocator.free(folder);
-        folders.deinit();
+        folders.deinit(std.testing.allocator);
     }
-    var files = ArrayList([]const u8).init(std.testing.allocator);
-    defer files.deinit();
+    var files: std.ArrayList([]const u8) = .empty;
+    defer files.deinit(std.testing.allocator);
 
     try classifyPaths(std.testing.allocator, io, cwd_path, paths.items, &folders, &files);
     try std.testing.expectEqual(@as(usize, 1), folders.items.len);
@@ -319,9 +318,9 @@ const ProbeHost = struct {
 
     fn read(context: *anyopaque, allocator: std.mem.Allocator, buffer: *std.ArrayList(u8)) anyerror!void {
         const self: *ProbeHost = @ptrCast(@alignCast(context));
-        var bytes = std.array_list.Managed(u8).init(allocator);
-        defer bytes.deinit();
-        const read_bytes = try tui.readFd(self.io, 0, &bytes);
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(allocator);
+        const read_bytes = try tui.readFd(allocator, self.io, 0, &bytes);
         try buffer.appendSlice(allocator, read_bytes);
     }
 };
@@ -353,9 +352,9 @@ pub fn main(init: std.process.Init) !u8 {
     var argument_iterator = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
     defer argument_iterator.deinit();
     _ = argument_iterator.next();
-    var raw_args = ArrayList([]const u8).init(allocator);
-    defer raw_args.deinit();
-    while (argument_iterator.next()) |arg| try raw_args.append(arg);
+    var raw_args: std.ArrayList([]const u8) = .empty;
+    defer raw_args.deinit(allocator);
+    while (argument_iterator.next()) |arg| try raw_args.append(allocator, arg);
 
     // Standard streams remain available until the TUI takes over the
     // alternate screen. `--help`, `--version` and headless extension commands
@@ -447,23 +446,23 @@ pub fn main(init: std.process.Init) !u8 {
         try streams.stderr.print("Usage: minecode [options] [paths...]\n", .{});
         return 0;
     }
-    var paths = ArrayList([]const u8).init(allocator);
-    defer paths.deinit();
-    try paths.appendSlice(args.positionals);
-    try appendDefaultPath(&paths, args.session);
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(allocator);
+    try paths.appendSlice(allocator, args.positionals);
+    try appendDefaultPath(allocator, &paths, args.session);
     infoLog(log_service, "starting: preview={} session={s} paths={d}", .{
         args.preview,
         args.session orelse "-",
         paths.items.len,
     });
 
-    var folders = ArrayList([]u8).init(allocator);
+    var folders: std.ArrayList([]u8) = .empty;
     defer {
         for (folders.items) |folder| allocator.free(folder);
-        folders.deinit();
+        folders.deinit(allocator);
     }
-    var files = ArrayList([]const u8).init(allocator);
-    defer files.deinit();
+    var files: std.ArrayList([]const u8) = .empty;
+    defer files.deinit(allocator);
 
     const cwd = Io.Dir.cwd();
     var cwd_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -1451,8 +1450,8 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
     try syncCursor(out, view);
     try out.flush();
 
-    var input_buffer = try ArrayList(u8).initCapacity(allocator, 256);
-    defer input_buffer.deinit();
+    var input_buffer = try std.ArrayList(u8).initCapacity(allocator, 256);
+    defer input_buffer.deinit(allocator);
 
     while (true) {
         const ready = try tui.pollInput(250);
@@ -1478,7 +1477,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
 
         if (!ready) continue;
 
-        const bytes = try tui.readFd(io, 0, &input_buffer);
+        const bytes = try tui.readFd(allocator, io, 0, &input_buffer);
         const decoded = try ui.input.decodeWithRemainder(allocator, bytes);
         var events = decoded.items;
         defer events.deinit(allocator);

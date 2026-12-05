@@ -493,10 +493,10 @@ pub const MdPathCompletionProvider = struct {
                 if (!is_header_in_current_document and path.len > 0) {
                     const detail = switch (entry) {
                         .header => |header| blk: {
-                            var declaration = std.array_list.Managed(u8).init(arena);
-                            for (0..header.level) |_| try declaration.append('#');
-                            try declaration.append(' ');
-                            try declaration.appendSlice(header.text);
+                            var declaration: std.ArrayList(u8) = .empty;
+                            for (0..header.level) |_| try declaration.append(arena, '#');
+                            try declaration.append(arena, ' ');
+                            try declaration.appendSlice(arena, header.text);
                             break :blk try std.fmt.allocPrint(arena, "Link to '{s}' in '{s}'", .{ declaration.items, path });
                         },
                         .html_id => |html_id| try std.fmt.allocPrint(arena, "Link to HTML id '{s}' in '{s}'", .{ html_id.text, path }),
@@ -526,10 +526,10 @@ pub const MdPathCompletionProvider = struct {
 
         switch (entry) {
             .header => |header| {
-                var declaration = std.array_list.Managed(u8).init(arena);
-                for (0..header.level) |_| try declaration.append('#');
-                try declaration.append(' ');
-                try declaration.appendSlice(header.text);
+                var declaration: std.ArrayList(u8) = .empty;
+                for (0..header.level) |_| try declaration.append(arena, '#');
+                try declaration.append(arena, ' ');
+                try declaration.appendSlice(arena, header.text);
                 const detail = try std.fmt.allocPrint(arena, "Link to '{s}'", .{declaration.items});
                 return makeItem(
                     self.allocator,
@@ -640,22 +640,22 @@ pub const MdPathCompletionProvider = struct {
         resource: URI,
         stat: workspace_mod.FileStat,
     ) ![]const u8 {
-        var documentation = std.array_list.Managed(u8).init(arena);
+        var documentation: std.ArrayList(u8) = .empty;
         if (stat.is_directory) {
             const text = try std.fmt.allocPrint(arena, "{s}/", .{resource.path});
-            try appendInlineCode(&documentation, text);
+            try appendInlineCode(arena, &documentation, text);
         } else {
             try appendCodeLink(arena, &documentation, resource);
             const extension = uri_mod.extname(resource);
             if (config_mod.isImageFileExtension(self.configuration, extension)) {
-                try documentation.appendSlice("\n\n");
+                try documentation.appendSlice(arena, "\n\n");
                 try appendImageLink(arena, &documentation, resource, "Linked image", 300);
             } else if (std.ascii.eqlIgnoreCase(stripExtensionDot(extension), "mp4")) {
-                try documentation.appendSlice("\n\n");
+                try documentation.appendSlice(arena, "\n\n");
                 try appendVideo(arena, &documentation, resource, 300);
             }
         }
-        return documentation.toOwnedSlice();
+        return documentation.toOwnedSlice(arena);
     }
 
     fn normalizeFileNameCompletion(
@@ -680,12 +680,12 @@ pub const MdPathCompletionProvider = struct {
         _ = self;
         // If the path has a literal `%` in it, encode it to prevent it being
         // incorrectly decoded.
-        var percent_encoded = std.array_list.Managed(u8).init(arena);
+        var percent_encoded: std.ArrayList(u8) = .empty;
         for (name) |byte| {
             if (byte == '%') {
-                try percent_encoded.appendSlice("%25");
+                try percent_encoded.appendSlice(arena, "%25");
             } else {
-                try percent_encoded.append(byte);
+                try percent_encoded.append(arena, byte);
             }
         }
         const value = percent_encoded.items;
@@ -1245,21 +1245,21 @@ fn isJsWhitespace(byte: u8) bool {
 /// Strict `decodeURIComponent`: a malformed escape makes the whole decode fail,
 /// in which case the original string is returned like the upstream try/catch.
 fn tryDecodeUriComponent(arena: Allocator, text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
+    var out: std.ArrayList(u8) = .empty;
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '%') {
             if (index + 2 >= text.len) return arena.dupe(u8, text);
             const high = std.fmt.charToDigit(text[index + 1], 16) catch return arena.dupe(u8, text);
             const low = std.fmt.charToDigit(text[index + 2], 16) catch return arena.dupe(u8, text);
-            try out.append(@intCast(high * 16 + low));
+            try out.append(arena, @intCast(high * 16 + low));
             index += 3;
             continue;
         }
-        try out.append(text[index]);
+        try out.append(arena, text[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 fn replaceAll(
@@ -1269,18 +1269,18 @@ fn replaceAll(
 ) ![]const u8 {
     var current: []const u8 = text;
     for (replacements) |replacement| {
-        var out = std.array_list.Managed(u8).init(arena);
+        var out: std.ArrayList(u8) = .empty;
         var index: usize = 0;
         while (index < current.len) {
             if (std.mem.startsWith(u8, current[index..], replacement[0])) {
-                try out.appendSlice(replacement[1]);
+                try out.appendSlice(arena, replacement[1]);
                 index += replacement[0].len;
             } else {
-                try out.append(current[index]);
+                try out.append(arena, current[index]);
                 index += 1;
             }
         }
-        current = try out.toOwnedSlice();
+        current = try out.toOwnedSlice(arena);
     }
     return current;
 }
@@ -1299,7 +1299,7 @@ fn fileNameExtension(name: []const u8) []const u8 {
 
 // ─── Documentation builders (util/mdBuilder + util/media subset) ────────────
 
-fn appendInlineCode(out: *std.array_list.Managed(u8), text: []const u8) !void {
+fn appendInlineCode(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
     var longest: usize = 0;
     var index: usize = 0;
     while (index < text.len) {
@@ -1313,68 +1313,68 @@ fn appendInlineCode(out: *std.array_list.Managed(u8), text: []const u8) !void {
         index += run;
     }
     const backticks = longest + 1;
-    for (0..backticks) |_| try out.append('`');
-    try out.appendSlice(text);
-    for (0..backticks) |_| try out.append('`');
+    for (0..backticks) |_| try out.append(list_allocator, '`');
+    try out.appendSlice(list_allocator, text);
+    for (0..backticks) |_| try out.append(list_allocator, '`');
 }
 
-fn appendCodeLink(arena: Allocator, out: *std.array_list.Managed(u8), uri: URI) !void {
+fn appendCodeLink(arena: Allocator, out: *std.ArrayList(u8), uri: URI) !void {
     const path = try uri.toString(arena);
-    try out.append('[');
-    try appendInlineCode(out, uri.path);
-    try out.appendSlice("](");
+    try out.append(arena, '[');
+    try appendInlineCode(arena, out, uri.path);
+    try out.appendSlice(arena, "](");
     try appendBracketPath(arena, out, path);
-    try out.append(')');
+    try out.append(arena, ')');
 }
 
 fn appendImageLink(
     arena: Allocator,
-    out: *std.array_list.Managed(u8),
+    out: *std.ArrayList(u8),
     uri: URI,
     alt: []const u8,
     width: usize,
 ) !void {
     const path = try uri.toString(arena);
-    try out.appendSlice("[![");
-    try out.appendSlice(alt);
-    try out.appendSlice("](");
+    try out.appendSlice(arena, "[![");
+    try out.appendSlice(arena, alt);
+    try out.appendSlice(arena, "](");
     try appendBracketPath(arena, out, path);
-    try out.appendSlice("|width=");
-    try out.appendSlice(try std.fmt.allocPrint(arena, "{d}", .{width}));
-    try out.appendSlice(")](");
+    try out.appendSlice(arena, "|width=");
+    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{width}));
+    try out.appendSlice(arena, ")](");
     try appendBracketPath(arena, out, path);
-    try out.append(')');
+    try out.append(arena, ')');
 }
 
 fn appendVideo(
     arena: Allocator,
-    out: *std.array_list.Managed(u8),
+    out: *std.ArrayList(u8),
     uri: URI,
     width: usize,
 ) !void {
     const path = try uri.toString(arena);
-    try out.appendSlice("<video width=\"");
-    try out.appendSlice(try std.fmt.allocPrint(arena, "{d}", .{width}));
-    try out.appendSlice("\" src=\"");
+    try out.appendSlice(arena, "<video width=\"");
+    try out.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{width}));
+    try out.appendSlice(arena, "\" src=\"");
     for (path) |byte| {
         switch (byte) {
-            '"' => try out.appendSlice("&quot;"),
-            '&' => try out.appendSlice("&amp;"),
-            '<' => try out.appendSlice("&lt;"),
-            '>' => try out.appendSlice("&gt;"),
-            else => try out.append(byte),
+            '"' => try out.appendSlice(arena, "&quot;"),
+            '&' => try out.appendSlice(arena, "&amp;"),
+            '<' => try out.appendSlice(arena, "&lt;"),
+            '>' => try out.appendSlice(arena, "&gt;"),
+            else => try out.append(arena, byte),
         }
     }
-    try out.appendSlice("\" autoplay loop controls muted></video>");
+    try out.appendSlice(arena, "\" autoplay loop controls muted></video>");
 }
 
-fn appendBracketPath(arena: Allocator, out: *std.array_list.Managed(u8), path: []const u8) !void {
+fn appendBracketPath(arena: Allocator, out: *std.ArrayList(u8), path: []const u8) !void {
     if (md_links.needsAngleBracketLink(path)) {
-        try out.append('<');
-        try out.appendSlice(try md_links.escapeForAngleBracketLink(arena, path));
-        try out.append('>');
+        try out.append(arena, '<');
+        try out.appendSlice(arena, try md_links.escapeForAngleBracketLink(arena, path));
+        try out.append(arena, '>');
     } else {
-        try out.appendSlice(path);
+        try out.appendSlice(arena, path);
     }
 }
 

@@ -576,8 +576,8 @@ pub const TerminalLabelComputer = struct {
             break :blk "";
         } else "";
 
-        var out: std.array_list.Managed(u8) = .init(allocator);
-        defer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(allocator);
         var pending_separator = false;
         var i: usize = 0;
         while (i < label_template.len) {
@@ -589,18 +589,18 @@ pub const TerminalLabelComputer = struct {
                     } else {
                         const value = templateVariable(instance, name, cwd, cwd_folder);
                         if (value.len > 0) {
-                            if (pending_separator) try out.appendSlice(self.separator);
+                            if (pending_separator) try out.appendSlice(allocator, self.separator);
                             pending_separator = false;
-                            try out.appendSlice(value);
+                            try out.appendSlice(allocator, value);
                         }
                     }
                     i = end + 1;
                     continue;
                 }
             }
-            if (pending_separator) try out.appendSlice(self.separator);
+            if (pending_separator) try out.appendSlice(allocator, self.separator);
             pending_separator = false;
-            try out.append(label_template[i]);
+            try out.append(allocator, label_template[i]);
             i += 1;
         }
         const sanitized = try sanitize(allocator, out.items);
@@ -623,13 +623,13 @@ fn templateVariable(instance: *const TerminalInstance, name: []const u8, cwd: []
 }
 
 fn sanitize(allocator: Allocator, value: []const u8) ![]u8 {
-    var out: std.array_list.Managed(u8) = .init(allocator);
-    defer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
     for (value) |ch| {
         if (ch == '\n' or ch == '\r' or ch == '\t') continue;
-        try out.append(ch);
+        try out.append(allocator, ch);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "TerminalLabelComputer: process/cwd/workspace templates" {

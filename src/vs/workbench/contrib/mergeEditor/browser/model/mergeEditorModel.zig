@@ -1006,28 +1006,28 @@ pub const MergeEditorModel = struct {
             input2_lines.deinit();
         }
 
-        var result_lines = ArrayList([]const u8).init(self.allocator);
-        defer result_lines.deinit();
+        var result_lines: std.ArrayList([]const u8) = .empty;
+        defer result_lines.deinit(self.allocator);
 
         var base_start_line_number: usize = 1;
         for (self.modifiedBaseRanges()) |*base_range| {
-            try appendLinesToResult(&result_lines, base_lines.items, MergeEditorLineRange.fromLineNumbers(
+            try appendLinesToResult(self.allocator, &result_lines, base_lines.items, MergeEditorLineRange.fromLineNumbers(
                 base_start_line_number,
                 base_range.base_range.startLineNumber,
             ));
             base_start_line_number = base_range.base_range.endLineNumberExclusive;
 
             if (base_range.input1_diffs.len == 0) {
-                try appendLinesToResult(&result_lines, input2_lines.items, base_range.input2_range);
+                try appendLinesToResult(self.allocator, &result_lines, input2_lines.items, base_range.input2_range);
             } else if (base_range.input2_diffs.len == 0) {
-                try appendLinesToResult(&result_lines, input1_lines.items, base_range.input1_range);
+                try appendLinesToResult(self.allocator, &result_lines, input1_lines.items, base_range.input1_range);
             } else if (base_range.is_equal_change) {
-                try appendLinesToResult(&result_lines, input1_lines.items, base_range.input1_range);
+                try appendLinesToResult(self.allocator, &result_lines, input1_lines.items, base_range.input1_range);
             } else {
-                try appendLinesToResult(&result_lines, base_lines.items, base_range.base_range);
+                try appendLinesToResult(self.allocator, &result_lines, base_lines.items, base_range.base_range);
             }
         }
-        try appendLinesToResult(&result_lines, base_lines.items, MergeEditorLineRange.fromLineNumbers(
+        try appendLinesToResult(self.allocator, &result_lines, base_lines.items, MergeEditorLineRange.fromLineNumbers(
             base_start_line_number,
             base_lines.items.len + 1,
         ));
@@ -1373,8 +1373,8 @@ pub const MergeEditorModel = struct {
             input2_lines.deinit();
         }
 
-        var output_lines = ArrayList([]const u8).init(self.allocator);
-        defer output_lines.deinit();
+        var output_lines: std.ArrayList([]const u8) = .empty;
+        defer output_lines.deinit(self.allocator);
 
         var result_start_line_number: usize = 1;
         for (self.modifiedBaseRangesMutable()) |*range| {
@@ -1382,35 +1382,35 @@ pub const MergeEditorModel = struct {
             if (data.handledValue()) continue;
             const result_range = self.result_text_model_diffs.getResultLineRange(range.base_range, null);
 
-            try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
+            try appendLinesToResult(self.allocator, &output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
                 result_start_line_number,
                 @max(result_start_line_number, result_range.startLineNumber),
             ));
             result_start_line_number = result_range.endLineNumberExclusive;
 
-            try output_lines.append("<<<<<<<");
+            try output_lines.append(self.allocator, "<<<<<<<");
             if (data.accepted.get().kind == .unrecognized) {
                 // to prevent loss of data, use modified result as "ours"
-                try appendLinesToResult(&output_lines, result_lines.items, result_range);
+                try appendLinesToResult(self.allocator, &output_lines, result_lines.items, result_range);
             } else {
-                try appendLinesToResult(&output_lines, input1_lines.items, range.input1_range);
+                try appendLinesToResult(self.allocator, &output_lines, input1_lines.items, range.input1_range);
             }
-            try output_lines.append("=======");
-            try appendLinesToResult(&output_lines, input2_lines.items, range.input2_range);
-            try output_lines.append(">>>>>>>");
+            try output_lines.append(self.allocator, "=======");
+            try appendLinesToResult(self.allocator, &output_lines, input2_lines.items, range.input2_range);
+            try output_lines.append(self.allocator, ">>>>>>>");
         }
-        try appendLinesToResult(&output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
+        try appendLinesToResult(self.allocator, &output_lines, result_lines.items, MergeEditorLineRange.fromLineNumbers(
             result_start_line_number,
             result_lines.items.len + 1,
         ));
 
-        var text = ArrayList(u8).init(self.allocator);
-        errdefer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(self.allocator);
         for (output_lines.items, 0..) |line, i| {
-            if (i > 0) try text.append('\n');
-            try text.appendSlice(line);
+            if (i > 0) try text.append(self.allocator, '\n');
+            try text.appendSlice(self.allocator, line);
         }
-        return String.initOwned(text);
+        return String.initOwned(self.allocator, text);
     }
 
     pub fn findModifiedBaseRangesInRange(
@@ -1598,27 +1598,28 @@ pub const MergeEditorModel = struct {
 };
 
 fn appendLinesToResult(
-    result_lines: *ArrayList([]const u8),
+    allocator: Allocator,
+    result_lines: *std.ArrayList([]const u8),
     source: []const String,
     line_range: MergeEditorLineRange,
 ) !void {
     var i = line_range.startLineNumber;
     while (i < line_range.endLineNumberExclusive) : (i += 1) {
         if (i >= 1 and i <= source.len) {
-            try result_lines.append(source[i - 1].items);
+            try result_lines.append(allocator, source[i - 1].items);
         }
     }
 }
 
 fn joinLinesWithEol(allocator: Allocator, lines: []const []const u8, eol: EOL) !String {
     const separator = if (eol == .CRLF) "\r\n" else "\n";
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     for (lines, 0..) |line, i| {
-        if (i > 0) try text.appendSlice(separator);
-        try text.appendSlice(line);
+        if (i > 0) try text.appendSlice(allocator, separator);
+        try text.appendSlice(allocator, line);
     }
-    return String.initOwned(text);
+    return String.initOwned(allocator, text);
 }
 
 fn lineArraysEqual(a: []const []const u8, b: []const []const u8) bool {

@@ -43,19 +43,19 @@ fn rangeExtends(extending: Range, range_to_extend: Range) bool {
 }
 
 fn normalizeEol(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
-    var result = try std.array_list.Managed(u8).initCapacity(allocator, text.len);
-    errdefer result.deinit();
+    var result = try std.ArrayList(u8).initCapacity(allocator, text.len);
+    errdefer result.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '\r' and index + 1 < text.len and text[index + 1] == '\n') {
-            try result.append('\n');
+            try result.append(allocator, '\n');
             index += 2;
         } else {
-            try result.append(text[index]);
+            try result.append(allocator, text[index]);
             index += 1;
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "singleTextRemoveCommonPrefix removes the matching prefix" {

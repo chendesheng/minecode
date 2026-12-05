@@ -16,7 +16,7 @@ pub const Action = enum { none, close, save };
 pub const ArrayEditor = struct {
     allocator: Allocator,
     key: []const u8,
-    items: std.array_list.Managed([]u8),
+    items: std.ArrayList([]u8),
     selected: usize = 0,
     editing_item: bool = false,
     input: ui.InputBox,
@@ -29,17 +29,17 @@ pub const ArrayEditor = struct {
         self.* = .{
             .allocator = allocator,
             .key = key,
-            .items = std.array_list.Managed([]u8).init(allocator),
+            .items = .empty,
             .input = ui.InputBox.init(allocator),
         };
         if (value) |raw| {
             if (raw.* == .array) {
                 for (raw.array.items) |item| {
                     switch (item) {
-                        .string => |entry| try self.items.append(try allocator.dupe(u8, entry)),
-                        .integer => |number| try self.items.append(try std.fmt.allocPrint(allocator, "{d}", .{number})),
-                        .float => |number| try self.items.append(try std.fmt.allocPrint(allocator, "{d}", .{number})),
-                        .bool => |inner| try self.items.append(try allocator.dupe(u8, if (inner) "true" else "false")),
+                        .string => |entry| try self.items.append(self.allocator, try allocator.dupe(u8, entry)),
+                        .integer => |number| try self.items.append(self.allocator, try std.fmt.allocPrint(allocator, "{d}", .{number})),
+                        .float => |number| try self.items.append(self.allocator, try std.fmt.allocPrint(allocator, "{d}", .{number})),
+                        .bool => |inner| try self.items.append(self.allocator, try allocator.dupe(u8, if (inner) "true" else "false")),
                         else => {},
                     }
                 }
@@ -51,7 +51,7 @@ pub const ArrayEditor = struct {
 
     pub fn deinit(self: *ArrayEditor) void {
         for (self.items.items) |item| self.allocator.free(item);
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         self.input.deinit();
         self.allocator.destroy(self);
     }
@@ -97,7 +97,7 @@ pub const ArrayEditor = struct {
             },
             .enter => {
                 if (self.selected >= self.items.items.len) {
-                    try self.items.append(try self.allocator.dupe(u8, ""));
+                    try self.items.append(self.allocator, try self.allocator.dupe(u8, ""));
                 }
                 self.editing_item = true;
                 self.input.focused = true;

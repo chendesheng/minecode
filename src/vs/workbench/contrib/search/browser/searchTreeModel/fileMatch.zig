@@ -120,7 +120,7 @@ pub const FileMatch = struct {
         const query = self.parent_folder.query;
         const separators = if (query.is_word_match) @constCast(@as([]const u8, DefaultWordSeparators)) else null;
         var found = try model.findMatches(query.pattern, null, query.is_regex, query.is_case_sensitive, separators, false, query.max_results);
-        defer found.deinit();
+        defer found.deinit(model.getAllocator());
         const raw = try helpers.editorMatchesToTextSearchResults(self.allocator, found.items, model, query.preview);
         defer {
             for (raw) |*item| item.deinit();

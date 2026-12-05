@@ -135,7 +135,7 @@ pub const EditStackElement = union(enum) {
         }
     }
 
-    pub fn toString(self: EditStackElement) !ArrayList(u8) {
+    pub fn toString(self: EditStackElement) !std.ArrayList(u8) {
         return switch (self) {
             .single_model => |element| try element.toString(),
             .multi_model => |element| try element.toString(),
@@ -201,12 +201,12 @@ pub const EditStackElement = union(enum) {
 
 pub const SingleModelEditStackData = union(enum) {
     unserialized: SingleModelEditStackDataUnserialized,
-    serialized: ArrayList(u8),
+    serialized: std.ArrayList(u8),
 
-    pub fn deinit(self: *SingleModelEditStackData) void {
+    pub fn deinit(self: *SingleModelEditStackData, allocator: Allocator) void {
         switch (self.*) {
             .unserialized => |*data| data.deinit(),
-            .serialized => |*data| data.deinit(),
+            .serialized => |*data| data.deinit(allocator),
         }
     }
 };
@@ -370,7 +370,7 @@ pub const SingleModelEditStackDataUnserialized = struct {
         }
     }
 
-    pub fn serialize(self: *const SingleModelEditStackDataUnserialized) !ArrayList(u8) {
+    pub fn serialize(self: *const SingleModelEditStackDataUnserialized) !std.ArrayList(u8) {
         var necessarySize: usize = ( //
             4 // beforeVersionId
             + 4 // afterVersionId
@@ -384,8 +384,8 @@ pub const SingleModelEditStackDataUnserialized = struct {
             necessarySize += change.writeSize();
         }
 
-        var b = try ArrayList(u8).initCapacity(self.changes.allocator, necessarySize);
-        try b.resize(necessarySize);
+        var b = try std.ArrayList(u8).initCapacity(self.changes.allocator, necessarySize);
+        try b.resize(self.changes.allocator, necessarySize);
         var writer = Io.Writer.fixed(b.items);
 
         try writer.writeInt(u32, self.beforeVersionId, .big);
@@ -441,8 +441,8 @@ test "SingleModelEditStackDataUnserialized" {
     var data = try SingleModelEditStackDataUnserialized.create(allocator, 1, .LF, null);
     defer data.deinit();
     try data.append(&[_]TextChange{TextChange.init(0, .initBorrowed("a"), 0, .initBorrowed("b"))}, .LF, 2, null);
-    const serialized = try data.serialize();
-    defer serialized.deinit();
+    var serialized = try data.serialize();
+    defer serialized.deinit(allocator);
     var deserialized = try SingleModelEditStackDataUnserialized.deserialize(allocator, serialized.items);
     defer deserialized.deinit();
     try std.testing.expectEqualStrings("a", deserialized.changes.items[0].oldText.items);
@@ -506,7 +506,7 @@ pub const SingleModelEditStackElement = struct {
     }
 
     pub fn deinit(self: *SingleModelEditStackElement) void {
-        self._data.deinit();
+        self._data.deinit(self.allocator);
         if (self.resource_arena) |*arena| arena.deinit();
     }
 
@@ -519,9 +519,9 @@ pub const SingleModelEditStackElement = struct {
         const data: SingleModelEditStackData = switch (self._data) {
             .unserialized => |*data| .{ .unserialized = try data.clone(self.allocator) },
             .serialized => |serialized| blk: {
-                var copy = ArrayList(u8).init(self.allocator);
-                errdefer copy.deinit();
-                try copy.appendSlice(serialized.items);
+                var copy: std.ArrayList(u8) = .empty;
+                errdefer copy.deinit(self.allocator);
+                try copy.appendSlice(self.allocator, serialized.items);
                 break :blk .{ .serialized = copy };
             },
         };
@@ -537,7 +537,7 @@ pub const SingleModelEditStackElement = struct {
         };
     }
 
-    pub fn toString(self: *const SingleModelEditStackElement) !ArrayList(u8) {
+    pub fn toString(self: *const SingleModelEditStackElement) !std.ArrayList(u8) {
         const allocator = self.allocator;
         var data = switch (self._data) {
             .unserialized => |data| data,
@@ -550,13 +550,13 @@ pub const SingleModelEditStackElement = struct {
             }
         }
 
-        var result = std.array_list.Managed(u8).init(allocator);
+        var result: std.ArrayList(u8) = .empty;
         for (data.changes.items, 0..) |change, index| {
             const str = try change.toString(allocator);
             defer allocator.free(str);
-            try result.appendSlice(str);
+            try result.appendSlice(allocator, str);
             if (index < data.changes.items.len - 1) {
-                try result.appendSlice(", ");
+                try result.appendSlice(allocator, ", ");
             }
         }
         return result;
@@ -624,7 +624,7 @@ pub const SingleModelEditStackElement = struct {
                 switch (self._data) {
                     .unserialized => |dat| {
                         var data = self._data;
-                        defer data.deinit();
+                        defer data.deinit(self.allocator);
                         self._data = .{ .serialized = try dat.serialize() };
                     },
                     .serialized => {},
@@ -645,7 +645,7 @@ pub const SingleModelEditStackElement = struct {
                 switch (self._data) {
                     .unserialized => |*dat| {
                         var data = self._data;
-                        defer data.deinit();
+                        defer data.deinit(self.allocator);
                         self._data = .{ .serialized = try dat.serialize() };
                     },
                     .serialized => {},
@@ -663,8 +663,8 @@ pub const SingleModelEditStackElement = struct {
     pub fn heapSize(self: *const SingleModelEditStackElement) !usize {
         switch (self._data) {
             .unserialized => |*dat| {
-                const data = try dat.serialize();
-                defer data.deinit();
+                var data = try dat.serialize();
+                defer data.deinit(self.allocator);
                 return data.items.len + 168; // heap overhead, FIXME: is this the same in zig?
             },
             .serialized => |data| {
@@ -746,8 +746,8 @@ test "SingleModelEditStackElement" {
     try std.testing.expectEqualStrings("test", element.code);
     try std.testing.expectEqual(null, element.confirmBeforeUndo);
     try element.append(&[_]TextChange{TextChange.init(0, .initBorrowed("a"), 0, .initBorrowed("b"))}, .LF, 2, null);
-    const str = try element.toString();
-    defer str.deinit();
+    var str = try element.toString();
+    defer str.deinit(allocator);
     try std.testing.expectEqualStrings("(replace@0 \"a\" with \"b\")", str.items);
 }
 
@@ -907,26 +907,26 @@ pub const MultiModelEditStackElement = struct {
         return self._editStackElementsArr.items;
     }
 
-    pub fn toString(self: *MultiModelEditStackElement) !ArrayList(u8) {
+    pub fn toString(self: *MultiModelEditStackElement) !std.ArrayList(u8) {
         const allocator = self.allocator;
-        var result = ArrayList(u8).init(allocator);
-        try result.append('{');
+        var result: std.ArrayList(u8) = .empty;
+        try result.append(allocator, '{');
         for (self._editStackElementsArr.items, 0..) |editStackElement, index| {
-            const s = try editStackElement.toString();
-            defer s.deinit();
+            var s = try editStackElement.toString();
+            defer s.deinit(allocator);
 
-            const url = try uriToString(editStackElement.resource(), allocator);
-            defer url.deinit();
+            var url = try uriToString(editStackElement.resource(), allocator);
+            defer url.deinit(allocator);
 
-            try result.appendSlice(url.items);
-            try result.appendSlice(": ");
-            try result.appendSlice(s.items);
+            try result.appendSlice(allocator, url.items);
+            try result.appendSlice(allocator, ": ");
+            try result.appendSlice(allocator, s.items);
 
             if (index < self._editStackElementsArr.items.len - 1) {
-                try result.appendSlice(", ");
+                try result.appendSlice(allocator, ", ");
             }
         }
-        try result.append('}');
+        try result.append(allocator, '}');
         return result;
     }
 

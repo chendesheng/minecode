@@ -157,12 +157,12 @@ test "token primitives: line token accessors" {
     var codec = try LanguageIdCodec.init(allocator);
     defer codec.deinit();
 
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice("abc def");
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, "abc def");
     var tokens: std.ArrayList(TokenPacked) = .empty;
     try tokens.append(allocator, .{ .endOffset = 3, .metadata = metadata(1) });
     try tokens.append(allocator, .{ .endOffset = 7, .metadata = metadata(2) });
-    var line = LineTokens.init(tokens, text, &codec);
+    var line = LineTokens.init(allocator, tokens, text, &codec);
     defer line.deinit();
 
     try std.testing.expectEqualStrings("abc", line.getTokenText(0));
@@ -175,10 +175,10 @@ test "token primitives: line token accessors" {
     try std.testing.expectEqual(2, rangeTokens._tokenInfo.items.len);
 
     var class_name = try line.getClassName(0);
-    defer class_name.deinit();
+    defer class_name.deinit(allocator);
     try std.testing.expectEqualStrings("mtk1", class_name.items);
 
     var styles = try line.getInlineStyle(0, &[_][]const u8{ "#000000", "#111111" });
-    defer styles.deinit();
+    defer styles.deinit(allocator);
     try std.testing.expectEqualStrings("color: #111111;", styles.items);
 }
