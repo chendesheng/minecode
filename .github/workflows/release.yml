@@ -177,7 +177,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: publish-release-${{ github.ref }}
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        if: github.ref == 'refs/heads/main'
       - uses: actions/download-artifact@v4
         with:
           pattern: minecode-*
@@ -202,17 +207,30 @@ jobs:
           files: dist/*
           generate_release_notes: true
           fail_on_unmatched_files: true
-      - name: Publish main-branch prerelease
+      - name: Publish rolling nightly prerelease
         if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: main-${{ github.sha }}
-          target_commitish: ${{ github.sha }}
-          name: Main build ${{ github.sha }}
-          body: |
-            Development build from main commit ${{ github.sha }}.
-            Contains platform archives and their SHA-256 checksums.
-          prerelease: true
-          make_latest: false
-          files: dist/*
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-nightly.sh
+
+  nightly-installer:
+    name: Verify published nightly installer (Windows)
+    if: github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the published Windows prerelease and run its launcher twice
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          for attempt in 1 2; do
+            cat scripts/install.sh | sh -s -- --prerelease
+            actual=$(minecode --version | tr -d '\r')
+            printf '%s\n' "$actual"
+            commit=$(printf '%s\n' "$actual" | sed -n '2p')
+            printf '%s\n' "$commit" | grep -Ex '[0-9a-f]{40}'
+            printf '%s\n' "$actual" | sed -n '1p' | grep -E -- "-g${commit:0:12}$"
+          done

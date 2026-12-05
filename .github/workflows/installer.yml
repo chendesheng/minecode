@@ -2,9 +2,9 @@ name: Git Bash installer
 
 on:
   push:
-    paths: ['scripts/install.sh', '.github/workflows/installer.yml']
+    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', '.github/workflows/installer.yml']
   pull_request:
-    paths: ['scripts/install.sh', '.github/workflows/installer.yml']
+    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', '.github/workflows/installer.yml']
 
 permissions:
   contents: read
@@ -25,16 +25,9 @@ jobs:
             # A missing argument prints usage before the TUI needs a console.
             minecode --session 2>&1 | grep -F -- '--session <file>'
           done
-      - name: Install the published Windows prerelease and run its launcher twice
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$HOME/.local/bin:$PATH"
-          for attempt in 1 2; do
-            cat scripts/install.sh | sh -s -- --prerelease
-            actual=$(minecode --version | tr -d '\r')
-            printf '%s\n' "$actual"
-            commit=$(printf '%s\n' "$actual" | sed -n '2p')
-            printf '%s\n' "$commit" | grep -Ex '[0-9a-f]{40}'
-            printf '%s\n' "$actual" | sed -n '1p' | grep -E -- "-g${commit:0:12}$"
-          done
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/e2e/test_installer.py
+      - run: python3 scripts/e2e/test_publish_nightly.py

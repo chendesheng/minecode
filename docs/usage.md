@@ -190,12 +190,12 @@ output. Results are retained for the current window, not across restart.
 
 ## Install layout
 
-Stable tagged releases and every successful `main` build publish archives
+Stable tagged releases and successful `main` builds publish archives
 for Linux (x86_64 and aarch64 musl), macOS (Apple Silicon) and Windows
 (x86_64) on [GitHub Releases](https://github.com/chendesheng/minecode/releases).
-Main builds are commit-specific prereleases; the default install script still
-selects the latest stable release. Pass `--prerelease` to select the newest
-published main build with a complete archive and checksum for your platform
+Main builds update a rolling [`nightly` prerelease](https://github.com/chendesheng/minecode/releases/tag/nightly);
+the default install script still selects the latest stable release.
+Pass `--prerelease` to select the advertised nightly commit's archive and checksum for your platform
 (requires `jq` or Python 3):
 
 ```sh

@@ -858,8 +858,13 @@ stress and strict reference-conformance reports run separately.
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using
 `-Donig-static=true` so the binary has no runtime `libonig` dependency. Every
 push to `main` produces downloadable, commit-versioned archives and SHA-256
-checksums (for example, `0.4.0-g0123456789ab`) and publishes them together as
-a `main-<full-commit-SHA>` GitHub prerelease targeting that exact commit.
+checksums (for example, `0.4.0-g0123456789ab`). Successful main builds
+update one rolling `nightly` GitHub prerelease and move its tag to the
+published commit. The publisher serializes updates and checks Git ancestry
+so an older build cannot replace a newer one. It uploads all new assets
+before advertising the new commit in the release title, then removes the
+superseded assets. The installer selects only the advertised commit's
+archive and matching checksum.
 A pushed `v*` tag publishes a stable GitHub release; tagged archives retain
 their tag-based names for installer compatibility, while the embedded version
 includes build metadata (`0.4.0+g0123456789ab`). The publisher verifies all four

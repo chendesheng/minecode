@@ -101,9 +101,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# GitHub's /latest endpoint excludes prereleases. Main releases have
-# per-commit tags and versioned assets; query the public release metadata,
-# not the tag's version or the order in which concurrent builds finished.
+# The rolling nightly release title identifies the published commit. Select
+# only its checksum-paired archive, even while a new set is being uploaded.
 pick_prerelease() {
     if command -v jq >/dev/null 2>&1; then
         parser=jq
@@ -115,59 +114,47 @@ pick_prerelease() {
         fail "--prerelease requires jq or Python 3"
     fi
 
-    page=1
-    while :; do
-        curl -fLSs --retry 2 -D releases.headers -o "releases-$page.json" \
-            "https://api.github.com/repos/chendesheng/minecode/releases?per_page=100&page=$page" ||
-            fail "Could not fetch Minecode prerelease metadata"
-        grep -iq '^link:.*rel="next"' releases.headers || break
-        page=$((page + 1))
-    done
+    curl -fLSs --retry 2 -o nightly.json \
+        "https://api.github.com/repos/chendesheng/minecode/releases/tags/nightly" ||
+        fail "Could not fetch Minecode nightly prerelease metadata"
 
-    # Only consider published main tags with an uploaded archive and matching
-    # checksum, and check that the archive embeds the tag's short commit.
-    # created_at is the release commit's date, so a slower older build does
-    # not displace a newer main build merely by publishing later.
     if [ "$parser" = jq ]; then
-        jq -ers --arg target "$target" --arg ext "$extension" '
-            [ .[][] | select(.prerelease == true and .draft == false and .published_at != null)
-              | select(.tag_name | test("^main-[0-9a-f]{40}$"))
-              | . as $release
-              | .tag_name[5:17] as $short
-              | [.assets[] | select(.state == "uploaded") | .name] as $names
-              | $names[] as $file
-              | select($file | test("^[A-Za-z0-9._-]+$") and startswith("minecode-")
-                        and endswith("-g" + $short + "-" + $target + "." + $ext))
-              | select($names | index($file + ".sha256") != null)
-              | {tag: $release.tag_name, archive: $file,
-                 created: $release.created_at, published: $release.published_at}
-            ] | sort_by(.created, .published) | last | select(. != null)
-              | [.tag, .archive] | join(" ")
-        ' releases-*.json
+        jq -er --arg target "$target" --arg ext "$extension" '
+            select(.tag_name == "nightly" and .prerelease == true and
+                   .draft == false and .published_at != null)
+            | select(.name | test("^Main build [0-9a-f]{40}$"))
+            | .name[11:] as $sha
+            | $sha[0:12] as $short
+            | [.assets[] | select(.state == "uploaded") | .name] as $names
+            | [ $names[] as $file
+                | select($file | test("^[A-Za-z0-9._-]+$") and startswith("minecode-")
+                          and endswith("-g" + $short + "-" + $target + "." + $ext))
+                | select($names | index($file + ".sha256") != null)
+                | $file ]
+            | select(length == 1) | [$sha, .[0]] | join(" ")
+        ' nightly.json
     else
         "$parser" -c '
 import json, re, sys
 
 target, extension = sys.argv[1:3]
-candidates = []
-for path in sys.argv[3:]:
-    with open(path, encoding="utf-8") as response:
-        for release in json.load(response):
-            tag = release["tag_name"]
-            if not (release["prerelease"] and not release["draft"]
-                    and release["published_at"] and re.fullmatch(r"main-[0-9a-f]{40}", tag)):
-                continue
-            suffix = "-g" + tag[5:17] + "-" + target + "." + extension
-            assets = {a["name"] for a in release["assets"] if a["state"] == "uploaded"}
-            for name in assets:
-                if (re.fullmatch(r"[A-Za-z0-9._-]+", name)
-                        and name.startswith("minecode-") and name.endswith(suffix)
-                        and name + ".sha256" in assets):
-                    candidates.append((release["created_at"], release["published_at"], tag, name))
-if not candidates:
+with open("nightly.json", encoding="utf-8") as response:
+    release = json.load(response)
+match = re.fullmatch(r"Main build ([0-9a-f]{40})", release["name"])
+if not (release["tag_name"] == "nightly" and release["prerelease"]
+        and not release["draft"] and release["published_at"] and match):
     sys.exit(1)
-print(*max(candidates)[2:])
-' "$target" "$extension" releases-*.json
+sha = match[1]
+suffix = "-g" + sha[:12] + "-" + target + "." + extension
+assets = {a["name"] for a in release["assets"] if a["state"] == "uploaded"}
+candidates = [name for name in assets
+              if re.fullmatch(r"[A-Za-z0-9._-]+", name)
+              and name.startswith("minecode-") and name.endswith(suffix)
+              and name + ".sha256" in assets]
+if len(candidates) != 1:
+    sys.exit(1)
+print(sha, candidates[0])
+' "$target" "$extension"
     fi
 }
 
@@ -230,13 +217,13 @@ else
 
     if [ "$mode" = prerelease ]; then
         selection=$(pick_prerelease) || fail "No complete published main-branch prerelease found for $target"
-        IFS=' ' read -r tag archive <<EOF
+        IFS=' ' read -r sha archive <<EOF
 $selection
 EOF
-        # Revalidate the two basenames at the shell/download boundary.
-        sha=${tag#main-}
-        [ "$tag" != "$sha" ] && [ "${#sha}" -eq 40 ] || fail "Invalid main prerelease tag: $tag"
-        case "$sha" in *[!0-9a-f]*) fail "Invalid main prerelease tag: $tag" ;; esac
+        # Revalidate the commit and archive at the shell/download boundary.
+        tag=nightly
+        [ "${#sha}" -eq 40 ] || fail "Invalid nightly commit: $sha"
+        case "$sha" in *[!0-9a-f]*) fail "Invalid nightly commit: $sha" ;; esac
         short_commit=$(printf '%s' "$sha" | cut -c1-12)
         case "$archive" in *[!A-Za-z0-9._-]*) fail "Invalid prerelease archive: $archive" ;; esac
         case "$archive" in

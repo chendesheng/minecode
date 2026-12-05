@@ -48,9 +48,9 @@ Installs to `~/.local/opt/minecode/` with a launcher at `~/.local/bin/minecode`
 ZIP from [Releases](https://github.com/chendesheng/minecode/releases) and run
 `.\bin\minecode.exe .` (see [install layout](docs/usage.md#install-layout)).
 
-Every successful build of `main` publishes a commit-versioned development
-archive as a `main-<commit>` prerelease on
-[GitHub Releases](https://github.com/chendesheng/minecode/releases).
+Successful builds of `main` update a single rolling
+[`nightly` prerelease](https://github.com/chendesheng/minecode/releases/tag/nightly)
+with commit-versioned development archives.
 Stable version-tagged releases remain the default for the installer.
 To install or update to the newest published main build (requires `jq` or
 Python 3):
