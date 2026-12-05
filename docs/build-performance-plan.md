@@ -54,11 +54,12 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 
 #### Q1: Do `src/vs/*` modules have dependency cycles compared to upstream VS Code, and how does that affect incremental builds?
 
-**Comparison against pinned upstream `vscode/src/vs/` (`e31c2e52`):**
+**Pre-Phase 5 baseline.** For the measured graph after integration, see
+[Dependency graph after Phase 5](#dependency-graph-after-phase-5).
 
 | Layer / Sub-layer Boundary | Upstream VS Code (prod `.ts`) | Minecode (prod `.zig`) | Status |
 |---|---|---|---|
-| Top-level `base ← platform ← editor ← workbench` | Acyclic (`platform → editor`: 3 agent-host diff worker edges) | **Strictly acyclic (0 reverse edges)** | Matches / cleaner (`check-workbench` enforced) |
+| Top-level `base ← platform ← editor ← workbench` | `platform → editor`: 3 agent-host diff worker edges | **Strictly acyclic (0 reverse edges)** | Upstream also imports `platform` from `editor` |
 | `editor/common → editor/browser` | 0 edges | **0 prod edges** (5 test-only edges in `viewModelImpl.zig`) | Move test helpers out of `viewModelImpl.zig` |
 | `editor/browser → editor/contrib` | **0 edges (acyclic!)** | **18 prod edges** | All in `codeEditorWidgetTerminal` (commands, folding/sticky-scroll adapters); the view boundary contracts are type-erased |
 | `workbench/browser → workbench/contrib` | **0 edges (acyclic!)** | **14 prod edges** | **Major divergence** (all in `editorPane` pane factories) |
@@ -66,7 +67,7 @@ Measurements on `minecode` (1,155 reachable `.zig` files / 443K LOC / 76,105 Zig
 | `workbench/browser → workbench.common.main` | **0 edges** | **0 prod edges** | Matches upstream (host hook in `workbench.zig`) |
 | `workbench/services → workbench/api` | **0 edges** | **0 prod edges** | Matches upstream (`api/common/extHostProxy.zig` owns the table) |
 | `workbench/common → workbench/services` | Present (part of upstream core workbench SCC) | 3 prod edges | Matches upstream |
-| `editor/common` internal (`languages` ↔ `model`) | 35-file SCC | 38-file SCC | Matches upstream |
+| `editor/common` component containing `languages` | 35-file SCC | 38-file SCC | Different membership, detailed below |
 
 ```mermaid
 flowchart TD
@@ -520,6 +521,48 @@ The remaining 36 production import exceptions have been removed. The
 architecture checker also enforces the editor composition boundary. The six
 layer test roots and focused test steps still discover the contribution and
 widget suites.
+
+### Dependency graph after Phase 5
+
+The audit compared Minecode `e72bcb6d` with the pinned VS Code checkout
+`e31c2e52`. An edge is one distinct importing file and imported file, both
+under `src/vs`. The scan resolved Zig file imports and upstream TypeScript
+and JavaScript imports and re-exports, including type references and literal
+dynamic imports. It excluded test paths, fixtures, Zig inline tests and
+recognized test-only helpers and aliases.
+
+Both trees have zero direct imports from `editor/common` to `editor/browser`,
+from `editor/browser` to `editor/contrib`, and from either `workbench/browser`
+or `workbench/services` to `workbench/contrib`. Minecode's
+`zig build check-workbench` passed with zero production sub-layer exceptions.
+Other boundaries still differ.
+
+| Importer → target | Minecode | VS Code | Source of the difference |
+| --- | ---: | ---: | --- |
+| `workbench.common.main → editor/contrib` | 40 | 0 | Minecode registers editor services, actions and configuration directly in workbench startup. Upstream imports `editor.all` there. |
+| Workbench files → `editor.all` | 8 | 1 | Minecode has two browser callers, five contribution callers and one service caller that construct editors or install their contributions. Upstream's single caller is `workbench.common.main`. |
+| `workbench/contrib → workbench/api` | 11 | 0 | Vim and Helix account for eight edges. Bulk edits, remote tunnels and terminal suggestions account for one each. |
+| `workbench/common → editor/browser` | 2 | 0 | `FileEditorInput` imports the terminal widget's concrete `Editor`, and `TextResourceEditorInput` imports its `EditorDocument`. |
+| `platform → editor` | 0 | 3 | Upstream's agent-host diff worker imports the default line-diff implementation and two explicit types. |
+
+Two file-level cycles show where ownership differs even within otherwise
+similar layers. A strongly connected component (SCC) is a group of files
+that can all reach one another by following imports.
+
+- **Editor panes and history.** Minecode's pane restoration holds a concrete
+  `HistoryService`. The service imports the pane's `Tab` type back. Both
+  belong to a seven-file SCC. The corresponding upstream files each sit
+  outside any multi-file SCC. [Pane restoration](../src/vs/workbench/browser/parts/editor/editorPane.zig) · [History service](../src/vs/workbench/services/history/browser/historyService.zig)
+- **Language providers and text models.** Minecode's `languages.zig` imports
+  the concrete `TextModel`, which imports `LanguageIdCodec` back. Both belong
+  to a 38-file SCC. Upstream providers use `model.ITextModel`. Upstream
+  `languages.ts` belongs to a 35-file SCC and the concrete `textModel.ts`
+  belongs to a separate 19-file SCC. [Zig language contracts](../src/vs/editor/common/languages.zig) · [Zig text model](../src/vs/editor/common/model/textModel.zig) · [Upstream language contracts](../vscode/src/vs/editor/common/languages.ts)
+
+Restricting both endpoints to the **1,029 module paths present in both
+trees** leaves 3,590 direct imports in common, 1,952 unique to Minecode and
+6,986 unique to upstream. These counts compare source dependencies. The
+build measurements below track recompilation separately.
 
 ### Build measurements
 
