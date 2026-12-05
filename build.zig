@@ -1203,6 +1203,8 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         applyCompileOptions(fixture, codegen);
         const run = b.addRunArtifact(fixture);
         run.addArg("--minecode-test-workers=2");
+        // The overlap test needs two slots even when every layer slot is busy.
+        run.addArg("--minecode-test-slot-dir=.");
         run.setCwd(b.addTempFiles().getDirectory());
         test_step.dependOn(&run.step);
     }

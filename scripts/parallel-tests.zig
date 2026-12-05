@@ -32,12 +32,15 @@ pub const Pool = struct {
         var is_worker = false;
         var count: usize = 0;
         var cache_dir: []const u8 = ".zig-cache";
+        var slot_dir: ?[]const u8 = null;
         var timeout: Io.Timeout = .none;
         const count_arg = "--minecode-test-workers=";
+        const slot_dir_arg = "--minecode-test-slot-dir=";
         const timeout_arg = "--minecode-test-timeout-ms=";
         for (args[1..]) |arg| {
             if (std.mem.eql(u8, arg, "--minecode-test-worker")) is_worker = true;
             if (std.mem.startsWith(u8, arg, "--cache-dir=")) cache_dir = arg["--cache-dir=".len..];
+            if (std.mem.startsWith(u8, arg, slot_dir_arg)) slot_dir = arg[slot_dir_arg.len..];
             if (std.mem.startsWith(u8, arg, count_arg)) {
                 const value = arg[count_arg.len..];
                 count = if (std.mem.eql(u8, value, "auto"))
@@ -60,8 +63,8 @@ pub const Pool = struct {
         if (is_worker) {
             try self.input.attach(self.threaded.io(), server);
         } else if (self.coordinates()) {
-            const dir = try std.fs.path.join(allocator, &.{ cache_dir, "test-worker-slots" });
-            defer allocator.free(dir);
+            const dir = slot_dir orelse try std.fs.path.join(allocator, &.{ cache_dir, "test-worker-slots" });
+            defer if (slot_dir == null) allocator.free(dir);
             self.permits = try Io.Dir.cwd().createDirPathOpen(self.threaded.io(), dir, .{});
             const argv = try allocator.alloc([]const u8, args.len + 1);
             @memcpy(argv[0..args.len], args);
