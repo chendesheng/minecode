@@ -28,6 +28,7 @@ pub const Watcher = struct {
     dir: []u8,
     ignore: Ignore,
     recursive: bool,
+    target_basename: ?[]u8 = null,
     subscribers: std.array_list.Managed(Callback),
     events: EventList,
     tree: DirTree,
@@ -73,6 +74,7 @@ pub const Watcher = struct {
         self.tree.deinit();
         self.ignore.deinit();
         const allocator = self.allocator;
+        if (self.target_basename) |name| allocator.free(name);
         allocator.free(self.dir);
         allocator.destroy(self);
     }
@@ -117,8 +119,8 @@ pub const Watcher = struct {
 
     pub fn recordDelete(self: *Watcher, path: []const u8) !void {
         if (self.isIgnored(path)) return;
-        self.tree.remove(path);
         try self.events.remove(path);
+        self.tree.remove(path);
     }
 
     pub fn recordError(self: *Watcher, message: []const u8) !void {
@@ -130,6 +132,10 @@ pub const Watcher = struct {
         return self.events.hasEvents();
     }
 
+    pub fn hasPending(self: *const Watcher) bool {
+        return self.events.states.items.len != 0 or self.events.hasError();
+    }
+
     pub fn markDirty(self: *Watcher, now_ms: i64) void {
         if (self.dirty_since_ms == null) self.dirty_since_ms = now_ms;
         self.last_event_ms = now_ms;
@@ -137,7 +143,12 @@ pub const Watcher = struct {
 
     /// Calls every subscriber with the current batch, then clears the list.
     pub fn flush(self: *Watcher) !bool {
-        if (!self.events.hasEvents()) return false;
+        if (!self.events.hasEvents()) {
+            self.events.clear();
+            self.dirty_since_ms = null;
+            self.last_event_ms = null;
+            return false;
+        }
 
         const error_message = self.events.error_message;
         const list = try self.events.getEvents(self.allocator);

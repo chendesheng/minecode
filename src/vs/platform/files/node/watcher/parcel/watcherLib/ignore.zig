@@ -14,11 +14,18 @@ const files = @import("../../../../common/files.zig");
 pub const Ignore = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
+    ignore_case: bool,
+    directories: ?glob.Expression = null,
     paths: []const []const u8,
     expression: ?glob.Expression,
 
     pub fn init(allocator: Allocator, root: []const u8, patterns: []const []const u8) !Ignore {
+        return initWithCase(allocator, root, patterns, @import("builtin").os.tag != .linux);
+    }
+
+    pub fn initWithCase(allocator: Allocator, root: []const u8, patterns: []const []const u8, ignore_case: bool) !Ignore {
         var self = Ignore{
+            .ignore_case = ignore_case,
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .paths = &.{},
@@ -30,12 +37,14 @@ pub const Ignore = struct {
         var paths: std.ArrayList([]const u8) = .empty;
         var sources = std.array_list.Managed(glob.Source).init(arena);
 
+        var directories = std.array_list.Managed(glob.Source).init(arena);
+        const common = @import("../../../../common/watcher.zig");
         for (patterns) |pattern| {
             if (isGlob(pattern)) {
-                try sources.append(.{ .relative = .{
-                    .base = try arena.dupe(u8, root),
-                    .pattern = try arena.dupe(u8, pattern),
-                } });
+                try sources.append(common.normalizeWatcherPattern(root, .{ .string = pattern }));
+                if (std.mem.endsWith(u8, pattern, "/**")) {
+                    try directories.append(common.normalizeWatcherPattern(root, .{ .string = pattern[0 .. pattern.len - 3] }));
+                }
             } else {
                 const resolved = if (std.fs.path.isAbsolute(pattern))
                     try arena.dupe(u8, pattern)
@@ -45,9 +54,11 @@ pub const Ignore = struct {
             }
         }
 
+        const options: glob.Options = .{ .ignore_case = ignore_case };
+        if (directories.items.len != 0) self.directories = try glob.Expression.initSources(arena, directories.items, options);
         self.paths = try paths.toOwnedSlice(arena);
         if (sources.items.len > 0) {
-            self.expression = try glob.Expression.initSources(arena, sources.items, .{});
+            self.expression = try glob.Expression.initSources(arena, sources.items, options);
         }
         return self;
     }
@@ -56,10 +67,14 @@ pub const Ignore = struct {
         self.arena.deinit();
     }
 
+    pub fn isDirectoryIgnored(self: *const Ignore, path: []const u8) bool {
+        return self.isIgnored(path) or (if (self.directories) |expr| expr.matches(path) else false);
+    }
+
     pub fn isIgnored(self: *const Ignore, path: []const u8) bool {
         for (self.paths) |ignored| {
-            if (std.mem.eql(u8, path, ignored)) return true;
-            if (files.isParent(path, ignored, false)) return true;
+            if (if (self.ignore_case) std.ascii.eqlIgnoreCase(path, ignored) else std.mem.eql(u8, path, ignored)) return true;
+            if (files.isParent(path, ignored, self.ignore_case)) return true;
         }
         if (self.expression) |expression| {
             if (expression.matches(path)) return true;
@@ -86,4 +101,14 @@ test "Ignore: paths and globs" {
     try std.testing.expect(ignore.isIgnored("/root/build/out"));
     try std.testing.expect(ignore.isIgnored("/root/pkg/node_modules/x"));
     try std.testing.expect(!ignore.isIgnored("/root/src/main.zig"));
+}
+
+test "Ignore handles absolute globs, case folding and excluded directory roots" {
+    const root = if (std.fs.path.sep == '/') "/root" else "C:\\root";
+    var ignore = try Ignore.initWithCase(std.testing.allocator, root, &.{ "BUILD", root ++ "/foo/*.js", "**/node_modules/**" }, true);
+    defer ignore.deinit();
+    try std.testing.expect(ignore.isIgnored(root ++ "/build"));
+    try std.testing.expect(ignore.isIgnored(root ++ "/foo/INDEX.JS"));
+    try std.testing.expect(ignore.isDirectoryIgnored(root ++ "/packages/NODE_MODULES"));
+    try std.testing.expect(!ignore.isDirectoryIgnored(root ++ "/packages/node_modules_extra"));
 }

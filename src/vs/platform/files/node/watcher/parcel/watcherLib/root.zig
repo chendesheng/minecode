@@ -28,6 +28,7 @@ pub const MaxWaitMs: i64 = 500;
 pub const Options = struct {
     ignore: []const []const u8 = &.{},
     recursive: bool = true,
+    target_basename: ?[]const u8 = null,
 };
 
 pub const Callback = watcher_mod.Callback;
@@ -373,10 +374,12 @@ pub const Lib = struct {
         const watcher = try Watcher.init(self.allocator, self.io, dir, options.ignore, options.recursive);
         errdefer watcher.deinit();
         watcher.cancel_flag = self.cancel_flag;
+        if (options.target_basename) |name| watcher.target_basename = try self.allocator.dupe(u8, name);
         _ = try watcher.addSubscriber(callback);
-        try self.backend.subscribe(watcher);
         errdefer self.backend.unsubscribe(watcher);
+        try self.backend.subscribe(watcher);
         try self.watchers.append(self.allocator, watcher);
+        errdefer _ = self.watchers.pop();
 
         const subscription = try self.allocator.create(Subscription);
         subscription.* = .{ .lib = self, .watcher = watcher };
@@ -413,11 +416,16 @@ pub const Lib = struct {
 
         var snapshot: std.ArrayList(*Watcher) = .empty;
         defer snapshot.deinit(self.allocator);
-        snapshot.appendSlice(self.allocator, self.watchers.items) catch {};
+        try snapshot.appendSlice(self.allocator, self.watchers.items);
 
         var emitted = false;
         for (snapshot.items) |watcher| {
-            if (watcher.removed or !watcher.hasEvents()) continue;
+            if (watcher.removed) continue;
+            if (!watcher.hasPending()) {
+                watcher.dirty_since_ms = null;
+                watcher.last_event_ms = null;
+                continue;
+            }
             if (watcher.dirty_since_ms == null) watcher.markDirty(now_ms);
             const dirty_since = watcher.dirty_since_ms.?;
             const last_event = watcher.last_event_ms orelse now_ms;
@@ -433,7 +441,7 @@ pub const Lib = struct {
     pub fn nextTimeout(self: *const Lib, now_ms: i64) ?u32 {
         var result: ?u32 = null;
         for (self.watchers.items) |watcher| {
-            if (!watcher.hasEvents()) continue;
+            if (!watcher.hasPending()) continue;
             const dirty_since = watcher.dirty_since_ms orelse return 0;
             const last_event = watcher.last_event_ms orelse now_ms;
             const deadline = @min(last_event + MinWaitMs, dirty_since + MaxWaitMs);
@@ -468,6 +476,7 @@ pub const Lib = struct {
         try current.getChanges(&old, &list);
 
         const events = try list.getEvents(self.allocator);
+        defer self.allocator.free(events);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         errdefer arena.deinit();
         const arena_events = try arena.allocator().alloc(Event, events.len);
@@ -477,7 +486,6 @@ pub const Lib = struct {
                 .type = event.type,
             };
         }
-        self.allocator.free(events);
         return .{ .allocator = self.allocator, .arena = arena, .events = arena_events };
     }
 };
@@ -490,7 +498,7 @@ fn buildTree(allocator: Allocator, io: Io, root: []const u8, ignore_patterns: []
     var tree = DirTree.init(allocator);
     errdefer tree.deinit();
 
-    const stat = std.Io.Dir.cwd().statFile(io, root, .{ .follow_symlinks = false }) catch return error.FileNotFound;
+    const stat = std.Io.Dir.cwd().statFile(io, root, .{ .follow_symlinks = true }) catch return error.FileNotFound;
     if (stat.kind != .directory) return error.NotDir;
     try tree.add(root, mtimeNs(stat.mtime), true);
 
@@ -499,7 +507,8 @@ fn buildTree(allocator: Allocator, io: Io, root: []const u8, ignore_patterns: []
         for (stack.items) |path| allocator.free(path);
         stack.deinit(allocator);
     }
-    try stack.append(allocator, try allocator.dupe(u8, root));
+    try stack.ensureUnusedCapacity(allocator, 1);
+    stack.appendAssumeCapacity(try allocator.dupe(u8, root));
 
     while (stack.pop()) |path| {
         defer allocator.free(path);
@@ -510,7 +519,8 @@ fn buildTree(allocator: Allocator, io: Io, root: []const u8, ignore_patterns: []
             const entry = (iterator.next(io) catch break) orelse break;
             if (entry.kind == .sym_link) continue;
             const child = try std.fs.path.join(allocator, &.{ path, entry.name });
-            if (ignore.isIgnored(child)) {
+            errdefer allocator.free(child);
+            if (if (entry.kind == .directory) ignore.isDirectoryIgnored(child) else ignore.isIgnored(child)) {
                 allocator.free(child);
                 continue;
             }
@@ -559,4 +569,54 @@ test "Lib: brute force snapshots" {
     defer events.deinit();
     try std.testing.expectEqual(@as(usize, 1), events.events.len);
     try std.testing.expectEqual(EventType.create, events.events[0].type);
+}
+
+test "Lib clears cancelled native events at the debounce deadline" {
+    var backend = try brute_force.Backend.init(std.testing.allocator, std.testing.io);
+    var lib = Lib{ .allocator = std.testing.allocator, .io = std.testing.io, .backend = .{ .context = &backend, .vtable = &brute_force_vtable }, .watchers = .empty };
+    defer lib.watchers.deinit(lib.allocator);
+    const Noop = struct {
+        fn callback(_: *anyopaque, _: ?[]const u8, _: []const Event) !void {
+            return error.UnexpectedCallback;
+        }
+    };
+    const sub = try lib.subscribe("/unused", .{ .context = &backend, .call = Noop.callback }, .{});
+    defer {
+        sub.unsubscribe();
+        lib.cleanupRemoved();
+    }
+    try sub.watcher.recordCreate("/unused/temp", 0, false);
+    try sub.watcher.recordDelete("/unused/temp");
+    try std.testing.expect(!try lib.poll(100));
+    try std.testing.expectEqual(@as(?u32, 50), lib.nextTimeout(100));
+    try std.testing.expect(!try lib.poll(150));
+    try std.testing.expectEqual(@as(?u32, null), lib.nextTimeout(150));
+    try std.testing.expectEqual(@as(usize, 0), sub.watcher.events.states.items.len);
+    try std.testing.expectEqual(@as(?i64, null), sub.watcher.dirty_since_ms);
+}
+
+test "Lib rolls back native subscriptions and list insertion on allocation failure" {
+    const Probe = struct {
+        const Self = @This();
+        attached: bool = false,
+        fn attach(ctx: *anyopaque, _: *Watcher) !void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            self.attached = true;
+        }
+        fn detach(ctx: *anyopaque, _: *Watcher) void {
+            const self: *Self = @ptrCast(@alignCast(ctx));
+            self.attached = false;
+        }
+        fn callback(_: *anyopaque, _: ?[]const u8, _: []const Event) !void {}
+        fn run(allocator: Allocator) !void {
+            var probe = Self{};
+            var lib = Lib{ .allocator = allocator, .io = std.testing.io, .backend = .{ .context = &probe, .vtable = &.{ .deinit = undefined, .poll = undefined, .subscribe = attach, .unsubscribe = detach, .wait_handle = undefined } }, .watchers = .empty };
+            defer lib.watchers.deinit(allocator);
+            errdefer std.debug.assert(!probe.attached and lib.watchers.items.len == 0);
+            const sub = try lib.subscribe("/unused", .{ .context = &probe, .call = callback }, .{});
+            sub.unsubscribe();
+            lib.cleanupRemoved();
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Probe.run, .{});
 }

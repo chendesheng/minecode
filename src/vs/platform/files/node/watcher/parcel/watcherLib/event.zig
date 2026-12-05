@@ -58,6 +58,7 @@ pub const EventList = struct {
         if (self.find(path)) |found| return found;
         const owned = try self.arena.allocator().dupe(u8, path);
         try self.states.append(.{ .path = owned });
+        errdefer _ = self.states.pop();
         const index = self.states.items.len - 1;
         try self.index.put(owned, index);
         return index;

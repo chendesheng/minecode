@@ -1,13 +1,9 @@
 // Port of `src/macos/FSEventsBackend.cc` from `@parcel/watcher` v2.5.6
 // (external package), the backend VS Code's file watcher uses on macOS.
 //
-// Terminal adaptation: parcel runs the backend on a dedicated CFRunLoop
-// thread and the JS binding hands events across a lockscreen; this port runs
-// the same run loop on a worker-owned thread, queues the raw FSEvents
-// callbacks under `events_mutex`, and interprets them in `poll` on the
-// watcher worker. The stream setup, exclusion paths, ambiguity handling,
-// mtime/birthtime checks and deleted-root behavior follow the upstream
-// backend.
+// CoreServices delivers stream callbacks on a serial dispatch queue. After
+// invalidation a synchronous queue barrier drains outstanding callbacks
+// before their context can be released. A pipe signals the worker on delivery.
 //
 // Snapshot APIs stay generic `DirTree` snapshots in `root.zig`; this backend
 // only serves the live recursive watch.
@@ -34,7 +30,6 @@ const CFStringRef = ?*const anyopaque;
 const CFArrayRef = ?*const anyopaque;
 const CFMutableArrayRef = ?*anyopaque;
 const CFAllocatorRef = ?*const anyopaque;
-const CFRunLoopRef = ?*anyopaque;
 const FSEventStreamRef = ?*anyopaque;
 const FSEventStreamEventId = u64;
 const FSEventStreamCreateFlags = u32;
@@ -68,11 +63,10 @@ extern "c" fn CFArrayCreate(allocator: CFAllocatorRef, values: [*c]const ?*const
 extern "c" fn CFArrayCreateMutable(allocator: CFAllocatorRef, capacity: CFIndex, callbacks: ?*const anyopaque) ?*anyopaque;
 extern "c" fn CFArrayAppendValue(array: CFMutableArrayRef, value: ?*const anyopaque) void;
 extern "c" fn CFRelease(value: ?*const anyopaque) void;
-extern "c" fn CFRetain(value: ?*const anyopaque) ?*const anyopaque;
-extern "c" fn CFRunLoopGetCurrent() CFRunLoopRef;
-extern "c" fn CFRunLoopRun() void;
-extern "c" fn CFRunLoopStop(run_loop: CFRunLoopRef) void;
-extern "c" fn CFRunLoopWakeUp(run_loop: CFRunLoopRef) void;
+extern "c" fn dispatch_queue_create(label: [*:0]const u8, attr: ?*anyopaque) ?*anyopaque;
+extern "c" fn dispatch_sync_f(queue: *anyopaque, context: ?*anyopaque, function: *const fn (?*anyopaque) callconv(.c) void) void;
+extern "c" fn dispatch_release(queue: *anyopaque) void;
+extern "c" fn FSEventStreamSetDispatchQueue(stream: FSEventStreamRef, queue: *anyopaque) void;
 extern "c" fn FSEventStreamCreate(
     allocator: CFAllocatorRef,
     callback: FSEventStreamCallback,
@@ -82,15 +76,12 @@ extern "c" fn FSEventStreamCreate(
     latency: f64,
     flags: FSEventStreamCreateFlags,
 ) FSEventStreamRef;
-extern "c" fn FSEventStreamSetExclusionPaths(stream: FSEventStreamRef, exclusion_paths: CFArrayRef) void;
-extern "c" fn FSEventStreamScheduleWithRunLoop(stream: FSEventStreamRef, run_loop: CFRunLoopRef, mode: ?*const anyopaque) void;
+extern "c" fn FSEventStreamSetExclusionPaths(stream: FSEventStreamRef, exclusion_paths: CFArrayRef) u8;
 extern "c" fn FSEventStreamStart(stream: FSEventStreamRef) u8;
 extern "c" fn FSEventStreamStop(stream: FSEventStreamRef) void;
-extern "c" fn FSEventStreamUnscheduleFromRunLoop(stream: FSEventStreamRef, run_loop: CFRunLoopRef, mode: ?*const anyopaque) void;
 extern "c" fn FSEventStreamInvalidate(stream: FSEventStreamRef) void;
 extern "c" fn FSEventStreamRelease(stream: FSEventStreamRef) void;
 
-extern "c" var kCFRunLoopDefaultMode: ?*const anyopaque;
 extern "c" var kCFTypeArrayCallBacks: CFArrayCallBacks;
 
 const kCFStringEncodingUTF8: u32 = 0x08000100;
@@ -134,7 +125,9 @@ const StreamState = struct {
     stream: FSEventStreamRef,
     context: *CallbackContext,
     exclusions: ?CFMutableArrayRef = null,
-    since: u64 = 0,
+    since: i64 = 0,
+    root_inode: std.c.ino_t,
+    root_device: std.c.dev_t,
     deleted_root: bool = false,
 };
 
@@ -153,14 +146,8 @@ pub const Backend = struct {
     allocator: Allocator,
     io: Io,
 
-    run_loop: CFRunLoopRef = null,
-    thread: ?std.Thread = null,
-    start_mutex: Io.Mutex = .init,
-    start_condition: Io.Condition = .init,
-    started: bool = false,
-    start_failed: bool = false,
-    stop_requested: bool = false,
-
+    queue: *anyopaque,
+    wake_pipe: [2]std.posix.fd_t,
     streams: std.AutoHashMap(*Watcher, *StreamState),
     events_mutex: Io.Mutex = .init,
     pending: std.ArrayList(RawEvent),
@@ -168,75 +155,43 @@ pub const Backend = struct {
     pub fn create(allocator: Allocator, io: Io) !*Backend {
         const self = try allocator.create(Backend);
         errdefer allocator.destroy(self);
+        const queue = dispatch_queue_create("minecode.file-watcher", null) orelse return error.QueueUnavailable;
+        errdefer dispatch_release(queue);
         self.* = .{
+            .wake_pipe = try Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true }),
+            .queue = queue,
             .allocator = allocator,
             .io = io,
             .streams = std.AutoHashMap(*Watcher, *StreamState).init(allocator),
             .pending = .empty,
         };
-        errdefer {
-            self.streams.deinit();
-            self.pending.deinit(self.allocator);
-        }
-
-        self.thread = try std.Thread.spawn(.{}, runLoopMain, .{self});
-        errdefer self.stopRunLoop();
-
-        self.start_mutex.lockUncancelable(self.io);
-        while (!self.started) self.start_condition.waitUncancelable(self.io, &self.start_mutex);
-        const failed = self.start_failed;
-        self.start_mutex.unlock(self.io);
-        if (failed) return error.RunLoopUnavailable;
         return self;
     }
 
     pub fn deinit(self: *Backend) void {
-        var keys: std.ArrayList(*Watcher) = .empty;
-        defer keys.deinit(self.allocator);
-        var iterator = self.streams.keyIterator();
-        while (iterator.next()) |watcher| keys.append(self.allocator, watcher.*) catch {};
-        for (keys.items) |watcher| self.unsubscribe(watcher);
-
-        self.stopRunLoop();
+        while (self.streams.count() > 0) {
+            var keys = self.streams.keyIterator();
+            self.unsubscribe(keys.next().?.*);
+        }
         self.discardAllEvents();
         self.streams.deinit();
-        self.pending.deinit(self.allocator);
+        self.pending.deinit(std.heap.smp_allocator);
+        dispatch_release(self.queue);
+        for (self.wake_pipe) |fd| Io.Threaded.closeFd(fd);
     }
 
-    fn stopRunLoop(self: *Backend) void {
-        self.start_mutex.lockUncancelable(self.io);
-        self.stop_requested = true;
-        self.start_condition.broadcast(self.io);
-        const run_loop = self.run_loop;
-        self.start_mutex.unlock(self.io);
-
-        // `run_loop` stays retained until after `thread.join()` so stopping
-        // and waking it from here cannot race with `CFRelease` on the worker
-        // thread (which traps in CoreFoundation on macOS).
-        if (run_loop) |loop| {
-            CFRunLoopStop(loop);
-            CFRunLoopWakeUp(loop);
-        }
-        if (self.thread) |thread| {
-            thread.join();
-            self.thread = null;
-        }
-        if (self.run_loop) |loop| {
-            CFRelease(loop);
-            self.run_loop = null;
-        }
-    }
-
-    pub fn waitHandle(_: *const Backend) WaitHandle {
-        // FSEvents has no pollable descriptor; the watcher worker polls the
-        // backend on its own short timer.
-        return .none;
+    pub fn waitHandle(self: *const Backend) WaitHandle {
+        return .{ .fd = self.wake_pipe[0] };
     }
 
     pub fn subscribe(self: *Backend, watcher: *Watcher) !void {
         if (self.streams.contains(watcher)) return;
         const state = try self.startStream(watcher);
-        errdefer self.destroyState(state);
+        errdefer {
+            self.stopStream(state);
+            self.destroyState(state);
+            self.discardEventsFor(watcher);
+        }
         try self.streams.put(watcher, state);
     }
 
@@ -251,7 +206,7 @@ pub const Backend = struct {
     }
 
     fn startStream(self: *Backend, watcher: *Watcher) !*StreamState {
-        try checkWatcher(watcher.dir);
+        const root_stat = try checkWatcher(watcher.dir);
 
         const state = try self.allocator.create(StreamState);
         errdefer self.allocator.destroy(state);
@@ -262,7 +217,9 @@ pub const Backend = struct {
             .watcher = watcher,
             .stream = null,
             .context = context,
-            .since = 0,
+            .root_inode = root_stat.ino,
+            .root_device = root_stat.dev,
+            .since = @intCast(Io.Timestamp.now(self.io, .real).toNanoseconds()),
         };
 
         const path_z = try std.fmt.allocPrintSentinel(self.allocator, "{s}", .{watcher.dir}, 0);
@@ -290,19 +247,20 @@ pub const Backend = struct {
             paths_to_watch,
             kFSEventStreamEventIdSinceNow,
             0.001,
-            kFSEventStreamCreateFlagFileEvents,
+            kFSEventStreamCreateFlagFileEvents | 0x00000004, // WatchRoot
         ) orelse return error.StreamCreateFailed;
         errdefer FSEventStreamRelease(stream);
         state.stream = stream;
 
         state.exclusions = setExclusionPaths(stream, watcher);
 
-        if (self.run_loop) |run_loop| {
-            FSEventStreamScheduleWithRunLoop(stream, run_loop, kCFRunLoopDefaultMode);
-        } else {
-            return error.RunLoopUnavailable;
+        errdefer if (state.exclusions) |exclusions| CFRelease(exclusions);
+        FSEventStreamSetDispatchQueue(stream, self.queue);
+        if (FSEventStreamStart(stream) == 0) {
+            FSEventStreamInvalidate(stream);
+            dispatch_sync_f(self.queue, null, barrier);
+            return error.StreamStartFailed;
         }
-        if (FSEventStreamStart(stream) == 0) return error.StreamStartFailed;
         return state;
     }
 
@@ -310,10 +268,8 @@ pub const Backend = struct {
         const stream = state.stream;
         if (stream == null) return;
         FSEventStreamStop(stream);
-        if (self.run_loop) |run_loop| {
-            FSEventStreamUnscheduleFromRunLoop(stream, run_loop, kCFRunLoopDefaultMode);
-        }
         FSEventStreamInvalidate(stream);
+        dispatch_sync_f(self.queue, null, barrier);
         FSEventStreamRelease(stream);
         state.stream = null;
     }
@@ -327,15 +283,17 @@ pub const Backend = struct {
     /// `FSEventsBackend::subscribe`/callback deliver raw events; the port
     /// queues them and interprets them here on the watcher worker.
     pub fn poll(self: *Backend, now_ms: i64) !bool {
+        var bytes: [256]u8 = undefined;
+        while ((std.posix.read(self.wake_pipe[0], &bytes) catch 0) > 0) {}
         var batch: std.ArrayList(RawEvent) = .empty;
-        defer batch.deinit(self.allocator);
+        defer batch.deinit(std.heap.smp_allocator);
         self.events_mutex.lockUncancelable(self.io);
         std.mem.swap(std.ArrayList(RawEvent), &batch, &self.pending);
         self.events_mutex.unlock(self.io);
 
         var changed = false;
         for (batch.items) |*raw_event| {
-            defer self.allocator.free(raw_event.path);
+            defer std.heap.smp_allocator.free(raw_event.path);
             const state = self.streams.get(raw_event.watcher) orelse continue;
             if (self.applyEvent(state, raw_event.path, raw_event.flags)) {
                 changed = true;
@@ -363,6 +321,15 @@ pub const Backend = struct {
                 watcher.recordError("Too many events. File system must be re-scanned.") catch {};
             }
             changed = true;
+        }
+        if ((flags & (ROOT_CHANGED | UNMOUNT)) != 0) {
+            const same = if (checkWatcher(watcher.dir)) |stat| stat.dev == state.root_device and stat.ino == state.root_inode else |_| false;
+            if (!same) {
+                watcher.recordDelete(watcher.dir) catch return changed;
+                state.deleted_root = true;
+                return true;
+            }
+            if (flags & ~(ROOT_CHANGED | UNMOUNT | IGNORED_FLAGS) == 0) return changed;
         }
         if ((flags & HISTORY_DONE) != 0) return changed;
         if ((flags & ~IGNORED_FLAGS) == 0) return changed;
@@ -414,7 +381,7 @@ pub const Backend = struct {
 
         const birth = mtimeNs(file.birthtimespec);
         const mtime = mtimeNs(file.mtimespec);
-        const entry = if (state.since == 0) watcher.tree.find(path) else null;
+        const entry = watcher.tree.find(path);
         if (entry != null and entry.?.mtime_ns == mtime and file.mtimespec.nsec != 0) return changed;
 
         if (is_modified and (entry != null or (birth <= state.since and birth != 0))) {
@@ -437,64 +404,34 @@ pub const Backend = struct {
                 continue;
             }
             const event = self.pending.orderedRemove(index);
-            self.allocator.free(event.path);
+            std.heap.smp_allocator.free(event.path);
         }
     }
 
     fn discardAllEvents(self: *Backend) void {
         self.events_mutex.lockUncancelable(self.io);
         defer self.events_mutex.unlock(self.io);
-        for (self.pending.items) |event| self.allocator.free(event.path);
+        for (self.pending.items) |event| std.heap.smp_allocator.free(event.path);
         self.pending.clearRetainingCapacity();
     }
 
     fn pushEvent(self: *Backend, watcher: *Watcher, path_z: [:0]const u8, flags: u32) void {
-        const copy = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{path_z}, 0) catch return;
+        const copy = std.heap.smp_allocator.dupeSentinel(u8, path_z, 0) catch return;
         self.events_mutex.lockUncancelable(self.io);
         defer self.events_mutex.unlock(self.io);
-        self.pending.append(self.allocator, .{
+        self.pending.append(std.heap.smp_allocator, .{
             .watcher = watcher,
             .path = copy,
             .flags = flags,
-        }) catch self.allocator.free(copy);
+        }) catch {
+            std.heap.smp_allocator.free(copy);
+            return;
+        };
+        while (std.posix.errno(std.c.write(self.wake_pipe[1], "E", 1)) == .INTR) {}
     }
 };
 
-fn runLoopMain(self: *Backend) void {
-    const run_loop = CFRunLoopGetCurrent() orelse {
-        self.start_mutex.lockUncancelable(self.io);
-        self.started = true;
-        self.start_failed = true;
-        self.start_condition.signal(self.io);
-        self.start_mutex.unlock(self.io);
-        return;
-    };
-    _ = CFRetain(run_loop);
-
-    self.start_mutex.lockUncancelable(self.io);
-    self.run_loop = run_loop;
-    self.started = true;
-    self.start_condition.signal(self.io);
-    self.start_mutex.unlock(self.io);
-
-    // A CFRunLoop with no sources returns immediately. Keep the thread alive
-    // between subscriptions; once a stream is scheduled the run blocks on it.
-    while (true) {
-        self.start_mutex.lockUncancelable(self.io);
-        if (self.stop_requested) {
-            self.start_mutex.unlock(self.io);
-            break;
-        }
-        self.start_mutex.unlock(self.io);
-
-        CFRunLoopRun();
-        self.start_mutex.lockUncancelable(self.io);
-        const stop = self.stop_requested;
-        self.start_mutex.unlock(self.io);
-        if (stop) break;
-        self.io.sleep(.fromMilliseconds(10), .awake) catch {};
-    }
-}
+fn barrier(_: ?*anyopaque) callconv(.c) void {}
 
 fn fseventsCallback(
     _: ?*anyopaque,
@@ -516,16 +453,17 @@ fn fseventsCallback(
     }
 }
 
-fn checkWatcher(dir: []const u8) !void {
+fn checkWatcher(dir: []const u8) !std.c.Stat {
     var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buffer, "{s}", .{dir}, 0) catch return error.NameTooLong;
     var file: std.c.Stat = undefined;
     if (std.c.stat(path.ptr, &file) != 0) return error.WatchFailed;
     if (!isDirFromMode(file.mode)) return error.NotDir;
+    return file;
 }
 
 fn setExclusionPaths(stream: FSEventStreamRef, watcher: *const Watcher) ?CFMutableArrayRef {
-    const paths = watcher.ignore.paths;
+    const paths = watcher.ignore.paths[0..@min(8, watcher.ignore.paths.len)];
     if (paths.len == 0) return null;
     const exclusions = CFArrayCreateMutable(null, @intCast(paths.len), &kCFTypeArrayCallBacks) orelse return null;
     for (paths) |excluded| {
@@ -535,12 +473,12 @@ fn setExclusionPaths(stream: FSEventStreamRef, watcher: *const Watcher) ?CFMutab
         CFArrayAppendValue(exclusions, string);
         CFRelease(string);
     }
-    FSEventStreamSetExclusionPaths(stream, exclusions);
+    _ = FSEventStreamSetExclusionPaths(stream, exclusions);
     return exclusions;
 }
 
 fn statPath(path: [:0]const u8, file: *std.c.Stat) c_int {
-    return std.c.stat(path.ptr, file);
+    return std.c.fstatat(std.c.AT.FDCWD, path.ptr, file, std.c.AT.SYMLINK_NOFOLLOW);
 }
 
 /// Upstream `pathExists` disambiguates case-only renames by comparing the
@@ -569,7 +507,7 @@ fn isDirFromMode(mode: std.c.mode_t) bool {
     return (mode & std.c.S.IFMT) == std.c.S.IFDIR;
 }
 
-test "FSEvents Backend: rapid create and stop does not race CFRunLoop release" {
+test "FSEvents Backend: rapid create and stop drains dispatch callbacks" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     for (0..32) |_| {
@@ -577,4 +515,63 @@ test "FSEvents Backend: rapid create and stop does not race CFRunLoop release" {
         backend.deinit();
         allocator.destroy(backend);
     }
+}
+
+test "FSEvents classifies preexisting files and drains writes during unsubscribe" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "existing", .data = "before" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const file = try tmp.dir.realPathFileAlloc(io, "existing", a);
+    defer a.free(file);
+    const self = try Backend.create(a, io);
+    defer {
+        self.deinit();
+        a.destroy(self);
+    }
+    for (0..12) |_| {
+        const watcher = try Watcher.init(a, io, root, &.{}, true);
+        defer watcher.deinit();
+        try self.subscribe(watcher);
+        defer self.unsubscribe(watcher);
+        try tmp.dir.writeFile(io, .{ .sub_path = "existing", .data = "after" });
+        try std.testing.expect(self.applyEvent(self.streams.get(watcher).?, file, ITEM_CREATED | ITEM_MODIFIED));
+        const events = try watcher.events.getEvents(a);
+        defer a.free(events);
+        try std.testing.expectEqual(@import("event.zig").EventType.update, events[0].type);
+    }
+}
+
+test "FSEvents distinguishes dangling symlinks and replaced roots" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "root");
+    const root = try tmp.dir.realPathFileAlloc(io, "root", a);
+    defer a.free(root);
+    const self = try Backend.create(a, io);
+    defer {
+        self.deinit();
+        a.destroy(self);
+    }
+    const watcher = try Watcher.init(a, io, root, &.{}, true);
+    defer watcher.deinit();
+    try self.subscribe(watcher);
+    defer self.unsubscribe(watcher);
+    try tmp.dir.symLink(io, "missing", "root/dangling", .{});
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/dangling", .{root}, 0);
+    defer a.free(path);
+    const state = self.streams.get(watcher).?;
+    try std.testing.expect(self.applyEvent(state, path, ITEM_CREATED | ITEM_RENAMED | ITEM_IS_SYMLINK));
+    const events = try watcher.events.getEvents(a);
+    defer a.free(events);
+    try std.testing.expectEqual(@import("event.zig").EventType.create, events[0].type);
+    try tmp.dir.rename("root", tmp.dir, "moved", io);
+    try tmp.dir.createDirPath(io, "root");
+    try std.testing.expect(self.applyEvent(state, root, ROOT_CHANGED));
+    try std.testing.expect(state.deleted_root);
 }
