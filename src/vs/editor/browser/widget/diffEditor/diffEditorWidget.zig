@@ -1093,6 +1093,8 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn attachWindow(self: *Self, window: *window_dispatch.Queue) void {
+        self.original_editor.attachWindow(window);
+        self.modified_editor.attachWindow(window);
         self.smooth_resize.attach(window) catch {};
         self.sash.attachWindow(window, .{ .context = self, .layout = &self.sash_layout, .geometry = captureSashGeometry, .changed = capturedSashChanged });
         if (self.hasModel()) self.attachModelPointerCapture(window);

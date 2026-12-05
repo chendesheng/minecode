@@ -466,13 +466,9 @@ pub const Tab = struct {
     /// been attached to a view before any key/mouse event is routed to it.
     pub fn attachWindow(self: *Tab, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
         self.window = window;
-        self.editor.attachWindow(window);
+        if (self.diff) |diff| diff.widget.attachWindow(window) else self.editor.attachWindow(window);
         if (self.controllers) |controllers| controllers.attachWindow(window);
         if (self.original_controllers) |controllers| controllers.attachWindow(window);
-        if (self.diff) |diff| {
-            diff.widget.original_editor.attachWindow(window);
-            diff.widget.attachWindow(window);
-        }
     }
 
     pub fn attachDiffActionServices(self: *Tab, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService, menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService) void {
@@ -661,11 +657,7 @@ pub const Tab = struct {
         self.editor = diff.widget.modified_editor;
         self.view = diff.widget.modified_view;
         if (changed and self.selection_handler_added) self.editor.addViewEventHandler(&self.selection_handler);
-        if (self.window) |window| {
-            self.editor.attachWindow(window);
-            diff.widget.original_editor.attachWindow(window);
-            diff.widget.attachWindow(window);
-        }
+        if (self.window) |window| diff.widget.attachWindow(window);
         if (changed and had_controllers) self.ensureControllers() catch {};
         if (changed) if (self.control_change_service) |service| {
             service.on_did_change_input_resources.fire(self.input) catch {};
