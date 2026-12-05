@@ -194,8 +194,17 @@ Stable tagged releases and every successful `main` build publish archives
 for Linux (x86_64 and aarch64 musl), macOS (Apple Silicon) and Windows
 (x86_64) on [GitHub Releases](https://github.com/chendesheng/minecode/releases).
 Main builds are commit-specific prereleases; the default install script still
-selects the latest stable release. Extract an archive and run `bin/minecode`
-from it.
+selects the latest stable release. Pass `--prerelease` to select the newest
+published main build with a complete archive and checksum for your platform
+(requires `jq` or Python 3):
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh -s -- --prerelease
+```
+
+Omit `--prerelease` to switch back to the latest stable release. Both modes
+support `--output-dir DIR` for an isolated installation. Alternatively,
+extract an archive and run `bin/minecode` from it.
 
 The executable itself is a single native binary: the editor, workbench, UI,
 terminal engine, Oniguruma and the main syntax grammars are linked or embedded

@@ -52,6 +52,12 @@ Every successful build of `main` publishes a commit-versioned development
 archive as a `main-<commit>` prerelease on
 [GitHub Releases](https://github.com/chendesheng/minecode/releases).
 Stable version-tagged releases remain the default for the installer.
+To install or update to the newest published main build (requires `jq` or
+Python 3):
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh -s -- --prerelease
+```
 
 **Build from source** (requires Zig 0.17+):
 
