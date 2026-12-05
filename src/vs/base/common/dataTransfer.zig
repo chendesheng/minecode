@@ -81,7 +81,7 @@ pub fn createFileDataTransferItem(
 /// mime types are normalized to lower case, matching the upstream map keys.
 pub const VSDataTransfer = struct {
     allocator: Allocator,
-    items: std.array_list.Managed(Entry),
+    items: std.ArrayList(Entry),
 
     pub const Entry = struct {
         mime: []u8,
@@ -89,12 +89,12 @@ pub const VSDataTransfer = struct {
     };
 
     pub fn init(allocator: Allocator) VSDataTransfer {
-        return .{ .allocator = allocator, .items = std.array_list.Managed(Entry).init(allocator) };
+        return .{ .allocator = allocator, .items = .empty };
     }
 
     pub fn deinit(self: *VSDataTransfer) void {
         for (self.items.items) |entry| self.allocator.free(entry.mime);
-        self.items.deinit();
+        self.items.deinit(self.allocator);
     }
 
     /// Copies the map keys and item descriptors. Item payloads are borrowed,
@@ -105,7 +105,7 @@ pub const VSDataTransfer = struct {
         for (self.items.items) |entry| {
             const mime = try allocator.dupe(u8, entry.mime);
             errdefer allocator.free(mime);
-            try result.items.append(.{ .mime = mime, .item = entry.item });
+            try result.items.append(allocator, .{ .mime = mime, .item = entry.item });
         }
         return result;
     }
@@ -172,7 +172,7 @@ pub const VSDataTransfer = struct {
     pub fn append(self: *VSDataTransfer, mime_type: []const u8, item: IDataTransferItem) !void {
         const normalized = try lowerAlloc(self.allocator, mime_type);
         errdefer self.allocator.free(normalized);
-        try self.items.append(.{ .mime = normalized, .item = item });
+        try self.items.append(self.allocator, .{ .mime = normalized, .item = item });
     }
 
     /// Replaces all entries for a mime type with a single item.
