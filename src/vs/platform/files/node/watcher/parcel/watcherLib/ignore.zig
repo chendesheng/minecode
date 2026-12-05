@@ -73,8 +73,9 @@ pub const Ignore = struct {
 
     pub fn isIgnored(self: *const Ignore, path: []const u8) bool {
         for (self.paths) |ignored| {
-            if (if (self.ignore_case) std.ascii.eqlIgnoreCase(path, ignored) else std.mem.eql(u8, path, ignored)) return true;
-            if (files.isParent(path, ignored, self.ignore_case)) return true;
+            if (@import("builtin").os.tag == .windows) {
+                if (windowsPathIsEqualOrParent(path, ignored, self.ignore_case)) return true;
+            } else if (files.pathEqual(path, ignored, self.ignore_case) or files.isParent(path, ignored, self.ignore_case)) return true;
         }
         if (self.expression) |expression| {
             if (expression.matches(path)) return true;
@@ -82,6 +83,30 @@ pub const Ignore = struct {
         return false;
     }
 };
+
+// Windows accepts either separator in an exclusion or an incoming event.
+// Compare in place so checking a native notification needs no allocation.
+fn windowsPathIsEqualOrParent(path: []const u8, parent: []const u8, ignore_case: bool) bool {
+    if (parent.len == 0 or path.len < parent.len) return false;
+    for (path[0..parent.len], parent) |left, right| {
+        if (left == right) continue;
+        if (isWindowsSeparator(left) and isWindowsSeparator(right)) continue;
+        if (ignore_case and std.ascii.toLower(left) == std.ascii.toLower(right)) continue;
+        return false;
+    }
+    return path.len == parent.len or isWindowsSeparator(parent[parent.len - 1]) or isWindowsSeparator(path[parent.len]);
+}
+
+fn isWindowsSeparator(byte: u8) bool {
+    return byte == '/' or byte == '\\';
+}
+
+test "Windows literal exclusions accept both separators and respect component boundaries" {
+    try std.testing.expect(windowsPathIsEqualOrParent("c:\\ROOT/build/file", "C:/root\\BUILD", true));
+    try std.testing.expect(windowsPathIsEqualOrParent("C:/root/build", "C:\\root\\build", false));
+    try std.testing.expect(!windowsPathIsEqualOrParent("C:/root/Build", "C:\\root\\build", false));
+    try std.testing.expect(!windowsPathIsEqualOrParent("C:/root/builds", "C:\\root\\build", true));
+}
 
 pub fn isGlob(value: []const u8) bool {
     for (value) |ch| {
