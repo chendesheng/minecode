@@ -191,7 +191,7 @@ pub const EditorsChangeEvent = struct { group_id: GroupIdentifier, event: group_
 
 pub const EditorGroupsService = struct {
     allocator: Allocator,
-    groups: std.array_list.Managed(*EditorGroup),
+    groups: std.ArrayList(*EditorGroup),
     active: *EditorGroup,
     on_did_visible_editors_change: Emitter(void),
     on_did_active_editor_change: Emitter(?*EditorInput),
@@ -208,7 +208,7 @@ pub const EditorGroupsService = struct {
 
         self.* = .{
             .allocator = allocator,
-            .groups = std.array_list.Managed(*EditorGroup).init(allocator),
+            .groups = .empty,
             .active = undefined,
             .on_did_visible_editors_change = .init(allocator),
             .on_did_active_editor_change = Emitter(?*EditorInput).init(allocator),
@@ -216,7 +216,7 @@ pub const EditorGroupsService = struct {
             .on_did_change_input_resources = .init(allocator),
         };
 
-        errdefer self.groups.deinit();
+        errdefer self.groups.deinit(self.allocator);
         errdefer self.most_recent_active_groups.deinit(allocator);
         const group = try self.createGroup(config);
         self.active = group;
@@ -234,7 +234,7 @@ pub const EditorGroupsService = struct {
         self.on_did_active_editor_change.deinit();
         self.on_did_change_group_model.deinit();
         self.on_did_change_input_resources.deinit();
-        self.groups.deinit();
+        self.groups.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -461,7 +461,7 @@ pub const EditorGroupsService = struct {
         _ = try group.model.on_did_model_change.listen(group, onGroupModelChange);
         group.id = group.model.id;
         self.next_creation_order += 1;
-        try self.groups.append(group);
+        try self.groups.append(self.allocator, group);
         return group;
     }
 
