@@ -46,11 +46,19 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-          # Start Windows with a fresh key. Older manifests referenced missing
-          # maker.exe and compiler_rt.lib objects.
-          cache-key: ${{ runner.os == 'Windows' && 'windows-native-v2' || '' }}
-          # setup-zig clears the directory before upload if it exceeds this limit (MiB).
-          cache-size-limit: ${{ runner.os == 'macOS' && '4096' || '8192' }}
+          # The native cache step below owns .zig-cache on all three platforms.
+          use-cache: false
+      - name: Identify Zig and runner image
+        id: toolchain
+        shell: bash
+        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      # Save a successful cold build once. Warm runs reuse that archive without
+      # uploading accumulated outputs or an empty cache after a size-limit reset.
+      - name: Cache native Zig build
+        uses: actions/cache@v5
+        with:
+          path: .zig-cache
+          key: native-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
