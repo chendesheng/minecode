@@ -1,10 +1,10 @@
 // Coverage of `src/vs/editor/contrib/diffEditorBreadcrumbs/browser/contribution.ts`.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const source = @import("../../browser/contribution.zig");
 const Features = @import("../../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const OutlineService = @import("../../../documentSymbols/browser/outlineModel.zig").OutlineModelService;
-const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Range = @import("../../../../common/core/range.zig").Range;
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
@@ -61,7 +61,7 @@ test "diffEditorBreadcrumbs: nested crossing symbols are sorted by span and refr
     var models = OutlineService.init(a, std.testing.io);
     defer models.deinit();
     models.attachWindow(&queue);
-    const editor = try Editor.createFromText(a, testing.io, "a\nb\nc\nd\ne\nf\ng\nh\ni", "source.txt", 60, 10);
+    const editor = try editor_all.createFromText(a, testing.io, "a\nb\nc\nd\ne\nf\ng\nh\ni", "source.txt", 60, 10);
     defer {
         editor.deinit();
         a.destroy(editor);
@@ -104,7 +104,7 @@ test "diffEditorBreadcrumbs: provider requests cancel on refresh and disposal" {
     var models = OutlineService.init(a, std.testing.io);
     defer models.deinit();
     models.attachWindow(&queue);
-    const editor = try Editor.createFromText(a, testing.io, "a\nb", "source.txt", 60, 10);
+    const editor = try editor_all.createFromText(a, testing.io, "a\nb", "source.txt", 60, 10);
     defer {
         editor.deinit();
         a.destroy(editor);

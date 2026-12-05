@@ -84,22 +84,11 @@ const String = @import("../../../../base/common/strings.zig").String;
 const strings = @import("../../../../base/common/strings.zig");
 const language_configuration = @import("../../../common/languages/languageConfiguration.zig");
 const EOL = @import("../../../common/core/misc/eolCounter.zig").EOL;
-const countEOL = @import("../../../common/core/misc/eolCounter.zig").countEOL;
 const editor_common = @import("../../../common/editorCommon.zig");
 const ICommand = editor_common.ICommand;
 const command_runner = @import("../../../common/commands/commandRunner.zig");
 const ReplaceCommandCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
-const lines_ops = @import("../../../contrib/linesOperations/browser/linesOperations.zig");
-const line_selection = @import("../../../contrib/lineSelection/browser/lineSelection.zig");
-const line_comment = @import("../../../contrib/comment/browser/lineCommentCommand.zig");
-const LineCommentCommand = line_comment.LineCommentCommand;
-const CommentType = @import("../../../contrib/comment/browser/lineCommentCommand.zig").Type;
-const BlockCommentCommand = @import("../../../contrib/comment/browser/blockCommentCommand.zig").BlockCommentCommand;
-const InsertFinalNewLineCommand = @import("../../../contrib/insertFinalNewLine/browser/insertFinalNewLineCommand.zig").InsertFinalNewLineCommand;
-const bracket_matching = @import("../../../contrib/bracketMatching/browser/bracketMatching.zig");
-const BracketMatchingController = bracket_matching.BracketMatchingController;
-const folding = @import("../../../contrib/folding/browser/folding.zig");
-const FoldingRules = @import("../../../common/languages/languageConfiguration.zig").FoldingRules;
+const FoldIcon = @import("../../viewParts/margin/foldingDecorations.zig").FoldIcon;
 const language_configuration_registry = @import("../../../common/languages/languageConfigurationRegistry.zig");
 const LanguageConfigurationService = language_configuration_registry.LanguageConfigurationService;
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
@@ -116,34 +105,15 @@ const keybinding_registry = @import("../../../../platform/keybinding/common/keyb
 const CommandRegistry = @import("../../../../platform/commands/common/commands.zig").CommandRegistry;
 const ShiftCommand = @import("../../../common/commands/shiftCommand.zig").ShiftCommand;
 const IShiftCommandOpts = @import("../../../common/commands/shiftCommand.zig").IShiftCommandOpts;
-const indentation_commands = @import("../../../contrib/indentation/browser/indentation.zig");
-const IndentationToSpacesCommand = indentation_commands.IndentationToSpacesCommand;
-const IndentationToTabsCommand = indentation_commands.IndentationToTabsCommand;
 const ISingleEditOperation = @import("../../../common/core/editOperation.zig").ISingleEditOperation;
-const multicursor = @import("../../../contrib/multicursor/browser/multicursor.zig");
 const auto_closing = @import("../../../common/cursor/autoClosing.zig");
 const CharacterPairSupport = @import("../../../common/languages/supports/characterPair.zig");
-const smart_select = @import("../../../contrib/smartSelect/browser/smartSelect.zig");
-const in_place_replace = @import("../../../contrib/inPlaceReplace/browser/inPlaceReplace.zig");
-const InPlaceReplaceCommand = @import("../../../contrib/inPlaceReplace/browser/inPlaceReplaceCommand.zig").InPlaceReplaceCommand;
-const model_module = @import("../../../common/model.zig");
-const ModelDecorationOptions = model_module.ModelDecorationOptions;
-const ModelDeltaDecoration = model_module.ModelDeltaDecoration;
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const MarkerDecorationsService = @import("../../../common/services/markerDecorationsService.zig").MarkerDecorationsService;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 
 const MAX_STATUS: usize = 512;
-
-/// In-place replace is rendered as an outline in the browser. A terminal cell
-/// cannot draw an outline, so the view underlines the range instead.
-var value_set_replacement_options = blk: {
-    var options = ModelDecorationOptions.init("in-place-replace", .NeverGrowsWhenTypingAtEdges);
-    options.className = "valueSetReplacement";
-    options.inlineClassName = "valueSetReplacement";
-    break :blk options;
-};
 
 const AfterEditComputer = struct {
     model: *TextModel,
@@ -788,23 +758,13 @@ pub const Editor = struct {
     cursors: ?CursorCollection,
     model_adapter: TextModelCursorSimpleModel,
     word_separators: WordCharacterClassifier,
-    bracket_matching: BracketMatchingController,
-    /// Folding ranges, collapse state and the hidden model-line projection.
-    folding: *folding.Controller,
-    /// Content or language changes make the provider ranges stale. Recompute
-    /// them on the next view rebuild rather than inside the model change event,
-    /// where moving selections would be re-entrant.
-    folding_dirty: bool,
-    /// Upstream Delayer for folding model updates.
-    folding_task: window_dispatch.Task = .{},
+    folding_controls: ?FoldingControls = null,
+    window_queue: ?*window_dispatch.Queue = null,
+    on_did_change_window: Emitter(*window_dispatch.Queue),
     pending_format: ?*FormatRequest = null,
     format_on_type_enabled: bool = false,
-    folding_delay_ms: i64,
-    smart_select: smart_select.SmartSelectController,
-    in_place_replace_task: window_dispatch.Task = .{},
     language_config_service: *LanguageConfigurationService,
     character_pair: ?CharacterPairSupport,
-    multicursor_session: ?multicursor.SearchSession,
     after_edit: AfterEditComputer,
     /// Last observed dirty state. Content changes and saves fire
     /// `on_did_change_dirty` only when this flips, so tab labels can follow
@@ -965,6 +925,7 @@ pub const Editor = struct {
     keybinding_dispatch: ?keybinding_dispatch.KeybindingDispatch = null,
     shortcut_commands: CommandRegistry,
     shortcut_commands_ready: bool = false,
+    contribution_shortcuts: []const ShortcutAction = &.{},
     /// Find controller hooks, installed by the per-tab controllers.
     find_context: ?*anyopaque = null,
     find_start_fn: ?*const fn (context: *anyopaque, replace: bool) anyerror!void = null,
@@ -975,12 +936,28 @@ pub const Editor = struct {
     language_features: ?*LanguageFeaturesService = null,
     code_action_registry_listener: ?usize = null,
     code_editor_service: ?@import("../../services/codeEditorService.zig").ICodeEditorService = null,
-    word_highlight_session: ?*@import("../../../contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSession = null,
+    contribution_services: ?*const @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection = null,
+    on_did_change_contribution_services: Emitter(void),
+    on_did_change_language_features: Emitter(?*LanguageFeaturesService),
     marker_service: ?*MarkerService = null,
     marker_decorations: ?*MarkerDecorationsService = null,
     /// One marker-decoration registration per editor view; repeated language
     /// feature attachment must not inflate the shared-model refcount.
     marker_model_registered: bool = false,
+
+    install_contributions: InstallContributions,
+
+    pub const InstallContributions = *const fn (*Editor) anyerror!void;
+
+    /// The optional folding contribution supplies the margin projection.
+    pub const FoldingControls = struct {
+        context: *anyopaque,
+        state: *const fn (*anyopaque, usize) FoldIcon,
+        toggle: *const fn (*anyopaque, usize) anyerror!bool,
+        refresh: *const fn (*anyopaque) void,
+        configure: *const fn (*anyopaque, bool, usize, bool) void,
+        disable: *const fn (*anyopaque) void,
+    };
 
     /// Terminal host options. `reserve_scrollbar` makes the first wrapping
     /// pass use the final text width, avoiding a second full-file wrap when
@@ -996,109 +973,16 @@ pub const Editor = struct {
         return if (available >= 3) 2 else 0;
     }
 
-    /// Creates an empty document at `path`. The editor package performs no
-    /// file I/O: file-backed callers resolve and decode the file in the
-    /// workbench first and use a `*FromLoadedText` or `createFromText`
-    /// constructor. This overload remains for generated and in-memory
-    /// documents whose initial contents are populated by their producer.
-    pub fn create(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, null, .{}, null);
-    }
-
-    pub fn createWithOptions(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        options: CreateOptions,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, null, options, null);
-    }
-
-    /// Creates an editor whose language detection and configuration come from
-    /// the workbench-owned language catalog.
-    pub fn createWithLanguageCatalog(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        catalog: ?*const language_catalog.LanguageCatalog,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, catalog, .{}, null);
-    }
-
-    pub fn createWithLanguageCatalogOptions(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        catalog: ?*const language_catalog.LanguageCatalog,
-        options: CreateOptions,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, catalog, options, null);
-    }
-
-    pub fn createFromTextWithLanguageCatalog(
-        allocator: Allocator,
-        io: Io,
-        text: []const u8,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        catalog: ?*const language_catalog.LanguageCatalog,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, text, catalog, .{}, null);
-    }
-
-    pub fn createWithLanguageCatalogFromLoadedText(
-        allocator: Allocator,
-        io: Io,
-        loaded: *const LoadedText,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        catalog: ?*const language_catalog.LanguageCatalog,
-        options: CreateOptions,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, catalog, options, loaded);
-    }
-
-    pub fn createFromText(allocator: Allocator, io: Io, text: []const u8, path: []const u8, width: usize, height: usize) !*Editor {
-        return createInternal(allocator, io, path, width, height, text, null, .{}, null);
-    }
-
-    pub fn createFromTextWithOptions(allocator: Allocator, io: Io, text: []const u8, path: []const u8, width: usize, height: usize, options: CreateOptions) !*Editor {
-        return createInternal(allocator, io, path, width, height, text, null, options, null);
-    }
-
-    /// Builds an editor from text the caller already read and decoded on a
-    /// worker thread. Used by `Workbench.requestOpenPath` so the TUI thread
-    /// never performs the disk read/realpath.
-    pub fn createFromLoadedText(
-        allocator: Allocator,
-        io: Io,
-        loaded: *const LoadedText,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        options: CreateOptions,
-    ) !*Editor {
-        return createInternal(allocator, io, path, width, height, null, null, options, loaded);
-    }
-
-    fn createInternal(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, catalog: ?*const language_catalog.LanguageCatalog, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
+    pub fn createInternal(install: InstallContributions, allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, catalog: ?*const language_catalog.LanguageCatalog, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
         const document = try EditorDocument.init(allocator, io, path, text, catalog, loaded, options.resource, options.undo_store);
         errdefer document.release();
-        return createView(allocator, document, width, height, options);
+        return createView(install, allocator, document, width, height, options);
     }
 
     /// Widget lifetime is independent of the attached model, as in
     /// CodeEditorWidget. Terminal View instances are model-bound and must
     /// detach on onWillChangeModel before a new View is created.
-    pub fn createDetached(allocator: Allocator, io: Io, width: usize, height: usize, options: CreateOptions) !*Editor {
+    pub fn createDetached(install: InstallContributions, allocator: Allocator, io: Io, width: usize, height: usize, options: CreateOptions) !*Editor {
         const editor = try allocator.create(Editor);
         errdefer allocator.destroy(editor);
         const word_separators = try WordCharacterClassifier.init(allocator, DefaultWordSeparators);
@@ -1119,21 +1003,19 @@ pub const Editor = struct {
             .cursor_context = null,
             .cursors = null,
             .model_adapter = undefined,
+            .install_contributions = install,
             .word_separators = word_separators,
-            .bracket_matching = undefined,
-            .folding = undefined,
-            .folding_dirty = false,
-            .folding_delay_ms = folding_debounce_min_ms,
-            .smart_select = undefined,
             .character_pair = null,
-            .multicursor_session = null,
             .after_edit = undefined,
             .dirty_state = false,
             .working_copy_dirty_listeners = .empty,
             .working_copy_content_listeners = .empty,
             .scroll_listeners = .empty,
             .working_copy_save_listeners = .empty,
+            .on_did_change_window = .init(allocator),
             .on_will_change_model = .init(allocator),
+            .on_did_change_contribution_services = .init(allocator),
+            .on_did_change_language_features = .init(allocator),
             .on_did_change_model = .init(allocator),
             .on_did_change_dirty = .init(allocator),
             .on_will_dispose = .init(allocator),
@@ -1185,20 +1067,20 @@ pub const Editor = struct {
             .shortcut_commands = CommandRegistry.init(allocator),
         };
         errdefer editor.deinit();
-        try @import("../../../contrib/snippet/browser/snippetController2.zig").SnippetController2.registerFactory(editor);
-        try @import("../../../contrib/cursorUndo/browser/cursorUndo.zig").CursorUndoRedoController.registerFactory(editor);
+        try install(editor);
         return editor;
     }
 
     /// Creates one editor view over an existing, owned document. All editor
     /// construction paths use the same model attach procedure.
-    fn createView(allocator: Allocator, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
-        const editor = try createDetached(allocator, document.io, width, height, options);
+    fn createView(install: InstallContributions, allocator: Allocator, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
+        const editor = try createDetached(install, allocator, document.io, width, height, options);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
         }
-        try editor.attachModel(document);
+        try editor.setModel(document);
+        document.release();
         return editor;
     }
 
@@ -1262,11 +1144,6 @@ pub const Editor = struct {
         self.converter = CoordinatesConverter.init(&self.view_lines);
         self.model_adapter = TextModelCursorSimpleModel.init(allocator, model);
         errdefer self.model_adapter.deinit();
-        self.bracket_matching = BracketMatchingController.init(allocator, model);
-        errdefer self.bracket_matching.deinit();
-        self.smart_select = smart_select.SmartSelectController.init(allocator, &.{}, .{});
-        errdefer self.smart_select.deinit();
-        try self.smart_select.bindCursor(&self.on_did_change_cursor_position);
         self.after_edit = .{ .model = model };
         self.cursor_config.tabSize = resolved.tabSize;
         self.cursor_config.indentSize = resolved.indentSize;
@@ -1299,9 +1176,6 @@ pub const Editor = struct {
             self.cursors = null;
         }
         self.refreshAutoIndent();
-        self.folding = try folding.Controller.init(allocator, model, &self.view_lines);
-        errdefer self.folding.deinit();
-        try self.refreshFoldingRules();
         self.content_listener_id = try model.onDidChangeContentWithContextId(self, contentChangedCallback);
         errdefer model.removeDidChangeContentListener(self.content_listener_id);
         self.decorations_listener_id = try model.onDidChangeDecorationsWithContextId(self, decorationChangedCallback);
@@ -1316,11 +1190,10 @@ pub const Editor = struct {
         };
         try document.addEditor(self);
         self.model_attached = true;
-        if (self.folding_task.queue) |window| {
+        if (self.window_queue) |window| {
             model.window_io = window.io;
             model.tokenization().tokens.attachWindow(window);
         }
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
         self.attachLanguageServices(self.language_features, self.marker_service, self.marker_decorations);
         // Establish the initial selection for the new view-model.
         self.emitCursorStateChangedForce(.NotSet);
@@ -1335,14 +1208,14 @@ pub const Editor = struct {
         return createViewFromEditorWithOptions(source, width, height, .{ .reserve_scrollbar = source.scrollbar_width != 0 });
     }
 
-    pub fn createViewFromDocument(document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
+    pub fn createViewFromDocument(install: InstallContributions, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
         document.retain();
         errdefer document.release();
-        return createView(document.allocator, document, width, height, options);
+        return createView(install, document.allocator, document, width, height, options);
     }
 
     pub fn createViewFromEditorWithOptions(source: *Editor, width: usize, height: usize, options: CreateOptions) !*Editor {
-        const editor = try createViewFromDocument(source.document, width, height, options);
+        const editor = try createViewFromDocument(source.install_contributions, source.document, width, height, options);
         editor.keybinding_dispatch = source.keybinding_dispatch;
         editor.read_only = source.read_only;
         editor.status_row = source.status_row;
@@ -1351,7 +1224,7 @@ pub const Editor = struct {
         editor.gutter_folding = source.gutter_folding;
         editor.line_decorations_width = source.line_decorations_width;
         if (source.code_editor_service) |service| {
-            editor.attachCodeEditorService(service, source.word_highlight_session) catch |err| {
+            editor.attachCodeEditorService(service, source.contribution_services) catch |err| {
                 editor.deinit();
                 source.allocator.destroy(editor);
                 return err;
@@ -1434,16 +1307,29 @@ pub const Editor = struct {
         self.keybinding_dispatch = dispatch;
     }
 
+    pub const ShortcutAction = struct {
+        id: []const u8,
+        run: *const fn (*anyopaque) anyerror!void,
+
+        pub fn init(comptime id: []const u8, comptime action: fn (*Editor) anyerror!void) ShortcutAction {
+            return .{ .id = id, .run = struct {
+                fn run(context: *anyopaque) anyerror!void {
+                    return action(editorOf(context));
+                }
+            }.run };
+        }
+    };
+
     fn ensureShortcutCommands(self: *Editor) !void {
         if (self.shortcut_commands_ready) return;
-        self.shortcut_commands_ready = true;
-        for (shortcut_actions) |spec| {
+        for ([_][]const ShortcutAction{ &shortcut_actions, self.contribution_shortcuts }) |actions| for (actions) |spec| {
             try self.shortcut_commands.register(.{
                 .id = spec.id,
                 .context = self,
                 .run = spec.run,
             });
-        }
+        };
+        self.shortcut_commands_ready = true;
     }
 
     /// Executes one editor action by command id. The host keybinding executor
@@ -1486,7 +1372,7 @@ pub const Editor = struct {
 
     /// Attaches the workbench's shared language services. Idempotent so both
     /// pre-existing and newly opened tabs can be wired.
-    pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, session: ?*@import("../../../contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSession) !void {
+    pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, services: ?*const @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
         if (self.code_editor_service) |previous| {
             if (previous.context != service.context) {
                 try service.addCodeEditor(self);
@@ -1494,8 +1380,10 @@ pub const Editor = struct {
             }
         } else try service.addCodeEditor(self);
         self.code_editor_service = service;
-        self.word_highlight_session = session;
-        if (self.getInstantiatedContribution(@import("../../../contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution)) |contribution| contribution.setSession(session);
+        if (self.contribution_services != services) {
+            self.contribution_services = services;
+            self.on_did_change_contribution_services.fire({}) catch {};
+        }
     }
 
     pub fn attachLanguageServices(
@@ -1504,13 +1392,10 @@ pub const Editor = struct {
         marker_service: ?*MarkerService,
         marker_decorations: ?*MarkerDecorationsService,
     ) void {
-        if (self.language_features != features) self.detachCodeActionRegistry();
-        self.language_features = features;
-        const FormatOnType = @import("../../../contrib/format/browser/formatActions.zig").FormatOnType;
-        if (features) |service| {
-            _ = FormatOnType.getOrCreate(self, service, self.format_on_type_enabled) catch null;
-        } else if (self.getInstantiatedContribution(FormatOnType)) |contribution| {
-            contribution.bind(null, self.format_on_type_enabled) catch {};
+        if (self.language_features != features) {
+            self.detachCodeActionRegistry();
+            self.language_features = features;
+            self.on_did_change_language_features.fire(features) catch {};
         }
         if (features) |service| if (self.code_action_registry_listener == null) {
             self.code_action_registry_listener = service.code_action_provider.on_did_change.listen(self, onCodeActionRegistryChanged) catch null;
@@ -1519,8 +1404,6 @@ pub const Editor = struct {
         self.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
         if (!self.hasModel()) return;
-        self.smart_select.bindRegistry(if (features) |service| &service.selection_range_provider else null) catch {};
-        self.folding.bindRegistry(if (features) |service| &service.folding_range_provider else null, .{ .context = self, .changed = foldingProvidersChanged, .complete = foldingSyntaxCompleted }) catch {};
         if (marker_decorations) |service| {
             if (!self.marker_model_registered) {
                 service.registerModel(self.model) catch {};
@@ -1615,7 +1498,7 @@ pub const Editor = struct {
 
     fn requestFormat(self: *Editor, kind: FormatKind) !bool {
         self.cancelFormat();
-        const window = self.folding_task.queue orelse return false;
+        const window = self.window_queue orelse return false;
         if (window.scheduler == null) return false;
         const features = self.language_features orelse return false;
         const defer_document = kind == .document and try asyncFormatter(&features.document_formatting_edit_provider, self.allocator, self.model);
@@ -1819,7 +1702,10 @@ pub const Editor = struct {
         self.detachCodeActionRegistry();
         self.detachModel();
         self.on_will_dispose.deinit();
+        self.on_did_change_window.deinit();
         self.on_will_change_model.deinit();
+        self.on_did_change_contribution_services.deinit();
+        self.on_did_change_language_features.deinit();
         self.on_did_change_model.deinit();
         self.word_separators.deinit();
         self.on_did_change_cursor_position.deinit();
@@ -1856,8 +1742,6 @@ pub const Editor = struct {
 
     fn detachModel(self: *Editor) void {
         if (!self.hasModel()) return;
-        self.folding_task.schedule(null);
-        self.in_place_replace_task.schedule(null);
         // Unregister the shared-model listeners first: the model may outlive
         // this view while a split copy stays open.
         self.model.removeDidChangeContentListener(self.content_listener_id);
@@ -1870,17 +1754,12 @@ pub const Editor = struct {
             }
         }
         self.stopTrackingCursorSelections();
-        self.folding.deinit();
         if (self.cursors) |*cursors| cursors.deinit();
         self.cursors = null;
         if (self.cursor_context) |context| self.allocator.destroy(context);
         self.cursor_context = null;
         self.model_adapter.deinit();
-        self.bracket_matching.deinit();
-        self.smart_select.deinit();
 
-        if (self.multicursor_session) |*session| session.deinit();
-        self.multicursor_session = null;
         if (self.cursor_event_view_selections.len > 0) self.allocator.free(self.cursor_event_view_selections);
         if (self.cursor_event_model_selections.len > 0) self.allocator.free(self.cursor_event_model_selections);
         self.cursor_event_view_selections = &.{};
@@ -1909,8 +1788,6 @@ pub const Editor = struct {
         self.cursor_config.languageConfigurationService = null;
         self.character_pair = null;
         self.cursor_config.auto_closing_pairs = &.{};
-        self.folding_dirty = false;
-        self.folding_delay_ms = folding_debounce_min_ms;
         self.line_number_map = null;
         self.gutter_glyph_width = 0;
         self.top_inset_rows = 0;
@@ -1995,7 +1872,6 @@ pub const Editor = struct {
     }
 
     fn onModelContentChanged(self: *Editor, event: InternalModelContentChangeEvent) void {
-        self.smart_select.invalidate();
         if (event.rawContentChangedEvent.isUndoing or event.rawContentChangedEvent.isRedoing) {
             if (event.rawContentChangedEvent.resultingSelection) |selections| {
                 const count = @min(selections.len, self.pending_selection.len);
@@ -2020,16 +1896,7 @@ pub const Editor = struct {
             self.tokens_need_refresh = true;
             self.view_lines.rebuildAll() catch return;
         };
-        var has_line_changes = false;
-        for (event.contentChangedEvent.changes.items) |change| {
-            if (change.range.endLineNumber != change.range.startLineNumber or countEOL(change.text.items).eolCount != 0) {
-                has_line_changes = true;
-                break;
-            }
-        }
-        self.folding.hidden_model.notifyChangeModelContent(has_line_changes);
         self.refreshDirtyState();
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
         self.emitModelContentChangedEvents();
         self.recoverCursorFromModel(event);
         for (self.working_copy_content_listeners.items) |listener| listener.callback(listener.context);
@@ -2249,21 +2116,14 @@ pub const Editor = struct {
     }
 
     pub fn setFoldingOptions(self: *Editor, use_syntax: bool, maximum_regions: usize, fold_imports_by_default: bool) void {
-        if (!self.hasModel()) return;
-        if (self.folding.use_syntax == use_syntax and self.folding.maximum_regions == maximum_regions and self.folding.fold_imports_by_default == fold_imports_by_default) return;
-        self.folding.use_syntax = use_syntax;
-        self.folding.maximum_regions = maximum_regions;
-        self.folding.fold_imports_by_default = fold_imports_by_default;
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
+        if (self.folding_controls) |c| c.configure(c.context, use_syntax, maximum_regions, fold_imports_by_default);
     }
 
     /// Diff sub-editors disable the ordinary folding contribution; their
     /// hidden areas are owned by HideUnchangedRegionsFeature instead.
     pub fn disableFolding(self: *Editor) void {
         self.folding_override = false;
-        if (self.hasModel()) self.folding.cancelPending();
-        self.folding_dirty = false;
-        self.folding_task.schedule(null);
+        if (self.folding_controls) |c| c.disable(c.context);
         self.setGutterOptions(self.gutter_line_numbers, self.gutter_line_numbers_min_chars, false);
     }
 
@@ -2333,6 +2193,17 @@ pub const Editor = struct {
 
     pub fn getInstantiatedContribution(self: *const Editor, comptime Contribution: type) ?*Contribution {
         return self.contributions.getInstantiated(Contribution);
+    }
+
+    pub fn registerEditorContribution(self: *Editor, comptime T: type, phase: @import("../../editorExtensions.zig").EditorContributionInstantiation) !void {
+        try self.registerContributionFactory(.{ .id = T.ID, .instantiation = phase, .context = self, .instantiate = struct {
+            fn instantiate(context: *anyopaque) !void {
+                const editor = editorOf(context);
+                const value = try T.create(editor);
+                errdefer value.dispose();
+                try editor.registerOwnedContribution(T, value, T.dispose);
+            }
+        }.instantiate });
     }
 
     pub fn registerContributionFactory(self: *Editor, description: @import("../../editorExtensions.zig").IEditorContributionDescription) !void {
@@ -2544,128 +2415,19 @@ pub const Editor = struct {
         return self.document.isDirty();
     }
 
-    /// Reads the language's folding rules into the folding controller. This
-    /// deliberately reads the language service directly: promoting the config
-    /// into the shared registry here would cache it before a later language
-    /// contribution (for example a test's indentation rules) is registered.
-    pub fn refreshFoldingRules(self: *Editor) !void {
-        var rules = FoldingRules{ .offSide = null, .markers = null };
-        if (self.language_service.getLanguageConfiguration(self.languageId())) |config| {
-            if (config.folding) |folding_rules| rules = folding_rules;
-        }
-        self.folding.setFoldingRules(rules);
-    }
-
-    /// Recomputes the provider ranges and applies the resulting hidden areas.
-    fn refreshFolding(self: *Editor) !void {
-        if (self.folding_override == false) return;
-        self.folding_task.schedule(null);
-        const start_us = std.Io.Timestamp.now(self.clockIo(), .awake).toMicroseconds();
-        // A line-count change may leave the wrapping model one change behind;
-        // rebuild it before a hidden range can point past its projections.
-        self.ensureTokensVisible();
-        self.folding_dirty = false;
-        if (try self.folding.requestSyntax()) return;
-        const selections = try self.getSelections();
-        defer self.allocator.free(selections);
-        try self.folding.refresh(selections);
-        try self.applyFoldingVisibility();
-        const elapsed_ms: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(self.clockIo(), .awake).toMicroseconds() - start_us, 1000));
-        if (elapsed_ms > 0) {
-            self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
-        }
-    }
-
-    fn foldingProvidersChanged(context: *anyopaque) void {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
-    }
-
-    fn foldingSyntaxCompleted(context: *anyopaque, result: anyerror!?@import("../../../contrib/folding/browser/foldingRanges.zig").FoldingRegions, elapsed_ms: i64) void {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        const regions = result catch null;
-        self.applySyntaxFolding(regions) catch |err| self.setMessage("folding failed: {s}", .{@errorName(err)});
-        if (elapsed_ms > 0) self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
-    }
-
-    fn applySyntaxFolding(self: *Editor, regions: ?@import("../../../contrib/folding/browser/foldingRanges.zig").FoldingRegions) !void {
-        const selections = self.getSelections() catch |err| {
-            if (regions) |provided| {
-                var owned = provided;
-                owned.deinit();
-            }
-            return err;
-        };
-        defer self.allocator.free(selections);
-        if (regions) |provided| try self.folding.updateSyntax(provided, selections) else try self.folding.refresh(selections);
-        try self.applyFoldingVisibility();
-        // The provider can change gutter controls without altering hidden
-        // areas. Deliver the folding decoration update on completion.
-        self.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
-    }
-
-    /// Applies the fold controller's hidden ranges to the view model and keeps
-    /// selections out of them, mirroring `onHiddenRangesChanges`.
-    fn applyFoldingVisibility(self: *Editor) !void {
-        if (self.folding_override == false) return;
-        // Keep the model line at the top of the viewport stable across the
-        // mapping change. Revealing the cursor here would jump a scrolled
-        // viewport back to the cursor whenever a fold is toggled.
-        const top_model_line = self.modelLineNumber(self.topViewLine());
-        const selections = try self.getSelections();
-        defer self.allocator.free(selections);
-        const adjusted = self.folding.adjustSelections(selections);
-        const changed = try self.view_lines.setHiddenAreas(self.folding.hiddenRanges());
-        if (changed) {
-            // Port of the event emission in `ViewModelImpl.setHiddenAreas`.
-            // `ViewLines.onFlushed` drops its rendered-line window and
-            // `onLineMappingChanged` resets the decoration resolver.
-            self.emitViewEvent(.{ .ViewFlushed = .{} });
-            self.emitViewEvent(.{ .ViewLineMappingChanged = .{} });
-            self.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
-        }
-        if (changed or adjusted) {
-            try self.updateSelections(selections);
-        }
-        if (changed) {
-            const top_position = self.viewPositionOfModelPosition(Position.init(top_model_line, 1));
-            _ = self.setTopViewLine(top_position.lineNumber);
-        }
-        if (adjusted) self.ensureCursorVisible();
-    }
-
-    const folding_debounce_min_ms: i64 = 200;
-    const folding_debounce_max_ms: i64 = 40_000;
     pub fn clockIo(self: *const Editor) Io {
-        return if (self.folding_task.queue) |window| window.io else self.io;
+        return if (self.window_queue) |window| window.io else self.io;
     }
 
     pub fn attachWindow(self: *Editor, window: *window_dispatch.Queue) void {
-        if (self.folding_task.queue == window) return;
+        if (self.window_queue == window) return;
         self.cancelFormat();
-        self.folding_task.schedule(null);
-        self.folding_task = .{ .queue = window, .context = self, .run = onFoldingDeadline };
-        self.in_place_replace_task.schedule(null);
-        self.in_place_replace_task = .{ .queue = window, .context = self, .run = onInPlaceReplaceDeadline };
-        if (self.folding_dirty) self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
+        self.window_queue = window;
+        self.on_did_change_window.fire(window) catch {};
         if (self.hasModel()) {
             self.model.window_io = window.io;
             self.model.tokenization().tokens.attachWindow(window);
         }
-    }
-
-    /// Content and language changes reset the folding model update deadline.
-    fn triggerFoldingUpdate(self: *Editor, now_ms: i64) void {
-        if (self.folding_override == false) return;
-        self.folding.cancelPending();
-        self.folding_dirty = true;
-        self.folding_task.schedule(now_ms + self.folding_delay_ms);
-    }
-
-    fn onFoldingDeadline(context: *anyopaque, _: i64, _: bool) bool {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        self.refreshFoldingIfDirty();
-        return true;
     }
 
     pub fn setTextEditorSelectionSource(self: *Editor, source: TextEditorSelectionSource) void {
@@ -2717,41 +2479,12 @@ pub const Editor = struct {
     }
 
     pub fn refreshFoldingIfDirty(self: *Editor) void {
-        if (!self.folding_dirty) return;
-        self.refreshFolding() catch |err| {
-            self.folding_dirty = false;
-            self.setMessage("folding failed: {s}", .{@errorName(err)});
-        };
+        if (self.folding_controls) |c| c.refresh(c.context);
     }
 
-    pub fn foldStateAtModelLine(self: *Editor, line: usize) folding.FoldState {
-        if (self.folding_override == false) return .none;
-        return self.folding.foldStateAtLine(line);
-    }
-
-    /// Port of the folding-model access used by the sticky-scroll widget.
-    pub fn foldingModel(self: *Editor) *@import("../../../contrib/folding/browser/foldingModel.zig").FoldingModel {
-        return self.folding.folding_model;
-    }
-
-    /// Folding rules currently applied to this editor.
-    pub fn foldingRules(self: *const Editor) FoldingRules {
-        return self.folding.rules;
-    }
-
-    /// Port of `RangesLimitReporter.limit`, which reads
-    /// `EditorOption.foldingMaximumRegions` for the editor.
-    pub fn maximumFoldingRegions(self: *const Editor) usize {
-        return self.folding.maximum_regions;
-    }
-
-    /// Port of the sticky-scroll fold-toggle path: toggle the region starting
-    /// at a model line and update the projected view model.
-    pub fn toggleFoldAtModelLine(self: *Editor, line: usize) !bool {
-        self.refreshFoldingIfDirty();
-        if (!self.folding.toggleAtLine(line)) return false;
-        try self.applyFoldingVisibility();
-        return true;
+    pub fn foldStateAtModelLine(self: *Editor, line: usize) FoldIcon {
+        const c = self.folding_controls orelse return .none;
+        return c.state(c.context, line);
     }
 
     /// Port of `ICodeEditor.setHiddenAreas`. Folding remains the normal writer
@@ -2777,225 +2510,9 @@ pub const Editor = struct {
         return self.view_lines.isModelLineVisible(line);
     }
 
-    /// Gutter fold control for a view line. Only the first output line of a
-    /// wrapped model line owns the control.
     pub fn toggleFoldAtViewLine(self: *Editor, view_line: usize) !bool {
-        self.refreshFoldingIfDirty();
-        if (view_line < 1 or view_line > self.viewLineCount()) return false;
-        if (self.outputLineIndex(view_line) != 0) return false;
-        const line = self.modelLineNumber(view_line);
-        if (!self.folding.toggleAtLine(line)) return false;
-        try self.applyFoldingVisibility();
-        return true;
-    }
-
-    pub fn foldAtCursor(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.folding.foldLevels(self.modelCursorPosition().lineNumber, null, null);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn unfoldAtCursor(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.folding.unfoldLevels(self.modelCursorPosition().lineNumber, null, .down);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn toggleFoldAtCursor(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.folding.toggleLevels(self.modelCursorPosition().lineNumber, 1);
-        try self.applyFoldingVisibility();
-    }
-
-    /// Port of the `editor.fold` command's `levels`/`direction` arguments.
-    /// Adds collapsed user-defined folding ranges; used by the diff editor's
-    /// hide-unchanged regions.
-    pub fn addFoldingRanges(
-        self: *Editor,
-        ranges: []const @import("../../../contrib/folding/browser/foldingRanges.zig").FoldRange,
-    ) !void {
-        self.refreshFoldingIfDirty();
-        try self.foldingModel().addManualRanges(ranges);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn foldLines(
-        self: *Editor,
-        lines: []const usize,
-        levels: ?usize,
-        direction: ?folding.Direction,
-    ) !void {
-        self.refreshFoldingIfDirty();
-        for (lines) |line| try self.folding.foldLevels(line, levels, direction);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn unfoldLines(
-        self: *Editor,
-        lines: []const usize,
-        levels: ?usize,
-        direction: ?folding.Direction,
-    ) !void {
-        self.refreshFoldingIfDirty();
-        for (lines) |line| try self.folding.unfoldLevels(line, levels, direction);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn toggleFoldLines(self: *Editor, lines: []const usize, levels: usize) !void {
-        self.refreshFoldingIfDirty();
-        for (lines) |line| try self.folding.toggleLevels(line, levels);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn createFoldingRangeFromSelection(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        try self.folding.createManualRanges(selections);
-        // FoldRangeFromSelectionAction selects each valid range's start; the
-        // final valid selection is the one retained by ICodeEditor.setSelection.
-        for (selections) |selection| {
-            const end_line = selection.endLineNumber -| @as(usize, @intFromBool(selection.endColumn == 1));
-            if (end_line > selection.startLineNumber) try self.setPosition(Position.init(selection.startLineNumber, 1));
-        }
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn removeManualFoldingRanges(self: *Editor) !void {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        try self.folding.removeManualRanges(selections);
-        // Upstream calls `triggerFoldingModelChanged` after removing manual
-        // ranges; recompute provider ranges so a manual range that shadowed a
-        // provider range does not leave the region absent.
-        try self.refreshFolding();
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn toggleFoldRecursively(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        const lines = try self.selectedFoldLines();
-        defer self.allocator.free(lines);
-        try self.foldingModel().toggleCollapseStateLevels(std.math.maxInt(usize), lines);
-        try self.applyFoldingVisibility();
-    }
-
-    fn selectedFoldLines(self: *Editor) ![]usize {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const lines = try self.allocator.alloc(usize, selections.len);
-        for (selections, lines) |selection, *line| line.* = selection.startLineNumber;
-        return lines;
-    }
-
-    pub fn foldAtLevel(self: *Editor, level: usize) !void {
-        self.refreshFoldingIfDirty();
-        const lines = try self.selectedFoldLines();
-        defer self.allocator.free(lines);
-        try self.foldingModel().setCollapseStateAtLevel(level, true, lines);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn foldAllExcept(self: *Editor, collapse: bool) !void {
-        self.refreshFoldingIfDirty();
-        const lines = try self.selectedFoldLines();
-        defer self.allocator.free(lines);
-        try self.foldingModel().setCollapseStateForRest(collapse, lines);
-        try self.applyFoldingVisibility();
-    }
-
-    pub const FoldNavigation = enum { parent, previous, next };
-
-    pub fn gotoFold(self: *Editor, direction: FoldNavigation) !void {
-        self.refreshFoldingIfDirty();
-        const line = self.getSelection().startLineNumber;
-        const model = self.foldingModel();
-        const target = switch (direction) {
-            .parent => model.getParentFoldLine(line),
-            .previous => model.getAdjacentFoldLine(line, true),
-            .next => model.getAdjacentFoldLine(line, false),
-        } orelse return;
-        try self.setCursorPosition(Position.init(target, 1));
-    }
-
-    pub fn toggleImportFold(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.foldingModel().toggleCollapseStateForType("imports");
-        try self.applyFoldingVisibility();
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
-    }
-
-    pub fn foldAllMarkerRegions(self: *Editor, collapse: bool) !void {
-        self.refreshFoldingIfDirty();
-        const model = self.foldingModel();
-        if (model.regions) |*regions| {
-            if (regions.hasTypes()) {
-                try model.setCollapseStateForType("region", collapse);
-            } else if (self.foldingRules().markers) |markers| {
-                var indexes = std.array_list.Managed(usize).init(self.allocator);
-                defer indexes.deinit();
-                for (0..model.length()) |index| {
-                    const region = model.getRegion(index) orelse continue;
-                    if (region.isCollapsed == collapse) continue;
-                    const content = try self.model.getLineContent(region.startLineNumber);
-                    defer content.deinit();
-                    if (markers.start.search(content.items)) |matched| {
-                        matched.deinit();
-                        try indexes.append(index);
-                    }
-                }
-                model.setCollapsed(indexes.items, collapse);
-            }
-        }
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn foldAllBlockComments(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        const model = self.foldingModel();
-        if (model.regions) |*regions| {
-            if (regions.hasTypes()) {
-                try model.setCollapseStateForType("comment", true);
-            } else if (self.commentRule()) |rule| {
-                if (rule.blockComment) |pair| {
-                    var indexes = std.array_list.Managed(usize).init(self.allocator);
-                    defer indexes.deinit();
-                    for (0..model.length()) |index| {
-                        const region = model.getRegion(index) orelse continue;
-                        if (region.isCollapsed) continue;
-                        const content = try self.model.getLineContent(region.startLineNumber);
-                        defer content.deinit();
-                        if (std.mem.startsWith(u8, std.mem.trimStart(u8, content.items, " \t"), pair[0])) try indexes.append(index);
-                    }
-                    model.setCollapsed(indexes.items, true);
-                }
-            }
-        }
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn foldRecursivelyAtCursor(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.folding.foldRecursively(self.modelCursorPosition().lineNumber);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn unfoldRecursivelyAtCursor(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        try self.folding.unfoldRecursively(self.modelCursorPosition().lineNumber);
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn foldAll(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        self.folding.foldAll();
-        try self.applyFoldingVisibility();
-    }
-
-    pub fn unfoldAll(self: *Editor) !void {
-        self.refreshFoldingIfDirty();
-        self.folding.unfoldAll();
-        try self.applyFoldingVisibility();
+        const c = self.folding_controls orelse return false;
+        return c.toggle(c.context, view_line);
     }
 
     pub fn languageId(self: *Editor) []const u8 {
@@ -3034,7 +2551,6 @@ pub const Editor = struct {
     }
 
     fn applyLanguageState(self: *Editor, language_id: []const u8) !void {
-        self.smart_select.invalidate();
         self.refreshAutoIndent();
         if (self.language_service.getLanguageConfiguration(language_id)) |resolved_config| {
             self.character_pair = try CharacterPairSupport.init(resolved_config);
@@ -3046,9 +2562,6 @@ pub const Editor = struct {
         } else {
             self.character_pair = null;
         }
-        try self.refreshFoldingRules();
-        try self.folding.updateProviders();
-        self.triggerFoldingUpdate(time_compat.milliTimestamp(self.clockIo()));
     }
 
     /// Workbench encoding identity for the document. Upstream reads it from
@@ -3815,7 +3328,7 @@ pub const Editor = struct {
         while (self.undo_group_depth > 0) self.endUndoGroup();
     }
 
-    fn closeTypingGroup(self: *Editor) void {
+    pub fn closeTypingGroup(self: *Editor) void {
         self.pushUndoStop();
         self.prev_edit_operation_type = .Other;
     }
@@ -3989,85 +3502,11 @@ pub const Editor = struct {
         self.ensureCursorVisible();
     }
 
-    fn resetMultiCursorSession(self: *Editor) void {
-        if (self.multicursor_session) |*session| session.deinit();
-        self.multicursor_session = null;
-    }
-
-    fn ensureMultiCursorSession(self: *Editor) !?*multicursor.SearchSession {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        if (self.multicursor_session) |*session| {
-            if (session.primary.equalsSelection(&selections[0])) return session;
-            self.resetMultiCursorSession();
-        }
-
-        self.multicursor_session = try multicursor.SearchSession.create(self.allocator, self.model, selections);
-        return if (self.multicursor_session) |*session| session else null;
-    }
-
-    pub fn addCursorAbove(self: *Editor) !void {
-        const cursors = try self.cursorsRef().getAll(self.allocator);
-        defer self.allocator.free(cursors);
-        const states = try multicursor.addCursorUp(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
-        defer self.allocator.free(states);
-        try self.cursorsRef().setStates(states);
-        try self.cursorsRef().normalize();
-        self.emitCursorStateChanged(.Explicit);
-        self.ensureCursorVisible();
-    }
-
-    pub fn addCursorBelow(self: *Editor) !void {
-        const cursors = try self.cursorsRef().getAll(self.allocator);
-        defer self.allocator.free(cursors);
-        const states = try multicursor.addCursorDown(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
-        defer self.allocator.free(states);
-        try self.cursorsRef().setStates(states);
-        try self.cursorsRef().normalize();
-        self.emitCursorStateChanged(.Explicit);
-        self.ensureCursorVisible();
-    }
-
-    pub fn selectNextOccurrence(self: *Editor) !void {
-        try self.selectOccurrence(.add_next);
-    }
-
-    pub const OccurrenceOperation = enum { add_next, add_previous, move_next, move_previous };
-
-    pub fn selectOccurrence(self: *Editor, operation: OccurrenceOperation) !void {
-        var session = (try self.ensureMultiCursorSession()) orelse return;
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const result = (try switch (operation) {
-            .add_next => session.addSelectionToNext(self.model, selections),
-            .add_previous => session.addSelectionToPrevious(self.model, selections),
-            .move_next => session.moveSelectionToNext(self.model, selections),
-            .move_previous => session.moveSelectionToPrevious(self.model, selections),
-        }) orelse return;
-        defer self.allocator.free(result);
-        try self.updateSelectionsWithReason(result, .Explicit);
-        self.ensureCursorVisible();
-    }
-
-    pub fn selectAllOccurrences(self: *Editor) !void {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        var session = (try multicursor.SearchSession.create(self.allocator, self.model, selections)) orelse return;
-        defer session.deinit();
-
-        const result = try session.selectAll(self.model) orelse return;
-        defer self.allocator.free(result);
-        try self.updateSelectionsWithReason(result, .Explicit);
-        self.ensureCursorVisible();
-    }
-
     fn cursorStatesCopy(self: *Editor) ![]CursorState {
         return self.cursorsRef().getAll(self.allocator);
     }
 
-    fn applyCursorStates(self: *Editor, states: []PartialCursorState) !void {
+    pub fn applyCursorStates(self: *Editor, states: []PartialCursorState) !void {
         defer self.allocator.free(states);
         try self.cursorsRef().setStates(states);
         try self.cursorsRef().normalize();
@@ -4296,7 +3735,7 @@ pub const Editor = struct {
         self.ensureCursorVisible();
     }
 
-    fn executeReplaceCommands(self: *Editor, commands: []const ?cursorCommon.ReplaceCommand) !void {
+    pub fn executeReplaceCommands(self: *Editor, commands: []const ?cursorCommon.ReplaceCommand) !void {
         const before_selections = try self.cursorsRef().getSelections(self.allocator);
         defer self.allocator.free(before_selections);
         return self.executeReplaceCommandsFor(before_selections, commands);
@@ -4562,6 +4001,7 @@ pub const Editor = struct {
     pub fn typeCharacter(self: *Editor, text: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (text.len == 0) return;
+        self.onBeforeInteractionEvent();
         const previous_source = self.cursor_event_source;
         self.cursor_event_source = "keyboard";
         defer self.cursor_event_source = previous_source;
@@ -4727,7 +4167,7 @@ pub const Editor = struct {
         try self.executeReplaceCommands(&[_]?cursorCommon.ReplaceCommand{command});
     }
 
-    fn refreshCursorOptions(self: *Editor) void {
+    pub fn refreshCursorOptions(self: *Editor) void {
         const options = self.model.getOptions();
         self.cursor_config.tabSize = options.tabSize;
         self.cursor_config.indentSize = options.indentSize;
@@ -4748,7 +4188,7 @@ pub const Editor = struct {
         self.cursor_config.autoIndent = if (has_rules) .Full else .Keep;
     }
 
-    fn applyEditOperations(self: *Editor, operations: []const ISingleEditOperation) !void {
+    pub fn applyEditOperations(self: *Editor, operations: []const ISingleEditOperation) !void {
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
@@ -4804,84 +4244,6 @@ pub const Editor = struct {
         try self.indentLinesImpl(true);
     }
 
-    pub fn reindentLines(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-
-        var edits = try indentation_commands.reindentLines(
-            arena_state.allocator(),
-            self.model,
-            self.language_config_service.interface(),
-        );
-        defer edits.deinit(arena_state.allocator());
-        if (edits.items.len == 0) return;
-
-        try self.applyEditOperations(edits.items);
-        self.pushUndoStop();
-    }
-
-    pub fn reindentSelectedLines(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_state.deinit();
-
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        var edits = try indentation_commands.reindentSelectedLines(
-            arena_state.allocator(),
-            self.model,
-            self.language_config_service.interface(),
-            selections,
-        );
-        defer edits.deinit(arena_state.allocator());
-        if (edits.items.len == 0) return;
-
-        try self.applyEditOperations(edits.items);
-        self.pushUndoStop();
-    }
-
-    pub fn indentationToSpaces(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selection = self.modelSelection();
-        var command = IndentationToSpacesCommand.init(self.allocator, selection, self.cursor_config.tabSize);
-        try self.executeCommands(&[_]?ICommand{command.interface()});
-        self.model.updateOptions(.{
-            .tabSize = null,
-            .indentSize = null,
-            .insertSpaces = true,
-            .trimAutoWhitespace = null,
-            .bracketColorizationOptions = null,
-        });
-        self.refreshCursorOptions();
-    }
-
-    pub fn indentationToTabs(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selection = self.modelSelection();
-        var command = IndentationToTabsCommand.init(self.allocator, selection, self.cursor_config.tabSize);
-        try self.executeCommands(&[_]?ICommand{command.interface()});
-        self.model.updateOptions(.{
-            .tabSize = null,
-            .indentSize = null,
-            .insertSpaces = false,
-            .trimAutoWhitespace = null,
-            .bracketColorizationOptions = null,
-        });
-        self.refreshCursorOptions();
-    }
-
-    pub fn detectIndentation(self: *Editor) void {
-        indentation_commands.detectIndentation(self.model);
-        self.refreshCursorOptions();
-        self.ensureCursorVisible();
-    }
-
     /// Applies the configured indentation and bracket-colorization settings to
     /// the model and keeps the cursor/wrapping configuration in sync. Returns
     /// true when a model option changed.
@@ -4895,8 +4257,9 @@ pub const Editor = struct {
         const formatting_changed = enabled != self.format_on_type_enabled;
         self.format_on_type_enabled = enabled;
         if (formatting_changed) {
-            const FormatOnType = @import("../../../contrib/format/browser/formatActions.zig").FormatOnType;
-            if (self.getInstantiatedContribution(FormatOnType)) |contribution| try contribution.setEnabled(enabled);
+            var changed: [@typeInfo(EditorOption).@"enum".field_names.len]bool = @splat(false);
+            changed[@backingInt(EditorOption.formatOnType)] = true;
+            try self.on_did_change_configuration.fire(ConfigurationChangedEvent.init(&changed));
         }
         if (!terminal_editor_config.applyModelSettings(self.model, reader, language_id, resource)) return formatting_changed;
         self.refreshCursorOptions();
@@ -4904,12 +4267,6 @@ pub const Editor = struct {
         try self.refreshLayout();
         self.ensureCursorVisible();
         return true;
-    }
-
-    pub fn changeIndentation(self: *Editor, tab_size: usize, insert_spaces: bool, display_size_only: bool) void {
-        indentation_commands.changeIndentation(self.model, tab_size, insert_spaces, display_size_only);
-        self.refreshCursorOptions();
-        self.ensureCursorVisible();
     }
 
     pub fn deleteLeft(self: *Editor) !void {
@@ -5001,7 +4358,7 @@ pub const Editor = struct {
     /// state actually changed. `CursorCollection` has no event surface of its
     /// own; the editor is the terminal replacement for `CursorsController`,
     /// which emits `ViewCursorStateChangedEvent` after `setStates`.
-    fn updateSelections(self: *Editor, selections: []const Selection) !void {
+    pub fn updateSelections(self: *Editor, selections: []const Selection) !void {
         try self.updateSelectionsWithReason(selections, self.cursor_event_reason orelse .NotSet);
     }
 
@@ -5014,7 +4371,7 @@ pub const Editor = struct {
         try self.updateSelectionsWithReason(selections, .NotSet);
     }
 
-    fn updateSelectionsWithReason(self: *Editor, selections: []const Selection, reason: CursorChangeReason) !void {
+    pub fn updateSelectionsWithReason(self: *Editor, selections: []const Selection, reason: CursorChangeReason) !void {
         try self.cursorsRef().setSelections(self.allocator, selections);
         self.emitCursorStateChanged(reason);
     }
@@ -5027,7 +4384,7 @@ pub const Editor = struct {
         return true;
     }
 
-    fn emitCursorStateChanged(self: *Editor, reason: CursorChangeReason) void {
+    pub fn emitCursorStateChanged(self: *Editor, reason: CursorChangeReason) void {
         self.emitCursorStateChangedIfNeeded(reason, false);
     }
 
@@ -5124,16 +4481,7 @@ pub const Editor = struct {
             .position = selection.getPosition(),
         };
         const state = @import("../../../common/viewModel/viewModelImpl.zig").saveState(&self.view_lines, self.converter.interface(), &self.view_layout);
-        var contributions_state = try self.contributions.saveViewState(allocator);
-        if (self.folding_override == false) {
-            contributions_state.remove(allocator, @import("codeEditorContributions.zig").State.folding_id);
-        } else {
-            var folding_memento = try self.folding.saveViewState(allocator);
-            defer folding_memento.deinit(allocator);
-            const folding_json = try std.json.Stringify.valueAlloc(allocator, folding_memento, .{});
-            defer allocator.free(folding_json);
-            try contributions_state.setJson(allocator, @import("codeEditorContributions.zig").State.folding_id, folding_json);
-        }
+        const contributions_state = try self.contributions.saveViewState(allocator);
         return .{
             .cursorState = cursor_state,
             .viewState = state,
@@ -5151,16 +4499,6 @@ pub const Editor = struct {
                 selection.* = Selection.fromPositions(start, position);
             }
             try self.setSelections(selections);
-        }
-        if (self.folding_override != false) {
-            if (try state.contributionsState.getJson(self.allocator, @import("codeEditorContributions.zig").State.folding_id)) |folding_json| {
-                defer self.allocator.free(folding_json);
-                const parsed = try std.json.parseFromSlice(@import("../../../contrib/folding/browser/folding.zig").FoldingStateMemento, self.allocator, folding_json, .{});
-                defer parsed.deinit();
-                if (self.folding_dirty) try self.refreshFolding();
-                try self.folding.restoreViewState(parsed.value);
-                try self.applyFoldingVisibility();
-            }
         }
         try self.contributions.restoreViewState(state.contributionsState, self.allocator);
         self.restoreScrollState(state.viewState);
@@ -5193,7 +4531,7 @@ pub const Editor = struct {
         return self.cursorsRef().getViewSelections(self.allocator);
     }
 
-    fn applyCommandResult(self: *Editor, after: ?[]Selection) !void {
+    pub fn applyCommandResult(self: *Editor, after: ?[]Selection) !void {
         const selections = after orelse return;
         defer self.allocator.free(selections);
 
@@ -5217,7 +4555,7 @@ pub const Editor = struct {
         try self.executeCommands(commands);
     }
 
-    fn executeCommands(self: *Editor, commands: []const ?ICommand) !void {
+    pub fn executeCommands(self: *Editor, commands: []const ?ICommand) !void {
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
@@ -5227,51 +4565,6 @@ pub const Editor = struct {
             defer self.cursor_is_handling = was_handling;
             break :blk try command_runner.executeCommands(self.allocator, self.model, commands, before);
         };
-        try self.applyCommandResult(after);
-    }
-
-    pub fn moveLines(self: *Editor, down: bool) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const after = try lines_ops.moveLines(self.allocator, self.model, selections, down);
-        try self.applyCommandResult(after);
-    }
-
-    pub fn copyLines(self: *Editor, down: bool) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const after = try lines_ops.copyLines(self.allocator, self.model, selections, down);
-        try self.applyCommandResult(after);
-    }
-
-    pub fn sortLines(self: *Editor, descending: bool) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const after = try lines_ops.sortLines(self.allocator, self.model, selections, descending);
-        try self.applyCommandResult(after);
-    }
-
-    pub fn duplicateSelection(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const after = try lines_ops.duplicateSelection(self.allocator, self.model, selections);
-        try self.applyCommandResult(after);
-    }
-
-    pub fn trimTrailingWhitespace(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-        const after = try lines_ops.trimTrailingWhitespace(self.allocator, self.model, selections);
         try self.applyCommandResult(after);
     }
 
@@ -5482,20 +4775,11 @@ pub const Editor = struct {
         try self.executeCommands(&[_]?ICommand{command});
     }
 
-    fn runExpandLineSelectionAction(context: *anyopaque) anyerror!void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
-        return editor.expandLineSelection();
-    }
-
-    pub fn expandLineSelectionAction(self: *Editor) line_selection.ExpandLineSelectionAction {
-        return line_selection.ExpandLineSelectionAction.init(self, runExpandLineSelectionAction);
-    }
-
     pub fn expandLineSelection(self: *Editor) !void {
         const cursors = try self.cursorsRef().getAll(self.allocator);
         defer self.allocator.free(cursors);
 
-        const states = try line_selection.expandLineSelection(self.allocator, self.view_lines.interface(), cursors);
+        const states = try CursorMoveCommands.expandLineSelection(self.allocator, self.view_lines.interface(), cursors);
         defer self.allocator.free(states);
 
         try self.cursorsRef().setStates(states);
@@ -5503,235 +4787,19 @@ pub const Editor = struct {
         self.ensureCursorVisible();
     }
 
-    /// Expands or shrinks every selection through the ported smart-select
-    /// controller. Upstream drives this from `editor.action.smartSelect.*`.
-    pub fn growSelection(self: *Editor, forward: bool) !void {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        try self.smart_select.runWithEditor(self.model, selections, forward, .{ .context = self, .run = applySmartSelection });
-    }
-
-    fn applySmartSelection(context: *anyopaque, selections: []const Selection) !void {
-        const self: *Editor = @ptrCast(@alignCast(context));
-        try self.updateSelectionsWithReason(selections, .Explicit);
-        self.ensureCursorVisible();
-    }
-
-    fn runSmartSelectExpandAction(context: *anyopaque) anyerror!void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
-        return editor.growSelection(true);
-    }
-
-    fn runSmartSelectShrinkAction(context: *anyopaque) anyerror!void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
-        return editor.growSelection(false);
-    }
-
-    pub fn smartSelectExpandAction(self: *Editor) smart_select.ExpandSelectionAction {
-        return smart_select.ExpandSelectionAction.init(self, runSmartSelectExpandAction);
-    }
-
-    pub fn smartSelectShrinkAction(self: *Editor) smart_select.ShrinkSelectionAction {
-        return smart_select.ShrinkSelectionAction.init(self, runSmartSelectShrinkAction);
-    }
-
-    /// Replaces the value at the primary selection with the previous/next value
-    /// in its value set. Kills secondary cursors first, matching upstream
-    /// `executeCommand` semantics.
-    pub fn inPlaceReplace(self: *Editor, up: bool) !bool {
-        self.closeTypingGroup();
-        const selection = self.modelSelection();
-        var result = (try in_place_replace.compute(self.allocator, self.model, selection, up)) orelse return false;
-        defer result.deinit(self.allocator);
-
+    pub fn killSecondaryCursors(self: *Editor) !void {
         try self.cursorsRef().killSecondaryCursors();
-        const primary = self.modelSelection();
-        const before = [_]Selection{primary};
-        var command = InPlaceReplaceCommand.init(result.range, result.selection, result.value);
-        const after = try command_runner.executeCommands(
-            self.allocator,
-            self.model,
-            &[_]?ICommand{command.interface()},
-            &before,
-        );
-        try self.applyCommandResult(after);
-        self.setInPlaceReplaceDecoration(result.highlight_range) catch {};
-        self.in_place_replace_task.schedule(time_compat.milliTimestamp(self.clockIo()) + 350);
-        return true;
-    }
-
-    fn runInPlaceReplaceUpAction(context: *anyopaque) anyerror!void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
-        _ = try editor.inPlaceReplace(false);
-    }
-
-    fn runInPlaceReplaceDownAction(context: *anyopaque) anyerror!void {
-        const editor: *Editor = @ptrCast(@alignCast(context));
-        _ = try editor.inPlaceReplace(true);
-    }
-
-    pub fn inPlaceReplaceUpAction(self: *Editor) in_place_replace.InPlaceReplaceUpAction {
-        return in_place_replace.InPlaceReplaceUpAction.init(self, runInPlaceReplaceUpAction);
-    }
-
-    pub fn inPlaceReplaceDownAction(self: *Editor) in_place_replace.InPlaceReplaceDownAction {
-        return in_place_replace.InPlaceReplaceDownAction.init(self, runInPlaceReplaceDownAction);
-    }
-
-    fn setInPlaceReplaceDecoration(self: *Editor, range: Range) !void {
-        try self.model.removeAllDecorationsWithOwnerId(5);
-        const decorations = [_]ModelDeltaDecoration{.{
-            .range = range,
-            .options = &value_set_replacement_options,
-        }};
-        const ids = try self.model.deltaDecorations(&.{}, &decorations, 5);
-        self.allocator.free(ids);
-    }
-
-    fn clearInPlaceReplaceDecoration(self: *Editor) void {
-        self.model.removeAllDecorationsWithOwnerId(5) catch {};
-    }
-
-    fn onInPlaceReplaceDeadline(ctx: *anyopaque, _: i64, _: bool) bool {
-        const self: *Editor = @ptrCast(@alignCast(ctx));
-        self.clearInPlaceReplaceDecoration();
-        return true;
-    }
-
-    /// Recomputes the bracket highlights for the current cursors. `has_focus`
-    /// mirrors upstream's `hasWidgetFocus`: a focused widget hides the hints.
-    pub fn updateBracketMatches(self: *Editor, has_focus: bool) ![]const bracket_matching.BracketsData {
-        self.bracket_matching.has_focus = has_focus;
-        const selections = try self.cursorsRef().getSelections(self.allocator);
-        defer self.allocator.free(selections);
-        return self.bracket_matching.updateBrackets(selections);
-    }
-
-    pub fn bracketMatchGeneration(self: *const Editor) usize {
-        return self.bracket_matching.matchGeneration();
     }
 
     pub fn decorationGeneration(self: *const Editor) usize {
         return self.decoration_generation;
     }
 
-    pub fn jumpToBracket(self: *Editor) !void {
-        const selection = self.modelSelection();
-        const target = self.bracket_matching.jumpToBracket(selection) orelse return;
-        try self.updateSelectionsWithReason(&[_]Selection{target}, .Explicit);
-        self.ensureCursorVisible();
-    }
-
-    pub fn selectToBracket(self: *Editor, select_brackets: bool) !void {
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        const selected = try self.bracket_matching.selectToBracket(selections, select_brackets) orelse return;
-        defer self.allocator.free(selected);
-
-        try self.updateSelectionsWithReason(selected, .Explicit);
-        self.ensureCursorVisible();
-    }
-
-    pub fn removeBrackets(self: *Editor) !void {
-        const selection = self.modelSelection();
-        const pair = self.bracket_matching.removeBracketsForSelection(selection) orelse return;
-
-        self.closeTypingGroup();
-        const commands = [_]?cursorCommon.ReplaceCommand{
-            cursorCommon.ReplaceCommand.init(pair[0], ""),
-            cursorCommon.ReplaceCommand.init(pair[1], ""),
-        };
-        try self.executeReplaceCommands(&commands);
-        try self.cursorsRef().killSecondaryCursors();
-        self.emitCursorStateChanged(.NotSet);
-        self.pushUndoStop();
-    }
-
     /// Comment tokens come from the workbench-loaded language configuration,
     /// matching the registry lookup upstream uses.
-    fn commentRule(self: *Editor) ?language_configuration.CommentRule {
+    pub fn commentRule(self: *Editor) ?language_configuration.CommentRule {
         const config = self.language_service.getLanguageConfiguration(self.model.getLanguageId()) orelse return null;
         return config.comments;
-    }
-
-    pub fn toggleLineComment(self: *Editor) !void {
-        try self.lineComment(.Toggle);
-    }
-
-    pub fn lineComment(self: *Editor, comment_type: line_comment.Type) !void {
-        if (self.read_only) return error.ReadOnly;
-        const rule = self.commentRule() orelse {
-            self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
-            return;
-        };
-        if (rule.lineComment == null and rule.blockComment == null) {
-            self.setMessage("Comments are not supported for {s}", .{self.model.getLanguageId()});
-            return;
-        }
-
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        const commands = try self.allocator.alloc(LineCommentCommand, selections.len);
-        defer self.allocator.free(commands);
-        const interfaces = try self.allocator.alloc(?ICommand, selections.len);
-        defer self.allocator.free(interfaces);
-
-        for (selections, 0..) |selection, i| {
-            commands[i] = LineCommentCommand.init(
-                self.allocator,
-                self.language_service,
-                selection,
-                self.cursor_config.indentSize,
-                comment_type,
-                true,
-                true,
-                false,
-            );
-            interfaces[i] = commands[i].interface();
-        }
-
-        try self.executeCommands(interfaces);
-    }
-
-    pub fn toggleBlockComment(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        const rule = self.commentRule() orelse {
-            self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
-            return;
-        };
-        if (rule.blockComment == null) {
-            self.setMessage("Block comments are not supported for {s}", .{self.model.getLanguageId()});
-            return;
-        }
-
-        self.closeTypingGroup();
-        const selections = try self.getSelectionsCopy();
-        defer self.allocator.free(selections);
-
-        const commands = try self.allocator.alloc(BlockCommentCommand, selections.len);
-        defer self.allocator.free(commands);
-        const interfaces = try self.allocator.alloc(?ICommand, selections.len);
-        defer self.allocator.free(interfaces);
-
-        for (selections, 0..) |selection, i| {
-            commands[i] = BlockCommentCommand.init(self.allocator, selection, true, self.language_service);
-            interfaces[i] = commands[i].interface();
-        }
-
-        try self.executeCommands(interfaces);
-    }
-
-    pub fn insertFinalNewLine(self: *Editor) !void {
-        if (self.read_only) return error.ReadOnly;
-        const selection = self.modelSelection();
-        self.closeTypingGroup();
-
-        var command = InsertFinalNewLineCommand.init(selection);
-        try self.executeCommands(&[_]?ICommand{command.interface()});
     }
 
     /// Replaces the text of a generated editor, such as the Search Editor.
@@ -5928,1015 +4996,14 @@ fn registerLanguageConfigurationFromCatalog(
 /// Minimal editor-side contract implementation for tests. The workbench owns
 /// the real bundled/contributed catalog; editor tests exercise the contract
 /// with just the languages and configurations they need.
-const TestLanguageCatalog = struct {
-    fn registerLanguages(_: *anyopaque, service: *LanguageService) !void {
-        try service.registerLanguage(.{ .id = "zig", .aliases = &.{"Zig"}, .extensions = &.{".zig"} });
-        try service.registerLanguage(.{ .id = "json", .aliases = &.{"JSON"}, .extensions = &.{".json"} });
-        try service.registerLanguage(.{ .id = "jsonc", .aliases = &.{"JSON with Comments"}, .extensions = &.{".jsonc"} });
-        try service.registerLanguage(.{ .id = "snippets", .aliases = &.{"Code Snippets"}, .extensions = &.{".code-snippets"} });
-        try service.registerLanguage(.{ .id = "plaintext", .aliases = &.{"Plain Text"}, .extensions = &.{".txt"} });
-    }
-
-    fn configureLanguage(_: *anyopaque, _: Allocator, language_id: []const u8) !?language_configuration.LanguageConfiguration {
-        if (std.mem.eql(u8, language_id, "json")) {
-            const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-            var config = language_configuration.empty();
-            config.comments = .{
-                .lineComment = .{ .comment = "//", .noIndent = null },
-                .blockComment = .{ "/*", "*/" },
-            };
-            config.brackets = &test_json_brackets;
-            config.indentationRules = .{
-                .increaseIndentPattern = try RegExp.init("({+(?=((\\\\.|[^\"\\\\])*\"(\\\\.|[^\"\\\\])*\")*[^\"}]*)$)|(\\[+(?=((\\\\.|[^\"\\\\])*\"(\\\\.|[^\"\\\\])*\")*[^\"\\]]*)$)", .{}),
-                .decreaseIndentPattern = try RegExp.init("^\\s*[}\\]],?\\s*$", .{}),
-                .indentNextLinePattern = null,
-                .unIndentedLinePattern = null,
-            };
-            config.folding = .{ .offSide = false, .markers = null };
-            return config;
-        }
-        if (!std.mem.eql(u8, language_id, "zig")) return null;
-        var config = language_configuration.empty();
-        config.comments = .{
-            .lineComment = .{ .comment = "//", .noIndent = null },
-            .blockComment = null,
-        };
-        config.brackets = &test_language_brackets;
-        config.folding = .{ .offSide = false, .markers = null };
-        return config;
-    }
-};
-
-var test_language_catalog_context: u8 = 0;
-var test_language_brackets = [_]language_configuration.CharacterPair{
-    .{ "{", "}" },
-    .{ "[", "]" },
-    .{ "(", ")" },
-};
-var test_json_brackets = [_]language_configuration.CharacterPair{
-    .{ "{", "}" },
-    .{ "[", "]" },
-};
-const test_language_catalog: language_catalog.LanguageCatalog = .{
-    .context = &test_language_catalog_context,
-    .register_languages = TestLanguageCatalog.registerLanguages,
-    .configure_language = TestLanguageCatalog.configureLanguage,
-};
-
-test "Editor: split copy shares the model and keeps view state independent" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const source = try Editor.createFromText(
-        allocator,
-        io,
-        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9",
-        "split-copy.txt",
-        30,
-        6,
-    );
-    defer {
-        source.deinit();
-        allocator.destroy(source);
-    }
-
-    const copy = try Editor.createViewFromEditor(source, 30, 6);
-    try std.testing.expect(source.model == copy.model);
-    try source.setCursorPosition(Position.init(1, 2));
-    try copy.setCursorPosition(Position.init(3, 1));
-    try std.testing.expectEqual(Position.init(1, 2), source.modelCursorPosition());
-    try std.testing.expectEqual(Position.init(3, 1), copy.modelCursorPosition());
-
-    _ = source.setTopViewLine(1);
-    _ = copy.setTopViewLine(4);
-    try std.testing.expectEqual(@as(usize, 1), source.topViewLine());
-    try std.testing.expectEqual(@as(usize, 4), copy.topViewLine());
-
-    try copy.insertText("X");
-    const changed = try source.model.getLineContent(3);
-    defer changed.deinit();
-    try std.testing.expectEqualStrings("X2", changed.items);
-    try std.testing.expectEqual(Position.init(1, 2), source.modelCursorPosition());
-    try std.testing.expect(source.isDirty());
-    try std.testing.expect(copy.isDirty());
-
-    // Closing one view leaves the shared document alive for the other.
-    copy.deinit();
-    allocator.destroy(copy);
-    try source.setCursorPosition(Position.init(1, 1));
-    try source.insertText("Y");
-    const after_close = try source.model.getLineContent(1);
-    defer after_close.deinit();
-    try std.testing.expectEqualStrings("Y0", after_close.items);
-}
-
-test "Editor: model injected-text event changes projected lines without editing the model" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "abcd", "test.txt", 11, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const version = editor.model.getVersionId();
-    const original_count = editor.viewLineCount();
-    var options = ModelDecorationOptions.init("injected", .AlwaysGrowsWhenTypingAtEdges);
-    options.showIfCollapsed = true;
-    options.before = .{
-        .content = "XYZ",
-        .inlineClassName = "injected-class",
-        .inlineClassNameAffectsLetterSpacing = false,
-        .attachedData = null,
-        .cursorStops = .Both,
-    };
-    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 3, 1, 3), .options = &options }}, 98);
-    defer allocator.free(ids);
-    try std.testing.expect(editor.viewLineCount() > original_count);
-    try std.testing.expectEqual(editor.viewLineCount(), editor.viewLayout().getLineCount());
-    const data = try editor.viewLineData(1);
-    try std.testing.expectEqualStrings("abXYZ", data.content);
-    try std.testing.expectEqualStrings("injected-class", data.inlineDecorations.?[0].inlineClassName);
-    try std.testing.expectEqual(@as(usize, 3), editor.modelColumnOfViewPosition(1, 4));
-    try std.testing.expectEqual(version, editor.model.getVersionId());
-    const removed = try editor.model.deltaDecorations(ids, &.{}, 98);
-    defer allocator.free(removed);
-    try std.testing.expectEqual(original_count, editor.viewLineCount());
-    try std.testing.expectEqualStrings("abcd", (try editor.viewLineData(1)).content);
-    try std.testing.expectEqual(version, editor.model.getVersionId());
-}
-
-test "Editor: viewport reflows wrapping" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 11, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
-    editor.setViewport(20, 5);
-    try std.testing.expectEqual(@as(usize, 1), editor.viewLineCount());
-}
-
-test "Editor: scrollbar width reserves wrapping and text columns" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abcdefghijk", "test.txt", 17, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expectEqual(@as(usize, 1), editor.viewLineCount());
-    try std.testing.expectEqual(@as(usize, 11), editor.textAreaWidth());
-    try std.testing.expectEqual(@as(usize, 17), editor.textAreaRight());
-
-    editor.setScrollbarWidth(2);
-    try std.testing.expectEqual(@as(usize, 2), editor.scrollbar_width);
-    try std.testing.expectEqual(@as(usize, 9), editor.textAreaWidth());
-    try std.testing.expectEqual(@as(usize, 15), editor.textAreaRight());
-    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
-
-    editor.setScrollbarWidth(0);
-    try std.testing.expectEqual(@as(usize, 0), editor.scrollbar_width);
-    try std.testing.expectEqual(@as(usize, 11), editor.textAreaWidth());
-    try std.testing.expectEqual(@as(usize, 1), editor.viewLineCount());
-}
-
-test "Editor: scroll height and absolute top line follow the viewport" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(
-        allocator,
-        io,
-        "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nline11",
-        "test.txt",
-        40,
-        5,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expectEqual(@as(usize, 12), editor.viewLineCount());
-    // scrollBeyondLastLine extends the scroll range by the viewport remainder.
-    try std.testing.expectEqual(@as(usize, 15), editor.scrollHeight());
-
-    try std.testing.expect(editor.setTopViewLine(99));
-    try std.testing.expectEqual(@as(usize, 12), editor.topViewLine());
-    try std.testing.expect(editor.setTopViewLine(0));
-    try std.testing.expectEqual(@as(usize, 1), editor.topViewLine());
-    try std.testing.expect(!editor.setTopViewLine(1));
-}
-
-test "Editor: discarding future and removed undo elements releases their memory" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.insertText("a");
-    try editor.undo();
-    try editor.insertText("b");
-    try editor.undo();
-    try editor.insertText("c");
-
-    try editor.undo_redo.removeElements(editor.model.uri());
-}
-
-test "Editor: random edits release token storage" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const source = @embedFile("../../../../base/common/arrays.zig");
-
-    var editor = try Editor.createFromText(allocator, io, source, "test.zig", 100, 30);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    var prng = std.Random.DefaultPrng.init(0x1234);
-    const random = prng.random();
-    var i: usize = 0;
-    while (i < 400) : (i += 1) {
-        switch (random.uintLessThan(u8, 8)) {
-            0 => try editor.insertText("a"),
-            1 => try editor.newline(),
-            2 => try editor.deleteLeft(),
-            3 => try editor.deleteRight(),
-            4 => try editor.undo(),
-            5 => try editor.redo(),
-            6 => try editor.moveDown(false),
-            else => try editor.moveUp(false),
-        }
-    }
-}
-
-test "Editor: a closing brace stays on the newly inserted line" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\n\n/// comment\n", "test.zig", 80, 20);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.moveDown(false);
-    try editor.insertText("fn hello() {");
-    try editor.newline();
-
-    const selection = editor.modelSelection();
-    try std.testing.expectEqual(selection.startLineNumber, selection.endLineNumber);
-    try std.testing.expectEqual(selection.startColumn, selection.endColumn);
-
-    try editor.insertText("}");
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    const line3 = try editor.model.getLineContent(3);
-    defer line3.deinit();
-    const line4 = try editor.model.getLineContent(4);
-    defer line4.deinit();
-    try std.testing.expectEqualStrings("fn hello() {", line2.items);
-    try std.testing.expectEqualStrings("}", line3.items);
-    try std.testing.expectEqualStrings("/// comment", line4.items);
-}
-
-test "Editor: multi-cursor edit across shifted lines is undoable" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb\nc\nd", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    // One cursor removes the first line, the other edits the last line. The
-    // raw change for the last line is computed after the line count shifted.
-    try editor.setSelections(&[_]Selection{
-        Selection.init(1, 1, 2, 1),
-        Selection.init(4, 2, 4, 2),
-    });
-    try editor.insertText("X");
-
-    const after = try editor.model.getValue(.LF, false);
-    defer after.deinit();
-    try std.testing.expectEqualStrings("Xb\nc\ndX", after.items);
-
-    try editor.undo();
-    const undone = try editor.model.getValue(.LF, false);
-    defer undone.deinit();
-    try std.testing.expectEqualStrings("a\nb\nc\nd", undone.items);
-
-    try editor.redo();
-    const redone = try editor.model.getValue(.LF, false);
-    defer redone.deinit();
-    try std.testing.expectEqualStrings("Xb\nc\ndX", redone.items);
-}
-
-test "Editor: undo restores cursor state for following edits" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 6));
-    try editor.insertText("X");
-    try std.testing.expectEqual(Position.init(1, 7), editor.modelCursorPosition());
-
-    try editor.undo();
-    const undone = try editor.model.getValue(.LF, false);
-    defer undone.deinit();
-    try std.testing.expectEqualStrings("hello", undone.items);
-    try std.testing.expectEqual(Position.init(1, 6), editor.modelCursorPosition());
-
-    // The restored selection must be usable by the next edit.
-    try editor.insertText("Y");
-    const retyped = try editor.model.getValue(.LF, false);
-    defer retyped.deinit();
-    try std.testing.expectEqualStrings("helloY", retyped.items);
-    try std.testing.expectEqual(Position.init(1, 7), editor.modelCursorPosition());
-}
-
-test "Editor: undo of grouped typing restores the original text" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "var", "test.txt", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.insertText(" ");
-    try editor.insertText("q");
-    try editor.insertText("u");
-    try editor.insertText("e");
-    try editor.insertText("u");
-    try editor.insertText("e");
-    try editor.undo();
-
-    const value = try editor.model.getValue(.LF, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("var", value.items);
-}
-
-test "Editor: grouped undo restores consecutive edits" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "var queue = ArrayQueue(i32).init();\n", "test.zig", 80, 20);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const cases = [_][]const u8{ "insert", "deleteLeft", "deleteRight", "replaceThenType" };
-    for (cases) |kind| {
-        const before = try editor.model.getValue(.LF, false);
-        defer before.deinit();
-        editor.model.pushStackElement();
-
-        if (std.mem.eql(u8, kind, "insert")) {
-            try editor.insertText(" ");
-            try editor.insertText("a");
-            try editor.insertText("b");
-            try editor.insertText("c");
-            try editor.insertText("d");
-        } else if (std.mem.eql(u8, kind, "deleteLeft")) {
-            try editor.moveLineEnd(false);
-            try editor.deleteLeft();
-            try editor.deleteLeft();
-            try editor.deleteLeft();
-            try editor.deleteLeft();
-            try editor.deleteLeft();
-        } else if (std.mem.eql(u8, kind, "deleteRight")) {
-            try editor.moveLineStart(false);
-            try editor.deleteRight();
-            try editor.deleteRight();
-            try editor.deleteRight();
-            try editor.deleteRight();
-            try editor.deleteRight();
-        } else {
-            try editor.moveLineStart(false);
-            try editor.moveRight(true);
-            try editor.moveRight(true);
-            try editor.moveRight(true);
-            try editor.insertText("a");
-            try editor.insertText("b");
-            try editor.insertText("c");
-        }
-
-        const after = try editor.model.getValue(.LF, false);
-        defer after.deinit();
-        editor.undo() catch {
-            std.debug.print("UNDOERR {s}\n", .{kind});
-            return error.TestUnexpectedResult;
-        };
-        const undone = try editor.model.getValue(.LF, false);
-        defer undone.deinit();
-        if (!std.mem.eql(u8, before.items, undone.items)) {
-            std.debug.print("GROUP MISMATCH {s}\nbefore=[{s}]\nafter=[{s}]\nundone=[{s}]\n", .{ kind, before.items, after.items, undone.items });
-            return error.TestUnexpectedResult;
-        }
-        try editor.redo();
-    }
-}
-
-test "Editor: move and copy lines" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.moveLines(true);
-    const moved = try editor.model.getLineContent(1);
-    defer moved.deinit();
-    try std.testing.expectEqualStrings("b", moved.items);
-
-    var copy_editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 8);
-    defer {
-        copy_editor.deinit();
-        allocator.destroy(copy_editor);
-    }
-    try copy_editor.moveDown(false);
-    try copy_editor.copyLines(false);
-    const copied = try copy_editor.model.getLineContent(2);
-    defer copied.deinit();
-    try std.testing.expectEqualStrings("b", copied.items);
-    const copied2 = try copy_editor.model.getLineContent(3);
-    defer copied2.deinit();
-    try std.testing.expectEqualStrings("b", copied2.items);
-}
-
-test "Editor: line comments toggle back to the original text" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "let x = 1;", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.toggleLineComment();
-    const commented = try editor.model.getLineContent(1);
-    defer commented.deinit();
-    try std.testing.expectEqualStrings("// let x = 1;", commented.items);
-
-    try editor.toggleLineComment();
-    const uncommented = try editor.model.getLineContent(1);
-    defer uncommented.deinit();
-    try std.testing.expectEqualStrings("let x = 1;", uncommented.items);
-}
-
-test "Editor: block comment shortcut is language aware" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "abc", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.toggleBlockComment();
-    try std.testing.expect(std.mem.indexOf(u8, editor.message(), "Block comments are not supported") != null);
-}
-
-test "Editor: expand line selection and insert final newline" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.expandLineSelection();
-    const selection = editor.modelSelection();
-    try std.testing.expectEqual(@as(usize, 1), selection.startLineNumber);
-    try std.testing.expectEqual(@as(usize, 2), selection.endLineNumber);
-    try std.testing.expectEqual(@as(usize, 1), selection.endColumn);
-
-    try editor.insertFinalNewLine();
-    const value = try editor.model.getValue(.TextDefined, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("a\nb\n", value.items);
-}
-
-test "Editor: jump to, select to, and remove matching brackets" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    {
-        var editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
-        defer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        try editor.jumpToBracket();
-        try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().column);
-    }
-
-    {
-        var editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
-        defer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        try editor.selectToBracket(true);
-        const selection = editor.modelSelection();
-        try std.testing.expectEqual(@as(usize, 1), selection.startColumn);
-        try std.testing.expectEqual(@as(usize, 4), selection.endColumn);
-    }
-
-    {
-        var editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
-        defer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        try editor.removeBrackets();
-        const value = try editor.model.getValue(.TextDefined, false);
-        defer value.deinit();
-        try std.testing.expectEqualStrings("a", value.items);
-    }
-}
-
-test "Editor: indent and outdent a selected line block" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.moveDown(true); // select line 1
-    try editor.insertTab();
-    const first = try editor.model.getLineContent(1);
-    defer first.deinit();
-    try std.testing.expectEqualStrings("    a", first.items);
-    const second = try editor.model.getLineContent(2);
-    defer second.deinit();
-    try std.testing.expectEqualStrings("b", second.items);
-
-    try editor.moveUp(false);
-    try editor.outdent();
-    const unindented = try editor.model.getLineContent(1);
-    defer unindented.deinit();
-    try std.testing.expectEqualStrings("a", unindented.items);
-}
-
-test "Editor: conversion between tab and space indentation" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "\ta", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.indentationToSpaces();
-    const spaces = try editor.model.getLineContent(1);
-    defer spaces.deinit();
-    try std.testing.expectEqualStrings("    a", spaces.items);
-
-    try editor.indentationToTabs();
-    const tabs = try editor.model.getLineContent(1);
-    defer tabs.deinit();
-    try std.testing.expectEqualStrings("\ta", tabs.items);
-}
-
-test "Editor: folding survives an edit on the folded start line" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(
-        allocator,
-        io,
-        "class A {\n  void f() {\n    x();\n  }\n}",
-        "test.zig",
-        40,
-        10,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expect(try editor.toggleFoldAtViewLine(1));
-    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
-
-    try editor.setCursorPosition(Position.init(1, 10));
-    try editor.insertText("!");
-    editor.refreshFoldingIfDirty();
-
-    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
-    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
-    const line = try editor.model.getLineContent(1);
-    defer line.deinit();
-    try std.testing.expectEqualStrings("class A {!", line.items);
-}
-
-test "Editor: folding hides a region and unfolds it again" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(
-        allocator,
-        io,
-        "class A {\n  void f() {\n    x();\n  }\n}",
-        "test.zig",
-        40,
-        10,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    editor.refreshFoldingIfDirty();
-    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
-    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
-
-    // A caret inside the region is moved to the line before the hidden range.
-    try editor.setCursorPosition(Position.init(3, 1));
-    try std.testing.expect(try editor.toggleFoldAtViewLine(1));
-    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
-    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
-    try std.testing.expectEqual(@as(usize, 5), editor.modelLineNumber(2));
-    try std.testing.expectEqual(Position.init(1, 1), editor.modelCursorPosition());
-
-    try editor.moveDown(false);
-    try std.testing.expectEqual(@as(usize, 5), editor.modelCursorPosition().lineNumber);
-    try editor.moveUp(false);
-    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
-
-    try editor.unfoldAll();
-    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
-    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
-}
-
-test "Editor: reindent lines uses language indentation rules" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-
-    const increase = try RegExp.init("\\{$", .{});
-    const decrease = try RegExp.init("^\\s*\\}", .{});
-    // The language service owns and frees both regexes on deinit.
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "if (a) {\nb\n}", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    var config = language_configuration.empty();
-    config.indentationRules = .{
-        .decreaseIndentPattern = decrease,
-        .increaseIndentPattern = increase,
-        .indentNextLinePattern = null,
-        .unIndentedLinePattern = null,
-    };
-    try editor.language_service.registerLanguageConfiguration("zig", config);
-
-    try editor.reindentLines();
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("    b", line2.items);
-}
-
-test "Editor: Enter honors increaseIndentPattern" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-
-    const increase = try RegExp.init("^\\s*for\\b", .{});
-    const decrease = try RegExp.init("^\\s*end\\b", .{});
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "for", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    var config = language_configuration.empty();
-    config.indentationRules = .{
-        .decreaseIndentPattern = decrease,
-        .increaseIndentPattern = increase,
-        .indentNextLinePattern = null,
-        .unIndentedLinePattern = null,
-    };
-    try editor.language_service.registerLanguageConfiguration("zig", config);
-
-    try editor.setCursorPosition(Position.init(1, 4));
-    try editor.newline();
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("    ", line2.items);
-    try std.testing.expectEqual(Position.init(2, 5), editor.modelCursorPosition());
-}
-
-test "Editor: JSON Enter indents inside braces" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 2));
-    try editor.newline();
-
-    const line1 = try editor.model.getLineContent(1);
-    defer line1.deinit();
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    const line3 = try editor.model.getLineContent(3);
-    defer line3.deinit();
-    try std.testing.expectEqualStrings("{", line1.items);
-    try std.testing.expectEqualStrings("    ", line2.items);
-    try std.testing.expectEqualStrings("}", line3.items);
-    try std.testing.expectEqual(Position.init(2, 5), editor.modelCursorPosition());
-}
-
-test "Editor: JSON Enter ignores braces inside strings" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "\"a {\"", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 6));
-    try editor.newline();
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("", line2.items);
-    try std.testing.expectEqual(Position.init(2, 1), editor.modelCursorPosition());
-}
-
-test "Editor: JSON Enter between braces indents and leaves the closing brace" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 2));
-    try editor.newline();
-
-    const line1 = try editor.model.getLineContent(1);
-    defer line1.deinit();
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    const line3 = try editor.model.getLineContent(3);
-    defer line3.deinit();
-    try std.testing.expectEqualStrings("{", line1.items);
-    try std.testing.expectEqualStrings("    ", line2.items);
-    try std.testing.expectEqualStrings("}", line3.items);
-    try std.testing.expectEqual(Position.init(2, 5), editor.modelCursorPosition());
-}
-
-test "Editor: extension-host newline typing honors JSON indentation" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 2));
-    // `default:type` from the extension host inserts "\n" through typeCharacter.
-    try editor.typeCharacter("\n");
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("    ", line2.items);
-    try std.testing.expectEqual(Position.init(2, 5), editor.modelCursorPosition());
-}
-
-test "Editor: insertLineAfter honors JSON indentation" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 1));
-    try editor.insertLineAfter();
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("    ", line2.items);
-    try std.testing.expectEqual(Position.init(2, 5), editor.modelCursorPosition());
-}
-
-test "Editor: typing a JSON closing brace outdents the line" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{\n    \n}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(2, 5));
-    try editor.typeCharacter("}");
-
-    const line2 = try editor.model.getLineContent(2);
-    defer line2.deinit();
-    try std.testing.expectEqualStrings("}", line2.items);
-    try std.testing.expectEqual(Position.init(2, 2), editor.modelCursorPosition());
-}
-
-test "Editor: add cursor below and edit both lines" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.addCursorBelow();
-    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
-
-    try editor.insertText("x");
-    const first = try editor.model.getLineContent(1);
-    defer first.deinit();
-    const second = try editor.model.getLineContent(2);
-    defer second.deinit();
-    try std.testing.expectEqualStrings("xa", first.items);
-    try std.testing.expectEqualStrings("xb", second.items);
-}
-
-test "Editor: select next occurrence and replace all selections" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "foo foo", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.selectNextOccurrence();
-    try editor.selectNextOccurrence();
-    try std.testing.expectEqual(@as(usize, 2), editor.cursorCount());
-
-    try editor.insertText("bar");
-    const value = try editor.model.getValue(.TextDefined, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("bar bar", value.items);
-}
-
-test "Editor: auto-closes brackets and deletes the pair" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.typeCharacter("(");
-    const value = try editor.model.getValue(.TextDefined, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("()", value.items);
-    try std.testing.expectEqual(Position.init(1, 2), editor.modelCursorPosition());
-
-    try editor.deleteLeft();
-    const after_delete = try editor.model.getValue(.TextDefined, false);
-    defer after_delete.deinit();
-    try std.testing.expectEqualStrings("", after_delete.items);
-    try std.testing.expectEqual(Position.init(1, 1), editor.modelCursorPosition());
-}
-
-test "Editor: overtypes an existing closing bracket" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.typeCharacter("(");
-    try editor.typeCharacter(")");
-    const value = try editor.model.getValue(.TextDefined, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("()", value.items);
-    try std.testing.expectEqual(Position.init(1, 3), editor.modelCursorPosition());
-}
-
-test "Editor: movement applies to every cursor" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.addCursorBelow();
-    try editor.moveRight(false);
-    try editor.insertText("x");
-
-    const first = try editor.model.getLineContent(1);
-    defer first.deinit();
-    const second = try editor.model.getLineContent(2);
-    defer second.deinit();
-    try std.testing.expectEqualStrings("ax", first.items);
-    try std.testing.expectEqualStrings("bx", second.items);
-}
-
-test "Editor: word movement applies to every cursor" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "foo bar\nbaz qux", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.addCursorBelow();
-    try editor.moveWordRight(false);
-
-    const cursors = try editor.viewCursorStates();
-    defer allocator.free(cursors);
-    try std.testing.expectEqual(@as(usize, 2), cursors.len);
-    try std.testing.expectEqual(@as(usize, 5), cursors[0].viewState.position.column);
-    try std.testing.expectEqual(@as(usize, 5), cursors[1].viewState.position.column);
-}
-
-pub const shortcut_actions = [_]struct {
-    id: []const u8,
-    run: *const fn (*anyopaque) anyerror!void,
-}{
+pub const shortcut_actions = [_]Editor.ShortcutAction{
     .{ .id = "workbench.action.files.save", .run = cmdSave },
     .{ .id = "editor.action.formatDocument", .run = cmdFormatDocument },
     .{ .id = "undo", .run = cmdUndo },
     .{ .id = "redo", .run = cmdRedo },
     .{ .id = "editor.action.selectAll", .run = cmdSelectAll },
     .{ .id = "expandLineSelection", .run = cmdExpandLineSelection },
-    .{ .id = "editor.action.commentLine", .run = cmdToggleLineComment },
-    .{ .id = "editor.action.blockComment", .run = cmdToggleBlockComment },
-    .{ .id = "editor.action.jumpToBracket", .run = cmdJumpToBracket },
     .{ .id = "editor.action.indentLines", .run = cmdIndentLines },
-    .{ .id = "editor.action.selectNextOccurrence", .run = cmdSelectNextOccurrence },
-    .{ .id = "editor.action.inPlaceReplace.up", .run = cmdInPlaceReplaceUp },
-    .{ .id = "editor.action.inPlaceReplace.down", .run = cmdInPlaceReplaceDown },
-    .{ .id = "editor.action.selectToBracket", .run = cmdSelectToBracket },
-    .{ .id = "editor.action.removeBrackets", .run = cmdRemoveBrackets },
-    .{ .id = "editor.action.selectAllOccurrences", .run = cmdSelectAllOccurrences },
-    .{ .id = "editor.action.reindentselectedlines", .run = cmdReindentSelectedLines },
-    .{ .id = "editor.action.reindentlines", .run = cmdReindentLines },
-    .{ .id = "editor.fold", .run = cmdFold },
-    .{ .id = "editor.unfold", .run = cmdUnfold },
-    .{ .id = "editor.toggleFold", .run = cmdToggleFold },
-    .{ .id = "editor.foldAll", .run = cmdFoldAll },
-    .{ .id = "editor.unfoldAll", .run = cmdUnfoldAll },
-    .{ .id = "editor.foldRecursively", .run = cmdFoldRecursively },
-    .{ .id = "editor.unfoldRecursively", .run = cmdUnfoldRecursively },
     .{ .id = "cursorLeft", .run = cmd_cursorLeft },
     .{ .id = "cursorLeftSelect", .run = cmd_cursorLeftSelect },
     .{ .id = "cursorRight", .run = cmd_cursorRight },
@@ -6963,14 +5030,6 @@ pub const shortcut_actions = [_]struct {
     .{ .id = "cursorBottomSelect", .run = cmd_cursorBottomSelect },
     .{ .id = "scrollLeft", .run = cmd_scrollLeft },
     .{ .id = "scrollRight", .run = cmd_scrollRight },
-    .{ .id = "editor.action.moveLinesUp", .run = cmd_editor_action_moveLinesUp },
-    .{ .id = "editor.action.copyLinesUp", .run = cmd_editor_action_copyLinesUp },
-    .{ .id = "editor.action.moveLinesDown", .run = cmd_editor_action_moveLinesDown },
-    .{ .id = "editor.action.copyLinesDown", .run = cmd_editor_action_copyLinesDown },
-    .{ .id = "editor.action.insertCursorAbove", .run = cmd_editor_action_insertCursorAbove },
-    .{ .id = "editor.action.insertCursorBelow", .run = cmd_editor_action_insertCursorBelow },
-    .{ .id = "editor.action.smartSelect.shrink", .run = cmd_editor_action_smartSelect_shrink },
-    .{ .id = "editor.action.smartSelect.expand", .run = cmd_editor_action_smartSelect_expand },
     .{ .id = "lineBreakInsert", .run = cmd_lineBreakInsert },
     .{ .id = "tab", .run = cmd_tab },
     .{ .id = "outdent", .run = cmd_outdent },
@@ -7003,62 +5062,8 @@ fn cmdSelectAll(context: *anyopaque) anyerror!void {
 fn cmdExpandLineSelection(context: *anyopaque) anyerror!void {
     return editorOf(context).expandLineSelection();
 }
-fn cmdToggleLineComment(context: *anyopaque) anyerror!void {
-    return editorOf(context).toggleLineComment();
-}
-fn cmdToggleBlockComment(context: *anyopaque) anyerror!void {
-    return editorOf(context).toggleBlockComment();
-}
-fn cmdJumpToBracket(context: *anyopaque) anyerror!void {
-    return editorOf(context).jumpToBracket();
-}
 fn cmdIndentLines(context: *anyopaque) anyerror!void {
     return editorOf(context).indentLines();
-}
-fn cmdSelectNextOccurrence(context: *anyopaque) anyerror!void {
-    return editorOf(context).selectNextOccurrence();
-}
-fn cmdInPlaceReplaceUp(context: *anyopaque) anyerror!void {
-    _ = try editorOf(context).inPlaceReplace(false);
-}
-fn cmdInPlaceReplaceDown(context: *anyopaque) anyerror!void {
-    _ = try editorOf(context).inPlaceReplace(true);
-}
-fn cmdSelectToBracket(context: *anyopaque) anyerror!void {
-    return editorOf(context).selectToBracket(true);
-}
-fn cmdRemoveBrackets(context: *anyopaque) anyerror!void {
-    return editorOf(context).removeBrackets();
-}
-fn cmdSelectAllOccurrences(context: *anyopaque) anyerror!void {
-    return editorOf(context).selectAllOccurrences();
-}
-fn cmdReindentSelectedLines(context: *anyopaque) anyerror!void {
-    return editorOf(context).reindentSelectedLines();
-}
-fn cmdReindentLines(context: *anyopaque) anyerror!void {
-    return editorOf(context).reindentLines();
-}
-fn cmdFold(context: *anyopaque) anyerror!void {
-    return editorOf(context).foldAtCursor();
-}
-fn cmdUnfold(context: *anyopaque) anyerror!void {
-    return editorOf(context).unfoldAtCursor();
-}
-fn cmdToggleFold(context: *anyopaque) anyerror!void {
-    return editorOf(context).toggleFoldAtCursor();
-}
-fn cmdFoldAll(context: *anyopaque) anyerror!void {
-    return editorOf(context).foldAll();
-}
-fn cmdUnfoldAll(context: *anyopaque) anyerror!void {
-    return editorOf(context).unfoldAll();
-}
-fn cmdFoldRecursively(context: *anyopaque) anyerror!void {
-    return editorOf(context).foldRecursivelyAtCursor();
-}
-fn cmdUnfoldRecursively(context: *anyopaque) anyerror!void {
-    return editorOf(context).unfoldRecursivelyAtCursor();
 }
 
 fn cmd_cursorLeft(context: *anyopaque) anyerror!void {
@@ -7140,30 +5145,6 @@ fn cmd_scrollRight(context: *anyopaque) anyerror!void {
     _ = editorOf(context).scrollColumns(2);
 }
 
-fn cmd_editor_action_moveLinesUp(context: *anyopaque) anyerror!void {
-    return editorOf(context).moveLines(false);
-}
-fn cmd_editor_action_copyLinesUp(context: *anyopaque) anyerror!void {
-    return editorOf(context).copyLines(false);
-}
-fn cmd_editor_action_moveLinesDown(context: *anyopaque) anyerror!void {
-    return editorOf(context).moveLines(true);
-}
-fn cmd_editor_action_copyLinesDown(context: *anyopaque) anyerror!void {
-    return editorOf(context).copyLines(true);
-}
-fn cmd_editor_action_insertCursorAbove(context: *anyopaque) anyerror!void {
-    return editorOf(context).addCursorAbove();
-}
-fn cmd_editor_action_insertCursorBelow(context: *anyopaque) anyerror!void {
-    return editorOf(context).addCursorBelow();
-}
-fn cmd_editor_action_smartSelect_shrink(context: *anyopaque) anyerror!void {
-    return editorOf(context).growSelection(false);
-}
-fn cmd_editor_action_smartSelect_expand(context: *anyopaque) anyerror!void {
-    return editorOf(context).growSelection(true);
-}
 fn cmd_lineBreakInsert(context: *anyopaque) anyerror!void {
     return editorOf(context).newline();
 }
@@ -7280,588 +5261,3 @@ pub const shortcut_keybinding_rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "editor.action.clipboardCutAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyX), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Delete)} } },
     .{ .id = "editor.action.clipboardPasteAction", .weight = 100, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyV), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Insert)} } },
 };
-
-test "Editor: virtual model resource owns its URI through a shared view" {
-    const allocator = std.testing.allocator;
-    const query = try allocator.dupe(u8, "ref=HEAD");
-    const document = try EditorDocument.createFromText(allocator, std.testing.io, "a.zig", "const a = 1;", .{ .scheme = "git", .path = .{ .raw = "/repo/a.zig" }, .query = .{ .raw = query } });
-    allocator.free(query);
-    defer document.release();
-    const view = try Editor.createViewFromDocument(document, 40, 8, .{});
-    defer {
-        view.deinit();
-        allocator.destroy(view);
-    }
-    try std.testing.expectEqual(document.model, view.model);
-    try std.testing.expectEqualStrings("git", view.model.uri().scheme);
-    try std.testing.expectEqualStrings("ref=HEAD", view.model.uri().query.?.raw);
-    try std.testing.expectEqualStrings("/repo/a.zig", view.model.uri().path.raw);
-    // Editor-only documents have no workbench catalog and stay plaintext.
-    try std.testing.expectEqualStrings("plaintext", view.languageId());
-}
-
-test "Editor: applies the workbench language catalog at document creation" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "const x = 1;", "test.zig", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expectEqualStrings("zig", editor.languageId());
-    const config = editor.language_service.getLanguageConfiguration("zig") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(config.comments != null);
-    try std.testing.expectEqualStrings("//", config.comments.?.lineComment.?.comment);
-    try std.testing.expect(config.brackets != null);
-}
-
-test "editor applies configured files.associations" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var editor = try Editor.createFromText(allocator, io, "body", "sample.custom", 20, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expectEqualStrings("plaintext", editor.languageId());
-
-    const associations = [_]languagesAssociations.ILanguageAssociation{
-        .{ .id = "zig", .mime = "", .filepattern = "*.custom" },
-    };
-    try editor.applyFileAssociations(&associations);
-    try std.testing.expectEqualStrings("zig", editor.languageId());
-
-    // Clearing the configured associations restores the bundled detection.
-    try editor.applyFileAssociations(&.{});
-    try std.testing.expectEqualStrings("plaintext", editor.languageId());
-}
-
-test "Editor: Alt+F dispatches formatDocument" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{}", "test.json", 40, 8, &test_language_catalog);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    // The workbench owns keybinding resolution; editor tests provide the
-    // narrow contract and assert that the resolved action runs on this editor.
-    const Dispatch = struct {
-        fn dispatch(_: *anyopaque, target: *anyopaque, key: input.KeyEvent) !bool {
-            if (!key.mods.alt) return false;
-            switch (key.key) {
-                .char => |ch| if (ch != 'F') return false,
-                else => return false,
-            }
-            const target_editor: *Editor = @ptrCast(@alignCast(target));
-            return target_editor.executeShortcutCommand("editor.action.formatDocument");
-        }
-
-        fn lookup(_: *anyopaque, _: Allocator, _: []const u8) !?@import("../../../../base/common/keybindings.zig").ResolvedKeybinding {
-            return null;
-        }
-    };
-    var dispatch_context: u8 = 0;
-    editor.attachKeybindingDispatch(.{ .context = &dispatch_context, .dispatch = Dispatch.dispatch, .lookup = Dispatch.lookup });
-    const event = input.KeyEvent{ .key = .{ .char = 'F' }, .mods = .{ .alt = true } };
-    try std.testing.expect(try editor.dispatchShortcut(event));
-    try std.testing.expectEqualStrings("No formatter for json files", editor.message());
-}
-
-test "Editor: incremental edits do not rebuild the whole wrapping model" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var text: Io.Writer.Allocating = .init(allocator);
-    defer text.deinit();
-    for (0..100) |i| try text.writer.print("const line_{d} = {d};\n", .{ i, i });
-
-    var editor = try Editor.createFromText(allocator, io, text.written(), "test.zig", 80, 10);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expectEqual(@as(usize, 101), editor.model.getLineCount());
-    const rebuilds_before = editor.view_lines.rebuildAllCount();
-    try editor.insertText("x");
-    try std.testing.expectEqual(rebuilds_before, editor.view_lines.rebuildAllCount());
-
-    try editor.insertText("\n");
-    try std.testing.expectEqual(rebuilds_before, editor.view_lines.rebuildAllCount());
-    try std.testing.expectEqual(@as(usize, 102), editor.model.getLineCount());
-    try std.testing.expectEqual(editor.model.getLineCount(), editor.viewLineCount());
-}
-
-test "Editor: folding is scheduled with the upstream debounce" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(
-        allocator,
-        io,
-        "class A {\n  void f() {\n    x();\n  }\n}",
-        "test.zig",
-        40,
-        10,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var window = window_dispatch.Queue{ .io = std.testing.io };
-    editor.attachWindow(&window);
-    const now = time_compat.milliTimestamp(std.testing.io);
-    // Re-arm with a known "now" so a slow create cannot already have passed
-    // the initial 200 ms deadline.
-    editor.triggerFoldingUpdate(now);
-    try std.testing.expect(editor.folding_dirty);
-    try std.testing.expectEqual(folding.FoldState.none, editor.foldStateAtModelLine(1));
-    _ = window.dispatch(now);
-    try std.testing.expect(editor.folding_dirty);
-    while (window.nextTimeout(now + 200, 1) == 0) _ = window.dispatch(now + 200);
-    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
-    try std.testing.expect(!editor.folding_dirty);
-    try std.testing.expect(editor.folding_task.at == null);
-}
-
-test "Editor: inline edits do not request a full visible refresh" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "const x = 1;\nconst y = 2;\n", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.ensureTokensVisible();
-    try std.testing.expect(!editor.tokens_need_refresh);
-    try editor.insertText("z");
-    try std.testing.expect(!editor.tokens_need_refresh);
-    editor.ensureTokensVisible();
-    try std.testing.expect(editor.model.tokenization().hasAccurateTokensForLine(1));
-    try std.testing.expect(editor.model.tokenization().hasAccurateTokensForLine(2));
-}
-
-test "Editor: forcing accurate tokens does not dirty bracket pairs" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "if (a) {\n  b();\n}\n", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.ensureTokensVisible();
-    const pairs = editor.model.bracketPairs();
-    try pairs.updateNow();
-    try std.testing.expect(!pairs.isDirty());
-    editor.model.forceTokenization(1);
-    try std.testing.expect(!pairs.isDirty());
-}
-
-fn disableBracketColorization(model: *TextModel) void {
-    model.updateOptions(.{
-        .tabSize = null,
-        .indentSize = null,
-        .insertSpaces = null,
-        .trimAutoWhitespace = null,
-        .bracketColorizationOptions = .{
-            .enabled = false,
-            .independentColorPoolPerBracketType = false,
-        },
-    });
-}
-
-test "Editor: bracket colorization is enabled by default" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "{\n  x\n}", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expect(editor.model.getOptions().bracketPairColorizationOptions.enabled);
-    try std.testing.expect(!editor.model.getOptions().bracketPairColorizationOptions.independentColorPoolPerBracketType);
-    editor.ensureTokensVisible();
-    try editor.model.bracketPairs().updateNow();
-    const pair = editor.model.bracketPairs().matchBracket(Position.init(1, 1), null);
-    try std.testing.expect(pair != null);
-    try std.testing.expectEqual(Position.init(3, 1), pair.?[1].getStartPosition());
-}
-
-test "Editor: large document builds bracket AST on request" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var text: std.Io.Writer.Allocating = .init(allocator);
-    defer text.deinit();
-    for (0..600) |i| {
-        try text.writer.print("const value_{d} = {{\n}};\n", .{i});
-    }
-    var editor = try Editor.createFromText(allocator, io, text.written(), "test.zig", 80, 20);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const pairs = editor.model.bracketPairs();
-    try std.testing.expect(pairs.isDirty());
-    var brackets = try pairs.getBracketsInRange(Range.init(1, 1, 1, editor.model.getLineMaxColumn(1)), false);
-    defer brackets.deinit();
-    try std.testing.expect(brackets.items.len > 0);
-    try std.testing.expect(!pairs.isDirty());
-    try std.testing.expect(pairs.hasDocument());
-}
-
-test "Editor: AST bracket matching (colorization disabled)" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    disableBracketColorization(editor.model);
-    editor.ensureTokensVisible();
-    // Match upstream: colorization settings do not switch matching to the
-    // legacy fallback scanner.
-    try std.testing.expect(!editor.model.bracketPairs().useFallbackMatcher());
-    const bracket_pairs = editor.model.bracketPairs();
-    const matched = bracket_pairs.matchBracket(Position.init(1, 2), null);
-    try std.testing.expect(matched != null);
-    try std.testing.expectEqual(@as(usize, 1), matched.?[0].startColumn);
-    try std.testing.expectEqual(@as(usize, 3), matched.?[1].startColumn);
-    const enclosing = bracket_pairs.findEnclosingBrackets(Position.init(1, 2), null);
-    try std.testing.expect(enclosing != null);
-    try std.testing.expectEqual(@as(usize, 1), enclosing.?[0].startColumn);
-
-    var multi = try Editor.createFromText(allocator, io, "if (a) {\n  b();\n}\n", "test.zig", 40, 8);
-    defer {
-        multi.deinit();
-        allocator.destroy(multi);
-    }
-    disableBracketColorization(multi.model);
-    multi.ensureTokensVisible();
-    const multi_pairs = multi.model.bracketPairs();
-    const braces = multi_pairs.matchBracket(Position.init(1, 8), null).?;
-    try std.testing.expectEqual(Position.init(1, 8), braces[0].getStartPosition());
-    try std.testing.expectEqual(Position.init(3, 1), braces[1].getStartPosition());
-    const outer = multi_pairs.findEnclosingBrackets(Position.init(2, 3), null).?;
-    try std.testing.expectEqual(Position.init(1, 8), outer[0].getStartPosition());
-    const next = multi_pairs.findNextBracket(Position.init(1, 1)).?;
-    try std.testing.expectEqual(@as(usize, 4), next.range.startColumn);
-    try std.testing.expectEqualStrings("(", next.bracketText);
-    const previous = multi_pairs.findPrevBracket(Position.init(1, 7)).?;
-    try std.testing.expectEqual(@as(usize, 6), previous.range.startColumn);
-    try std.testing.expectEqualStrings(")", previous.bracketText);
-
-    // Brackets inside strings are ignored by the fallback token filter.
-    var stringed = try Editor.createFromText(allocator, io, "const s = \"{\";", "test.zig", 40, 8);
-    defer {
-        stringed.deinit();
-        allocator.destroy(stringed);
-    }
-    disableBracketColorization(stringed.model);
-    stringed.ensureTokensVisible();
-    try std.testing.expect(stringed.model.bracketPairs().matchBracket(Position.init(1, 12), null) == null);
-}
-
-test "Editor: plaintext resolves the built-in bracket configuration" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "(a)", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.model.bracketPairs().updateNow();
-    const pair = editor.model.bracketPairs().matchBracket(Position.init(1, 1), null);
-    try std.testing.expect(pair != null);
-    try std.testing.expectEqual(@as(usize, 1), pair.?[0].startColumn);
-    try std.testing.expectEqual(@as(usize, 3), pair.?[1].startColumn);
-}
-
-test "Editor: read-only guards, line-number map and gutter width" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 6);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try std.testing.expect(!editor.isReadOnly());
-    editor.setReadOnly(true);
-    try std.testing.expect(editor.isReadOnly());
-    try std.testing.expectError(error.ReadOnly, editor.insertText("x"));
-    try std.testing.expectError(error.ReadOnly, editor.typeCharacter("x"));
-    try std.testing.expectError(error.ReadOnly, editor.newline());
-    try std.testing.expectError(error.ReadOnly, editor.deleteLeft());
-    try std.testing.expectError(error.ReadOnly, editor.deleteRight());
-    try std.testing.expectError(error.ReadOnly, editor.undo());
-    try std.testing.expectError(error.ReadOnly, editor.redo());
-    try std.testing.expectError(error.ReadOnly, editor.insertTab());
-    try std.testing.expectError(error.ReadOnly, editor.indentLines());
-    try std.testing.expectError(error.ReadOnly, editor.outdentLines());
-    try std.testing.expectError(error.ReadOnly, editor.toggleLineComment());
-    try std.testing.expectError(error.ReadOnly, editor.formatDocument());
-    try std.testing.expectError(error.ReadOnly, editor.save());
-    var value = try editor.model.getValue(.TextDefined, true);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("one\ntwo", value.items);
-
-    // Navigation and selection still work on a read-only snapshot.
-    try editor.moveDown(false);
-    try editor.selectAll();
-
-    editor.setReadOnly(false);
-    const map = [_]?usize{ 10, null };
-    editor.setLineNumberMap(&map);
-    try std.testing.expectEqual(@as(?usize, 10), editor.displayLineNumber(1));
-    try std.testing.expectEqual(@as(?usize, null), editor.displayLineNumber(2));
-    editor.clearLineNumberMap();
-    try std.testing.expectEqual(@as(?usize, 2), editor.displayLineNumber(2));
-
-    try std.testing.expectEqual(@as(usize, 6), editor.gutterWidth());
-    editor.setLineDecorationsWidth(1);
-    try std.testing.expectEqual(@as(usize, 7), editor.gutterWidth());
-    try std.testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
-    try std.testing.expectEqual(@as(usize, 6), editor.quickDiffCellColumn());
-}
-
-test "Editor: gutter follows line-number and folding options" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    // Defaults: five number cells and one folding cell.
-    try std.testing.expectEqual(@as(usize, 6), editor.gutterWidth());
-    try std.testing.expectEqual(@as(usize, 5), editor.gutterNumberWidth());
-    try std.testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
-    try std.testing.expect(editor.hasFoldControl());
-
-    // `editor.lineNumbers: off` removes the number cells but keeps folding.
-    editor.setGutterOptions(false, 5, true);
-    try std.testing.expectEqual(@as(usize, 1), editor.gutterWidth());
-    try std.testing.expectEqual(@as(usize, 0), editor.gutterNumberWidth());
-    try std.testing.expect(editor.hasFoldControl());
-
-    // `editor.lineNumbersMinChars` widens a short line-number column.
-    editor.setGutterOptions(true, 3, true);
-    try std.testing.expectEqual(@as(usize, 4), editor.gutterWidth());
-    try std.testing.expectEqual(@as(usize, 3), editor.gutterNumberWidth());
-
-    // Folding disabled removes the fold cell.
-    editor.setGutterOptions(true, 3, false);
-    try std.testing.expectEqual(@as(usize, 3), editor.gutterWidth());
-    try std.testing.expect(!editor.hasFoldControl());
-
-    editor.setGutterOptions(true, 5, true);
-    try std.testing.expectEqual(@as(usize, 6), editor.gutterWidth());
-}
-
-test "Editor: API setSelections does not reveal an offscreen selection" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "test.txt", 40, 4);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try std.testing.expect(editor.setTopViewLine(7));
-    const before = editor.scrollTop();
-    try editor.setSelections(&.{Selection.init(1, 1, 2, 1)});
-    try std.testing.expectEqual(Position.init(2, 1), editor.modelCursorPosition());
-    try std.testing.expectEqual(before, editor.scrollTop());
-}
-
-test "Editor: reveal centers, tops and bottoms a line" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const text =
-        "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\n" ++
-        "line10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19";
-    var editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 7);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    // textHeight is six rows. Line 10's box middle is 9.5, so the desired
-    // zero-based top is floor(9.5 - 3) = 6 (one-based top 7).
-    try std.testing.expect(editor.revealLine(10, .Center));
-    try std.testing.expectEqual(@as(usize, 7), editor.topViewLine());
-
-    // Top places the line at the first view row.
-    try std.testing.expect(editor.revealLine(10, .Top));
-    try std.testing.expectEqual(@as(usize, 10), editor.topViewLine());
-
-    // Bottom keeps one row below the revealed line, matching upstream's
-    // Simple/Bottom padding.
-    try std.testing.expect(editor.revealLine(10, .Bottom));
-    try std.testing.expectEqual(@as(usize, 6), editor.topViewLine());
-
-    // A visible line under Default does not move the viewport.
-    try std.testing.expect(!editor.revealLine(10, .Simple));
-    try std.testing.expectEqual(@as(usize, 6), editor.topViewLine());
-
-    // An off-screen line scrolls minimally, again leaving the padded row.
-    try std.testing.expect(editor.setTopViewLine(1));
-    try std.testing.expect(editor.revealLine(10, .Simple));
-    try std.testing.expectEqual(@as(usize, 6), editor.topViewLine());
-}
-
-test "Editor: cursorMove by wrapped line and viewport center" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten";
-    var editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 7);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(2, 1));
-    const down = CursorMoveCommands.parse("down", "wrappedLine", false, 1, false).?;
-    try std.testing.expect(try editor.cursorMove(down));
-    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
-
-    const select_down = CursorMoveCommands.parse("down", "line", true, 1, false).?;
-    try std.testing.expect(try editor.cursorMove(select_down));
-    try std.testing.expect(editor.modelSelection().isEmpty() == false);
-
-    try editor.setCursorPosition(Position.init(1, 1));
-    try std.testing.expect(editor.setTopViewLine(5));
-    const center = CursorMoveCommands.parse("viewPortCenter", "line", false, 1, false).?;
-    try std.testing.expect(try editor.cursorMove(center));
-    // Visible model lines are 5..10; the center is line 8.
-    try std.testing.expectEqual(@as(usize, 8), editor.modelCursorPosition().lineNumber);
-}
-
-test "Editor: manual fold ranges are created and removed" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(
-        allocator,
-        io,
-        "class A {\n  void f() {\n    x();\n  }\n}",
-        "test.zig",
-        40,
-        10,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    editor.refreshFoldingIfDirty();
-    try editor.setSelections(&[_]Selection{Selection.init(1, 1, 4, 1)});
-    try editor.createFoldingRangeFromSelection();
-    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
-    const folded_count = editor.viewLineCount();
-    try std.testing.expect(folded_count < 5);
-
-    try editor.setSelections(&[_]Selection{Selection.init(1, 1, 1, 1)});
-    try editor.removeManualFoldingRanges();
-    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
-    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
-}
-
-test "Editor: one undo group covers an insert session with newlines" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 2));
-    editor.beginUndoGroup();
-    try editor.insertText("b");
-    try editor.newline();
-    try editor.insertText("c");
-    editor.endUndoGroup();
-
-    var value = try editor.model.getValue(.LF, false);
-    defer value.deinit();
-    try std.testing.expectEqualStrings("ab\nc", value.items);
-
-    try editor.undo();
-    var undone = try editor.model.getValue(.LF, false);
-    defer undone.deinit();
-    try std.testing.expectEqualStrings("a", undone.items);
-    try std.testing.expectEqual(Position.init(1, 2), editor.modelCursorPosition());
-
-    try editor.redo();
-    var redone = try editor.model.getValue(.LF, false);
-    defer redone.deinit();
-    try std.testing.expectEqualStrings("ab\nc", redone.items);
-}
-
-test "Editor: logical-line movement preserves the visible column" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abcdef\nab\nabcdef", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 6));
-    try editor.moveLogicalLine(true, false, 1);
-    try std.testing.expectEqual(Position.init(2, 3), editor.modelCursorPosition());
-
-    try editor.moveLogicalLine(true, false, 1);
-    try std.testing.expectEqual(Position.init(3, 6), editor.modelCursorPosition());
-
-    try editor.moveLogicalLine(false, false, 1);
-    try std.testing.expectEqual(Position.init(2, 3), editor.modelCursorPosition());
-    try editor.moveLogicalLine(false, false, 1);
-    try std.testing.expectEqual(Position.init(1, 6), editor.modelCursorPosition());
-}
-
-test "Editor: logical-line selection carries the desired column" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abcdef\nab\nabcdef", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    try editor.setCursorPosition(Position.init(1, 6));
-    try editor.moveLogicalLine(true, true, 1);
-    const selection = editor.modelSelection();
-    try std.testing.expectEqual(Position.init(1, 6), selection.getStartPosition());
-    try std.testing.expectEqual(Position.init(2, 3), selection.getEndPosition());
-}
-
-test "wrapped view lines retain immutable text through edits and undo" {
-    const a = std.testing.allocator;
-    const editor = try Editor.createFromText(a, std.testing.io, "abcdef0123456789\nsecond", "cached.txt", 10, 10);
-    defer {
-        editor.deinit();
-        a.destroy(editor);
-    }
-    const before = try editor.model.getLineContent(1);
-    defer before.deinit();
-    try std.testing.expect(!before.isOwned());
-    var tokens = try editor.model.tokenization().getLineTokens(1);
-    defer tokens.deinit();
-    var retained = try tokens.retainForView(a);
-    defer retained.deinit();
-    try std.testing.expectEqual(before.items.ptr, retained.getLineContent().ptr);
-    try editor.insertText("X");
-    const after = try editor.model.getLineContent(1);
-    defer after.deinit();
-    try std.testing.expect(after.items.ptr != before.items.ptr);
-    try std.testing.expectEqualStrings("abcdef0123456789", retained.getLineContent());
-    try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
-    try editor.undo();
-    const undone = try editor.model.getLineContent(1);
-    defer undone.deinit();
-    try std.testing.expectEqualStrings(before.items, undone.items);
-    try std.testing.expectEqualStrings("Xabcdef0123456789", after.items);
-}

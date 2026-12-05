@@ -81,11 +81,13 @@ pub const DiffEditorCommandsService = struct {
         if (tab.multi_diff) |multi| {
             const item = multi.widget.getViewModel().?.activeDiffItem() orelse return;
             const widget = multi.widget.activeControl() orelse return;
-            for (multi.input.entries) |entry| if (entry.item == item.documentDiffItem) {
+            for (0..multi.vtable.count(multi.context)) |entry_index| {
+                const entry = multi.vtable.entry(multi.context, entry_index);
+                if (entry.item != item.documentDiffItem) continue;
                 const side = if (widget.focused == .original) entry.original else entry.modified;
                 if (side) |input| try self.editor_service.openDiffSide(input);
                 return;
-            };
+            }
             return;
         }
         const diff = tab.diff orelse return;

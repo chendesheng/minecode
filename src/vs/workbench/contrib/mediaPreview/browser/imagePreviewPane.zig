@@ -705,3 +705,77 @@ const png_1x1 = [_]u8{
     0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
     0x44, 0xAE, 0x42, 0x60, 0x82,
 };
+
+const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
+const pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.zig");
+const Opening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
+const Input = @import("imagePreviewEditorInput.zig").ImagePreviewEditorInput;
+const BaseInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+
+pub fn descriptor(opening: *Opening) pane_registry.Descriptor {
+    return .{ .id = media_preview.IMAGE_PREVIEW_EDITOR_ID, .input_type_id = Input.ID, .context = opening, .create = createPaneAt, .resource_input = .{ .matches = media_preview.opensInImagePreview, .create = createInput } };
+}
+
+fn createInput(allocator: Allocator, path: []const u8) !editor_pane.ResourceInput {
+    return imageHandle(try Input.init(allocator, path));
+}
+
+fn imageHandle(input: *Input) editor_pane.ResourceInput {
+    return .{ .base = &input.base, .path = input.path, .context = input, .dispose = disposeInput, .create = createInput };
+}
+
+fn disposeInput(context: *anyopaque) void {
+    const input: *Input = @ptrCast(@alignCast(context));
+    input.deinit();
+}
+
+pub fn fromTab(tab: *editor_pane.Tab) ?*ImagePreviewPane {
+    return control((tab.image_preview orelse return null).context);
+}
+
+fn control(context: *anyopaque) *ImagePreviewPane {
+    return @ptrCast(@alignCast(context));
+}
+
+fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.PanePlacement) !*editor_pane.Tab {
+    const opening: *Opening = @ptrCast(@alignCast(context));
+    const input: *Input = @ptrCast(@alignCast(base.impl orelse return error.InvalidEditorInput));
+    const pane = if (placement.window) |events|
+        try ImagePreviewPane.initAsync(opening.allocator, opening.io, events, opening.images, input.path)
+    else
+        try ImagePreviewPane.init(opening.allocator, opening.io, opening.images, input.path);
+    errdefer pane.deinit();
+    const tab = try editor_pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.path, false, null);
+    tab.image_input = imageHandle(input);
+    tab.image_runtime = opening.images;
+    tab.image_preview = .{ .context = pane, .paint = paintControl, .layout = layoutControl, .pointer = pointerControl, .theme = themeControl, .focus = focusControl, .redraw = redrawControl, .reload = reloadControl, .invalidate = invalidateControl, .destroy = destroyControl };
+    return tab;
+}
+
+fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+    try control(context).paint(frame, x, y, w, h);
+}
+fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {
+    try control(context).layout(w, h);
+}
+fn pointerControl(context: *anyopaque, x: usize, y: usize) !?ui.Pointer {
+    return control(context).pointerAt(x, y);
+}
+fn themeControl(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+    control(context).setThemeColors(palette);
+}
+fn focusControl(context: *anyopaque) void {
+    control(context).setFocused(true);
+}
+fn redrawControl(context: *anyopaque) void {
+    control(context).dirty = true;
+}
+fn reloadControl(context: *anyopaque) void {
+    control(context).reload();
+}
+fn invalidateControl(context: *anyopaque) void {
+    control(context).invalidateImage();
+}
+fn destroyControl(context: *anyopaque) void {
+    control(context).deinit();
+}

@@ -1,5 +1,6 @@
 // Test harness for the native Vim engine tests.
 // Native Vim engine tests.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -34,7 +35,7 @@ pub const Harness = struct {
         const io = std.testing.io;
         const self = try allocator.create(Harness);
         errdefer allocator.destroy(self);
-        const editor = try Editor.createFromText(allocator, io, text, "test.txt", width, height + 1);
+        const editor = try editor_all.createFromText(allocator, io, text, "test.txt", width, height + 1);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);

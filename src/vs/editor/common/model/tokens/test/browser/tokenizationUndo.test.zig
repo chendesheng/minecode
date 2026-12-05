@@ -1,6 +1,7 @@
 // Project-specific regression test: tokenization and rendered colors stay
 // stable through undo/redo. There is no upstream counterpart at this pin.
 // Regression: undo/redo must leave grammar token boundaries stable.
+const editor_all = @import("../../../../../editor.all.zig");
 const std = @import("std");
 const Editor = @import("../../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const TerminalViewHost = @import("../../../../../browser/widget/codeEditor/terminalViewHost.zig").TerminalViewHost;
@@ -46,7 +47,7 @@ test "TokenizationUndo: grammar tokens survive edit and undo" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const source = "const x = `${testWebLocation}`;";
-    const editor = try Editor.createFromText(allocator, io, source, "token-undo.ts", 80, 8);
+    const editor = try editor_all.createFromText(allocator, io, source, "token-undo.ts", 80, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -68,7 +69,7 @@ test "TokenizationUndo: rendered token colors survive edit and undo" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const source = "const x = `${testWebLocation}`;";
-    const editor = try Editor.createFromText(allocator, io, source, "token-undo-view.ts", 80, 8);
+    const editor = try editor_all.createFromText(allocator, io, source, "token-undo-view.ts", 80, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);

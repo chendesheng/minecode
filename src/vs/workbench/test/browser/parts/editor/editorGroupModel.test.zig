@@ -2195,3 +2195,17 @@ test "EditorGroupModel: indexOf prefers a direct match over side by side" {
     try std.testing.expectEqual(@as(?usize, 1), group.indexOfWith(.{ .input = input1 }, .{ .support_side_by_side = .BOTH }));
     try std.testing.expectEqual(@as(?usize, 1), group.indexOfWith(.{ .input = input1 }, .{ .support_side_by_side = .ANY }));
 }
+
+test "EditorGroupModel restores a serialized group with ID zero" {
+    var group = try EditorGroupModel.init(std.testing.allocator, .{});
+    defer group.deinit();
+    var restored = try EditorGroupModel.init(std.testing.allocator, .{});
+    defer restored.deinit();
+    const generated_id = restored.id;
+    try std.testing.expect(generated_id > 0);
+    restored.restoreIdentity(0);
+    try std.testing.expectEqual(@as(GroupIdentifier, 0), restored.id);
+    var next = try EditorGroupModel.init(std.testing.allocator, .{});
+    defer next.deinit();
+    try std.testing.expect(next.id > generated_id);
+}

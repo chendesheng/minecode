@@ -5,6 +5,7 @@
 //! fractional model line to the containing view line and sets it as the first
 //! visible view line.
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../../../../editor/common/core/position.zig").Position;
@@ -48,7 +49,7 @@ test "scrolling: fractional lines map to the containing view line" {
     while (line < 40) : (line += 1) {
         try text.writer.print("line {d}\n", .{line});
     }
-    const editor = try Editor.createFromText(allocator, io, text.written(), "test.md", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text.written(), "test.md", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);

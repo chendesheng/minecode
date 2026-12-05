@@ -702,58 +702,62 @@ test "gutterFeature: markers for insert, delete and modify" {
     try std.testing.expectEqual(@as(u21, '│'), gutterGlyph(modify, 3));
 }
 
-test "gutterFeature: benchmark 1k and 10k real-layout hunks" {
-    const time = @import("../../../../../base/common/timeCompat.zig");
-    const allocator = std.testing.allocator;
-    for ([_]usize{ 1000, 10000 }) |count| {
-        const text = try allocator.alloc(u8, count * 2 - 1);
-        defer allocator.free(text);
-        @memset(text, '\n');
-        const original = try Editor.createFromText(allocator, std.testing.io, text, "original.txt", 40, 40);
-        defer {
-            original.deinit();
-            allocator.destroy(original);
-        }
-        const modified = try Editor.createFromText(allocator, std.testing.io, text, "modified.txt", 40, 40);
-        defer {
-            modified.deinit();
-            allocator.destroy(modified);
-        }
-        const mappings = try allocator.alloc(view_model.DiffMapping, count);
-        defer allocator.free(mappings);
-        for (mappings, 0..) |*mapping, index| {
-            const range = LineRange.ofLength(index * 2 + 1, 1);
-            mapping.* = .{ .line_range_mapping = .{ .original = range, .modified = range, .inner_changes = null } };
-        }
-        const start = time.milliTimestamp(std.testing.io);
-        var sum: usize = 0;
-        for (0..1000) |frame| {
-            const top = (frame * 31) % (count * 2);
-            for (0..40) |offset| {
-                const row = (top + offset) % (count * 2);
-                const index = mappingIndexAtVerticalOffset(mappings, original, modified, row);
-                try std.testing.expectEqual(if (row % 2 == 0) @as(?usize, row / 2) else null, index);
-                sum += index orelse 0;
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "gutterFeature: benchmark 1k and 10k real-layout hunks" {
+            const time = @import("../../../../../base/common/timeCompat.zig");
+            const allocator = std.testing.allocator;
+            for ([_]usize{ 1000, 10000 }) |count| {
+                const text = try allocator.alloc(u8, count * 2 - 1);
+                defer allocator.free(text);
+                @memset(text, '\n');
+                const original = try editor_factory.createFromText(allocator, std.testing.io, text, "original.txt", 40, 40);
+                defer {
+                    original.deinit();
+                    allocator.destroy(original);
+                }
+                const modified = try editor_factory.createFromText(allocator, std.testing.io, text, "modified.txt", 40, 40);
+                defer {
+                    modified.deinit();
+                    allocator.destroy(modified);
+                }
+                const mappings = try allocator.alloc(view_model.DiffMapping, count);
+                defer allocator.free(mappings);
+                for (mappings, 0..) |*mapping, index| {
+                    const range = LineRange.ofLength(index * 2 + 1, 1);
+                    mapping.* = .{ .line_range_mapping = .{ .original = range, .modified = range, .inner_changes = null } };
+                }
+                const start = time.milliTimestamp(std.testing.io);
+                var sum: usize = 0;
+                for (0..1000) |frame| {
+                    const top = (frame * 31) % (count * 2);
+                    for (0..40) |offset| {
+                        const row = (top + offset) % (count * 2);
+                        const index = mappingIndexAtVerticalOffset(mappings, original, modified, row);
+                        try std.testing.expectEqual(if (row % 2 == 0) @as(?usize, row / 2) else null, index);
+                        sum += index orelse 0;
+                    }
+                }
+                std.debug.print("[bench] diff real-layout gutter: {d} hunks, 40000 lookups, {d} ms, checksum {d}\n", .{ count, time.milliTimestamp(std.testing.io) - start, sum });
+                const provider: DiffEditorGutter = .{ .mappings = mappings, .original = original, .modified = modified };
+                const item_start = time.milliTimestamp(std.testing.io);
+                var item_sum: usize = 0;
+                for (0..1000) |frame| {
+                    const top = (frame * 31) % (count * 2);
+                    const first_height = @min(40, count * 2 - top);
+                    var items = provider.render(top, first_height);
+                    while (items.next()) |item| {
+                        try std.testing.expectEqual(item.index * 2, item.bounds.startLineNumber);
+                        item_sum += item.index;
+                    }
+                    if (first_height < 40) {
+                        items = provider.render(0, 40 - first_height);
+                        while (items.next()) |item| item_sum += item.index;
+                    }
+                }
+                try std.testing.expectEqual(sum, item_sum);
+                std.debug.print("[bench] diff visible gutter items: {d} hunks, 1000 frames, {d} ms, checksum {d}\n", .{ count, time.milliTimestamp(std.testing.io) - item_start, item_sum });
             }
         }
-        std.debug.print("[bench] diff real-layout gutter: {d} hunks, 40000 lookups, {d} ms, checksum {d}\n", .{ count, time.milliTimestamp(std.testing.io) - start, sum });
-        const provider: DiffEditorGutter = .{ .mappings = mappings, .original = original, .modified = modified };
-        const item_start = time.milliTimestamp(std.testing.io);
-        var item_sum: usize = 0;
-        for (0..1000) |frame| {
-            const top = (frame * 31) % (count * 2);
-            const first_height = @min(40, count * 2 - top);
-            var items = provider.render(top, first_height);
-            while (items.next()) |item| {
-                try std.testing.expectEqual(item.index * 2, item.bounds.startLineNumber);
-                item_sum += item.index;
-            }
-            if (first_height < 40) {
-                items = provider.render(0, 40 - first_height);
-                while (items.next()) |item| item_sum += item.index;
-            }
-        }
-        try std.testing.expectEqual(sum, item_sum);
-        std.debug.print("[bench] diff visible gutter items: {d} hunks, 1000 frames, {d} ms, checksum {d}\n", .{ count, time.milliTimestamp(std.testing.io) - item_start, item_sum });
-    }
+    };
 }

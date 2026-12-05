@@ -226,19 +226,19 @@ const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const conversion_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.action.indentationToSpaces", .title = "Convert Indentation to Spaces", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.indentationToSpaces),
-    ActionCommand.action(.{ .id = "editor.action.indentationToTabs", .title = "Convert Indentation to Tabs", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.indentationToTabs),
+    ActionCommand.action(.{ .id = "editor.action.indentationToSpaces", .title = "Convert Indentation to Spaces", .category = "Editor", .precondition = &ActionCommand.writable }, true, indentationToSpaces),
+    ActionCommand.action(.{ .id = "editor.action.indentationToTabs", .title = "Convert Indentation to Tabs", .category = "Editor", .precondition = &ActionCommand.writable }, true, indentationToTabs),
 };
 
 pub const reindent_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.action.reindentlines", .title = "Reindent Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.reindentLines),
-    ActionCommand.action(.{ .id = "editor.action.reindentselectedlines", .title = "Reindent Selected Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.reindentSelectedLines),
+    ActionCommand.action(.{ .id = "editor.action.reindentlines", .title = "Reindent Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, reindentLinesInEditor),
+    ActionCommand.action(.{ .id = "editor.action.reindentselectedlines", .title = "Reindent Selected Lines", .category = "Editor", .precondition = &ActionCommand.writable }, true, reindentSelectedLinesInEditor),
 };
 
 pub const detect_action = ActionCommand.action(.{ .id = "editor.action.detectIndentation", .title = "Detect Indentation from Content", .category = "Editor" }, false, runDetectIndentation);
 
 fn runDetectIndentation(editor: *ActionEditor) !void {
-    editor.detectIndentation();
+    detectIndentationInEditor(editor);
 }
 
 const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
@@ -292,7 +292,7 @@ const ChangeIndentationSizeAction = struct {
             if (owner.editor.getModel() != session.model) return;
             const pick = item orelse return;
             const size = std.fmt.parseUnsigned(usize, pick.id, 10) catch return;
-            owner.editor.changeIndentation(size, session.insert_spaces, session.display_size_only);
+            changeIndentationInEditor(owner.editor, size, session.insert_spaces, session.display_size_only);
         }
     };
 
@@ -328,4 +328,95 @@ const ChangeIndentationSizeAction = struct {
         };
         try service.pick(&session.items, .{ .placeholder = "Select Tab Size for Current File", .active_id = labels[@min(@max(current, 1), 8) - 1] }, Session.selected, session);
     }
+};
+
+pub fn reindentLinesInEditor(self: *ActionEditor) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena_state.deinit();
+
+    var edits = try reindentLines(
+        arena_state.allocator(),
+        self.model,
+        self.language_config_service.interface(),
+    );
+    defer edits.deinit(arena_state.allocator());
+    if (edits.items.len == 0) return;
+
+    try self.applyEditOperations(edits.items);
+    self.pushUndoStop();
+}
+
+pub fn reindentSelectedLinesInEditor(self: *ActionEditor) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+    defer arena_state.deinit();
+
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    var edits = try reindentSelectedLines(
+        arena_state.allocator(),
+        self.model,
+        self.language_config_service.interface(),
+        selections,
+    );
+    defer edits.deinit(arena_state.allocator());
+    if (edits.items.len == 0) return;
+
+    try self.applyEditOperations(edits.items);
+    self.pushUndoStop();
+}
+
+pub fn indentationToSpaces(self: *ActionEditor) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selection = self.modelSelection();
+    var command = IndentationToSpacesCommand.init(self.allocator, selection, self.cursor_config.tabSize);
+    try self.executeCommands(&[_]?ICommand{command.interface()});
+    self.model.updateOptions(.{
+        .tabSize = null,
+        .indentSize = null,
+        .insertSpaces = true,
+        .trimAutoWhitespace = null,
+        .bracketColorizationOptions = null,
+    });
+    self.refreshCursorOptions();
+}
+
+pub fn indentationToTabs(self: *ActionEditor) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selection = self.modelSelection();
+    var command = IndentationToTabsCommand.init(self.allocator, selection, self.cursor_config.tabSize);
+    try self.executeCommands(&[_]?ICommand{command.interface()});
+    self.model.updateOptions(.{
+        .tabSize = null,
+        .indentSize = null,
+        .insertSpaces = false,
+        .trimAutoWhitespace = null,
+        .bracketColorizationOptions = null,
+    });
+    self.refreshCursorOptions();
+}
+
+pub fn detectIndentationInEditor(self: *ActionEditor) void {
+    detectIndentation(self.model);
+    self.refreshCursorOptions();
+    self.ensureCursorVisible();
+}
+
+pub fn changeIndentationInEditor(self: *ActionEditor, tab_size: usize, insert_spaces: bool, display_size_only: bool) void {
+    changeIndentation(self.model, tab_size, insert_spaces, display_size_only);
+    self.refreshCursorOptions();
+    self.ensureCursorVisible();
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.reindentlines", reindentLinesInEditor),
+    ActionEditor.ShortcutAction.init("editor.action.reindentselectedlines", reindentSelectedLinesInEditor),
+    ActionEditor.ShortcutAction.init("editor.action.indentationToSpaces", indentationToSpaces),
+    ActionEditor.ShortcutAction.init("editor.action.indentationToTabs", indentationToTabs),
 };

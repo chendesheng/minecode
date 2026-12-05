@@ -13,6 +13,7 @@
 //! testing allocator does. They are diagnostics, not assertions: only the
 //! structural checks (viewport tokenization, unattached model) assert.
 
+const editor_all = @import("../vs/editor/editor.all.zig");
 const terminal_workbench = @import("workbench.zig");
 const renderFrame = terminal_workbench.renderFrame;
 const std = @import("std");
@@ -21,7 +22,6 @@ const build_options = @import("build_options");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const time_compat = @import("../vs/base/common/timeCompat.zig");
-const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
 const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
@@ -213,7 +213,7 @@ fn openOnce(allocator: Allocator, io: Io, path: []const u8, stages: *[6]Stage) !
         .encoding_name = @tagName(loaded.encoding),
         .absolute_path = loaded.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &resolved, path, 140, 44, .{ .reserve_scrollbar = true });
+    const editor = try editor_all.createFromLoadedText(allocator, io, &resolved, path, 140, 44, .{ .reserve_scrollbar = true });
     errdefer {
         editor.deinit();
         allocator.destroy(editor);
@@ -460,7 +460,7 @@ test "Tokenization: visible range is synchronous, background is chunked" {
 
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, text.written(), "bench.zig", 120, 12, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, text.written(), "bench.zig", 120, 12, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);

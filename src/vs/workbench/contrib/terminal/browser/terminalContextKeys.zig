@@ -84,7 +84,7 @@ pub const TerminalContextKeysHandler = struct {
         self.count.set(.{ .number = @floatFromInt(count) });
         self.group_count.set(.{ .number = @floatFromInt(group_count) });
         const active_editor = if (self.part.activeView()) |pane| pane.panes.activePane() else null;
-        self.editor_active.set(.{ .boolean = active_editor != null and active_editor.?.terminal_input != null });
+        self.editor_active.set(.{ .boolean = active_editor != null and active_editor.?.terminal_control != null });
         self.view_showing.set(.{ .boolean = self.layout.isVisible(.panel) and std.mem.eql(u8, self.panel.pane.active_id orelse "", "terminal") });
         const split = if (self.service) |service| blk: {
             if (service.group.activeInstance() == null) break :blk false;

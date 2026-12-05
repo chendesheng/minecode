@@ -58,6 +58,7 @@ pub const EditorInput = struct {
     /// Preferred display name; upstream's default is `Editor <typeId>`.
     name: ?[]const u8 = null,
     description: ?[]const u8 = null,
+    icon: ?@import("../../../platform/theme/common/iconPresentation.zig").Icon = null,
 
     capabilities: u32 = EditorInputCapabilities.Readonly,
     dirty: bool = false,
@@ -90,6 +91,10 @@ pub const EditorInput = struct {
     can_move_fn: ?*const fn (self: *EditorInput, source: GroupIdentifier, target: GroupIdentifier) CanMoveResult = null,
     can_reopen_fn: ?*const fn (self: *const EditorInput) bool = null,
     dispose_fn: ?*const fn (self: *EditorInput) void = null,
+
+    pub fn getIcon(self: *const EditorInput) ?@import("../../../platform/theme/common/iconPresentation.zig").Icon {
+        return self.icon;
+    }
 
     pub fn rename(self: *EditorInput, group: GroupIdentifier, target: std.Uri) !?MoveResult {
         const callback = self.rename_fn orelse return null;

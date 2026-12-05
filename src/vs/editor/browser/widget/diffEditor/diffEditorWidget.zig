@@ -404,6 +404,7 @@ pub const DiffEditorWidget = struct {
     };
 
     pub fn create(
+        install: Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -417,10 +418,11 @@ pub const DiffEditorWidget = struct {
         height: usize,
         options: Options,
     ) !*Self {
-        return createWithDiff(factory, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, null);
+        return createWithDiff(install, factory, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, null);
     }
 
     pub fn createWithDiff(
+        install: Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -435,7 +437,7 @@ pub const DiffEditorWidget = struct {
         options: Options,
         computed: ?IDocumentDiff,
     ) !*Self {
-        return createWithModelSources(factory, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, .{}, computed);
+        return createWithModelSources(install, factory, allocator, io, original_path, modified_path, original_text, modified_text, original_label, modified_label, width, height, options, .{}, computed);
     }
 
     /// Create independently owned inner editor views over resolved model
@@ -449,6 +451,7 @@ pub const DiffEditorWidget = struct {
     };
 
     pub fn createWithModelSources(
+        install: Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -468,7 +471,7 @@ pub const DiffEditorWidget = struct {
         defer if (sources.original == null) original_document.release();
         const modified_document = sources.modified orelse try EditorDocument.createFromText(allocator, io, modified_path, modified_text, null);
         defer if (sources.modified == null) modified_document.release();
-        const self = try createDetached(factory, allocator, io, width, height, options);
+        const self = try createDetached(install, factory, allocator, io, width, height, options);
         errdefer self.destroy();
         try self.setDiffModel(.{
             .original = original_document,
@@ -490,6 +493,7 @@ pub const DiffEditorWidget = struct {
     /// the currently attached diff model. The native View/feature
     /// registrations have the shorter model attachment lifetime.
     pub fn createDetached(
+        install: Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -499,9 +503,9 @@ pub const DiffEditorWidget = struct {
     ) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
-        const original = try Editor.createDetached(allocator, io, width, height, .{});
+        const original = try Editor.createDetached(install, allocator, io, width, height, .{});
         errdefer destroyEditor(original);
-        const modified = try Editor.createDetached(allocator, io, width, height, .{});
+        const modified = try Editor.createDetached(install, allocator, io, width, height, .{});
         original.in_diff_editor = true;
         modified.in_diff_editor = true;
         errdefer destroyEditor(modified);

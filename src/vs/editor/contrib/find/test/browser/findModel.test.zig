@@ -5,6 +5,7 @@
 // are the values the view paints. The search progression and state assertions
 // are kept.
 
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -31,7 +32,7 @@ const source =
 
 fn createEditor(allocator: Allocator) !*Editor {
     const io = std.testing.io;
-    return Editor.createFromText(allocator, io, source, "test.txt", 80, 24);
+    return editor_all.createFromText(allocator, io, source, "test.txt", 80, 24);
 }
 
 fn expectState(
@@ -256,7 +257,7 @@ test "FindModel: replace and replace all" {
 test "FindModel: content changes schedule search and explicit cursor changes set start position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one one", "test.txt", 80, 24);
+    const editor = try editor_all.createFromText(allocator, io, "one one", "test.txt", 80, 24);
     defer {
         editor.deinit();
         allocator.destroy(editor);

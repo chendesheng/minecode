@@ -8,6 +8,7 @@
 // rebuilt as separate DOM rows by this overlay. The host composites it and
 // routes modal input; there is no browser accessibility tree or native
 // screen-reader mode detection.
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const ui = @import("ui");
 const api = @import("../../../../platform/accessibility/browser/accessibleView.zig");
@@ -43,7 +44,7 @@ pub const AccessibleView = struct {
         const document = try editor_mod.EditorDocument.createFromText(allocator, io, path, content, std.Uri{ .scheme = "accessible-view", .path = .{ .raw = path } });
         defer document.release();
         if (provider.language) |language| try document.setLanguage(language);
-        const editor = try editor_mod.Editor.createViewFromDocument(document, 80, 20, .{});
+        const editor = try editor_all.createViewFromDocument(document, 80, 20, .{});
         errdefer {
             editor.deinit();
             allocator.destroy(editor);

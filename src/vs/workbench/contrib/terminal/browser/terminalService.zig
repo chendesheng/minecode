@@ -21,7 +21,6 @@ const configuration_mod = @import("../common/terminalConfiguration.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
-const EditorViewFactory = @import("../../../browser/parts/editor/editorPane.zig").EditorViewFactory;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
 const GroupDirection = @import("../../../services/editor/common/editorGroupsService.zig").GroupDirection;
@@ -174,39 +173,39 @@ pub const TerminalService = struct {
         return self.launchInstance(parent, self.defaultProfile(), null, null);
     }
 
-    pub fn createEditor(self: *TerminalService, factory: EditorViewFactory, pane: *GroupView, parent: ?*TerminalInstance) !*Tab {
+    pub fn createEditor(self: *TerminalService, pane: *GroupView, parent: ?*TerminalInstance) !*Tab {
         const instance = try self.createInstance(parent);
         errdefer instance.deinit();
-        return self.editor.openEditor(self.allocator, self.io, factory, pane, instance);
+        return self.editor.openEditor(self.allocator, pane, instance);
     }
 
-    pub fn createEditorWithProfile(self: *TerminalService, factory: EditorViewFactory, pane: *GroupView, profile: terminal.ITerminalProfile, rename: bool) !*Tab {
+    pub fn createEditorWithProfile(self: *TerminalService, pane: *GroupView, profile: terminal.ITerminalProfile, rename: bool) !*Tab {
         const instance = try self.createInstanceWithProfile(profile);
         errdefer instance.deinit();
         if (rename) try instance.rename(profile.profile_name);
-        return self.editor.openEditor(self.allocator, self.io, factory, pane, instance);
+        return self.editor.openEditor(self.allocator, pane, instance);
     }
 
-    pub fn createEditorToSide(self: *TerminalService, factory: EditorViewFactory, part: *EditorPart, direction: GroupDirection, parent: ?*TerminalInstance) !*Tab {
+    pub fn createEditorToSide(self: *TerminalService, part: *EditorPart, direction: GroupDirection, parent: ?*TerminalInstance) !*Tab {
         const source = part.activeView() orelse return error.GroupPaneMissing;
         if (try part.findGroup(.{ .direction = direction }, source, false)) |target| {
-            return self.createEditor(factory, target, parent);
+            return self.createEditor(target, parent);
         }
         const pane = try part.splitGroup(source, if (direction == .DOWN) .vertical else .horizontal, false);
         errdefer _ = part.removeView(pane);
-        return self.createEditor(factory, pane, parent);
+        return self.createEditor(pane, parent);
     }
 
     /// Transfer the resource without disposing its PTY. Open before detach
     /// so allocation failure cannot orphan the panel instance.
-    pub fn moveToEditor(self: *TerminalService, factory: EditorViewFactory, pane: *GroupView, index: usize) !void {
+    pub fn moveToEditor(self: *TerminalService, pane: *GroupView, index: usize) !void {
         const instance = self.at(index) orelse return;
-        _ = try self.editor.openEditor(self.allocator, self.io, factory, pane, instance);
+        _ = try self.editor.openEditor(self.allocator, pane, instance);
         _ = self.group.detach(index);
     }
 
     pub fn moveToTerminalView(self: *TerminalService, pane: *GroupView, tab: *Tab, host: GroupView.CloseHost) !void {
-        const input = tab.terminal_input orelse return;
+        const input = @import("terminalEditorInput.zig").TerminalEditorInput.get(tab.input) orelse return;
         try self.group.instances.ensureUnusedCapacity(self.group.allocator, 1);
         try self.editor.instances.ensureUnusedCapacity(self.editor.allocator, 1);
         const instance = input.detachInstance();

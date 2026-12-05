@@ -1,6 +1,7 @@
 // Port of the core cases from
 // `src/vs/editor/contrib/snippet/test/browser/snippetSession.test.ts`.
 
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../../../../common/core/position.zig").Position;
@@ -12,7 +13,7 @@ const SnippetEdit = @import("../../browser/snippetSession.zig").SnippetEdit;
 fn createEditor(text: []const u8) !*Editor {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    return Editor.createFromText(allocator, io, text, "test.txt", 60, 12);
+    return editor_all.createFromText(allocator, io, text, "test.txt", 60, 12);
 }
 
 fn expectLine(editor: *Editor, line_number: usize, expected: []const u8) !void {

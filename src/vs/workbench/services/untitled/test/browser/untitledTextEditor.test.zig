@@ -1,5 +1,6 @@
 // Untitled model identity and initial contents for
 // `src/vs/workbench/services/untitled/test/browser/untitledTextEditor.test.ts`.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Untitled = @import("../../common/untitledTextEditorService.zig").UntitledTextEditorService;
 const Resolver = @import("../../../textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
@@ -23,8 +24,7 @@ test "UntitledTextEditor: unique unnamed models preserve initial content and lan
     try std.testing.expectEqualStrings("/Untitled-1", first.object.textEditorModel.uri().path.raw);
     try std.testing.expectEqualStrings("/Untitled-2", second.object.textEditorModel.uri().path.raw);
     try std.testing.expectEqualStrings("markdown", first.object.getLanguageId());
-    const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-    const view = try Editor.createViewFromDocument(Resolver.documentOf(first), 40, 10, .{});
+    const view = try editor_all.createViewFromDocument(Resolver.documentOf(first), 40, 10, .{});
     defer {
         view.deinit();
         a.destroy(view);

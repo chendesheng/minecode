@@ -574,14 +574,106 @@ const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidge
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 fn expandSelection(editor: *ActionEditor) !void {
-    try editor.growSelection(true);
+    try growSelection(editor, true);
 }
 fn shrinkSelection(editor: *ActionEditor) !void {
-    try editor.growSelection(false);
+    try growSelection(editor, false);
 }
 
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.smartSelect.expand", .title = "Expand Selection", .category = "Selection" }, false, expandSelection),
     ActionCommand.action(.{ .id = "editor.action.smartSelect.grow", .title = "Expand Selection", .category = "Selection" }, false, expandSelection),
     ActionCommand.action(.{ .id = "editor.action.smartSelect.shrink", .title = "Shrink Selection", .category = "Selection" }, false, shrinkSelection),
+};
+
+const Features = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const ModelChangedEvent = @import("../../../common/editorCommon.zig").IModelChangedEvent;
+const model_events = @import("../../../common/textModelEvents.zig");
+
+pub const SmartSelectContribution = struct {
+    pub const ID = "editor.contrib.smartSelectController";
+    editor: *ActionEditor,
+    controller: SmartSelectController,
+    model: ?*TextModel = null,
+    content_listener: ?usize = null,
+    language_listener: ?usize = null,
+    will_change: usize = undefined,
+    did_change: usize = undefined,
+    features_changed: usize = undefined,
+
+    pub fn create(editor: *ActionEditor) !*SmartSelectContribution {
+        const self = try editor.allocator.create(SmartSelectContribution);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor, .controller = SmartSelectController.init(editor.allocator, &.{}, .{}) };
+        errdefer self.controller.deinit();
+        try self.controller.bindCursor(&editor.on_did_change_cursor_position);
+        try featuresChanged(editor.language_features, self);
+        self.will_change = try editor.on_will_change_model.listen(self, willChange);
+        errdefer editor.on_will_change_model.unlisten(self.will_change);
+        self.did_change = try editor.on_did_change_model.listen(self, didChange);
+        errdefer editor.on_did_change_model.unlisten(self.did_change);
+        self.features_changed = try editor.on_did_change_language_features.listen(self, featuresChanged);
+        errdefer editor.on_did_change_language_features.unlisten(self.features_changed);
+        errdefer self.detach();
+        try self.attach();
+        return self;
+    }
+
+    fn attach(self: *SmartSelectContribution) !void {
+        const model = self.editor.getModel() orelse return;
+        self.model = model;
+        self.content_listener = try model.onDidChangeContentWithContextId(self, contentChanged);
+        self.language_listener = try model.listenDidChangeLanguage(self, languageChanged);
+    }
+
+    fn detach(self: *SmartSelectContribution) void {
+        self.controller.invalidate();
+        if (self.content_listener) |id| self.model.?.removeDidChangeContentListener(id);
+        if (self.language_listener) |id| self.model.?.removeDidChangeLanguageListener(id);
+        self.content_listener = null;
+        self.language_listener = null;
+        self.model = null;
+    }
+
+    fn contentChanged(_: model_events.InternalModelContentChangeEvent, self: *SmartSelectContribution) !void {
+        self.controller.invalidate();
+    }
+    fn languageChanged(_: model_events.ModelLanguageChangedEvent, self: *SmartSelectContribution) !void {
+        self.controller.invalidate();
+    }
+    fn willChange(_: ModelChangedEvent, self: *SmartSelectContribution) !void {
+        self.detach();
+    }
+    fn didChange(_: ModelChangedEvent, self: *SmartSelectContribution) !void {
+        try self.attach();
+    }
+    fn featuresChanged(features: ?*Features, self: *SmartSelectContribution) !void {
+        try self.controller.bindRegistry(if (features) |service| &service.selection_range_provider else null);
+    }
+
+    pub fn dispose(self: *SmartSelectContribution) void {
+        self.editor.on_will_change_model.unlisten(self.will_change);
+        self.editor.on_did_change_model.unlisten(self.did_change);
+        self.editor.on_did_change_language_features.unlisten(self.features_changed);
+        self.detach();
+        self.controller.deinit();
+        self.editor.allocator.destroy(self);
+    }
+};
+pub fn growSelection(self: *ActionEditor, forward: bool) !void {
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    const contribution = self.getContribution(SmartSelectContribution) orelse return;
+    try contribution.controller.runWithEditor(self.model, selections, forward, .{ .context = self, .run = applySmartSelection });
+}
+fn applySmartSelection(context: *anyopaque, selections: []const Selection) !void {
+    const self: *ActionEditor = @ptrCast(@alignCast(context));
+    try self.updateSelectionsWithReason(selections, .Explicit);
+    self.ensureCursorVisible();
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.smartSelect.expand", expandSelection),
+    ActionEditor.ShortcutAction.init("editor.action.smartSelect.shrink", shrinkSelection),
 };

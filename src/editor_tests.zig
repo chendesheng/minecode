@@ -118,7 +118,6 @@ comptime {
     _ = @import("./vs/editor/common/viewModel/viewModelImpl.zig");
     _ = @import("./vs/editor/common/viewModelEventDispatcher.zig");
     _ = @import("./vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
-    _ = @import("./vs/editor/browser/widget/codeEditor/terminalViewHost.zig");
     _ = @import("./vs/editor/browser/controller/mouseHandler.zig");
     _ = @import("./vs/editor/common/tokens/contiguousMultilineTokens.zig");
     _ = @import("./vs/editor/common/tokens/contiguousMultilineTokensBuilder.zig");
@@ -171,7 +170,6 @@ comptime {
     _ = @import("./vs/editor/contrib/find/test/browser/findModel.test.zig");
     _ = @import("./vs/editor/contrib/find/test/browser/findController.test.zig").Tests(@import("./tui/editorView.zig").View);
     _ = @import("./vs/editor/contrib/lineSelection/browser/lineSelection.zig");
-    _ = @import("./vs/editor/contrib/anchorSelect/browser/anchorSelect.zig");
     _ = @import("./vs/editor/contrib/caretOperations/browser/moveCaretCommand.zig");
     _ = @import("./vs/editor/contrib/caretOperations/browser/caretOperations.zig");
     _ = @import("./vs/editor/contrib/cursorUndo/browser/cursorUndo.zig");
@@ -301,11 +299,17 @@ comptime {
     _ = @import("./vs/editor/browser/widget/diffEditor/diffEditorOptions.zig");
 }
 comptime {
-    _ = @import("./vs/editor/browser/widget/diffEditor/features/gutterFeature.zig");
     _ = @import("./vs/editor/browser/widget/diffEditor/utils/editorGutter.zig");
-    _ = @import("./vs/editor/browser/widget/diffEditor/features/overviewRulerFeature.zig");
     _ = @import("./vs/editor/browser/widget/diffEditor/diffEditorWidget.zig");
     _ = @import("./vs/editor/browser/widget/diffEditor/components/diffEditorSash.zig");
+    _ = @import("./vs/editor/browser/widget/codeEditor/terminalViewHost.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/browser/widget/diffEditor/features/gutterFeature.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/browser/widget/diffEditor/features/overviewRulerFeature.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/browser/viewParts/editorScrollbar/editorScrollbar.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/browser/viewParts/margin/margin.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/contrib/anchorSelect/browser/anchorSelect.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
+    _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig").EditorTests(@import("./vs/editor/editor.all.zig"));
     _ = @import("./vs/editor/test/browser/widget/codeEditorWidget.test.zig");
     _ = @import("./vs/editor/test/browser/widget/diffEditorWidget.test.zig").Tests(@import("./tui/editorView.zig").View);
     _ = @import("./vs/editor/test/browser/widget/compressedVirtualizedScrollLayout.test.zig");
@@ -364,8 +368,6 @@ comptime {
 
 // Added upstream while the layer roots were being split.
 comptime {
-    _ = @import("./vs/editor/contrib/inlineCompletions/browser/ghostText.zig");
-    _ = @import("./vs/editor/contrib/inlayHints/browser/inlayHintsController.zig");
     _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/copyPasteController.zig");
     _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.zig");
     _ = @import("./vs/editor/contrib/dropOrPasteInto/browser/edit.zig");

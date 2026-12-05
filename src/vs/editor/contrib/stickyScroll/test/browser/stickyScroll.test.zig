@@ -14,6 +14,7 @@
 
 // The test root injects the real terminal View; the tests keep their
 // upstream contribution path and all existing rendering assertions.
+const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
         const View = ViewType;
@@ -202,7 +203,7 @@ pub fn Tests(comptime ViewType: type) type {
             ) !void {
                 const io = std.testing.io;
                 self.allocator = allocator;
-                self.editor = try Editor.createFromText(allocator, io, content, "test.txt", 80, 12);
+                self.editor = try editor_all.createFromText(allocator, io, content, "test.txt", 80, 12);
                 errdefer {
                     self.editor.deinit();
                     allocator.destroy(self.editor);
@@ -263,7 +264,7 @@ pub fn Tests(comptime ViewType: type) type {
             defer first.release();
             const next = try Document.createFromText(a, testing.io, "next.txt", "single line", null);
             defer next.release();
-            const editor = try Editor.createViewFromDocument(first, 80, 8, .{});
+            const editor = try editor_all.createViewFromDocument(first, 80, 8, .{});
             defer {
                 editor.deinit();
                 a.destroy(editor);
@@ -306,7 +307,7 @@ pub fn Tests(comptime ViewType: type) type {
             var plain_features = LanguageFeaturesService.init(allocator);
             defer plain_features.deinit();
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, text, "test.txt", 80, 20);
+            const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -420,7 +421,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = testing.allocator;
             var features = LanguageFeaturesService.init(allocator);
             defer features.deinit();
-            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            const editor = try editor_all.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -452,7 +453,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = testing.allocator;
             var features = LanguageFeaturesService.init(allocator);
             defer features.deinit();
-            const editor = try Editor.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
+            const editor = try editor_all.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -482,7 +483,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = testing.allocator;
             var features = LanguageFeaturesService.init(allocator);
             defer features.deinit();
-            const editor = try Editor.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
+            const editor = try editor_all.createFromText(allocator, std.testing.io, indented_text ++ "\n\n\n\n", "test.txt", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -514,7 +515,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = testing.allocator;
             var features = LanguageFeaturesService.init(allocator);
             defer features.deinit();
-            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            const editor = try editor_all.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -547,7 +548,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = testing.allocator;
             var features = LanguageFeaturesService.init(allocator);
             defer features.deinit();
-            const editor = try Editor.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
+            const editor = try editor_all.createFromText(allocator, std.testing.io, flat_text, "test.md", 80, 20);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -1062,7 +1063,7 @@ pub fn Tests(comptime ViewType: type) type {
                 .limited(1024 * 1024),
             ) catch return error.SkipZigTest;
             defer allocator.free(source);
-            const editor = try Editor.createFromText(allocator, io, source, "test.js", 120, 40);
+            const editor = try editor_all.createFromText(allocator, io, source, "test.js", 120, 40);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);

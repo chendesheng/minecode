@@ -43,10 +43,7 @@ pub const State = struct {
     pub fn setJson(self: *State, allocator: std.mem.Allocator, id: []const u8, json: []const u8) !void {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
-        const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch |err| {
-            arena.deinit();
-            return err;
-        };
+        const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{});
         self.remove(allocator, id);
         try self.entries.put(allocator, id, .{ .arena = arena, .value = value });
     }
@@ -131,14 +128,11 @@ pub const CodeEditorContributions = struct {
                         .error_union => |eu| eu.payload,
                         else => Ret,
                     };
-                    var memento: Memento = undefined;
-                    if (comptime info.param_types.len >= 2) {
-                        memento = if (comptime @typeInfo(Ret) == .error_union) try contribution.saveViewState(a) else contribution.saveViewState(a);
-                    } else {
-                        memento = if (comptime @typeInfo(Ret) == .error_union) try contribution.saveViewState() else contribution.saveViewState();
-                    }
-                    defer if (comptime @typeInfo(Memento) == .@"struct") {
-                        if (comptime @hasDecl(Memento, "deinit")) memento.deinit(a);
+                    const result = if (comptime info.param_types.len >= 2) contribution.saveViewState(a) else contribution.saveViewState();
+                    const saved = if (comptime @typeInfo(Ret) == .error_union) try result else result;
+                    var memento = if (@typeInfo(Memento) == .optional) saved orelse return else saved;
+                    defer if (comptime @typeInfo(@TypeOf(memento)) == .@"struct") {
+                        if (comptime @hasDecl(@TypeOf(memento), "deinit")) memento.deinit(a);
                     };
                     const json = try std.json.Stringify.valueAlloc(a, memento, .{});
                     defer a.free(json);
@@ -156,9 +150,11 @@ pub const CodeEditorContributions = struct {
                         defer a.free(json);
                         const parsed = try std.json.parseFromSlice(Value, a, json, .{});
                         defer parsed.deinit();
-                        contribution.restoreViewState(parsed.value);
+                        const result = contribution.restoreViewState(parsed.value);
+                        if (@typeInfo(@TypeOf(result)) == .error_union) try result;
                     } else if (comptime is_optional) {
-                        contribution.restoreViewState(null);
+                        const result = contribution.restoreViewState(null);
+                        if (@typeInfo(@TypeOf(result)) == .error_union) try result;
                     }
                 }
             }.run;

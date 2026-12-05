@@ -87,6 +87,7 @@ pub fn EditorGroupView(comptime View: type) type {
         breadcrumbs_suppressed: bool = false,
         /// `workbench.editor.showTabs`: none/single can hide the title row.
         tabs_visible: bool = true,
+        pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         panes: editorPanes.EditorPanes(View) = .{},
         dom: ?GroupDom = null,
         /// Retained root of the tab strip's DOM subtree under `dom.title`.
@@ -101,6 +102,12 @@ pub fn EditorGroupView(comptime View: type) type {
         on_did_focus: Emitter(*Self),
         on_did_change_active_editor_pane: Emitter(?View),
         model_listener: ?usize = null,
+
+        pub fn createPaneAt(self: *Self, input: *@import("../../../common/editor/editorInput.zig").EditorInput, placement: @import("editorPaneRegistry.zig").PanePlacement) !View {
+            const registry = self.pane_registry orelse return error.UnknownEditorPane;
+            const descriptor = registry.getEditorPane(input.type_id) orelse return error.UnknownEditorPane;
+            return descriptor.createPane(input, placement);
+        }
 
         pub fn init(allocator: Allocator, group: *editor_groups.EditorGroup) Self {
             return .{
@@ -338,7 +345,6 @@ pub fn EditorGroupView(comptime View: type) type {
         pub const CopyEditorHost = struct {
             context: *anyopaque,
             view_factory: @import("editorPane.zig").EditorViewFactory,
-            io: std.Io,
             async_io: std.Io,
             images: *ui.image.Runtime,
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
@@ -389,35 +395,26 @@ pub fn EditorGroupView(comptime View: type) type {
             }
 
             if (tab.image_input) |image_input| {
-                const copied_input = try TabType.copyImageInput(self.allocator, image_input);
+                const copied_input = try image_input.create(self.allocator, image_input.path);
                 var input_owned = true;
-                errdefer if (input_owned) copied_input.deinit();
+                errdefer if (input_owned) copied_input.dispose(copied_input.context);
                 var tab_owned: ?View = null;
                 errdefer if (tab_owned) |owned| host.discard(host.context, owned);
 
                 const opened = try self.group.model.openEditor(
-                    &copied_input.base,
+                    copied_input.base,
                     options,
                 );
                 if (!opened.is_new) {
                     const existing = self.tabForInput(opened.editor) orelse return error.EditorAlreadyOpen;
-                    copied_input.deinit();
+                    copied_input.dispose(copied_input.context);
                     input_owned = false;
                     return existing;
                 }
-                errdefer _ = self.group.model.closeEditor(&copied_input.base, .UNKNOWN, true) catch {};
+                errdefer _ = self.group.model.closeEditor(copied_input.base, .UNKNOWN, true) catch {};
 
                 const dims = self.contentDimensions();
-                const copied = try TabType.initImageFromInput(
-                    host.view_factory,
-                    self.allocator,
-                    host.io,
-                    TabType.imageHandleOf(copied_input),
-                    dims.width,
-                    dims.height,
-                    host.images,
-                    host.window,
-                );
+                const copied = try self.createPaneAt(copied_input.base, .{ .width = dims.width, .height = dims.height, .window = host.window });
                 tab_owned = copied;
                 input_owned = false;
                 try self.finishCopiedEditor(copied, host);
@@ -942,8 +939,8 @@ pub fn EditorGroupView(comptime View: type) type {
 
         fn updateBreadcrumbsVisibility(self: *Self) bool {
             const previous = self.breadcrumbs_suppressed;
-            if (@hasField(@typeInfo(View).pointer.child, "terminal_input")) {
-                self.breadcrumbs_suppressed = if (self.activeTab()) |tab| tab.terminal_input != null or tab.search_editor_input != null or tab.markdown_panel != null else false;
+            if (@hasField(@typeInfo(View).pointer.child, "terminal_control")) {
+                self.breadcrumbs_suppressed = if (self.activeTab()) |tab| tab.terminal_control != null or tab.text_editor_header != null or tab.markdown_panel != null else false;
             }
             return previous != self.breadcrumbs_suppressed;
         }

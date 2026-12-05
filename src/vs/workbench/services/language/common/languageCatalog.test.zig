@@ -2,6 +2,7 @@
 // language registrations, language-configuration loading and declarative
 // grammar registration). The editor contract implementation lives in
 // `languageCatalog.zig`; editor tests exercise it through a small fake.
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 
@@ -10,7 +11,6 @@ const WorkbenchLanguageCatalog = catalog_mod.WorkbenchLanguageCatalog;
 const extensions_registry = @import("../../extensions/common/extensionsRegistry.zig");
 const LanguageIdCodec = @import("../../../../editor/common/languages.zig").LanguageIdCodec;
 const LanguageService = @import("../../../../editor/common/services/languageService.zig").LanguageService;
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const TokenizationRegistry = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 
 const Harness = struct {
@@ -73,7 +73,7 @@ test "languageCatalog: contributed markdown-basics configuration reaches the edi
     defer catalog.deinit();
     try catalog.setDeclarative(&registry);
 
-    const editor = try Editor.createWithLanguageCatalog(allocator, testing.io, "README.md", 40, 8, catalog.interface());
+    const editor = try editor_all.createWithLanguageCatalog(allocator, testing.io, "README.md", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -99,7 +99,7 @@ test "languageCatalog: a late contribution configures file detection and manual 
     defer catalog.deinit();
     try catalog.setDeclarative(&registry);
 
-    const editor = try Editor.createFromText(allocator, testing.io, "-- hello", "script.lua", 32, 6);
+    const editor = try editor_all.createFromText(allocator, testing.io, "-- hello", "script.lua", 32, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -151,7 +151,7 @@ test "languageCatalog: contributed grammar registers a tokenizer" {
     defer catalog.deinit();
     try catalog.setDeclarative(&registry);
 
-    const editor = try Editor.createWithLanguageCatalog(allocator, io, "file.fixture", 40, 8, catalog.interface());
+    const editor = try editor_all.createWithLanguageCatalog(allocator, io, "file.fixture", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -173,7 +173,7 @@ test "languageCatalog: manifest first-line and MIME associations survive configu
     defer catalog.deinit();
     try catalog.setDeclarative(&registry);
 
-    const editor = try Editor.createFromText(allocator, testing.io, "#!/usr/bin/env python3.12\npass", "executable", 40, 6);
+    const editor = try editor_all.createFromText(allocator, testing.io, "#!/usr/bin/env python3.12\npass", "executable", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);

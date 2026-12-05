@@ -15,6 +15,7 @@ pub const ExtensionsInput = struct {
     arena: std.heap.ArenaAllocator,
     snapshot: IExtension,
 
+    pub const icon_id = "extensions-editor-label-icon";
     pub const ID = "workbench.extensions.input2";
     pub const editor_id = "workbench.editor.extension";
 
@@ -35,6 +36,7 @@ pub const ExtensionsInput = struct {
         self.base.editor_id = editor_id;
         self.base.resource = resource;
         self.base.name = label;
+        self.base.icon = @import("../../../../platform/theme/common/iconPresentation.zig").icon(icon_id, "X");
         self.base.capabilities = capabilities.Readonly | capabilities.Singleton;
         self.base.matches_fn = matches;
         return self;

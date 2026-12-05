@@ -115,7 +115,7 @@ pub const Session = struct {
         if (self.tab == next) return;
         self.detachEditor();
         const tab = next orelse return;
-        if (tab.editor.read_only or tab.isImage() or tab.terminal_input != null or tab.markdown_preview != null) return;
+        if (tab.editor.read_only or tab.isImage() or tab.terminal_control != null or tab.markdown_preview != null) return;
         self.tab = tab;
         self.view_handler = ViewEventHandler.init(self, .{ .onCursorStateChanged = onCursorChange, .onFocusChanged = onFocusChange });
         self.content_listener = try tab.editor.model.onDidChangeContentWithContextId(self, onContentChange);

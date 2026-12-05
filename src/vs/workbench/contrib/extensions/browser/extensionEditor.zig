@@ -519,6 +519,10 @@ pub const ExtensionEditor = struct {
         }
     }
 
+    pub fn pointerAt(_: *ExtensionEditor, _: usize, y: usize) !?ui.Pointer {
+        return if (y == 3 or y == 5) .pointer else .default;
+    }
+
     pub fn handleMouse(self: *ExtensionEditor, event: *const ui.MouseEvent) !bool {
         switch (event.kind) {
             .wheel => {
@@ -926,4 +930,50 @@ fn writeDate(writer: *std.Io.Writer, label: []const u8, timestamp: i64) !void {
     const year = epoch.getEpochDay().calculateYearDay();
     const month = year.calculateMonthDay();
     try writer.print("{s}\n{d}-{d:0>2}-{d:0>2}\n\n", .{ label, year.year, month.month.numeric(), @as(u8, month.day_index) + 1 });
+}
+
+const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
+const EditorOpening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+
+pub fn openExtension(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchService, identifier: []const u8) !void {
+    const extension = service.find(identifier) orelse return error.ExtensionNotFound;
+    const input = try input_mod.ExtensionsInput.init(opening.allocator, extension);
+    try opening.openOwnedInput(input.interface(), .{ .pinned = false, .preserve_focus = true }, releaseInput);
+}
+
+fn releaseInput(input: *EditorInput) void {
+    const extension: *input_mod.ExtensionsInput = @ptrCast(@alignCast(input.impl.?));
+    extension.deinit();
+}
+
+pub fn fromTab(tab: *pane_mod.Tab) ?*ExtensionEditor {
+    if (!std.mem.eql(u8, tab.input.type_id, input_mod.ExtensionsInput.ID)) return null;
+    return @ptrCast(@alignCast((tab.registered_pane orelse return null).context));
+}
+
+pub const PaneFactory = struct {
+    opening: *EditorOpening,
+    service: *const ?*service_mod.ExtensionsWorkbenchService,
+
+    pub fn register(self: *PaneFactory, panes: *@import("../../../browser/parts/editor/editorPaneRegistry.zig").Registry, icons: *@import("../../../../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
+        _ = try icons.registerIcon(input_mod.ExtensionsInput.icon_id, .{ .theme_icon = @import("../../../../base/common/codicons.zig").Codicon.extensions }, "Icon of the extensions editor label.");
+        try panes.registerEditorPane(.{ .id = input_mod.ExtensionsInput.editor_id, .input_type_id = input_mod.ExtensionsInput.ID, .context = self, .create = create });
+    }
+
+    fn create(context: *anyopaque, input: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
+        const self: *PaneFactory = @ptrCast(@alignCast(context));
+        return createTab(self.opening, self.service.* orelse return error.ExtensionServiceUnavailable, input, placement);
+    }
+};
+
+fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchService, base: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
+    const input: *input_mod.ExtensionsInput = @ptrCast(@alignCast(base.impl orelse return error.InvalidEditorInput));
+    const pane = try ExtensionEditor.init(opening.allocator, opening.io, service, input, opening.window_events);
+    errdefer pane.deinit();
+    pane.opener = opening.external_opener;
+    var control = pane_mod.RegisteredPane.init(pane);
+    control.editor_control = pane;
+    control.release_input = releaseInput;
+    return pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.resource, true, control);
 }

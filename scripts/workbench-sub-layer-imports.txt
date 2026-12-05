@@ -1,10 +1,10 @@
-# Temporary production import exceptions for the sub-layer boundaries in
-# docs/build-performance-plan.md Phase 5. Remove each line with the ownership
-# change that eliminates the edge; the checker reports stale lines.
+# Production import exceptions for the sub-layer boundaries in
+# docs/build-performance-plan.md Phase 5. The checker reports stale entries.
 #
 # Rules:
 #   editor/common      does not import editor/browser
 #   editor/browser     does not import editor/contrib
+#   editor/common, editor/browser and editor/contrib do not import editor.all
 #   workbench/browser  does not import workbench/contrib
 #   workbench/services does not import workbench/contrib
 #   workbench/browser  does not import workbench/workbench.common.main.zig
@@ -13,39 +13,3 @@
 # Test-path files are checked separately: integration tests may import the
 # view host they exercise.
 #
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/bracketMatching/browser/bracketMatching.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/blockCommentCommand.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/comment/browser/lineCommentCommand.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/cursorUndo/browser/cursorUndo.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/folding.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/foldingModel.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/folding/browser/foldingRanges.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/format/browser/formatActions.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/inPlaceReplace/browser/inPlaceReplace.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/inPlaceReplace/browser/inPlaceReplaceCommand.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/indentation/browser/indentation.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/insertFinalNewLine/browser/insertFinalNewLineCommand.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/lineSelection/browser/lineSelection.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/linesOperations/browser/linesOperations.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/multicursor/browser/multicursor.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/smartSelect/browser/smartSelect.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/snippet/browser/snippetController2.zig
-src/vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig -> src/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionEditor.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/markdown/browser/markdownPreview.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/preferences/browser/settingsEditor2.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/terminal/browser/terminalEditor.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/terminal/browser/terminalEditorInput.zig
-src/vs/workbench/browser/parts/editor/editorPane.zig -> src/vs/workbench/contrib/terminal/browser/terminalInstance.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/extensions/common/extensionsInput.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig
-src/vs/workbench/services/editor/browser/editorService.zig -> src/vs/workbench/contrib/multiDiffEditor/browser/multiDiffSourceResolverService.zig

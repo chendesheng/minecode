@@ -64,13 +64,13 @@ fn copyBinding(comptime arrow: codes.KeyCode) bindings.IKeybindings {
 }
 
 pub const editor_actions = [_]actions.Action2{
-    lineAction("editor.action.moveLinesUpAction", "Move Line Up", directional(Editor.moveLines, false), 3, .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.UpArrow) }),
-    lineAction("editor.action.moveLinesDownAction", "Move Line Down", directional(Editor.moveLines, true), 4, .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.DownArrow) }),
-    lineAction("editor.action.copyLinesUpAction", "Copy Line Up", directional(Editor.copyLines, false), 1, copyBinding(.UpArrow)),
-    lineAction("editor.action.copyLinesDownAction", "Copy Line Down", directional(Editor.copyLines, true), 2, copyBinding(.DownArrow)),
-    lineAction("editor.action.duplicateSelection", "Duplicate Selection", Editor.duplicateSelection, 5, null),
-    lineAction("editor.action.sortLinesAscending", "Sort Lines Ascending", directional(Editor.sortLines, false), null, null),
-    lineAction("editor.action.sortLinesDescending", "Sort Lines Descending", directional(Editor.sortLines, true), null, null),
+    lineAction("editor.action.moveLinesUpAction", "Move Line Up", directional(moveLinesInEditor, false), 3, .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.UpArrow) }),
+    lineAction("editor.action.moveLinesDownAction", "Move Line Down", directional(moveLinesInEditor, true), 4, .{ .primary = codes.KeyMod.Alt | @backingInt(codes.KeyCode.DownArrow) }),
+    lineAction("editor.action.copyLinesUpAction", "Copy Line Up", directional(copyLinesInEditor, false), 1, copyBinding(.UpArrow)),
+    lineAction("editor.action.copyLinesDownAction", "Copy Line Down", directional(copyLinesInEditor, true), 2, copyBinding(.DownArrow)),
+    lineAction("editor.action.duplicateSelection", "Duplicate Selection", duplicateSelectionInEditor, 5, null),
+    lineAction("editor.action.sortLinesAscending", "Sort Lines Ascending", directional(sortLinesInEditor, false), null, null),
+    lineAction("editor.action.sortLinesDescending", "Sort Lines Descending", directional(sortLinesInEditor, true), null, null),
     lineAction("editor.action.insertLineBefore", "Insert Line Above", Editor.insertLineBefore, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.Enter) }),
     lineAction("editor.action.insertLineAfter", "Insert Line Below", Editor.insertLineAfter, null, .{ .primary = codes.KeyMod.CtrlCmd | @backingInt(codes.KeyCode.Enter) }),
     lineAction("editor.action.deleteLines", "Delete Line", deleteLines, null, .{ .primary = codes.KeyMod.CtrlCmd | codes.KeyMod.Shift | @backingInt(codes.KeyCode.KeyK) }),
@@ -627,3 +627,46 @@ fn transpose(editor: *Editor) !void {
     }
     try editor.executeEditorCommands(interfaces);
 }
+
+pub fn moveLinesInEditor(self: *Editor, down: bool) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    const after = try moveLines(self.allocator, self.model, selections, down);
+    try self.applyCommandResult(after);
+}
+
+pub fn copyLinesInEditor(self: *Editor, down: bool) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    const after = try copyLines(self.allocator, self.model, selections, down);
+    try self.applyCommandResult(after);
+}
+
+pub fn sortLinesInEditor(self: *Editor, descending: bool) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    const after = try sortLines(self.allocator, self.model, selections, descending);
+    try self.applyCommandResult(after);
+}
+
+pub fn duplicateSelectionInEditor(self: *Editor) !void {
+    if (self.read_only) return error.ReadOnly;
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    const after = try duplicateSelection(self.allocator, self.model, selections);
+    try self.applyCommandResult(after);
+}
+
+pub const shortcuts = [_]Editor.ShortcutAction{
+    Editor.ShortcutAction.init("editor.action.moveLinesUp", directional(moveLinesInEditor, false)),
+    Editor.ShortcutAction.init("editor.action.moveLinesDown", directional(moveLinesInEditor, true)),
+    Editor.ShortcutAction.init("editor.action.copyLinesUp", directional(copyLinesInEditor, false)),
+    Editor.ShortcutAction.init("editor.action.copyLinesDown", directional(copyLinesInEditor, true)),
+};

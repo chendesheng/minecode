@@ -2,9 +2,8 @@
 // `src/vs/editor/contrib/folding/browser/folding.ts`.
 //
 // The controller owns syntax providers, range computation, collapse actions
-// and hidden-area projection; `codeEditorWidgetTerminal.zig`
-// supplies the language folding rules and applies the resulting hidden ranges
-// to its own view model.
+// and hidden-area projection. The registered widget contribution binds
+// each attached model and updates the terminal margin and projected lines.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -26,11 +25,7 @@ const time = @import("../../../../base/common/timeCompat.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const indent_range_provider = @import("./indentRangeProvider.zig");
 
-pub const FoldState = enum {
-    none,
-    expanded,
-    collapsed,
-};
+pub const FoldState = @import("../../../browser/viewParts/margin/foldingDecorations.zig").FoldIcon;
 
 pub const Direction = enum { up, down };
 
@@ -388,32 +383,32 @@ const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.fold", .title = "Fold", .category = "Editor" }, false, ActionEditor.foldAtCursor),
-    ActionCommand.action(.{ .id = "editor.unfold", .title = "Unfold", .category = "Editor" }, false, ActionEditor.unfoldAtCursor),
-    ActionCommand.action(.{ .id = "editor.toggleFold", .title = "Toggle Fold", .category = "Editor" }, false, ActionEditor.toggleFoldAtCursor),
-    ActionCommand.action(.{ .id = "editor.foldRecursively", .title = "Fold Recursively", .category = "Editor" }, false, ActionEditor.foldRecursivelyAtCursor),
-    ActionCommand.action(.{ .id = "editor.unfoldRecursively", .title = "Unfold Recursively", .category = "Editor" }, false, ActionEditor.unfoldRecursivelyAtCursor),
-    ActionCommand.action(.{ .id = "editor.foldAll", .title = "Fold All", .category = "Editor" }, false, ActionEditor.foldAll),
-    ActionCommand.action(.{ .id = "editor.unfoldAll", .title = "Unfold All", .category = "Editor" }, false, ActionEditor.unfoldAll),
-    foldAction("editor.toggleFoldRecursively", "Toggle Fold Recursively", ActionEditor.toggleFoldRecursively, .KeyL, true),
-    foldAction("editor.foldAllBlockComments", "Fold All Block Comments", ActionEditor.foldAllBlockComments, .Slash, false),
-    foldAction("editor.foldAllMarkerRegions", "Fold All Regions", foldOperation(ActionEditor.foldAllMarkerRegions, true), .Digit8, false),
-    foldAction("editor.unfoldAllMarkerRegions", "Unfold All Regions", foldOperation(ActionEditor.foldAllMarkerRegions, false), .Digit9, false),
-    foldAction("editor.foldAllExcept", "Fold All Except Selected", foldOperation(ActionEditor.foldAllExcept, true), .Minus, false),
-    foldAction("editor.unfoldAllExcept", "Unfold All Except Selected", foldOperation(ActionEditor.foldAllExcept, false), .Equal, false),
-    foldAction("editor.gotoParentFold", "Go to Parent Fold", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.parent), null, false),
-    foldAction("editor.gotoPreviousFold", "Go to Previous Folding Range", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.previous), null, false),
-    foldAction("editor.gotoNextFold", "Go to Next Folding Range", foldOperation(ActionEditor.gotoFold, ActionEditor.FoldNavigation.next), null, false),
-    foldAction("editor.createFoldingRangeFromSelection", "Create Folding Range from Selection", ActionEditor.createFoldingRangeFromSelection, .Comma, false),
-    foldAction("editor.removeManualFoldingRanges", "Remove Manual Folding Ranges", ActionEditor.removeManualFoldingRanges, .Period, false),
-    foldAction("editor.toggleImportFold", "Toggle Import Fold", ActionEditor.toggleImportFold, null, false),
-    foldAction("editor.foldLevel1", "Fold Level 1", foldOperation(ActionEditor.foldAtLevel, @as(usize, 1)), .Digit1, false),
-    foldAction("editor.foldLevel2", "Fold Level 2", foldOperation(ActionEditor.foldAtLevel, @as(usize, 2)), .Digit2, false),
-    foldAction("editor.foldLevel3", "Fold Level 3", foldOperation(ActionEditor.foldAtLevel, @as(usize, 3)), .Digit3, false),
-    foldAction("editor.foldLevel4", "Fold Level 4", foldOperation(ActionEditor.foldAtLevel, @as(usize, 4)), .Digit4, false),
-    foldAction("editor.foldLevel5", "Fold Level 5", foldOperation(ActionEditor.foldAtLevel, @as(usize, 5)), .Digit5, false),
-    foldAction("editor.foldLevel6", "Fold Level 6", foldOperation(ActionEditor.foldAtLevel, @as(usize, 6)), .Digit6, false),
-    foldAction("editor.foldLevel7", "Fold Level 7", foldOperation(ActionEditor.foldAtLevel, @as(usize, 7)), .Digit7, false),
+    ActionCommand.action(.{ .id = "editor.fold", .title = "Fold", .category = "Editor" }, false, editorAction("foldAtCursor")),
+    ActionCommand.action(.{ .id = "editor.unfold", .title = "Unfold", .category = "Editor" }, false, editorAction("unfoldAtCursor")),
+    ActionCommand.action(.{ .id = "editor.toggleFold", .title = "Toggle Fold", .category = "Editor" }, false, editorAction("toggleFoldAtCursor")),
+    ActionCommand.action(.{ .id = "editor.foldRecursively", .title = "Fold Recursively", .category = "Editor" }, false, editorAction("foldRecursivelyAtCursor")),
+    ActionCommand.action(.{ .id = "editor.unfoldRecursively", .title = "Unfold Recursively", .category = "Editor" }, false, editorAction("unfoldRecursivelyAtCursor")),
+    ActionCommand.action(.{ .id = "editor.foldAll", .title = "Fold All", .category = "Editor" }, false, editorAction("foldAll")),
+    ActionCommand.action(.{ .id = "editor.unfoldAll", .title = "Unfold All", .category = "Editor" }, false, editorAction("unfoldAll")),
+    foldAction("editor.toggleFoldRecursively", "Toggle Fold Recursively", editorAction("toggleFoldRecursively"), .KeyL, true),
+    foldAction("editor.foldAllBlockComments", "Fold All Block Comments", editorAction("foldAllBlockComments"), .Slash, false),
+    foldAction("editor.foldAllMarkerRegions", "Fold All Regions", foldOperation(FoldingController.foldAllMarkerRegions, true), .Digit8, false),
+    foldAction("editor.unfoldAllMarkerRegions", "Unfold All Regions", foldOperation(FoldingController.foldAllMarkerRegions, false), .Digit9, false),
+    foldAction("editor.foldAllExcept", "Fold All Except Selected", foldOperation(FoldingController.foldAllExcept, true), .Minus, false),
+    foldAction("editor.unfoldAllExcept", "Unfold All Except Selected", foldOperation(FoldingController.foldAllExcept, false), .Equal, false),
+    foldAction("editor.gotoParentFold", "Go to Parent Fold", foldOperation(FoldingController.gotoFold, FoldingController.FoldNavigation.parent), null, false),
+    foldAction("editor.gotoPreviousFold", "Go to Previous Folding Range", foldOperation(FoldingController.gotoFold, FoldingController.FoldNavigation.previous), null, false),
+    foldAction("editor.gotoNextFold", "Go to Next Folding Range", foldOperation(FoldingController.gotoFold, FoldingController.FoldNavigation.next), null, false),
+    foldAction("editor.createFoldingRangeFromSelection", "Create Folding Range from Selection", editorAction("createFoldingRangeFromSelection"), .Comma, false),
+    foldAction("editor.removeManualFoldingRanges", "Remove Manual Folding Ranges", editorAction("removeManualFoldingRanges"), .Period, false),
+    foldAction("editor.toggleImportFold", "Toggle Import Fold", editorAction("toggleImportFold"), null, false),
+    foldAction("editor.foldLevel1", "Fold Level 1", foldOperation(FoldingController.foldAtLevel, @as(usize, 1)), .Digit1, false),
+    foldAction("editor.foldLevel2", "Fold Level 2", foldOperation(FoldingController.foldAtLevel, @as(usize, 2)), .Digit2, false),
+    foldAction("editor.foldLevel3", "Fold Level 3", foldOperation(FoldingController.foldAtLevel, @as(usize, 3)), .Digit3, false),
+    foldAction("editor.foldLevel4", "Fold Level 4", foldOperation(FoldingController.foldAtLevel, @as(usize, 4)), .Digit4, false),
+    foldAction("editor.foldLevel5", "Fold Level 5", foldOperation(FoldingController.foldAtLevel, @as(usize, 5)), .Digit5, false),
+    foldAction("editor.foldLevel6", "Fold Level 6", foldOperation(FoldingController.foldAtLevel, @as(usize, 6)), .Digit6, false),
+    foldAction("editor.foldLevel7", "Fold Level 7", foldOperation(FoldingController.foldAtLevel, @as(usize, 7)), .Digit7, false),
 };
 
 const codes = @import("../../../../base/common/keyCodes.zig");
@@ -424,7 +419,8 @@ const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 fn foldOperation(comptime operation: anytype, comptime argument: anytype) fn (*ActionEditor) anyerror!void {
     return struct {
         fn run(editor: *ActionEditor) !void {
-            try operation(editor, argument);
+            const controller = FoldingController.get(editor) orelse return;
+            try operation(controller, argument);
         }
     }.run;
 }
@@ -439,3 +435,561 @@ fn foldAction(comptime id: []const u8, comptime title: []const u8, comptime oper
     }} else &.{};
     return action;
 }
+
+const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
+const Position = @import("../../../common/core/position.zig").Position;
+const view_events = @import("../../../common/viewEvents.zig");
+const model_events = @import("../../../common/textModelEvents.zig");
+const countEOL = @import("../../../common/core/misc/eolCounter.zig").countEOL;
+const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const ModelChange = @import("../../../common/editorCommon.zig").IModelChangedEvent;
+
+/// Widget lifetime follows the editor. The model, listeners and pending
+/// range request are replaced together whenever the widget switches models.
+pub const FoldingController = struct {
+    pub const ID = "editor.contrib.folding";
+
+    editor: *ActionEditor,
+    state: ?*Controller = null,
+    folding_dirty: bool = false,
+    folding_delay_ms: i64 = folding_debounce_min_ms,
+    folding_task: window_dispatch.Task = .{},
+    will_change: usize,
+    did_change: usize,
+    features_changed: usize,
+    window_changed: usize,
+    content_listener: usize = undefined,
+    language_listener: usize = undefined,
+
+    pub fn get(editor: *const ActionEditor) ?*FoldingController {
+        const contribution = editor.getInstantiatedContribution(FoldingController) orelse return null;
+        return if (contribution.state != null) contribution else null;
+    }
+
+    pub fn create(editor: *ActionEditor) !*FoldingController {
+        const self = try editor.allocator.create(FoldingController);
+        errdefer editor.allocator.destroy(self);
+        const will = try editor.on_will_change_model.listen(self, willChange);
+        errdefer editor.on_will_change_model.unlisten(will);
+        const did = try editor.on_did_change_model.listen(self, didChange);
+        errdefer editor.on_did_change_model.unlisten(did);
+        const features = try editor.on_did_change_language_features.listen(self, featuresChanged);
+        errdefer editor.on_did_change_language_features.unlisten(features);
+        const window = try editor.on_did_change_window.listen(self, windowChanged);
+        errdefer editor.on_did_change_window.unlisten(window);
+        self.* = .{ .editor = editor, .will_change = will, .did_change = did, .features_changed = features, .window_changed = window };
+        try self.bindModel();
+        if (editor.window_queue) |queue| try windowChanged(queue, self);
+        editor.folding_controls = .{ .context = self, .state = marginState, .toggle = marginToggle, .refresh = marginRefresh, .configure = configure, .disable = disable };
+        return self;
+    }
+
+    pub fn dispose(self: *FoldingController) void {
+        self.detachModel();
+        const editor = self.editor;
+        editor.folding_controls = null;
+        editor.on_will_change_model.unlisten(self.will_change);
+        editor.on_did_change_model.unlisten(self.did_change);
+        editor.on_did_change_language_features.unlisten(self.features_changed);
+        editor.on_did_change_window.unlisten(self.window_changed);
+        editor.allocator.destroy(self);
+    }
+
+    fn willChange(_: ModelChange, self: *FoldingController) !void {
+        self.detachModel();
+    }
+
+    fn didChange(_: ModelChange, self: *FoldingController) !void {
+        try self.bindModel();
+    }
+
+    fn bindModel(self: *FoldingController) !void {
+        const model = self.editor.getModel() orelse return;
+        const controller = try Controller.init(self.editor.allocator, model, &self.editor.view_lines);
+        errdefer controller.deinit();
+        self.state = controller;
+        errdefer self.state = null;
+        try self.refreshFoldingRules();
+        self.content_listener = try model.onDidChangeContentWithContextId(self, contentChanged);
+        errdefer model.removeDidChangeContentListener(self.content_listener);
+        self.language_listener = try model.listenDidChangeLanguageConfiguration(self, languageChanged);
+        errdefer model.removeDidChangeLanguageConfigurationListener(self.language_listener);
+        try featuresChanged(self.editor.language_features, self);
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn detachModel(self: *FoldingController) void {
+        self.folding_task.schedule(null);
+        const controller = self.state orelse return;
+        controller.model.removeDidChangeContentListener(self.content_listener);
+        controller.model.removeDidChangeLanguageConfigurationListener(self.language_listener);
+        controller.deinit();
+        self.state = null;
+        self.folding_dirty = false;
+        self.folding_delay_ms = folding_debounce_min_ms;
+    }
+
+    fn featuresChanged(features: ?*LanguageFeaturesService, self: *FoldingController) !void {
+        const controller = self.state orelse return;
+        try controller.bindRegistry(if (features) |service| &service.folding_range_provider else null, .{ .context = self, .changed = foldingProvidersChanged, .complete = foldingSyntaxCompleted });
+    }
+
+    fn windowChanged(window: *window_dispatch.Queue, self: *FoldingController) !void {
+        self.folding_task.schedule(null);
+        self.folding_task = .{ .queue = window, .context = self, .run = onFoldingDeadline };
+        if (self.folding_dirty) self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn languageChanged(_: model_events.ModelLanguageConfigurationChangedEvent, self: *FoldingController) !void {
+        try self.refreshFoldingRules();
+        try self.state.?.updateProviders();
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn contentChanged(event: model_events.InternalModelContentChangeEvent, self: *FoldingController) !void {
+        var has_line_changes = false;
+        for (event.contentChangedEvent.changes.items) |change| {
+            if (change.range.endLineNumber != change.range.startLineNumber or countEOL(change.text.items).eolCount != 0) {
+                has_line_changes = true;
+                break;
+            }
+        }
+        self.state.?.hidden_model.notifyChangeModelContent(has_line_changes);
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn cast(ctx: *anyopaque) *FoldingController {
+        return @ptrCast(@alignCast(ctx));
+    }
+
+    fn marginState(ctx: *anyopaque, line: usize) FoldState {
+        const self = cast(ctx);
+        if (self.state == null) return .none;
+        return self.foldStateAtModelLine(line);
+    }
+
+    fn marginToggle(ctx: *anyopaque, line: usize) !bool {
+        const self = cast(ctx);
+        if (self.state == null or self.editor.folding_override == false) return false;
+        return self.toggleFoldAtViewLine(line);
+    }
+
+    fn marginRefresh(ctx: *anyopaque) void {
+        cast(ctx).refreshFoldingIfDirty();
+    }
+
+    fn configure(ctx: *anyopaque, use_syntax: bool, maximum_regions: usize, fold_imports_by_default: bool) void {
+        const self = cast(ctx);
+        const state = self.state orelse return;
+        if (state.use_syntax == use_syntax and state.maximum_regions == maximum_regions and state.fold_imports_by_default == fold_imports_by_default) return;
+        state.use_syntax = use_syntax;
+        state.maximum_regions = maximum_regions;
+        state.fold_imports_by_default = fold_imports_by_default;
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn disable(ctx: *anyopaque) void {
+        const self = cast(ctx);
+        if (self.state) |state| state.cancelPending();
+        self.folding_dirty = false;
+        self.folding_task.schedule(null);
+    }
+
+    pub fn saveViewState(self: *FoldingController, allocator: Allocator) !?FoldingStateMemento {
+        if (self.editor.folding_override == false) return null;
+        const controller = self.state orelse return null;
+        return try controller.saveViewState(allocator);
+    }
+
+    pub fn restoreViewState(self: *FoldingController, memento: FoldingStateMemento) !void {
+        if (self.editor.folding_override == false) return;
+        const controller = self.state orelse return;
+        if (self.folding_dirty) try self.refreshFolding();
+        try controller.restoreViewState(memento);
+        try self.applyFoldingVisibility();
+    }
+
+    /// Reads the language's folding rules into the folding controller. This
+    /// deliberately reads the language service directly: promoting the config
+    /// into the shared registry here would cache it before a later language
+    /// contribution (for example a test's indentation rules) is registered.
+    pub fn refreshFoldingRules(self: *FoldingController) !void {
+        var rules = FoldingRules{ .offSide = null, .markers = null };
+        if (self.editor.language_service.getLanguageConfiguration(self.editor.languageId())) |config| {
+            if (config.folding) |folding_rules| rules = folding_rules;
+        }
+        self.state.?.setFoldingRules(rules);
+    }
+
+    /// Recomputes the provider ranges and applies the resulting hidden areas.
+    fn refreshFolding(self: *FoldingController) !void {
+        if (self.editor.folding_override == false) return;
+        self.folding_task.schedule(null);
+        const start_us = std.Io.Timestamp.now(self.editor.clockIo(), .awake).toMicroseconds();
+        // A line-count change may leave the wrapping model one change behind;
+        // rebuild it before a hidden range can point past its projections.
+        self.editor.ensureTokensVisible();
+        self.folding_dirty = false;
+        if (try self.state.?.requestSyntax()) return;
+        const selections = try self.editor.getSelections();
+        defer self.editor.allocator.free(selections);
+        try self.state.?.refresh(selections);
+        try self.applyFoldingVisibility();
+        const elapsed_ms: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(self.editor.clockIo(), .awake).toMicroseconds() - start_us, 1000));
+        if (elapsed_ms > 0) {
+            self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
+        }
+    }
+
+    fn foldingProvidersChanged(context: *anyopaque) void {
+        const self: *FoldingController = @ptrCast(@alignCast(context));
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    fn foldingSyntaxCompleted(context: *anyopaque, result: anyerror!?FoldingRegions, elapsed_ms: i64) void {
+        const self: *FoldingController = @ptrCast(@alignCast(context));
+        const regions = result catch null;
+        self.applySyntaxFolding(regions) catch |err| self.editor.setMessage("folding failed: {s}", .{@errorName(err)});
+        if (elapsed_ms > 0) self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
+    }
+
+    fn applySyntaxFolding(self: *FoldingController, regions: ?FoldingRegions) !void {
+        const selections = self.editor.getSelections() catch |err| {
+            if (regions) |provided| {
+                var owned = provided;
+                owned.deinit();
+            }
+            return err;
+        };
+        defer self.editor.allocator.free(selections);
+        if (regions) |provided| try self.state.?.updateSyntax(provided, selections) else try self.state.?.refresh(selections);
+        try self.applyFoldingVisibility();
+        // The provider can change gutter controls without altering hidden
+        // areas. Deliver the folding decoration update on completion.
+        self.editor.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
+    }
+
+    /// Applies the fold controller's hidden ranges to the view model and keeps
+    /// selections out of them, mirroring `onHiddenRangesChanges`.
+    fn applyFoldingVisibility(self: *FoldingController) !void {
+        if (self.editor.folding_override == false) return;
+        // Keep the model line at the top of the viewport stable across the
+        // mapping change. Revealing the cursor here would jump a scrolled
+        // viewport back to the cursor whenever a fold is toggled.
+        const top_model_line = self.editor.modelLineNumber(self.editor.topViewLine());
+        const selections = try self.editor.getSelections();
+        defer self.editor.allocator.free(selections);
+        const adjusted = self.state.?.adjustSelections(selections);
+        const changed = try self.editor.view_lines.setHiddenAreas(self.state.?.hiddenRanges());
+        if (changed) {
+            // Port of the event emission in `ViewModelImpl.setHiddenAreas`.
+            // `ViewLines.onFlushed` drops its rendered-line window and
+            // `onLineMappingChanged` resets the decoration resolver.
+            self.editor.emitViewEvent(.{ .ViewFlushed = .{} });
+            self.editor.emitViewEvent(.{ .ViewLineMappingChanged = .{} });
+            self.editor.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
+        }
+        if (changed or adjusted) {
+            try self.editor.updateSelections(selections);
+        }
+        if (changed) {
+            const top_position = self.editor.viewPositionOfModelPosition(Position.init(top_model_line, 1));
+            _ = self.editor.setTopViewLine(top_position.lineNumber);
+        }
+        if (adjusted) self.editor.ensureCursorVisible();
+    }
+
+    const folding_debounce_min_ms: i64 = 200;
+    const folding_debounce_max_ms: i64 = 40_000;
+    /// Content and language changes reset the folding model update deadline.
+    pub fn triggerFoldingUpdate(self: *FoldingController, now_ms: i64) void {
+        if (self.editor.folding_override == false) return;
+        self.state.?.cancelPending();
+        self.folding_dirty = true;
+        self.folding_task.schedule(now_ms + self.folding_delay_ms);
+    }
+
+    fn onFoldingDeadline(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *FoldingController = @ptrCast(@alignCast(context));
+        self.refreshFoldingIfDirty();
+        return true;
+    }
+
+    pub fn refreshFoldingIfDirty(self: *FoldingController) void {
+        if (!self.folding_dirty) return;
+        self.refreshFolding() catch |err| {
+            self.folding_dirty = false;
+            self.editor.setMessage("folding failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    pub fn foldStateAtModelLine(self: *FoldingController, line: usize) FoldState {
+        if (self.editor.folding_override == false) return .none;
+        return self.state.?.foldStateAtLine(line);
+    }
+
+    /// Port of the folding-model access used by the sticky-scroll widget.
+    pub fn foldingModel(self: *FoldingController) *FoldingModel {
+        return self.state.?.folding_model;
+    }
+
+    /// Folding rules currently applied to this editor.
+    pub fn foldingRules(self: *const FoldingController) FoldingRules {
+        return self.state.?.rules;
+    }
+
+    /// Port of `RangesLimitReporter.limit`, which reads
+    /// `EditorOption.foldingMaximumRegions` for the editor.
+    pub fn maximumFoldingRegions(self: *const FoldingController) usize {
+        return self.state.?.maximum_regions;
+    }
+
+    /// Port of the sticky-scroll fold-toggle path: toggle the region starting
+    /// at a model line and update the projected view model.
+    pub fn toggleFoldAtModelLine(self: *FoldingController, line: usize) !bool {
+        self.refreshFoldingIfDirty();
+        if (!self.state.?.toggleAtLine(line)) return false;
+        try self.applyFoldingVisibility();
+        return true;
+    }
+
+    /// Gutter fold control for a view line. Only the first output line of a
+    /// wrapped model line owns the control.
+    pub fn toggleFoldAtViewLine(self: *FoldingController, view_line: usize) !bool {
+        self.refreshFoldingIfDirty();
+        if (view_line < 1 or view_line > self.editor.viewLineCount()) return false;
+        if (self.editor.outputLineIndex(view_line) != 0) return false;
+        const line = self.editor.modelLineNumber(view_line);
+        if (!self.state.?.toggleAtLine(line)) return false;
+        try self.applyFoldingVisibility();
+        return true;
+    }
+
+    pub fn foldAtCursor(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.state.?.foldLevels(self.editor.modelCursorPosition().lineNumber, null, null);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn unfoldAtCursor(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.state.?.unfoldLevels(self.editor.modelCursorPosition().lineNumber, null, .down);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn toggleFoldAtCursor(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.state.?.toggleLevels(self.editor.modelCursorPosition().lineNumber, 1);
+        try self.applyFoldingVisibility();
+    }
+
+    /// Port of the `editor.fold` command's `levels`/`direction` arguments.
+    /// Adds collapsed user-defined folding ranges; used by the diff editor's
+    /// hide-unchanged regions.
+    pub fn addFoldingRanges(
+        self: *FoldingController,
+        ranges: []const FoldRange,
+    ) !void {
+        self.refreshFoldingIfDirty();
+        try self.foldingModel().addManualRanges(ranges);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldLines(
+        self: *FoldingController,
+        lines: []const usize,
+        levels: ?usize,
+        direction: ?Direction,
+    ) !void {
+        self.refreshFoldingIfDirty();
+        for (lines) |line| try self.state.?.foldLevels(line, levels, direction);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn unfoldLines(
+        self: *FoldingController,
+        lines: []const usize,
+        levels: ?usize,
+        direction: ?Direction,
+    ) !void {
+        self.refreshFoldingIfDirty();
+        for (lines) |line| try self.state.?.unfoldLevels(line, levels, direction);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn toggleFoldLines(self: *FoldingController, lines: []const usize, levels: usize) !void {
+        self.refreshFoldingIfDirty();
+        for (lines) |line| try self.state.?.toggleLevels(line, levels);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn createFoldingRangeFromSelection(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        const selections = try self.editor.getModelSelections();
+        defer self.editor.allocator.free(selections);
+        try self.state.?.createManualRanges(selections);
+        // FoldRangeFromSelectionAction selects each valid range's start; the
+        // final valid selection is the one retained by ICodeEditor.setSelection.
+        for (selections) |selection| {
+            const end_line = selection.endLineNumber -| @as(usize, @intFromBool(selection.endColumn == 1));
+            if (end_line > selection.startLineNumber) try self.editor.setPosition(Position.init(selection.startLineNumber, 1));
+        }
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn removeManualFoldingRanges(self: *FoldingController) !void {
+        const selections = try self.editor.getModelSelections();
+        defer self.editor.allocator.free(selections);
+        try self.state.?.removeManualRanges(selections);
+        // Upstream calls `triggerFoldingModelChanged` after removing manual
+        // ranges; recompute provider ranges so a manual range that shadowed a
+        // provider range does not leave the region absent.
+        try self.refreshFolding();
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn toggleFoldRecursively(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().toggleCollapseStateLevels(std.math.maxInt(usize), lines);
+        try self.applyFoldingVisibility();
+    }
+
+    fn selectedFoldLines(self: *FoldingController) ![]usize {
+        const selections = try self.editor.getModelSelections();
+        defer self.editor.allocator.free(selections);
+        const lines = try self.editor.allocator.alloc(usize, selections.len);
+        for (selections, lines) |selection, *line| line.* = selection.startLineNumber;
+        return lines;
+    }
+
+    pub fn foldAtLevel(self: *FoldingController, level: usize) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().setCollapseStateAtLevel(level, true, lines);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldAllExcept(self: *FoldingController, collapse: bool) !void {
+        self.refreshFoldingIfDirty();
+        const lines = try self.selectedFoldLines();
+        defer self.editor.allocator.free(lines);
+        try self.foldingModel().setCollapseStateForRest(collapse, lines);
+        try self.applyFoldingVisibility();
+    }
+
+    pub const FoldNavigation = enum { parent, previous, next };
+
+    pub fn gotoFold(self: *FoldingController, direction: FoldNavigation) !void {
+        self.refreshFoldingIfDirty();
+        const line = self.editor.getSelection().startLineNumber;
+        const model = self.foldingModel();
+        const target = switch (direction) {
+            .parent => model.getParentFoldLine(line),
+            .previous => model.getAdjacentFoldLine(line, true),
+            .next => model.getAdjacentFoldLine(line, false),
+        } orelse return;
+        try self.editor.setCursorPosition(Position.init(target, 1));
+    }
+
+    pub fn toggleImportFold(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.foldingModel().toggleCollapseStateForType("imports");
+        try self.applyFoldingVisibility();
+        self.triggerFoldingUpdate(time.milliTimestamp(self.editor.clockIo()));
+    }
+
+    pub fn foldAllMarkerRegions(self: *FoldingController, collapse: bool) !void {
+        self.refreshFoldingIfDirty();
+        const model = self.foldingModel();
+        if (model.regions) |*regions| {
+            if (regions.hasTypes()) {
+                try model.setCollapseStateForType("region", collapse);
+            } else if (self.foldingRules().markers) |markers| {
+                var indexes: std.ArrayList(usize) = .empty;
+                defer indexes.deinit(self.editor.allocator);
+                for (0..model.length()) |index| {
+                    const region = model.getRegion(index) orelse continue;
+                    if (region.isCollapsed == collapse) continue;
+                    const content = try self.editor.model.getLineContent(region.startLineNumber);
+                    defer content.deinit();
+                    if (markers.start.search(content.items)) |matched| {
+                        matched.deinit();
+                        try indexes.append(self.editor.allocator, index);
+                    }
+                }
+                model.setCollapsed(indexes.items, collapse);
+            }
+        }
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldAllBlockComments(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        const model = self.foldingModel();
+        if (model.regions) |*regions| {
+            if (regions.hasTypes()) {
+                try model.setCollapseStateForType("comment", true);
+            } else if (self.editor.commentRule()) |rule| {
+                if (rule.blockComment) |pair| {
+                    var indexes: std.ArrayList(usize) = .empty;
+                    defer indexes.deinit(self.editor.allocator);
+                    for (0..model.length()) |index| {
+                        const region = model.getRegion(index) orelse continue;
+                        if (region.isCollapsed) continue;
+                        const content = try self.editor.model.getLineContent(region.startLineNumber);
+                        defer content.deinit();
+                        if (std.mem.startsWith(u8, std.mem.trimStart(u8, content.items, " \t"), pair[0])) try indexes.append(self.editor.allocator, index);
+                    }
+                    model.setCollapsed(indexes.items, true);
+                }
+            }
+        }
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldRecursivelyAtCursor(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.state.?.foldRecursively(self.editor.modelCursorPosition().lineNumber);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn unfoldRecursivelyAtCursor(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        try self.state.?.unfoldRecursively(self.editor.modelCursorPosition().lineNumber);
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn foldAll(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        self.state.?.foldAll();
+        try self.applyFoldingVisibility();
+    }
+
+    pub fn unfoldAll(self: *FoldingController) !void {
+        self.refreshFoldingIfDirty();
+        self.state.?.unfoldAll();
+        try self.applyFoldingVisibility();
+    }
+};
+
+fn editorAction(comptime name: []const u8) fn (*ActionEditor) anyerror!void {
+    return struct {
+        fn run(editor: *ActionEditor) !void {
+            const controller = FoldingController.get(editor) orelse return;
+            try @field(FoldingController, name)(controller);
+        }
+    }.run;
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.fold", editorAction("foldAtCursor")),
+    ActionEditor.ShortcutAction.init("editor.unfold", editorAction("unfoldAtCursor")),
+    ActionEditor.ShortcutAction.init("editor.toggleFold", editorAction("toggleFoldAtCursor")),
+    ActionEditor.ShortcutAction.init("editor.foldAll", editorAction("foldAll")),
+    ActionEditor.ShortcutAction.init("editor.unfoldAll", editorAction("unfoldAll")),
+    ActionEditor.ShortcutAction.init("editor.foldRecursively", editorAction("foldRecursivelyAtCursor")),
+    ActionEditor.ShortcutAction.init("editor.unfoldRecursively", editorAction("unfoldRecursivelyAtCursor")),
+};

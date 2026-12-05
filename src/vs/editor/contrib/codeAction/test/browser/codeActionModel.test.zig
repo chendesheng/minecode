@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/codeAction/test/browser/codeActionModel.test.ts`.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const a = std.testing.allocator;
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -82,7 +83,7 @@ const Fixture = struct {
         return .{ .context = self, .get_value = getConfig, .update_value = updateConfig };
     }
     fn init(self: *Fixture, provider: Provider) !void {
-        self.* = .{ .editor = try Editor.createFromText(a, std.testing.io, "foobar  foo bar\nfarboo far boo", "path.txt", 80, 12), .registry = .init(a), .markers = .init(a), .queue = .{ .io = std.testing.io }, .provider = provider };
+        self.* = .{ .editor = try editor_all.createFromText(a, std.testing.io, "foobar  foo bar\nfarboo far boo", "path.txt", 80, 12), .registry = .init(a), .markers = .init(a), .queue = .{ .io = std.testing.io }, .provider = provider };
         errdefer self.deinit();
         self.registration = try self.registry.register(.{ .language = "*" }, .{ .context = &self.provider, .provide_code_actions = Provider.provide, .request_code_actions = Provider.request });
     }

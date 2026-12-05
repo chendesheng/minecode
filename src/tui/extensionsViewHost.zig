@@ -55,7 +55,7 @@ pub fn detach(workbench: *TerminalWorkbench) void {
 pub fn openExtension(context: *anyopaque, identifier: []const u8) anyerror!void {
     const workbench: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const service = workbench.extensions_service orelse return;
-    try workbench.editor_opening.openExtension(service, identifier);
+    try @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, identifier);
     if (workbench.activeTab()) |tab| tab.setThemeColors(workbench.theme_palette);
     workbench.requestFrame();
 }

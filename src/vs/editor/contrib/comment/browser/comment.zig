@@ -16,10 +16,10 @@ const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.action.commentLine", .title = "Toggle Line Comment", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.toggleLineComment),
+    ActionCommand.action(.{ .id = "editor.action.commentLine", .title = "Toggle Line Comment", .category = "Editor", .precondition = &ActionCommand.writable }, true, toggleLineComment),
     lineCommentAction("editor.action.addCommentLine", "Add Line Comment", .ForceAdd, .KeyC),
     lineCommentAction("editor.action.removeCommentLine", "Remove Line Comment", .ForceRemove, .KeyU),
-    ActionCommand.action(.{ .id = "editor.action.blockComment", .title = "Toggle Block Comment", .category = "Editor", .precondition = &ActionCommand.writable }, true, ActionEditor.toggleBlockComment),
+    ActionCommand.action(.{ .id = "editor.action.blockComment", .title = "Toggle Block Comment", .category = "Editor", .precondition = &ActionCommand.writable }, true, toggleBlockComment),
 };
 
 const codes = @import("../../../../base/common/keyCodes.zig");
@@ -31,7 +31,7 @@ const CommentType = @import("lineCommentCommand.zig").Type;
 fn lineCommentAction(comptime id: []const u8, comptime title: []const u8, comptime mode: CommentType, comptime key: codes.KeyCode) action_registry.Action2 {
     var action = ActionCommand.action(.{ .id = id, .title = title, .category = "Editor", .precondition = &ActionCommand.writable }, true, struct {
         fn run(editor: *ActionEditor) !void {
-            try editor.lineComment(mode);
+            try lineComment(editor, mode);
         }
     }.run);
     action.keybindings = &.{.{
@@ -42,3 +42,81 @@ fn lineCommentAction(comptime id: []const u8, comptime title: []const u8, compti
     }};
     return action;
 }
+
+const LineCommentCommand = @import("lineCommentCommand.zig").LineCommentCommand;
+const BlockCommentCommand = @import("blockCommentCommand.zig").BlockCommentCommand;
+const ICommand = @import("../../../common/editorCommon.zig").ICommand;
+
+pub fn toggleLineComment(self: *ActionEditor) !void {
+    try lineComment(self, .Toggle);
+}
+
+pub fn lineComment(self: *ActionEditor, comment_type: CommentType) !void {
+    if (self.read_only) return error.ReadOnly;
+    const rule = self.commentRule() orelse {
+        self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
+        return;
+    };
+    if (rule.lineComment == null and rule.blockComment == null) {
+        self.setMessage("Comments are not supported for {s}", .{self.model.getLanguageId()});
+        return;
+    }
+
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    const commands = try self.allocator.alloc(LineCommentCommand, selections.len);
+    defer self.allocator.free(commands);
+    const interfaces = try self.allocator.alloc(?ICommand, selections.len);
+    defer self.allocator.free(interfaces);
+
+    for (selections, 0..) |selection, i| {
+        commands[i] = LineCommentCommand.init(
+            self.allocator,
+            self.language_service,
+            selection,
+            self.cursor_config.indentSize,
+            comment_type,
+            true,
+            true,
+            false,
+        );
+        interfaces[i] = commands[i].interface();
+    }
+
+    try self.executeCommands(interfaces);
+}
+
+pub fn toggleBlockComment(self: *ActionEditor) !void {
+    if (self.read_only) return error.ReadOnly;
+    const rule = self.commentRule() orelse {
+        self.setMessage("No comment configuration for {s}", .{self.model.getLanguageId()});
+        return;
+    };
+    if (rule.blockComment == null) {
+        self.setMessage("Block comments are not supported for {s}", .{self.model.getLanguageId()});
+        return;
+    }
+
+    self.closeTypingGroup();
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    const commands = try self.allocator.alloc(BlockCommentCommand, selections.len);
+    defer self.allocator.free(commands);
+    const interfaces = try self.allocator.alloc(?ICommand, selections.len);
+    defer self.allocator.free(interfaces);
+
+    for (selections, 0..) |selection, i| {
+        commands[i] = BlockCommentCommand.init(self.allocator, selection, true, self.language_service);
+        interfaces[i] = commands[i].interface();
+    }
+
+    try self.executeCommands(interfaces);
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.commentLine", toggleLineComment),
+    ActionEditor.ShortcutAction.init("editor.action.blockComment", toggleBlockComment),
+};

@@ -166,7 +166,8 @@ pub const TextEditorConfiguration = struct {
     pub fn applyToTab(self: *TextEditorConfiguration, tab: *Tab) void {
         if (tab.multi_diff) |multi| {
             if (self.configuration.service) |service| {
-                for (multi.input.entries) |entry| {
+                for (0..multi.vtable.count(multi.context)) |entry_index| {
+                    const entry = multi.vtable.entry(multi.context, entry_index);
                     const source = entry.item.modified orelse entry.item.original.?;
                     var scratch = std.heap.ArenaAllocator.init(tab.allocator);
                     defer scratch.deinit();
@@ -179,7 +180,7 @@ pub const TextEditorConfiguration = struct {
                 }
             }
             for (multi.widget.impl.manager.items) |managed| if (managed.binding()) |binding| if (binding.editor) |widget| self.applyToDiffWidget(widget);
-            multi.setThemeColors(self.theme.*);
+            multi.vtable.set_theme_colors(multi.context, self.theme.*);
             return;
         }
         if (tab.diff) |diff| {
@@ -209,15 +210,15 @@ pub const TextEditorConfiguration = struct {
         _ = tab.editor.applyEditorSettings(settings, language_id, resource) catch false;
         _ = tab.view.applyEditorSettings(settings, language_id, resource) catch false;
         if (self.applyTokenization(language_id, resource)) tab.editor.model.tokenization().resetTokenization();
-        if (tab.search_editor_input) |input| {
-            if (self.configuration.service) |service| input.search_editor.configure(service);
+        if (tab.text_editor_header) |header| {
+            if (self.configuration.service) |service| header.configure(header.context, service);
             tab.view.applyLineNumbersOverride(.Off) catch {};
         } else if (self.zen_hide_line_numbers and !tab.isImage()) {
             tab.view.applyLineNumbersOverride(.Off) catch {};
         }
         if (self.theme.*) |palette| {
             tab.view.setThemeColors(palette.interface());
-            if (tab.image_preview) |pane| pane.setThemeColors(palette);
+            if (tab.image_preview) |pane| pane.theme(pane.context, palette);
         }
     }
 
@@ -237,7 +238,7 @@ pub const TextEditorConfiguration = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (tab.isImage()) continue;
-                const value = if (tab.search_editor_input != null) .Off else terminal_config.lineNumbersSetting(settings, tab.editor.languageId(), tab.editor.path) orelse .On;
+                const value = if (tab.text_editor_header != null) .Off else terminal_config.lineNumbersSetting(settings, tab.editor.languageId(), tab.editor.path) orelse .On;
                 applyLineNumbers(tab, value);
             }
         }

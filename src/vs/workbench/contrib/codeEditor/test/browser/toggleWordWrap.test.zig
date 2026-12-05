@@ -1,5 +1,6 @@
 // Unit tests for `src/vs/workbench/contrib/codeEditor/browser/toggleWordWrap.zig`
 // and transient model properties in `abstractCodeEditorService.zig`.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const toggle = @import("../../browser/toggleWordWrap.zig");
@@ -147,7 +148,7 @@ test "TransientModelPropertyStore: deduplicates writes and cleans up on model di
     const sub = try store.on_did_change_transient_model_property.listenDisposable(&change_count, Listener.onChanged);
     defer sub.dispose();
 
-    const editor = try Editor.createFromText(allocator, io, "hello world", "transient.txt", 30, 5);
+    const editor = try editor_all.createFromText(allocator, io, "hello world", "transient.txt", 30, 5);
     try store.setTransientModelProperty(editor.model, "k", .{ .string = "off" });
     try testing.expectEqual(@as(usize, 1), change_count);
     try testing.expectEqualStrings("off", store.getTransientModelProperty(editor.model, "k").?.string);
@@ -178,7 +179,7 @@ test "ToggleWordWrap: toggles configured on/off, respects override1 precedence a
     const api = code_editors.interface();
 
     const long_line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const editor = try Editor.createFromText(allocator, io, long_line, "wrap.txt", 24, 6);
+    const editor = try editor_all.createFromText(allocator, io, long_line, "wrap.txt", 24, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -235,12 +236,12 @@ test "ToggleWordWrap: syncs both sides of side-by-side diff editor and skips hid
     var api = code_editors.interface();
 
     const long_line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const original = try Editor.createFromText(allocator, io, long_line, "left.txt", 24, 6);
+    const original = try editor_all.createFromText(allocator, io, long_line, "left.txt", 24, 6);
     defer {
         original.deinit();
         allocator.destroy(original);
     }
-    const modified = try Editor.createFromText(allocator, io, long_line, "right.txt", 24, 6);
+    const modified = try editor_all.createFromText(allocator, io, long_line, "right.txt", 24, 6);
     defer {
         modified.deinit();
         allocator.destroy(modified);
@@ -346,7 +347,7 @@ test "EditorWordWrapContextKeyTracker and menus mirror upstream contracts" {
     try testing.expect(!keys_api.getContextKeyValue(toggle.can_toggle_word_wrap_key).boolean);
     try testing.expect(!keys_api.getContextKeyValue(toggle.editor_word_wrap_key).boolean);
 
-    const editor = try Editor.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyz", "ctx.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyz", "ctx.txt", 20, 4);
     _ = try toggle.ToggleWordWrapController.attach(allocator, editor, code_api);
     code_editors.active = editor;
     try on_active_change.fire(null);

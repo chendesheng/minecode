@@ -140,7 +140,8 @@ pub const MediaPreviewStatus = struct {
     pub fn refreshActive(self: *MediaPreviewStatus) void {
         const service = self.editor_service orelse return;
         const pane = service.activeEditorPane();
-        const event = if (pane) |active| active.imageMetadataEvent() else null;
+        const preview = if (pane) |active| @import("imagePreviewPane.zig").fromTab(active) else null;
+        const event = if (preview) |image| &image.editor.on_did_change_metadata else null;
         if (pane != self.active_pane) {
             self.detachActivePane();
             if (pane) |active| {
@@ -159,7 +160,7 @@ pub const MediaPreviewStatus = struct {
                 } else |_| {}
             }
         }
-        const info: ?*const Info = if (pane) |active| if (active.imageStatusInfo()) |ptr| @ptrCast(@alignCast(ptr)) else null else null;
+        const info = if (preview) |image| image.statusInfoPtr() else null;
         self.update(if (info) |value| value.* else null);
     }
 

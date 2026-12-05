@@ -2,6 +2,7 @@
 // `src/vs/workbench/contrib/searchEditor/browser/searchEditorInput.ts`.
 // Owns a query pane and its generated, in-memory results model.
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const editor_input = @import("../../../common/editor/editorInput.zig");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -35,6 +36,14 @@ pub const Host = struct {
 };
 
 pub const SearchEditorInput = struct {
+    pub const ID = "workbench.editorinputs.searchEditorInput";
+    pub const icon_id = "search-editor-label-icon";
+
+    pub fn fromBase(base: *editor_input.EditorInput) ?*SearchEditorInput {
+        if (!std.mem.eql(u8, base.type_id, ID)) return null;
+        return @ptrCast(@alignCast(base.impl orelse return null));
+    }
+
     base: editor_input.EditorInput,
     editor: *Editor,
     name: []const u8,
@@ -78,15 +87,18 @@ pub const SearchEditorInput = struct {
         errdefer allocator.destroy(self);
         const name = try createName(allocator, query);
         errdefer allocator.free(name);
-        const editor = try Editor.createFromTextWithOptions(allocator, io, text, "search-results.code-search", width, height, .{ .reserve_scrollbar = true });
+        const editor = try editor_all.createFromTextWithOptions(allocator, io, text, "search-results.code-search", width, height, .{ .reserve_scrollbar = true });
         editor.setReadOnly(true);
         self.* = .{
-            .base = editor_input.EditorInput.init(allocator, "workbench.editorinputs.searchEditorInput"),
+            .base = editor_input.EditorInput.init(allocator, ID),
             .editor = editor,
             .name = name,
             .search_editor = search_editor,
         };
         self.base.name = name;
+        self.base.impl = self;
+        self.base.editor_id = ID;
+        self.base.icon = @import("../../../../platform/theme/common/iconPresentation.zig").icon(icon_id, "F");
         self.base.capabilities = editor_input.EditorInputCapabilities.Readonly;
         return self;
     }

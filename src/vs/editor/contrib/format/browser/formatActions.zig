@@ -35,11 +35,10 @@ pub const FormatOnType = struct {
     did_change_listener: usize = undefined,
     pending: ?*Request = null,
 
-    pub fn getOrCreate(editor: *ActionEditor, features: *Features, enabled: bool) !*FormatOnType {
-        if (editor.getContribution(FormatOnType)) |self| {
-            try self.bind(features, enabled);
-            return self;
-        }
+    features_listener: usize = undefined,
+    config_listener: usize = undefined,
+
+    pub fn create(editor: *ActionEditor) !*FormatOnType {
         const self = try editor.allocator.create(FormatOnType);
         errdefer editor.allocator.destroy(self);
         self.* = .{ .editor = editor };
@@ -49,9 +48,20 @@ pub const FormatOnType = struct {
         errdefer editor.on_did_change_model.unlisten(self.did_change_listener);
         errdefer self.detachModel();
         errdefer self.detachRegistry();
-        try self.bind(features, enabled);
-        try editor.registerOwnedContribution(FormatOnType, self, deinit);
+        self.features_listener = try editor.on_did_change_language_features.listen(self, featuresChanged);
+        errdefer editor.on_did_change_language_features.unlisten(self.features_listener);
+        self.config_listener = try editor.on_did_change_configuration.listen(self, configChanged);
+        errdefer editor.on_did_change_configuration.unlisten(self.config_listener);
+        try self.bind(editor.language_features, editor.format_on_type_enabled);
         return self;
+    }
+
+    fn featuresChanged(features: ?*Features, self: *FormatOnType) !void {
+        try self.bind(features, self.editor.format_on_type_enabled);
+    }
+
+    fn configChanged(event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *FormatOnType) !void {
+        if (event.hasChanged(.formatOnType)) try self.setEnabled(self.editor.format_on_type_enabled);
     }
 
     pub fn bind(self: *FormatOnType, features: ?*Features, enabled: bool) !void {
@@ -197,7 +207,7 @@ pub const FormatOnType = struct {
         const position = self.editor.modelCursorPosition();
         const resolved = model.getOptions();
         const options: languages.FormattingOptions = .{ .tab_size = @intCast(resolved.tabSize), .insert_spaces = resolved.insertSpaces };
-        const window = self.editor.folding_task.queue;
+        const window = self.editor.window_queue;
         if (window == null or window.?.scheduler == null) {
             var arena = std.heap.ArenaAllocator.init(allocator);
             defer arena.deinit();
@@ -251,7 +261,9 @@ pub const FormatOnType = struct {
         request.destroy();
     }
 
-    fn deinit(self: *FormatOnType) void {
+    pub fn dispose(self: *FormatOnType) void {
+        self.editor.on_did_change_language_features.unlisten(self.features_listener);
+        self.editor.on_did_change_configuration.unlisten(self.config_listener);
         self.detachModel();
         self.detachRegistry();
         self.editor.on_will_change_model.unlisten(self.will_change_listener);

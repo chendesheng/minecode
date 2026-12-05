@@ -265,11 +265,110 @@ const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidge
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 fn selectToBracketDefault(editor: *ActionEditor) !void {
-    try editor.selectToBracket(true);
+    try selectToBracket(editor, true);
 }
 
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.action.jumpToBracket", .title = "Go to Bracket", .category = "Go" }, false, ActionEditor.jumpToBracket),
+    ActionCommand.action(.{ .id = "editor.action.jumpToBracket", .title = "Go to Bracket", .category = "Go" }, false, jumpToBracket),
     ActionCommand.action(.{ .id = "editor.action.selectToBracket", .title = "Select to Bracket", .category = "Selection" }, false, selectToBracketDefault),
-    ActionCommand.action(.{ .id = "editor.action.removeBrackets", .title = "Remove Brackets", .category = "Editor" }, false, ActionEditor.removeBrackets),
+    ActionCommand.action(.{ .id = "editor.action.removeBrackets", .title = "Remove Brackets", .category = "Editor" }, false, removeBrackets),
+};
+
+const ModelChangedEvent = @import("../../../common/editorCommon.zig").IModelChangedEvent;
+const cursorCommon = @import("../../../common/cursorCommon.zig");
+
+pub const BracketMatchingContribution = struct {
+    pub const ID = "editor.contrib.bracketMatchingController";
+    editor: *ActionEditor,
+    controller: ?BracketMatchingController = null,
+    will_change: usize,
+    did_change: usize,
+
+    pub fn create(editor: *ActionEditor) !*BracketMatchingContribution {
+        const self = try editor.allocator.create(BracketMatchingContribution);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor, .will_change = undefined, .did_change = undefined };
+        self.will_change = try editor.on_will_change_model.listen(self, willChange);
+        errdefer editor.on_will_change_model.unlisten(self.will_change);
+        self.did_change = try editor.on_did_change_model.listen(self, didChange);
+        self.attach();
+        return self;
+    }
+
+    fn attach(self: *BracketMatchingContribution) void {
+        if (self.editor.getModel()) |model| self.controller = BracketMatchingController.init(self.editor.allocator, model);
+    }
+
+    fn detach(self: *BracketMatchingContribution) void {
+        if (self.controller) |*controller| controller.deinit();
+        self.controller = null;
+    }
+
+    fn willChange(_: ModelChangedEvent, self: *BracketMatchingContribution) !void {
+        self.detach();
+    }
+    fn didChange(_: ModelChangedEvent, self: *BracketMatchingContribution) !void {
+        self.attach();
+    }
+
+    pub fn get(editor: *ActionEditor) ?*BracketMatchingController {
+        const self = editor.getContribution(BracketMatchingContribution) orelse return null;
+        return if (self.controller) |*controller| controller else null;
+    }
+
+    pub fn dispose(self: *BracketMatchingContribution) void {
+        self.editor.on_will_change_model.unlisten(self.will_change);
+        self.editor.on_did_change_model.unlisten(self.did_change);
+        self.detach();
+        self.editor.allocator.destroy(self);
+    }
+};
+pub fn updateBracketMatches(self: *ActionEditor, has_focus: bool) ![]const BracketsData {
+    const controller = BracketMatchingContribution.get(self) orelse return &.{};
+    controller.has_focus = has_focus;
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    return controller.updateBrackets(selections);
+}
+
+pub fn jumpToBracket(self: *ActionEditor) !void {
+    const controller = BracketMatchingContribution.get(self) orelse return;
+    const selection = self.modelSelection();
+    const target = controller.jumpToBracket(selection) orelse return;
+    try self.updateSelectionsWithReason(&[_]Selection{target}, .Explicit);
+    self.ensureCursorVisible();
+}
+
+pub fn selectToBracket(self: *ActionEditor, select_brackets: bool) !void {
+    const controller = BracketMatchingContribution.get(self) orelse return;
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    const selected = try controller.selectToBracket(selections, select_brackets) orelse return;
+    defer self.allocator.free(selected);
+
+    try self.updateSelectionsWithReason(selected, .Explicit);
+    self.ensureCursorVisible();
+}
+
+pub fn removeBrackets(self: *ActionEditor) !void {
+    const controller = BracketMatchingContribution.get(self) orelse return;
+    const selection = self.modelSelection();
+    const pair = controller.removeBracketsForSelection(selection) orelse return;
+
+    self.closeTypingGroup();
+    const commands = [_]?cursorCommon.ReplaceCommand{
+        cursorCommon.ReplaceCommand.init(pair[0], ""),
+        cursorCommon.ReplaceCommand.init(pair[1], ""),
+    };
+    try self.executeReplaceCommands(&commands);
+    try self.killSecondaryCursors();
+    self.emitCursorStateChanged(.NotSet);
+    self.pushUndoStop();
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.jumpToBracket", jumpToBracket),
+    ActionEditor.ShortcutAction.init("editor.action.selectToBracket", selectToBracketDefault),
+    ActionEditor.ShortcutAction.init("editor.action.removeBrackets", removeBrackets),
 };

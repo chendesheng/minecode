@@ -6,6 +6,7 @@
 // active-document/configuration events. Browser webview serialization and
 // locked preview settings are not implemented by this terminal adapter.
 const std = @import("std");
+const terminal_markdown_preview = @import("../../../../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const editor_pane = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig");
 const Tab = editor_pane.Tab;
 const GroupPane = @import("../../../../vs/workbench/browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
@@ -91,10 +92,10 @@ pub const MarkdownPreviewManager = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 if (tab.markdown_preview == null) continue;
-                const previous = tab.markdown_preview.?.options;
-                tab.setMarkdownPreviewConfig(config);
+                const previous = terminal_markdown_preview.fromTab(tab).?.options;
+                terminal_markdown_preview.fromTab(tab).?.setConfig(config);
                 if (!MarkdownPreviewConfig.eql(previous, config)) {
-                    tab.refreshMarkdownPreview(true);
+                    if (terminal_markdown_preview.fromTab(tab)) |preview| preview.refresh(true);
                 }
             }
         }
@@ -109,7 +110,7 @@ pub const MarkdownPreviewManager = struct {
         }
         tab.setImageRuntime(self.copy_host.images);
         tab.setAsyncIo(self.copy_host.async_io);
-        try tab.toggleMarkdownEditor(self.getConfiguration(), self.theme_palette.*);
+        try terminal_markdown_preview.toggleMarkdownEditor(tab, self.getConfiguration(), self.theme_palette.*);
         pane.layout();
         self.focus_editor(self.copy_host.context);
     }
@@ -121,7 +122,7 @@ pub const MarkdownPreviewManager = struct {
         if (!Tab.isMarkdownLanguage(source.editor.languageId())) return;
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.markdown_panel != null) try tab.updateMarkdownPanel(source);
+                if (tab.markdown_panel != null) try terminal_markdown_preview.updateMarkdownPanel(tab, source);
             }
         }
     }
@@ -143,12 +144,12 @@ pub const MarkdownPreviewManager = struct {
         // opens reveal the same panel even when the Markdown resource changes.
         for (target.tabs.items) |existing| {
             if (existing.markdown_panel == null) continue;
-            try existing.updateMarkdownPanel(source);
+            try terminal_markdown_preview.updateMarkdownPanel(existing, source);
             try target.activateTab(existing);
             try focusPane(target);
             return;
         }
-        const preview = try Tab.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
+        const preview = try terminal_markdown_preview.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
         {
             errdefer preview.deinit();
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);
@@ -189,7 +190,7 @@ pub const MarkdownPreviewManager = struct {
 
     pub fn refresh(self: *MarkdownPreviewManager) void {
         for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| tab.refreshMarkdownPreview(true);
+            for (pane.tabs.items) |tab| if (terminal_markdown_preview.fromTab(tab)) |preview| preview.refresh(true);
         }
     }
 

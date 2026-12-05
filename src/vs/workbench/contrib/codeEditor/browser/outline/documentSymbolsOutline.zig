@@ -15,6 +15,7 @@
 // browser-only drag/drop, accessibility labels and quick-pick source are not
 // ported.
 
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const outline = @import("../../../../services/outline/browser/outline.zig");
@@ -522,7 +523,7 @@ test "DocumentSymbolsOutline: tree snapshot, active element and comparator" {
     const allocator = std.testing.allocator;
     const languages = @import("../../../../../editor/common/languages.zig");
     const io = std.testing.io;
-    const editor = try @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "class A {\n  method() {}\n}\n",

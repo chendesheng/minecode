@@ -7,6 +7,7 @@
 
 // The test root injects the real terminal View; the tests keep their
 // upstream contribution path and all existing rendering assertions.
+const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
         const View = ViewType;
@@ -24,7 +25,7 @@ pub fn Tests(comptime ViewType: type) type {
 
         fn createEditor(allocator: Allocator) !*Editor {
             const io = std.testing.io;
-            return Editor.createFromText(allocator, io, "alpha\nbeta alpha\ngamma", "test.txt", 60, 8);
+            return editor_all.createFromText(allocator, io, "alpha\nbeta alpha\ngamma", "test.txt", 60, 8);
         }
 
         fn setDecorations(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {
@@ -162,7 +163,7 @@ pub fn Tests(comptime ViewType: type) type {
 
         test "FindController: decorations paint the match cells" {
             const allocator = std.testing.allocator;
-            const editor = try Editor.createFromText(
+            const editor = try editor_all.createFromText(
                 allocator,
                 std.testing.io,
                 "alpha\nbeta alpha\ngamma",

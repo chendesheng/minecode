@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/snippet/test/browser/snippetController2.old.test.ts`.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Controller = @import("../../browser/snippetController2.zig").SnippetController2;
@@ -11,7 +12,7 @@ const Fixture = struct {
     ctrl: *Controller,
 
     fn init(text: []const u8) !Fixture {
-        const editor = try Editor.createFromText(a, std.testing.io, text, "test.txt", 80, 24);
+        const editor = try editor_all.createFromText(a, std.testing.io, text, "test.txt", 80, 24);
         errdefer {
             editor.deinit();
             a.destroy(editor);

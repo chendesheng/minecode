@@ -1,4 +1,5 @@
 // Terminal coverage of the quickDiffDecorator.ts workbench contribution.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const QuickDiffWorkbenchController = @import("../../browser/quickDiffDecorator.zig").QuickDiffWorkbenchController;
@@ -28,7 +29,7 @@ test "quickDiffController: attach, apply gutter width and detach" {
     const disposable = try service.addQuickDiffProvider(&provider.base);
     defer disposable.dispose();
 
-    const editor = try EditorMod.Editor.createFromText(allocator, io, "a\nB", "test.zig", 60, 10);
+    const editor = try editor_all.createFromText(allocator, io, "a\nB", "test.zig", 60, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -78,7 +79,7 @@ test "quickDiffController: a scheduled diff updates after an edit and config dis
     const disposable = try service.addQuickDiffProvider(&provider.base);
     defer disposable.dispose();
 
-    const editor = try EditorMod.Editor.createFromText(allocator, io, "a\nb", "test.zig", 60, 10);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.zig", 60, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -143,7 +144,7 @@ test "quickDiffController: visible split editors share one computation and indep
     defer provider.deinit();
     const registration = try providers.addQuickDiffProvider(&provider.base);
     defer registration.dispose();
-    const editor = try EditorMod.Editor.createFromText(a, testing.io, "a\nB", "test.zig", 60, 10);
+    const editor = try editor_all.createFromText(a, testing.io, "a\nB", "test.zig", 60, 10);
     defer {
         editor.deinit();
         a.destroy(editor);

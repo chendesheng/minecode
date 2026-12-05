@@ -1,5 +1,6 @@
 // Port of the input ownership and dirty-state contracts in
 // `src/vs/workbench/contrib/multiDiffEditor/test/browser/multiDiffEditorInput.test.ts`.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const input_mod = @import("../../browser/multiDiffEditorInput.zig");
@@ -17,7 +18,7 @@ test "MultiDiffEditorInput: aggregate dirty events and save/revert retain both r
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "working.txt", .data = "old" });
     const path = try tmp.dir.realPathFileAlloc(testing.io, "working.txt", testing.allocator);
     defer testing.allocator.free(path);
-    const working = try Editor.createFromText(testing.allocator, testing.io, "old", path, 80, 10);
+    const working = try editor_all.createFromText(testing.allocator, testing.io, "old", path, 80, 10);
     var disk = DiskFileService.init(testing.allocator, testing.io);
     defer disk.deinit();
     var text_files = TextFileService.init(testing.allocator, &disk);

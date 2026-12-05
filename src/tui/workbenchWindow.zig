@@ -32,7 +32,9 @@
 //! to the window thread. Startup and session restore can open files synchronously.
 //! Explorer and Markdown workers still have separate completion paths.
 
+const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const std = @import("std");
+const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -178,7 +180,6 @@ const tree = @import("../vs/workbench/contrib/search/browser/searchTreeModel/sea
 const group_mod = @import("../vs/workbench/common/editor/editorGroupModel.zig");
 const editor_service_mod = @import("../vs/workbench/services/editor/browser/editorService.zig");
 const editor_pane_registry = @import("../vs/workbench/browser/parts/editor/editorPaneRegistry.zig");
-const settings_editor_input = @import("../vs/workbench/services/preferences/common/preferencesEditorInput.zig");
 const editor_groups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
@@ -363,8 +364,10 @@ pub const TerminalWorkbench = struct {
     /// Registered non-resource editor panes (the Settings editor is the first
     /// descriptor).
     editor_panes: editor_pane_registry.Registry,
+    extension_editor_factory: @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").PaneFactory,
     /// Native file opening and event-driven reload owner.
     editor_opening: editor_service_mod.EditorOpening,
+    multi_diff_opening: @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.contribution.zig").MultiDiffEditorOpening,
     cols: usize,
     rows: usize,
 
@@ -927,7 +930,7 @@ pub const TerminalWorkbench = struct {
                 .rename_terminal = struct {
                     fn run(context: *anyopaque, tab: *Tab) !void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (tab.terminalInstance()) |instance| try host.showTerminalRename(instance);
+                        if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| try host.showTerminalRename(instance);
                     }
                 }.run,
             },
@@ -1042,6 +1045,7 @@ pub const TerminalWorkbench = struct {
         self.services = .init(allocator);
         std.mem.swap(ServiceCollection, services, &self.services);
         errdefer self.services.deinit();
+        _ = try self.services.set(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         try self.initQuickAccess();
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
@@ -1137,16 +1141,6 @@ pub const TerminalWorkbench = struct {
             .language_catalog = &self.language_catalog_api,
             .language_features = &self.language_features,
             .reload_jobs = .init(allocator),
-            .multi_diff_source_services = .{
-                .configuration = &self.configuration_api,
-                .resolver = self.multi_diff_sources_api,
-                .storage = &self.storage_api,
-                .workspace = self.workspace,
-                .lists = &self.lists,
-                .menus = &self.menu_service,
-                .context_keys = &self.core.context_keys,
-                .context_menu = &self.context_menu_api,
-            },
             .host = .{
                 .context = self,
                 .configure_editor = struct {
@@ -1157,7 +1151,7 @@ pub const TerminalWorkbench = struct {
                         // by the workbench text model resolver when this editor's
                         // document is registered.
                         editor.document.label_service = host.label_api;
-                        editor.attachCodeEditorService(host.code_editor_api, &host.word_highlight_session) catch {};
+                        editor.attachCodeEditorService(host.code_editor_api, &host.services) catch {};
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{editor}) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         if (host.paste_drop) |paste_drop| paste_drop.attach(editor) catch {};
@@ -1261,19 +1255,22 @@ pub const TerminalWorkbench = struct {
                         host.setStatusHint("{s}", .{message});
                     }
                 }.show,
-                .opens_in_image_preview = struct {
-                    fn call(_: *anyopaque, path: []const u8) bool {
-                        return @import("../vs/workbench/contrib/mediaPreview/common/mediaPreview.zig").opensInImagePreview(path);
-                    }
-                }.call,
-                .image_dimensions = struct {
-                    fn dimensions(context: *anyopaque) editor_service_mod.EditorOpening.ImageDimensions {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return .{ .width = host.cols, .height = host.editorContentHeight() };
-                    }
-                }.dimensions,
             },
         };
+        self.multi_diff_opening = .{
+            .opening = &self.editor_opening,
+            .services = .{
+                .configuration = &self.configuration_api,
+                .resolver = self.multi_diff_sources_api,
+                .storage = &self.storage_api,
+                .workspace = self.workspace,
+                .lists = &self.lists,
+                .menus = &self.menu_service,
+                .context_keys = &self.core.context_keys,
+                .context_menu = &self.context_menu_api,
+            },
+        };
+        self.editor_opening.multi_diff_opener = self.multi_diff_opening.interface();
         try self.editor_opening.bindWorkingCopyFileService(self.working_copy_file_api, self.file_service_api);
         errdefer self.editor_opening.unbindWorkingCopyFileService();
         self.search_window = .{
@@ -1288,7 +1285,6 @@ pub const TerminalWorkbench = struct {
             .title_pane = &self.sidebar_part.pane,
             .dialog_service = &self.dialog_service,
             .window = &self.window_events,
-            .view_factory = self.view_factory,
             .host = .{
                 .context = self,
                 .ensure_configuration = struct {
@@ -1609,12 +1605,14 @@ pub const TerminalWorkbench = struct {
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
         self.code_editors.opening = .{ .context = &self.editor_opening, .open = editor_service_mod.EditorOpening.requestOpenCodeEditor };
         self.editor_opening.panes = &self.editor_panes;
-        try self.editor_panes.registerEditorPane(.{
-            .id = "workbench.editor.settings2",
-            .input_type_id = settings_editor_input.SettingsEditor2Input.ID,
-            .context = &self.editor_opening,
-            .create = editor_service_mod.EditorOpening.createSettingsTab,
-        });
+        self.part.attachPaneRegistry(&self.editor_panes);
+        try self.editor_panes.registerEditorPane(self.multi_diff_opening.descriptor());
+        try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").descriptor(&self.editor_opening));
+        try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/terminal/browser/terminalEditor.zig").descriptor(&self.editor_opening));
+        try @import("../vs/workbench/contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
+        self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_service };
+        try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
+        try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").descriptor(&self.editor_opening));
         self.editor_api = self.editors.interface();
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../vs/workbench/services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
@@ -1706,12 +1704,7 @@ pub const TerminalWorkbench = struct {
             .diff_options = @import("../vs/workbench/browser/parts/editor/textDiffEditor.zig").computeConfiguration(self.configuration_api),
             .editor_view_states = states,
             .share_view_state = self.configuration_api.getBool("workbench.editor.sharedViewState", false),
-            .create_multi_diff = .{ .context = &self.editor_opening, .run = struct {
-                fn create(context: *anyopaque, input: *@import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput, width: usize, height: usize) !*Tab {
-                    const opening: *editor_service_mod.EditorOpening = @ptrCast(@alignCast(context));
-                    return opening.createMultiDiffTab(input, width, height, true);
-                }
-            }.create },
+            .registry = &self.editor_panes,
             .on_restore = .{ .context = &self.editor_opening, .run = struct {
                 fn configure(context: *anyopaque, tab: *Tab) !void {
                     const opening: *editor_service_mod.EditorOpening = @ptrCast(@alignCast(context));
@@ -2599,7 +2592,7 @@ pub const TerminalWorkbench = struct {
         // delivered both added and removed folder descriptors.
         self.workspace.swapWorkspace(replacement);
         self.syncMarkdownWorkspaceFolders();
-        self.editor_opening.setMultiDiffWorkspace(self.workspace);
+        self.multi_diff_opening.setMultiDiffWorkspace(self.workspace);
         self.search_window.setWorkspace(self.workspace);
         if (self.view_state_storage != null) {
             try self.view_descriptor_service.resetRegisteredModels();
@@ -3237,7 +3230,7 @@ pub const TerminalWorkbench = struct {
         if (self.focus != .editor) return null;
         const pane = self.part.viewForGroup(self.service.activeGroup()) orelse return null;
         const tab = pane.activeTab() orelse return null;
-        return tab.terminalInstance();
+        return @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input);
     }
 
     pub fn newTerminal(self: *TerminalWorkbench) !void {
@@ -3256,13 +3249,13 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         const pane = self.activePane() orelse return error.GroupPaneMissing;
         const service = try self.ensureTerminalService();
-        _ = try service.createEditorWithProfile(self.view_factory, pane, profile, true);
+        _ = try service.createEditorWithProfile(pane, profile, true);
         self.revealTerminalEditor();
     }
 
     pub fn createTerminalInEditor(self: *TerminalWorkbench, pane: *GroupPane, parent: ?*terminal_service_mod.TerminalInstance) !*Tab {
         const service = try self.ensureTerminalService();
-        const tab = try service.createEditor(self.view_factory, pane, parent);
+        const tab = try service.createEditor(pane, parent);
         self.revealTerminalEditor();
         return tab;
     }
@@ -3277,7 +3270,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn movePanelInstanceToEditor(self: *TerminalWorkbench, service: *TerminalService, pane: *GroupPane, index: usize) !void {
-        try service.moveToEditor(self.view_factory, pane, index);
+        try service.moveToEditor(pane, index);
         try self.revealTerminalEditorMoved(true);
     }
 
@@ -3290,7 +3283,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn moveTerminalToPanel(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
-        if (tab.terminal_input == null) return;
+        if (tab.terminal_control == null) return;
         const service = self.terminal_service orelse return;
         try service.moveToTerminalView(pane, tab, self.closeEditorHost());
         try self.showTerminal();
@@ -3307,7 +3300,7 @@ pub const TerminalWorkbench = struct {
         }
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                const instance = tab.terminalInstance() orelse continue;
+                const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
                 try pane.activateTab(tab);
                 pane.group.service.activateGroup(pane.group);
@@ -3330,7 +3323,7 @@ pub const TerminalWorkbench = struct {
         if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                const instance = tab.terminalInstance() orelse continue;
+                const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
                 instance.exit_reason = .extension;
                 return self.performCloseTab(pane, tab);
@@ -3423,7 +3416,7 @@ pub const TerminalWorkbench = struct {
         }
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.terminalInstance() == instance) return self.performCloseTab(pane, tab);
+                if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) == instance) return self.performCloseTab(pane, tab);
             }
         }
     }
@@ -3688,7 +3681,7 @@ pub const TerminalWorkbench = struct {
 
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.multi_diff) |multi| {
+                if (multi_diff_editor_mod.fromTab(tab)) |multi| {
                     for (multi.widget.impl.manager.items) |managed| if (managed.binding()) |binding| if (binding.editor) |widget| {
                         self.attachMultiDiffLanguageServices(widget);
                         if (widget.breadcrumbs_factory == null) {
@@ -4920,7 +4913,8 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn findOpenImageInput(self: *TerminalWorkbench, path: []const u8) ?*ImagePreviewEditorInput {
-        return (editor_service_mod.EditorService{ .part = self.part }).findOpenImageInput(self.io, path);
+        const input = (editor_service_mod.EditorService{ .part = self.part }).findOpenImageInput(self.io, path) orelse return null;
+        return @ptrCast(@alignCast(input.context));
     }
 
     pub fn openPathWithOptions(self: *TerminalWorkbench, path: []const u8, options: OpenOptions) !void {
@@ -4959,8 +4953,8 @@ pub const TerminalWorkbench = struct {
         if (self.sidebar) |sidebar| sidebar.cancelLoad();
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.image_preview) |preview| preview.cancelLoad();
-                if (tab.markdown_preview) |preview| preview.cancelImageLoads();
+                if (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab)) |preview| preview.cancelLoad();
+                if (terminal_markdown_preview.fromTab(tab)) |preview| preview.cancelImageLoads();
             }
         }
     }
@@ -5278,7 +5272,7 @@ pub const TerminalWorkbench = struct {
     /// the key reaches that widget through the normal view dispatch.
     pub fn notifyEditorKeyDown(self: *TerminalWorkbench, event: *ui.KeyEvent) bool {
         const tab = self.activeTab() orelse return false;
-        if (tab.isDiff() or tab.isMultiDiff() or tab.isImage() or tab.extension_editor != null) return false;
+        if (tab.isDiff() or tab.isMultiDiff() or tab.isImage() or tab.hasCustomControl()) return false;
         tab.ensureControllers() catch return false;
         const controllers = tab.controllers orelse return false;
         controllers.editor.onBeforeInteractionEvent();
@@ -5494,7 +5488,6 @@ pub const TerminalWorkbench = struct {
         return .{
             .context = self,
             .view_factory = self.view_factory,
-            .io = self.io,
             .async_io = self.async_io,
             .images = &self.images,
             .window = &self.window_events,
@@ -5667,12 +5660,12 @@ pub const TerminalWorkbench = struct {
     fn updateContextKeys(self: *TerminalWorkbench) void {
         if (self.context_keys == null) return;
         const active = self.activeTab();
-        const terminal_editor = if (active) |tab| tab.terminal_input != null else false;
+        const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
         const target = self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor();
         const text_editor = target != null;
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
-        const multi_diff = if (active) |tab| tab.multi_diff else null;
+        const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
         const geometry_value = self.geometry();
         const visible_diff = blk: {
             for (self.part.group_views.items) |pane| {
@@ -5882,8 +5875,8 @@ pub const TerminalWorkbench = struct {
             for (pane.tabs.items) |tab| {
                 tab.setThemeColors(palette);
                 if (tab.controllers) |controllers| controllers.setThemeColors(palette);
-                if (tab.markdown_preview) |preview| preview.setThemeColors(palette);
-                if (tab.image_preview) |image_pane| image_pane.setThemeColors(palette);
+                if (terminal_markdown_preview.fromTab(tab)) |preview| preview.setThemeColors(palette);
+                if (tab.image_preview) |image_pane| image_pane.theme(image_pane.context, palette);
             }
         }
     }
@@ -6428,7 +6421,7 @@ fn outlinePaneBodyVisible(context: *anyopaque, visible: bool) void {
 fn outlineActiveEditor(context: *anyopaque) ?OutlineEditor {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     const tab = self.activeTab() orelse return null;
-    if (tab.isImage() or tab.isDiff() or tab.isMultiDiff() or tab.markdown_panel != null or tab.terminal_input != null or tab.extension_editor != null) return null;
+    if (tab.isImage() or tab.isDiff() or tab.isMultiDiff() or tab.markdown_panel != null or tab.terminal_control != null or tab.hasCustomControl()) return null;
     return .{
         .context = @ptrCast(tab),
         .control = tab.editor,
@@ -6854,8 +6847,8 @@ fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!vo
 fn paletteEditor(host: *TerminalWorkbench) ?*Editor {
     if (host.activeTab()) |tab| {
         if (!tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and
-            tab.extension_editor == null and tab.settings_editor == null and
-            tab.markdown_preview == null and tab.terminal_input == null)
+            tab.registered_pane == null and
+            tab.markdown_preview == null and tab.terminal_control == null)
         {
             return tab.editor;
         }

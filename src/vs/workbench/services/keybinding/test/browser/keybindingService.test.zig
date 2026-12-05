@@ -5,6 +5,7 @@
 // keybinding overrides) and resolves the editor action rules in the shared tab
 // service. This test exercises that contract with an editor target instead of
 // a DOM workbench.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 
@@ -69,7 +70,7 @@ const Host = struct {
 
 test "keybindingService: user overrides remove and add editor action bindings" {
     const allocator = testing.allocator;
-    const editor = try Editor.createFromText(allocator, testing.io, "abc", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, testing.io, "abc", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -132,7 +133,7 @@ test "keybindingService: editor action rules execute on the targeted editor" {
     const allocator = testing.allocator;
     var catalog = try @import("../../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, testing.io);
     defer catalog.deinit();
-    const editor = try Editor.createWithLanguageCatalog(allocator, testing.io, "test.zig", 40, 8, catalog.interface());
+    const editor = try editor_all.createWithLanguageCatalog(allocator, testing.io, "test.zig", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);

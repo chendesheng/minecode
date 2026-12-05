@@ -96,7 +96,6 @@ pub fn appendTabListActions(config: Config, menu: *Menu) !void {
 
 const TerminalInstance = @import("terminalInstance.zig").TerminalInstance;
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
-const EditorViewFactory = @import("../../../browser/parts/editor/editorPane.zig").EditorViewFactory;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupView);
 const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
@@ -158,7 +157,6 @@ pub const TerminalActionServices = struct {
     configuration: *?*ConfigurationService,
     configuration_api: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
     part: *EditorPart,
-    factory: EditorViewFactory,
     tabbed_view: *TerminalTabbedView,
     input: *quick_input.QuickInputService,
     dialogs: DialogService,
@@ -233,7 +231,7 @@ pub const TerminalActionServices = struct {
             if (index >= service.profiles.items.len) return;
             const group = self.part.service.getGroup(group_id) orelse return;
             const pane = self.part.viewForGroup(group) orelse return;
-            _ = try service.createEditorWithProfile(self.factory, pane, service.profiles.items[index], false);
+            _ = try service.createEditorWithProfile(pane, service.profiles.items[index], false);
             return self.reveal_editor(self.context, false);
         }
         const id = std.fmt.parseUnsigned(usize, argument, 10) catch return;
@@ -247,7 +245,7 @@ pub const TerminalActionServices = struct {
             if (instance.id != id) continue;
             if (std.mem.eql(u8, action, "move")) {
                 const pane = self.part.activeView() orelse return error.GroupPaneMissing;
-                try service.moveToEditor(self.factory, pane, index);
+                try service.moveToEditor(pane, index);
                 return self.reveal_editor(self.context, true);
             }
             if (std.mem.eql(u8, action, "rename")) return showRenamePicker(service, self.input, instance);
@@ -285,7 +283,7 @@ pub const TerminalActionServices = struct {
     fn newEditorTerminal(self: *TerminalActionServices) !void {
         const pane = self.part.activeView() orelse return error.GroupPaneMissing;
         const service = try self.ensure_service(self.context);
-        _ = try service.createEditor(self.factory, pane, null);
+        _ = try service.createEditor(pane, null);
         try self.reveal_editor(self.context, false);
     }
 
@@ -293,7 +291,7 @@ pub const TerminalActionServices = struct {
         const service = try self.ensure_service(self.context);
         self.layout(self.context);
         const direction = groups.preferredSideBySideGroupDirection(if (self.configuration.*) |config| config.interface() else null);
-        _ = try service.createEditorToSide(self.factory, self.part, direction, parent);
+        _ = try service.createEditorToSide(self.part, direction, parent);
         try self.reveal_editor(self.context, false);
     }
 
@@ -307,7 +305,7 @@ pub const TerminalActionServices = struct {
     fn killEditorTerminal(self: *TerminalActionServices) !bool {
         const pane = self.part.activeView() orelse return false;
         const tab = pane.activeTab() orelse return false;
-        if (tab.terminal_input == null) return false;
+        if (tab.terminal_control == null) return false;
         if (!self.dialogs.hasDialog()) try self.close_host.close_tab(self.close_host.context, pane, tab);
         return true;
     }
@@ -327,7 +325,7 @@ pub const TerminalActionServices = struct {
 
     fn activeInstance(self: *TerminalActionServices, service: *TerminalService) ?*TerminalInstance {
         if (self.focused_terminal(self.context)) |instance| return instance;
-        if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| if (tab.terminalInstance()) |instance| return instance;
+        if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| if (@import("terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| return instance;
         return service.active();
     }
 
@@ -378,7 +376,7 @@ pub const TerminalActionServices = struct {
             .editor_side => try self.openEditorToSide(null),
             .split => {
                 if (self.editor_focused(self.context)) {
-                    if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| if (tab.terminalInstance()) |instance| return self.openEditorToSide(instance);
+                    if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| if (@import("terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| return self.openEditorToSide(instance);
                 }
                 const service = current orelse return;
                 try service.split(service.group.active);
@@ -388,14 +386,14 @@ pub const TerminalActionServices = struct {
                 const service = current orelse return;
                 if (service.active() == null) return;
                 const pane = self.part.activeView() orelse return error.GroupPaneMissing;
-                try service.moveToEditor(self.factory, pane, service.group.active);
+                try service.moveToEditor(pane, service.group.active);
                 try self.reveal_editor(self.context, true);
             },
             .move_to_panel => {
                 const service = current orelse return;
                 const pane = self.part.activeView() orelse return;
                 const tab = pane.activeTab() orelse return;
-                if (tab.terminal_input == null) return;
+                if (tab.terminal_control == null) return;
                 try service.moveToTerminalView(pane, tab, self.close_host);
                 try self.reveal_panel(self.context);
             },

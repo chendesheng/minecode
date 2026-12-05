@@ -1,13 +1,13 @@
 // Terminal background and tracked-range subset of
 // `src/vs/editor/test/browser/services/decorationRenderOptions.test.ts`.
+const editor_all = @import("../../../editor.all.zig");
 const std = @import("std");
 const Registry = @import("../../../browser/services/abstractCodeEditorService.zig").DecorationTypeRegistry;
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Range = @import("../../../common/core/range.zig").Range;
 
 test "DecorationRenderOptions: registered background ranges replace and clear on editor detach" {
     const a = std.testing.allocator;
-    const editor = try Editor.createFromText(a, std.testing.io, "alpha\nbeta", "fixture.go", 40, 5);
+    const editor = try editor_all.createFromText(a, std.testing.io, "alpha\nbeta", "fixture.go", 40, 5);
     defer {
         editor.deinit();
         a.destroy(editor);

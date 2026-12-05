@@ -121,7 +121,8 @@ pub const StickyScrollHost = struct {
     }
 
     fn foldingModel(context: *anyopaque) ?*@import("../../../contrib/folding/browser/foldingModel.zig").FoldingModel {
-        return selfFrom(context).view_model.editor.foldingModel();
+        const contribution = FoldingController.get(selfFrom(context).view_model.editor) orelse return null;
+        return contribution.foldingModel();
     }
 
     fn options(context: *anyopaque) editor_options.EditorStickyScrollOptions {
@@ -223,7 +224,8 @@ pub const StickyScrollHost = struct {
 
     fn toggleFold(context: *anyopaque, model_line: usize) void {
         const self = selfFrom(context);
-        _ = self.view_model.editor.toggleFoldAtModelLine(model_line) catch {};
+        const contribution = FoldingController.get(self.view_model.editor) orelse return;
+        _ = contribution.toggleFoldAtModelLine(model_line) catch {};
     }
 
     fn focusEditor(context: *anyopaque) void {
@@ -290,3 +292,5 @@ test "sticky host forwards the definition preflight" {
     const iface = host.interface();
     try @import("std").testing.expect(iface.has_definition.?(&host, Position.init(1, 1)));
 }
+
+const FoldingController = @import("../../folding/browser/folding.zig").FoldingController;

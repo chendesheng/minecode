@@ -1,3 +1,4 @@
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
@@ -84,13 +85,13 @@ test "ExpandLineSelectionAction: matches upstream action behavior" {
     const LINE5 = "1";
     const text = LINE1 ++ "\r\n" ++ LINE2 ++ "\n" ++ LINE3 ++ "\n" ++ LINE4 ++ "\r\n" ++ LINE5;
 
-    var editor = try Editor.createFromText(allocator, io, text, "test.txt", 80, 10);
+    var editor = try editor_all.createFromText(allocator, io, text, "test.txt", 80, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
 
-    var action = editor.expandLineSelectionAction();
+    var action = @import("../../browser/lineSelection.zig").ExpandLineSelectionAction.forEditor(editor);
     const check = struct {
         fn expectSelection(ed: *Editor, start_line: usize, end_line: usize, end_column: usize) !void {
             const selection = ed.modelSelection();

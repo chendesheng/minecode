@@ -774,7 +774,7 @@ pub const BreadcrumbsControlFactory = struct {
 
     fn currentTab(self: *BreadcrumbsControlFactory) ?*Tab {
         const tab = self.pane.panes.activePane() orelse return null;
-        if (tab.isImage() or tab.terminal_input != null or tab.search_editor_input != null or tab.markdown_panel != null) return null;
+        if (tab.isImage() or tab.terminal_control != null or tab.text_editor_header != null or tab.markdown_panel != null) return null;
         return tab;
     }
 

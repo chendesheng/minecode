@@ -2,8 +2,8 @@
 // in CodeEditorWidgetTerminal and StandaloneThemeService; they exercise the
 // terminal View, ANSI output and cell geometry rather than upstream-only APIs.
 // Test names and assertions are unchanged.
+const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
-const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../vs/editor/common/core/position.zig").Position;
 const SyntaxTheme = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig").SyntaxTheme;
 const View = @import("editorView.zig").View;
@@ -12,7 +12,7 @@ test "Editor: create, edit, undo, and render" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "hello world\nsecond line", "test.txt", 24, 6);
+    var editor = try editor_all.createFromText(allocator, io, "hello world\nsecond line", "test.txt", 24, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -50,7 +50,7 @@ test "Editor: tokenized Zig lines render through the wrapped view" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(allocator, io, "// hi\nconst x = 1;\n", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "// hi\nconst x = 1;\n", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -75,7 +75,7 @@ test "Editor: syntax stays visible after inserting blank lines" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(
+    var editor = try editor_all.createFromText(
         allocator,
         io,
         "const a = 1;\n\n/// comment\npub fn f() void {}\n",
@@ -108,7 +108,7 @@ test "Editor: typing a function keeps following comments highlighted" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    var editor = try Editor.createFromText(
+    var editor = try editor_all.createFromText(
         allocator,
         io,
         "const a = 1;\n\n/// comment\npub fn f() void {}\n",
@@ -141,7 +141,7 @@ test "Editor: typing a function keeps following comments highlighted" {
 test "Editor: reserving the scrollbar avoids a second wrapping pass" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromTextWithOptions(
+    var editor = try editor_all.createFromTextWithOptions(
         allocator,
         io,
         "abcdefgh",
@@ -173,7 +173,7 @@ test "syntax theme: editor paints the dark+ colors" {
 
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "// hi\nconst x = 1;\n", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "// hi\nconst x = 1;\n", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);

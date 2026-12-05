@@ -5,6 +5,7 @@
 // clipboard metadata round trip that `updatePastedLinks` needs, the media/file
 // workspace copies (through the shared bulk file-edit path), the
 // update-pasted-links workspace adapter and the quick-pick variant picker.
+const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -520,7 +521,7 @@ fn quickHideSession(context: *anyopaque, owner: *anyopaque) void {
 fn createEditor(fixture: *Fixture, path: []const u8, text: []const u8) !*Editor {
     const document = try EditorDocument.createFromText(fixture.allocator, testing.io, path, text, null);
     errdefer document.release();
-    const editor = try Editor.createViewFromDocument(document, 80, 20, .{});
+    const editor = try editor_all.createViewFromDocument(document, 80, 20, .{});
     errdefer {
         editor.deinit();
         fixture.allocator.destroy(editor);

@@ -7,6 +7,7 @@
 // `$acceptModelChanged` and
 // `$acceptEditorPropertiesChanged` payloads, including the UTF-16 conversion of
 // selections and visible ranges.
+const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
@@ -632,12 +633,12 @@ test "documentsAndEditors: diff model resources survive editor focus changes and
     defer models.deinit();
     const original_doc = try EditorDocument.createFromText(a, std.testing.io, "/diff-model.txt", "a\r\n😀x", try std.Uri.parse("git:/diff-model.txt?HEAD"));
     defer original_doc.release();
-    const original = try Editor.createViewFromDocument(original_doc, 40, 8, .{});
+    const original = try editor_all.createViewFromDocument(original_doc, 40, 8, .{});
     defer {
         original.deinit();
         a.destroy(original);
     }
-    const modified = try Editor.createFromText(a, std.testing.io, "new", "/diff-model.txt", 40, 8);
+    const modified = try editor_all.createFromText(a, std.testing.io, "new", "/diff-model.txt", 40, 8);
     defer {
         modified.deinit();
         a.destroy(modified);

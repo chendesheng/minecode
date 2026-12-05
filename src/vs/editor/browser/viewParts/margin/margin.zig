@@ -892,240 +892,244 @@ test "margin: primary marker wins over secondary on the same line" {
     try testing.expectEqual(@as(u8, '~'), marker.glyph);
 }
 
-test "margin: theme colors the line numbers and the active line" {
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "margin: theme colors the line numbers and the active line" {
+            const allocator = testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
 
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-    try host.renderRange(1, 2);
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+            try host.renderRange(1, 2);
 
-    var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 4 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
+            var doc = try ui.Document.init(allocator, .{ .cols = 20, .rows = 4 });
+            defer doc.deinit();
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
 
-    var margin = TerminalMargin.init(allocator);
-    defer margin.deinit();
-    margin.setTheme(.{
-        .line_number = .{ .r = 10, .g = 20, .b = 30 },
-        .line_number_active = .{ .r = 40, .g = 50, .b = 60 },
-        .folding_control = .{ .r = 70, .g = 80, .b = 90 },
-        .added_primary = .{ .r = 100, .g = 110, .b = 120 },
-    });
-    const folding = FoldingDecorationProvider{};
-    try margin.render(
-        &doc,
-        root,
-        editor,
-        &host.line_numbers,
-        &host.line_decorations,
-        host.glyphMargin(),
-        null,
-        host.marginDecorations(),
-        &folding,
-        editor.gutterWidth(),
-        editor.textHeight(),
-        null,
-    );
+            var margin = TerminalMargin.init(allocator);
+            defer margin.deinit();
+            margin.setTheme(.{
+                .line_number = .{ .r = 10, .g = 20, .b = 30 },
+                .line_number_active = .{ .r = 40, .g = 50, .b = 60 },
+                .folding_control = .{ .r = 70, .g = 80, .b = 90 },
+                .added_primary = .{ .r = 100, .g = 110, .b = 120 },
+            });
+            const folding = FoldingDecorationProvider{};
+            try margin.render(
+                &doc,
+                root,
+                editor,
+                &host.line_numbers,
+                &host.line_decorations,
+                host.glyphMargin(),
+                null,
+                host.marginDecorations(),
+                &folding,
+                editor.gutterWidth(),
+                editor.textHeight(),
+                null,
+            );
 
-    try testing.expect(margin.rows.items.len >= 2);
-    try testing.expect(margin.rows.items[0].number_text.paintStyle().?.color.?.eql(.{ .r = 40, .g = 50, .b = 60 }));
-    try testing.expect(margin.rows.items[1].number_text.paintStyle().?.color.?.eql(.{ .r = 10, .g = 20, .b = 30 }));
-}
+            try testing.expect(margin.rows.items.len >= 2);
+            try testing.expect(margin.rows.items[0].number_text.paintStyle().?.color.?.eql(.{ .r = 40, .g = 50, .b = 60 }));
+            try testing.expect(margin.rows.items[1].number_text.paintStyle().?.color.?.eql(.{ .r = 10, .g = 20, .b = 30 }));
+        }
 
-test "margin: mouseover fold icons hide expanded and keep collapsed visible" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(
-        allocator,
-        io,
-        "class A {\n  void f() {\n    x();\n  }\n}",
-        "test.zig",
-        40,
-        8,
-    );
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.refreshFoldingIfDirty();
+        test "margin: mouseover fold icons hide expanded and keep collapsed visible" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(
+                allocator,
+                io,
+                "class A {\n  void f() {\n    x();\n  }\n}",
+                "test.zig",
+                40,
+                8,
+            );
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            editor.refreshFoldingIfDirty();
 
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-    try host.renderRange(1, editor.viewLineCount());
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+            try host.renderRange(1, editor.viewLineCount());
 
-    var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 8 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
-    try @import("../../../browser/editorCss.zig").register(&doc);
+            var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 8 });
+            defer doc.deinit();
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
+            try @import("../../../browser/editorCss.zig").register(&doc);
 
-    var margin = TerminalMargin.init(allocator);
-    defer margin.deinit();
-    var folding = FoldingDecorationProvider{};
-    try margin.render(
-        &doc,
-        root,
-        editor,
-        &host.line_numbers,
-        &host.line_decorations,
-        host.glyphMargin(),
-        null,
-        host.marginDecorations(),
-        &folding,
-        editor.gutterWidth(),
-        editor.textHeight(),
-        null,
-    );
+            var margin = TerminalMargin.init(allocator);
+            defer margin.deinit();
+            var folding = FoldingDecorationProvider{};
+            try margin.render(
+                &doc,
+                root,
+                editor,
+                &host.line_numbers,
+                &host.line_decorations,
+                host.glyphMargin(),
+                null,
+                host.marginDecorations(),
+                &folding,
+                editor.gutterWidth(),
+                editor.textHeight(),
+                null,
+            );
 
-    // `mouseover` (the upstream default) hides the expanded control; the
-    // margin container carries the hover rule that reveals it.
-    try std.testing.expectEqual(TerminalMargin.FoldPaint.expanded, margin.rows.items[0].fold);
-    try std.testing.expect(!margin.rows.items[0].fold_visible);
-    try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.codicon_folding));
-    try std.testing.expect(!margin.rows.items[0].fold_cell.hasClass(folding_css.Class.always_show_fold_icons));
-    try std.testing.expectEqual(
-        ui.Visibility.hidden,
-        margin.rows.items[0].fold_cell.computedStyle().visibility,
-    );
-    try std.testing.expectEqual(ui.Visibility.visible, root.asElement().hover_style.?.visibility.?);
+            // `mouseover` (the upstream default) hides the expanded control; the
+            // margin container carries the hover rule that reveals it.
+            try std.testing.expectEqual(TerminalMargin.FoldPaint.expanded, margin.rows.items[0].fold);
+            try std.testing.expect(!margin.rows.items[0].fold_visible);
+            try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.codicon_folding));
+            try std.testing.expect(!margin.rows.items[0].fold_cell.hasClass(folding_css.Class.always_show_fold_icons));
+            try std.testing.expectEqual(
+                ui.Visibility.hidden,
+                margin.rows.items[0].fold_cell.computedStyle().visibility,
+            );
+            try std.testing.expectEqual(ui.Visibility.visible, root.asElement().hover_style.?.visibility.?);
 
-    // `showFoldingControls: always` selects the upstream
-    // `alwaysShowFoldIcons` decoration class.
-    folding.show_folding_controls = .always;
-    try margin.render(
-        &doc,
-        root,
-        editor,
-        &host.line_numbers,
-        &host.line_decorations,
-        host.glyphMargin(),
-        null,
-        host.marginDecorations(),
-        &folding,
-        editor.gutterWidth(),
-        editor.textHeight(),
-        null,
-    );
-    try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.always_show_fold_icons));
-    try std.testing.expectEqual(
-        ui.Visibility.visible,
-        margin.rows.items[0].fold_cell.computedStyle().visibility,
-    );
+            // `showFoldingControls: always` selects the upstream
+            // `alwaysShowFoldIcons` decoration class.
+            folding.show_folding_controls = .always;
+            try margin.render(
+                &doc,
+                root,
+                editor,
+                &host.line_numbers,
+                &host.line_decorations,
+                host.glyphMargin(),
+                null,
+                host.marginDecorations(),
+                &folding,
+                editor.gutterWidth(),
+                editor.textHeight(),
+                null,
+            );
+            try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.always_show_fold_icons));
+            try std.testing.expectEqual(
+                ui.Visibility.visible,
+                margin.rows.items[0].fold_cell.computedStyle().visibility,
+            );
 
-    // A collapsed control is visible regardless of hover.
-    _ = try editor.toggleFoldAtViewLine(1);
-    folding.show_folding_controls = .mouseover;
-    try margin.render(
-        &doc,
-        root,
-        editor,
-        &host.line_numbers,
-        &host.line_decorations,
-        host.glyphMargin(),
-        null,
-        host.marginDecorations(),
-        &folding,
-        editor.gutterWidth(),
-        editor.textHeight(),
-        null,
-    );
-    try std.testing.expectEqual(TerminalMargin.FoldPaint.collapsed, margin.rows.items[0].fold);
-    try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.codicon_folding_collapsed));
-    try std.testing.expectEqual(
-        ui.Visibility.visible,
-        margin.rows.items[0].fold_cell.computedStyle().visibility,
-    );
-}
+            // A collapsed control is visible regardless of hover.
+            _ = try editor.toggleFoldAtViewLine(1);
+            folding.show_folding_controls = .mouseover;
+            try margin.render(
+                &doc,
+                root,
+                editor,
+                &host.line_numbers,
+                &host.line_decorations,
+                host.glyphMargin(),
+                null,
+                host.marginDecorations(),
+                &folding,
+                editor.gutterWidth(),
+                editor.textHeight(),
+                null,
+            );
+            try std.testing.expectEqual(TerminalMargin.FoldPaint.collapsed, margin.rows.items[0].fold);
+            try std.testing.expect(margin.rows.items[0].fold_cell.hasClass(folding_css.Class.codicon_folding_collapsed));
+            try std.testing.expectEqual(
+                ui.Visibility.visible,
+                margin.rows.items[0].fold_cell.computedStyle().visibility,
+            );
+        }
 
-test "margin: paints the line-number map, blank filler and the quick-diff cell" {
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    editor.setLineDecorationsWidth(1);
-    const map = [_]?usize{ 10, null, 12 };
-    editor.setLineNumberMap(&map);
-    defer editor.clearLineNumberMap();
+        test "margin: paints the line-number map, blank filler and the quick-diff cell" {
+            const allocator = testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            editor.setLineDecorationsWidth(1);
+            const map = [_]?usize{ 10, null, 12 };
+            editor.setLineNumberMap(&map);
+            defer editor.clearLineNumberMap();
 
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
 
-    var options = model_mod.ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
-    options.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-added primary";
-    options.isWholeLine = true;
-    const delta = [_]model_mod.ModelDeltaDecoration{.{
-        .range = Range.init(2, 1, 2, 1),
-        .options = &options,
-    }};
-    const ids = try editor.model.deltaDecorations(&.{}, &delta, 7);
-    defer allocator.free(ids);
+            var options = model_mod.ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
+            options.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-added primary";
+            options.isWholeLine = true;
+            const delta = [_]model_mod.ModelDeltaDecoration{.{
+                .range = Range.init(2, 1, 2, 1),
+                .options = &options,
+            }};
+            const ids = try editor.model.deltaDecorations(&.{}, &delta, 7);
+            defer allocator.free(ids);
 
-    try host.renderRange(1, 3);
+            try host.renderRange(1, 3);
 
-    var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 5 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
+            var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 5 });
+            defer doc.deinit();
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
 
-    var margin = TerminalMargin.init(allocator);
-    defer margin.deinit();
-    const folding = FoldingDecorationProvider{};
-    try margin.render(
-        &doc,
-        root,
-        editor,
-        &host.line_numbers,
-        &host.line_decorations,
-        host.glyphMargin(),
-        null,
-        host.marginDecorations(),
-        &folding,
-        editor.gutterWidth(),
-        editor.textHeight(),
-        null,
-    );
+            var margin = TerminalMargin.init(allocator);
+            defer margin.deinit();
+            const folding = FoldingDecorationProvider{};
+            try margin.render(
+                &doc,
+                root,
+                editor,
+                &host.line_numbers,
+                &host.line_decorations,
+                host.glyphMargin(),
+                null,
+                host.marginDecorations(),
+                &folding,
+                editor.gutterWidth(),
+                editor.textHeight(),
+                null,
+            );
 
-    // Gutter layout: numbers | fold | quick-diff marker.
-    try testing.expectEqual(@as(usize, 7), editor.gutterWidth());
-    try testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
-    try testing.expectEqual(@as(usize, 6), editor.quickDiffCellColumn());
+            // Gutter layout: numbers | fold | quick-diff marker.
+            try testing.expectEqual(@as(usize, 7), editor.gutterWidth());
+            try testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
+            try testing.expectEqual(@as(usize, 6), editor.quickDiffCellColumn());
 
-    try testing.expectEqual(@as(?usize, 10), editor.displayLineNumber(1));
-    try testing.expectEqual(@as(?usize, null), editor.displayLineNumber(2));
-    try testing.expectEqual(@as(?usize, 12), editor.displayLineNumber(3));
+            try testing.expectEqual(@as(?usize, 10), editor.displayLineNumber(1));
+            try testing.expectEqual(@as(?usize, null), editor.displayLineNumber(2));
+            try testing.expectEqual(@as(?usize, 12), editor.displayLineNumber(3));
 
-    const text = try root.textContentAlloc(allocator);
-    defer allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "10") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "12") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "11") == null);
-    try testing.expect(std.mem.indexOf(u8, text, "+") != null);
-}
+            const text = try root.textContentAlloc(allocator);
+            defer allocator.free(text);
+            try testing.expect(std.mem.indexOf(u8, text, "10") != null);
+            try testing.expect(std.mem.indexOf(u8, text, "12") != null);
+            try testing.expect(std.mem.indexOf(u8, text, "11") == null);
+            try testing.expect(std.mem.indexOf(u8, text, "+") != null);
+        }
 
-test "margin: without a map the model line number is painted" {
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a", "test.txt", 20, 3);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try testing.expectEqual(@as(?usize, 1), editor.displayLineNumber(1));
-    try testing.expectEqual(@as(?usize, null), editor.displayLineNumber(2));
+        test "margin: without a map the model line number is painted" {
+            const allocator = testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "a", "test.txt", 20, 3);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try testing.expectEqual(@as(?usize, 1), editor.displayLineNumber(1));
+            try testing.expectEqual(@as(?usize, null), editor.displayLineNumber(2));
 
-    editor.setLineDecorationsWidth(1);
-    try testing.expectEqual(@as(usize, 7), editor.gutterWidth());
-    try testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
-    editor.setLineDecorationsWidth(0);
-    try testing.expectEqual(@as(usize, 6), editor.gutterWidth());
+            editor.setLineDecorationsWidth(1);
+            try testing.expectEqual(@as(usize, 7), editor.gutterWidth());
+            try testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
+            editor.setLineDecorationsWidth(0);
+            try testing.expectEqual(@as(usize, 6), editor.gutterWidth());
+        }
+    };
 }

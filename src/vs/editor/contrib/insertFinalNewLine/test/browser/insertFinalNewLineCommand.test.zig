@@ -1,3 +1,4 @@
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Selection = @import("../../../../common/core/selection.zig").Selection;
 const editor_common = @import("../../../../common/editorCommon.zig");
@@ -55,4 +56,26 @@ test "insert final newline on an empty model" {
     );
     defer if (result) |value| allocator.free(value);
     try ctx.expectValue("\n");
+}
+
+test "Editor: expand line selection and insert final newline" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    var editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    try editor.expandLineSelection();
+    const selection = editor.modelSelection();
+    try std.testing.expectEqual(@as(usize, 1), selection.startLineNumber);
+    try std.testing.expectEqual(@as(usize, 2), selection.endLineNumber);
+    try std.testing.expectEqual(@as(usize, 1), selection.endColumn);
+
+    try @import("../../browser/insertFinalNewLine.zig").insertFinalNewLine(editor);
+    const value = try editor.model.getValue(.TextDefined, false);
+    defer value.deinit();
+    try std.testing.expectEqualStrings("a\nb\n", value.items);
 }

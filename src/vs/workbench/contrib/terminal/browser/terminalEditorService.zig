@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
-const EditorViewFactory = @import("../../../browser/parts/editor/editorPane.zig").EditorViewFactory;
+const TerminalEditorInput = @import("terminalEditorInput.zig").TerminalEditorInput;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const TerminalInstance = @import("./terminalInstance.zig").TerminalInstance;
 
@@ -24,14 +24,20 @@ pub const TerminalEditorService = struct {
 
     /// The terminal resource is represented by TerminalEditorInput. The
     /// caller chooses the editor group (equivalent to the upstream viewColumn).
-    pub fn openEditor(self: *TerminalEditorService, allocator: std.mem.Allocator, io: std.Io, factory: EditorViewFactory, pane: *GroupView, instance: *TerminalInstance) !*Tab {
-        const tab = try Tab.initTerminal(factory, allocator, io, instance);
+    pub fn openEditor(self: *TerminalEditorService, allocator: std.mem.Allocator, pane: *GroupView, instance: *TerminalInstance) !*Tab {
+        const input = try TerminalEditorInput.init(allocator, instance);
+        const dims = pane.contentDimensions();
+        const tab = pane.createPaneAt(input.interface(), .{ .width = dims.width, .height = dims.height }) catch |err| {
+            input.deinit();
+            return err;
+        };
         errdefer tab.deinit();
         try pane.tabs.ensureUnusedCapacity(pane.allocator, 1);
         try self.instances.ensureUnusedCapacity(self.allocator, 1);
         _ = try pane.group.model.openEditor(tab.input, .{ .pinned = true, .active = true });
+        errdefer _ = pane.group.model.closeEditor(tab.input, .UNKNOWN, true) catch {};
         try pane.addTab(tab);
-        tab.terminal_input.?.registerInstance(self);
+        input.registerInstance(self);
         pane.group.service.activateGroup(pane.group);
         return tab;
     }

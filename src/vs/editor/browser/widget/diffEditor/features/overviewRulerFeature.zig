@@ -260,44 +260,48 @@ pub const OverviewRulerFeature = struct {
     }
 };
 
-test "overviewRulerFeature: per-side markers for each change kind" {
-    const allocator = std.testing.allocator;
-    const diff_provider = @import("../../../../common/diff/documentDiffProvider.zig");
-    const lines_original = [_][]const u8{ "a", "b", "c" };
-    const lines_modified = [_][]const u8{ "a", "B", "c", "d" };
-    var provider = diff_provider.LineDiffProvider.init(.advanced);
-    var diff = try provider.computeDiffFromLines(allocator, &lines_original, &lines_modified, .{
-        .ignoreTrimWhitespace = false,
-        .io = std.testing.io,
-        .maxComputationTimeMs = 0,
-        .computeMoves = false,
-    });
-    defer diff_provider.deinitDiff(allocator, &diff);
-    const original = try Editor.createFromText(allocator, std.testing.io, "a\nb\nc", "a.txt", 40, 8);
-    defer {
-        original.deinit();
-        allocator.destroy(original);
-    }
-    const modified = try Editor.createFromText(allocator, std.testing.io, "a\nB\nc\nd", "b.txt", 40, 8);
-    defer {
-        modified.deinit();
-        allocator.destroy(modified);
-    }
-    const mappings = try allocator.alloc(view_model.DiffMapping, diff.changes.len);
-    defer allocator.free(mappings);
-    for (mappings, diff.changes) |*mapping, change| mapping.* = .{ .line_range_mapping = change };
-    var feature: OverviewRulerFeature = undefined;
-    try feature.init(allocator, original, modified);
-    defer feature.deinit(original, modified);
-    try feature.prepareRender(mappings, original, modified, 8);
-    var has_original = false;
-    var has_modified = false;
-    for (feature.currentMarkers().original) |marker| if (marker != null) {
-        has_original = true;
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "overviewRulerFeature: per-side markers for each change kind" {
+            const allocator = std.testing.allocator;
+            const diff_provider = @import("../../../../common/diff/documentDiffProvider.zig");
+            const lines_original = [_][]const u8{ "a", "b", "c" };
+            const lines_modified = [_][]const u8{ "a", "B", "c", "d" };
+            var provider = diff_provider.LineDiffProvider.init(.advanced);
+            var diff = try provider.computeDiffFromLines(allocator, &lines_original, &lines_modified, .{
+                .ignoreTrimWhitespace = false,
+                .io = std.testing.io,
+                .maxComputationTimeMs = 0,
+                .computeMoves = false,
+            });
+            defer diff_provider.deinitDiff(allocator, &diff);
+            const original = try editor_factory.createFromText(allocator, std.testing.io, "a\nb\nc", "a.txt", 40, 8);
+            defer {
+                original.deinit();
+                allocator.destroy(original);
+            }
+            const modified = try editor_factory.createFromText(allocator, std.testing.io, "a\nB\nc\nd", "b.txt", 40, 8);
+            defer {
+                modified.deinit();
+                allocator.destroy(modified);
+            }
+            const mappings = try allocator.alloc(view_model.DiffMapping, diff.changes.len);
+            defer allocator.free(mappings);
+            for (mappings, diff.changes) |*mapping, change| mapping.* = .{ .line_range_mapping = change };
+            var feature: OverviewRulerFeature = undefined;
+            try feature.init(allocator, original, modified);
+            defer feature.deinit(original, modified);
+            try feature.prepareRender(mappings, original, modified, 8);
+            var has_original = false;
+            var has_modified = false;
+            for (feature.currentMarkers().original) |marker| if (marker != null) {
+                has_original = true;
+            };
+            for (feature.currentMarkers().modified) |marker| if (marker != null) {
+                has_modified = true;
+            };
+            try std.testing.expect(has_original);
+            try std.testing.expect(has_modified);
+        }
     };
-    for (feature.currentMarkers().modified) |marker| if (marker != null) {
-        has_modified = true;
-    };
-    try std.testing.expect(has_original);
-    try std.testing.expect(has_modified);
 }

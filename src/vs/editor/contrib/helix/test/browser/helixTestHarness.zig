@@ -1,5 +1,6 @@
 // Test harness for the native Helix engine tests.
 // Native Helix engine tests.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const ui = @import("ui");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -35,7 +36,7 @@ pub const Harness = struct {
         errdefer allocator.destroy(self);
         // The editor reserves one row for its statusline; `height` is the
         // number of visible text rows, matching Helix's inner area.
-        const editor = try Editor.createFromText(allocator, io, text, "test.txt", width, height + 1);
+        const editor = try editor_all.createFromText(allocator, io, text, "test.txt", width, height + 1);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);

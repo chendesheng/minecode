@@ -364,6 +364,18 @@ pub const WordHighlighterHost = struct {
     request_frame: *const fn (context: *anyopaque) void,
 };
 
+pub const session_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(WordHighlighterSession, "wordHighlighterSession");
+
+fn sharedSession(editor: *Editor) ?*WordHighlighterSession {
+    const services = editor.contribution_services orelse return null;
+    const entry = services.get(session_service_id) orelse return null;
+    if (!std.mem.eql(u8, entry.value_type, @typeName(session_service_id.Value))) return null;
+    return switch (entry.value) {
+        .instance => |instance| @ptrCast(@alignCast(instance)),
+        .descriptor => null,
+    };
+}
+
 /// Window-scoped counterpart of WordHighlighter.query and storedDecorationIDs.
 /// The code-editor registry owns membership, including both reusable diff panes.
 pub const WordHighlighterSession = struct {
@@ -514,7 +526,7 @@ pub const WordHighlighter = struct {
             .ranges = .empty,
             .decorations = ArrayList(editorBrowser.Decoration).init(allocator),
             .text_focused = host.has_text_focus(host.context),
-            .session = editor.word_highlight_session,
+            .session = sharedSession(editor),
         };
         errdefer self.ranges.deinit(allocator);
         errdefer self.decorations.deinit();
@@ -863,6 +875,7 @@ pub const WordHighlighterContribution = struct {
     window: ?*WindowQueue = null,
     will_change_listener: usize = undefined,
     did_change_listener: usize = undefined,
+    services_listener: usize = undefined,
 
     pub fn init(
         allocator: Allocator,
@@ -877,6 +890,8 @@ pub const WordHighlighterContribution = struct {
         errdefer editor.on_will_change_model.unlisten(self.will_change_listener);
         self.did_change_listener = try editor.on_did_change_model.listen(self, onDidChangeModel);
         errdefer editor.on_did_change_model.unlisten(self.did_change_listener);
+        self.services_listener = try editor.on_did_change_contribution_services.listen(self, onServicesChanged);
+        errdefer editor.on_did_change_contribution_services.unlisten(self.services_listener);
         try self.createWordHighlighterIfPossible();
         return self;
     }
@@ -964,7 +979,11 @@ pub const WordHighlighterContribution = struct {
         if (self.word_highlighter) |highlighter| highlighter.attachWindow(window);
     }
 
-    pub fn setSession(self: *WordHighlighterContribution, session: ?*WordHighlighterSession) void {
+    fn onServicesChanged(_: void, self: *WordHighlighterContribution) !void {
+        self.setSession(sharedSession(self.editor));
+    }
+
+    fn setSession(self: *WordHighlighterContribution, session: ?*WordHighlighterSession) void {
         const highlighter = self.word_highlighter orelse return;
         if (highlighter.session == session) return;
         if (highlighter.session) |old| old.detach(highlighter);
@@ -999,6 +1018,7 @@ pub const WordHighlighterContribution = struct {
     }
 
     pub fn deinit(self: *WordHighlighterContribution) void {
+        self.editor.on_did_change_contribution_services.unlisten(self.services_listener);
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
         self.disposeWordHighlighter();

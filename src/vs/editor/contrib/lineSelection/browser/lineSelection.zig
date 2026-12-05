@@ -37,6 +37,15 @@ pub const ExpandLineSelectionAction = struct {
         return .{ .context = context, .run_editor = run_editor };
     }
 
+    pub fn forEditor(editor: *ActionEditor) ExpandLineSelectionAction {
+        return init(editor, struct {
+            fn expand(context: *anyopaque) anyerror!void {
+                const target: *ActionEditor = @ptrCast(@alignCast(context));
+                try target.expandLineSelection();
+            }
+        }.expand);
+    }
+
     pub fn run(self: *ExpandLineSelectionAction) !void {
         return self.run_editor(self.context);
     }

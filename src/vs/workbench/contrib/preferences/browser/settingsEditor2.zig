@@ -1326,3 +1326,39 @@ fn addBox(doc: *ui.Document, x: usize, y: usize, width: usize, height: usize, co
     });
     if (doc.root) |root| _ = try root.appendChild(node);
 }
+
+const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+
+pub fn fromTab(tab: *pane_mod.Tab) ?*SettingsEditor2 {
+    if (!std.mem.eql(u8, tab.input.type_id, preferencesEditorInput.SettingsEditor2Input.ID)) return null;
+    return @ptrCast(@alignCast((tab.registered_pane orelse return null).context));
+}
+
+pub fn descriptor(opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening) @import("../../../browser/parts/editor/editorPaneRegistry.zig").Descriptor {
+    return .{ .id = SettingsEditor2.ID, .input_type_id = preferencesEditorInput.SettingsEditor2Input.ID, .context = opening, .create = createTab };
+}
+
+fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
+    const opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening = @ptrCast(@alignCast(context));
+    const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
+    const pane = try SettingsEditor2.init(opening.allocator, settings, opening.window_events);
+    errdefer pane.deinit();
+    var control = pane_mod.RegisteredPane.init(pane);
+    control.focus = struct {
+        fn focus(ctx: *anyopaque) void {
+            const editor: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
+            editor.focusPane();
+        }
+    }.focus;
+    control.set_input_options = setInputOptions;
+    setInputOptions(pane, input);
+    return pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, input, placement.width, placement.height, "Settings", false, control);
+}
+
+fn setInputOptions(context: *anyopaque, input: *EditorInput) void {
+    const pane: *SettingsEditor2 = @ptrCast(@alignCast(context));
+    const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl.?));
+    pane.setOptions(settings.pending_query, settings.pending_target);
+    if (settings.show_defaults) pane.setDefaultSettings(settings.defaults);
+}

@@ -101,6 +101,13 @@ Two dependency rules keep the port testable and honest:
   import anything from `src/`, so both can be tested, benchmarked and reused
   on their own.
 
+The editor composition entry point `src/vs/editor/editor.all.zig` installs the
+built-in contributions for each widget, including detached editors, split
+views and both sides of a diff. The folding contribution follows model and
+language-configuration events, owns its provider requests and window deadline,
+and saves its memento through the widget's contribution registry. The terminal
+margin reads fold state and dispatches clicks through the attached control.
+
 The standalone packages have their own READMEs:
 [`ui/README.md`](../ui/README.md) and
 [`textmate/README.md`](../textmate/README.md).
@@ -2827,6 +2834,17 @@ a palette item.
   selections.
 
 ## Editor groups, tabs, and sessions
+
+- The window owns one editor pane registry. The Search Editor, terminal,
+  image preview, multi-diff, Settings and extension detail contributions
+  register their factories against their editor input type IDs. Groups use
+  the same registry when splitting and restoring supported inputs. Image
+  previews receive the window completion queue for asynchronous opens and use
+  synchronous loading on restore. The multi-diff contribution binds its
+  restored source after mounting and owns the file-list, control and document
+  subscriptions. Preferences retains its singleton input across pane lifetimes.
+  An extension detail pane owns its input. Its label icon comes from the input
+  and resolves through the product icon theme.
 
 - The workbench editor-group model is ported at
   `src/vs/workbench/common/editor/editorGroupModel.zig` with an

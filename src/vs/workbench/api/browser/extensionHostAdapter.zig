@@ -6,6 +6,8 @@
 // surface Node extensions call back into, and the typed-text path
 // through the `type` command.
 
+const smart_selection = @import("../../../editor/contrib/smartSelect/browser/smartSelect.zig");
+const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const build_options = @import("build_options");
@@ -2447,7 +2449,8 @@ pub const Extensions = struct {
             for (pane.tabs.items) |tab| {
                 if (tab.isImage() or tab.terminalInstance() != null) continue;
                 if (tab.multi_diff) |multi| {
-                    for (multi.input.entries) |entry| {
+                    for (0..multi.vtable.count(multi.context)) |entry_index| {
+                        const entry = multi.vtable.entry(multi.context, entry_index);
                         for ([_]?@import("../../../editor/browser/widget/multiDiffEditor/model.zig").DiffItemSource{ entry.item.original, entry.item.modified }) |source| {
                             if (source) |side| if (side.textModel) |document| try documents.append(self.allocator, document);
                         }
@@ -2902,21 +2905,22 @@ fn selectionLines(editor: *Editor, object: ?std.json.ObjectMap) ![]usize {
 }
 
 fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json.Value) !bool {
+    const controller = folding.FoldingController.get(editor) orelse return false;
     if (args.len == 0) {
         if (std.mem.eql(u8, command, "editor.foldAll")) {
-            try editor.foldAll();
+            try controller.foldAll();
             return true;
         }
         if (std.mem.eql(u8, command, "editor.unfoldAll")) {
-            try editor.unfoldAll();
+            try controller.unfoldAll();
             return true;
         }
         if (std.mem.eql(u8, command, "editor.createFoldingRangeFromSelection")) {
-            try editor.createFoldingRangeFromSelection();
+            try controller.createFoldingRangeFromSelection();
             return true;
         }
         if (std.mem.eql(u8, command, "editor.removeManualFoldingRanges")) {
-            try editor.removeManualFoldingRanges();
+            try controller.removeManualFoldingRanges();
             return true;
         }
     }
@@ -2932,23 +2936,23 @@ fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json
     defer editor.allocator.free(lines);
 
     if (std.mem.eql(u8, command, "editor.fold")) {
-        try editor.foldLines(lines, levels, direction);
+        try controller.foldLines(lines, levels, direction);
     } else if (std.mem.eql(u8, command, "editor.unfold")) {
-        try editor.unfoldLines(lines, levels, direction);
+        try controller.unfoldLines(lines, levels, direction);
     } else if (std.mem.eql(u8, command, "editor.toggleFold")) {
-        try editor.toggleFoldLines(lines, levels orelse 1);
+        try controller.toggleFoldLines(lines, levels orelse 1);
     } else if (std.mem.eql(u8, command, "editor.foldRecursively")) {
-        try editor.foldLines(lines, std.math.maxInt(usize), .down);
+        try controller.foldLines(lines, std.math.maxInt(usize), .down);
     } else if (std.mem.eql(u8, command, "editor.unfoldRecursively")) {
-        try editor.unfoldLines(lines, std.math.maxInt(usize), .down);
+        try controller.unfoldLines(lines, std.math.maxInt(usize), .down);
     } else if (std.mem.eql(u8, command, "editor.foldAll")) {
-        try editor.foldAll();
+        try controller.foldAll();
     } else if (std.mem.eql(u8, command, "editor.unfoldAll")) {
-        try editor.unfoldAll();
+        try controller.unfoldAll();
     } else if (std.mem.eql(u8, command, "editor.createFoldingRangeFromSelection")) {
-        try editor.createFoldingRangeFromSelection();
+        try controller.createFoldingRangeFromSelection();
     } else if (std.mem.eql(u8, command, "editor.removeManualFoldingRanges")) {
-        try editor.removeManualFoldingRanges();
+        try controller.removeManualFoldingRanges();
     } else {
         return false;
     }
@@ -6086,7 +6090,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try owned.save();
 
             // A live editor outside this pane must keep its own listeners.
-            var stale = try Editor.createFromText(allocator, io, "beta", "stale.txt", 40, 9);
+            var stale = try editor_all.createFromText(allocator, io, "beta", "stale.txt", 40, 9);
             defer {
                 stale.deinit();
                 allocator.destroy(stale);
@@ -6128,7 +6132,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: insert-mode Backspace and Delete run the core editor commands" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
+            var editor = try editor_all.createFromText(allocator, io, "abc", "test.zig", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -6373,20 +6377,20 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // moves, then its nested ranges participate in expand/shrink.
             const selection_editor = workbench.activeTab().?.editor;
             try selection_editor.setCursorPosition(Position.init(2, 4));
-            try selection_editor.growSelection(true);
-            try std.testing.expect(selection_editor.smart_select.pending != null);
+            try smart_selection.growSelection(selection_editor, true);
+            try std.testing.expect(selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null);
             try selection_editor.setCursorPosition(Position.init(1, 1));
-            try std.testing.expect(selection_editor.smart_select.pending == null);
+            try std.testing.expect(selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending == null);
             try selection_editor.setCursorPosition(Position.init(2, 4));
             var expanded_line = false;
             for (0..4) |_| {
-                try selection_editor.growSelection(true);
+                try smart_selection.growSelection(selection_editor, true);
                 const selection_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-                while (selection_editor.smart_select.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
+                while (selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
                     _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                     time_compat.sleepMillis(std.testing.io, 5);
                 }
-                try std.testing.expect(selection_editor.smart_select.pending == null);
+                try std.testing.expect(selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending == null);
                 const selections = try selection_editor.getModelSelections();
                 defer allocator.free(selections);
                 if (selections[0].startLineNumber == 2 and selections[0].startColumn == 1 and selections[0].endColumn == model.getLineMaxColumn(2)) {
@@ -6395,7 +6399,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             }
             try std.testing.expect(expanded_line);
-            try selection_editor.growSelection(false);
+            try smart_selection.growSelection(selection_editor, false);
             const shrunk = try selection_editor.getModelSelections();
             defer allocator.free(shrunk);
             try std.testing.expect(shrunk[0].startColumn > 1 or shrunk[0].endColumn < model.getLineMaxColumn(2));
@@ -6403,24 +6407,24 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Syntax ranges replace the indent fallback, drive the gutter and
             // refresh when the provider's change event arrives.
             const folding_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (selection_editor.folding.regionStartingAt(2) == null and time_compat.milliTimestamp(std.testing.io) < folding_deadline) {
+            while (folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(2) == null and time_compat.milliTimestamp(std.testing.io) < folding_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expect(selection_editor.folding.regionStartingAt(2) != null);
+            try std.testing.expect(folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(2) != null);
             try selection_editor.setCursorPosition(Position.init(2, 1));
-            try selection_editor.foldAtCursor();
+            try folding.FoldingController.get(selection_editor).?.foldAtCursor();
             try std.testing.expect(!selection_editor.isModelLineVisible(3));
-            try selection_editor.unfoldAtCursor();
+            try folding.FoldingController.get(selection_editor).?.unfoldAtCursor();
             try std.testing.expect(selection_editor.isModelLineVisible(3));
             try extension_host.host.executeContributedCommand("fixture.changeFoldingRanges", &.{});
             const refresh_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (selection_editor.folding.regionStartingAt(2) != null and time_compat.milliTimestamp(std.testing.io) < refresh_deadline) {
+            while (folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(2) != null and time_compat.milliTimestamp(std.testing.io) < refresh_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
-            try std.testing.expect(selection_editor.folding.regionStartingAt(2) == null);
-            try std.testing.expect(selection_editor.folding.regionStartingAt(1) != null);
+            try std.testing.expect(folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(2) == null);
+            try std.testing.expect(folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(1) != null);
 
             const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
             try std.testing.expect(selection_editor.parameter_hints_available);
@@ -7316,12 +7320,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
             const inlay = editor.getInstantiatedContribution(InlayController).?;
             const features_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while ((!model.hasCompleteSemanticTokens() or inlay.parts.len == 0 or editor.folding.regionStartingAt(1) == null) and time_compat.milliTimestamp(std.testing.io) < features_deadline) {
+            while ((!model.hasCompleteSemanticTokens() or inlay.parts.len == 0 or folding.FoldingController.get(editor).?.state.?.regionStartingAt(1) == null) and time_compat.milliTimestamp(std.testing.io) < features_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             try std.testing.expect(model.hasCompleteSemanticTokens() and model.hasSomeSemanticTokens());
-            try std.testing.expect(inlay.parts.len > 0 and editor.folding.regionStartingAt(1) != null);
+            try std.testing.expect(inlay.parts.len > 0 and folding.FoldingController.get(editor).?.state.?.regionStartingAt(1) != null);
             try std.testing.expect(std.mem.indexOf(u8, (try editor.viewLineData(1)).content, "value:") != null);
             const MockLanguageResults = struct {
                 semantic: ?@import("../../../editor/common/languages.zig").SemanticTokensResult = null,
@@ -7373,9 +7377,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Mock resolved hint", language_results.resolved.?.tooltip.?);
 
             try editor.setCursorPosition(Position.init(1, 2));
-            try editor.growSelection(true);
+            try smart_selection.growSelection(editor, true);
             const selection_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (editor.smart_select.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
+            while (editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
@@ -8523,16 +8527,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(probe.symbol orelse false);
 
             try editor.setCursorPosition(method);
-            try editor.growSelection(true);
+            try smart_selection.growSelection(editor, true);
             const selection_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-            while (editor.smart_select.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
+            while (editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             const selections = try editor.getModelSelections();
             defer allocator.free(selections);
             try std.testing.expect(!selections[0].isEmpty());
-            try std.testing.expect(editor.folding.regionStartingAt(range_declaration.lineNumber) != null);
+            try std.testing.expect(folding.FoldingController.get(editor).?.state.?.regionStartingAt(range_declaration.lineNumber) != null);
 
             try editor.setCursorPosition(Position.init(literal_call.lineNumber, literal_call.column + "Range.init(1,".len));
             try workbench.commands.execute("editor.action.triggerParameterHints");
@@ -8905,23 +8909,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         if (!range_semantic.ready) range_request.dispose();
                         try std.testing.expect(range_semantic.ready and range_semantic.has_tokens);
                         try selection_editor.setCursorPosition(Position.init(3, 32));
-                        try selection_editor.growSelection(true);
-                        try std.testing.expect(selection_editor.smart_select.pending != null);
+                        try smart_selection.growSelection(selection_editor, true);
+                        try std.testing.expect(selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null);
                         const selection_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-                        while (selection_editor.smart_select.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
+                        while (selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                             time_compat.sleepMillis(std.testing.io, 10);
                         }
-                        try std.testing.expect(selection_editor.smart_select.pending == null);
+                        try std.testing.expect(selection_editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending == null);
                         const selection = try selection_editor.getModelSelections();
                         defer allocator.free(selection);
                         try std.testing.expect(!selection[0].isEmpty());
                         const folding_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
-                        while (selection_editor.folding.regionStartingAt(4) == null and time_compat.milliTimestamp(std.testing.io) < folding_deadline) {
+                        while (folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(4) == null and time_compat.milliTimestamp(std.testing.io) < folding_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
                             time_compat.sleepMillis(std.testing.io, 10);
                         }
-                        try std.testing.expect(selection_editor.folding.regionStartingAt(4) != null);
+                        try std.testing.expect(folding.FoldingController.get(selection_editor).?.state.?.regionStartingAt(4) != null);
                         const ParameterHintsController = @import("../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
                         try selection_editor.setCursorPosition(Position.init(9, 35));
                         try workbench.commands.execute("editor.action.triggerParameterHints");
@@ -9402,7 +9406,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: showDocument applies a line selection" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try Editor.createFromText(allocator, io, "alpha\nbeta\n", "selection.txt", 40, 8);
+            var editor = try editor_all.createFromText(allocator, io, "alpha\nbeta\n", "selection.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -9418,7 +9422,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "Extensions: editorScroll, revealLine and cursorMove command arguments" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
+            var editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "test.txt", 40, 6);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);

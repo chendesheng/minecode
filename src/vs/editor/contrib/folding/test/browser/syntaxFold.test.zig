@@ -80,3 +80,162 @@ test "Syntax folding: Limit by nesting level" {
         }
     }
 }
+
+const editor_all = @import("../../../../editor.all.zig");
+const folding = @import("../../browser/folding.zig");
+const Position = @import("../../../../common/core/position.zig").Position;
+const Selection = @import("../../../../common/core/selection.zig").Selection;
+const window_dispatch = @import("../../../../../base/common/windowDispatch.zig");
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+
+test "Editor: folding survives an edit on the folded start line" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    var editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "class A {\n  void f() {\n    x();\n  }\n}",
+        "test.zig",
+        40,
+        10,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    try std.testing.expect(try editor.toggleFoldAtViewLine(1));
+    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
+
+    try editor.setCursorPosition(Position.init(1, 10));
+    try editor.insertText("!");
+    editor.refreshFoldingIfDirty();
+
+    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
+    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("class A {!", line.items);
+}
+
+test "Editor: folding hides a region and unfolds it again" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    var editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "class A {\n  void f() {\n    x();\n  }\n}",
+        "test.zig",
+        40,
+        10,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    editor.refreshFoldingIfDirty();
+    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
+    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
+
+    // A caret inside the region is moved to the line before the hidden range.
+    try editor.setCursorPosition(Position.init(3, 1));
+    try std.testing.expect(try editor.toggleFoldAtViewLine(1));
+    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
+    try std.testing.expectEqual(@as(usize, 2), editor.viewLineCount());
+    try std.testing.expectEqual(@as(usize, 5), editor.modelLineNumber(2));
+    try std.testing.expectEqual(Position.init(1, 1), editor.modelCursorPosition());
+
+    try editor.moveDown(false);
+    try std.testing.expectEqual(@as(usize, 5), editor.modelCursorPosition().lineNumber);
+    try editor.moveUp(false);
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+
+    try folding.FoldingController.get(editor).?.unfoldAll();
+    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
+    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
+}
+
+test "Editor: folding is scheduled with the upstream debounce" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "class A {\n  void f() {\n    x();\n  }\n}",
+        "test.zig",
+        40,
+        10,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    var window = window_dispatch.Queue{ .io = std.testing.io };
+    editor.attachWindow(&window);
+    const now = time_compat.milliTimestamp(std.testing.io);
+    // Re-arm with a known "now" so a slow create cannot already have passed
+    // the initial 200 ms deadline.
+    folding.FoldingController.get(editor).?.triggerFoldingUpdate(now);
+    try std.testing.expect(folding.FoldingController.get(editor).?.folding_dirty);
+    try std.testing.expectEqual(folding.FoldState.none, editor.foldStateAtModelLine(1));
+    _ = window.dispatch(now);
+    try std.testing.expect(folding.FoldingController.get(editor).?.folding_dirty);
+    while (window.nextTimeout(now + 200, 1) == 0) _ = window.dispatch(now + 200);
+    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
+    try std.testing.expect(!folding.FoldingController.get(editor).?.folding_dirty);
+    try std.testing.expect(folding.FoldingController.get(editor).?.folding_task.at == null);
+}
+
+test "Editor: manual fold ranges are created and removed" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "class A {\n  void f() {\n    x();\n  }\n}",
+        "test.zig",
+        40,
+        10,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    editor.refreshFoldingIfDirty();
+    try editor.setSelections(&[_]Selection{Selection.init(1, 1, 4, 1)});
+    try folding.FoldingController.get(editor).?.createFoldingRangeFromSelection();
+    try std.testing.expectEqual(folding.FoldState.collapsed, editor.foldStateAtModelLine(1));
+    const folded_count = editor.viewLineCount();
+    try std.testing.expect(folded_count < 5);
+
+    try editor.setSelections(&[_]Selection{Selection.init(1, 1, 1, 1)});
+    try folding.FoldingController.get(editor).?.removeManualFoldingRanges();
+    try std.testing.expectEqual(folding.FoldState.expanded, editor.foldStateAtModelLine(1));
+    try std.testing.expectEqual(@as(usize, 5), editor.viewLineCount());
+}
+
+test "folding rebinds the current language configuration and cancels on model detach" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "a\n  b", "file.txt", 40, 10);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    var window = window_dispatch.Queue{ .io = std.testing.io };
+    editor.attachWindow(&window);
+    const contribution = folding.FoldingController.get(editor).?;
+    editor.refreshFoldingIfDirty();
+    var config = std.mem.zeroes(@import("../../../../common/languages/languageConfiguration.zig").LanguageConfiguration);
+    config.folding = .{ .offSide = true, .markers = null };
+    try editor.language_service.registerLanguageConfiguration(editor.languageId(), config);
+    try std.testing.expectEqual(true, contribution.foldingRules().offSide.?);
+    try std.testing.expect(contribution.folding_task.at != null);
+
+    try editor.setModel(null);
+    try std.testing.expect(contribution.state == null);
+    try std.testing.expect(contribution.folding_task.at == null);
+}

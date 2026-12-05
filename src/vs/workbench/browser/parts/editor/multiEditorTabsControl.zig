@@ -266,20 +266,18 @@ pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColor
         .dirty = tab.input.isDirty(),
         .closeable = close_visible and !tab.input.hasCapability(editor.EditorInputCapabilities.CannotClose),
     };
-    if (tab.search_editor_input != null) {
+    if (tab.input.getIcon()) |icon| {
         info.file_name = "";
-        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.search, "F"));
-        info.icon_fg = if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 };
-    } else if (tab.extension_input != null) {
-        info.file_name = "";
-        info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.extensions, "X"));
-        info.icon_fg = if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 };
+        info.icon_text = resolvedIconText(palette, icon);
+        info.icon_fg = if (tab.text_editor_header != null)
+            if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 }
+        else if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 };
     } else if (tab.markdown_panel != null) {
         // Upstream's webview tab uses the markdown preview icon asset.
         info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.openPreview, "◫"));
         info.icon_fg = if (palette) |colors| colors.color("tab.activeForeground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
-    } else if (tab.terminal_input != null) {
+    } else if (tab.terminal_control != null) {
         info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.terminal, "❯"));
         info.icon_fg = .{ .r = 204, .g = 204, .b = 204 };
@@ -954,7 +952,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     }
     const active_tab = pane.activeTab();
     const title_action: ?TitleAction = if (active_tab) |tab| blk: {
-        if (tab.terminal_input != null) {
+        if (tab.terminal_control != null) {
             const add = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
             const chevron = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
             break :blk .{
@@ -962,7 +960,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
                 .hovered = options.title_hovered,
             };
         }
-        if (tab.search_editor_input != null) break :blk .{
+        if (tab.text_editor_header != null) break :blk .{
             .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.refresh, "↻")),
             .hovered = options.title_hovered,
         };
@@ -1061,7 +1059,7 @@ fn computeTabLabels(scratch: std.mem.Allocator, pane: *GroupView, ordered: []con
 
 fn tabDescription(scratch: std.mem.Allocator, tab: *const Tab, verbosity: editor.Verbosity, workspace: *const Workspace) !?[]const u8 {
     if (tab.input.getDescription(verbosity)) |description| return description;
-    if (tab.search_editor_input != null or tab.markdown_panel != null or tab.terminal_input != null) return null;
+    if (tab.text_editor_header != null or tab.markdown_panel != null or tab.terminal_control != null) return null;
     return resource_input.getDescription(scratch, tab.editor.path, verbosity, workspace);
 }
 

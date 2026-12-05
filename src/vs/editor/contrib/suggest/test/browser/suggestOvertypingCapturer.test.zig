@@ -1,8 +1,8 @@
 // Port of selected cases from
 // `src/vs/editor/contrib/suggest/test/browser/suggestOvertypingCapturer.test.ts`.
 
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
-const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Range = @import("../../../../common/core/range.zig").Range;
 const Selection = @import("../../../../common/core/selection.zig").Selection;
 const OvertypingCapturer = @import("../../browser/suggestOvertypingCapturer.zig").OvertypingCapturer;
@@ -10,7 +10,7 @@ const OvertypingCapturer = @import("../../browser/suggestOvertypingCapturer.zig"
 test "OvertypingCapturer: records selected text before typing" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello\nworld", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hello\nworld", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -34,7 +34,7 @@ test "OvertypingCapturer: records selected text before typing" {
 test "OvertypingCapturer: reversed selection captures the normalized range" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello\nworld", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hello\nworld", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -56,7 +56,7 @@ test "OvertypingCapturer: reversed selection captures the normalized range" {
 test "OvertypingCapturer: locked capture and empty selection clear" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);

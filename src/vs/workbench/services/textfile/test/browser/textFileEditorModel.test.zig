@@ -5,6 +5,7 @@
 // owns file resolution results, encoding, save participants, the asynchronous
 // save queue, reload and the working-copy projection. These tests exercise
 // the same transitions as the ported editor tests they replace.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const editor_mod = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
@@ -42,7 +43,7 @@ test "TextFileEditorModel tracks loaded content, dirty state and saves" {
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -106,7 +107,7 @@ test "TextFileEditorModel preserves CRLF and BOM encodings across save" {
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -135,7 +136,7 @@ test "TextFileEditorModel changing the encoding controls the next save" {
     var text_files = TextFileService.init(allocator, &disk);
     defer text_files.deinit();
 
-    const editor = try Editor.createFromText(allocator, io, "hi", path, 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hi", path, 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -175,7 +176,7 @@ test "TextFileEditorModel reopening a missing file loads empty and creates it on
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -228,7 +229,7 @@ test "TextFileEditorModel runs save participants before the snapshot" {
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -294,7 +295,7 @@ test "TextFileEditorModel cancellation of a suspended save does not write the sn
     var probe: Probe = .{};
     try text_files.addDocumentSaveParticipant(.{ .context = &probe, .participate = Probe.participant });
 
-    const editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hello", path, 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -345,7 +346,7 @@ test "TextFileEditorModel queues a follow-up save requested while a disk write i
     var text_files = TextFileService.init(allocator, &disk);
     defer text_files.deinit();
 
-    const editor = try Editor.createFromText(allocator, io, "hello", path, 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "hello", path, 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -410,7 +411,7 @@ test "TextFileEditorModel supports soft and hard revert" {
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
     };
-    const editor = try Editor.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
+    const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -454,7 +455,7 @@ test "TextFileEditorModel: working copy reference survives closing one of its sh
     const WorkingCopyService = @import("../../../workingCopy/common/workingCopyService.zig").WorkingCopyService;
     var service = WorkingCopyService.init(allocator);
     defer service.deinit();
-    const first = try Editor.createFromText(allocator, testing.io, "original", "a.txt", 40, 8);
+    const first = try editor_all.createFromText(allocator, testing.io, "original", "a.txt", 40, 8);
     const second = try Editor.createViewFromEditor(first, 40, 8);
     defer {
         second.deinit();

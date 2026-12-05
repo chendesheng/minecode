@@ -7,6 +7,7 @@
 // tabs that were never shown, while the view/widget instances stay stable for
 // the lifetime of the tab (unlike re-creating them on every switch).
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -24,7 +25,41 @@ const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").Fi
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 pub const DiffView = @import("./textDiffEditor.zig").DiffView;
-pub const MultiDiffPane = @import("../../../contrib/multiDiffEditor/browser/multiDiffEditor.zig").MultiDiffEditor;
+pub const MultiDiffControl = struct {
+    context: *anyopaque,
+    widget: *@import("../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget,
+    resources_changed: *@import("../../../../base/common/event.zig").Emitter(void),
+    documents_changed: *@import("../../../../base/common/event.zig").Emitter(void),
+    source_uri: []const u8,
+    title: @import("editorTitleControl.zig").MultiDiffView,
+    file_list: editor_common.IMultiDiffEditorFileListHost,
+    vtable: *const VTable,
+
+    pub const Entry = struct {
+        item: *@import("../../../../editor/browser/widget/multiDiffEditor/model.zig").IDocumentDiffItem,
+        original: ?@import("textDiffEditor.zig").SideInput,
+        modified: ?@import("textDiffEditor.zig").SideInput,
+    };
+    pub const VTable = struct {
+        count: *const fn (*anyopaque) usize,
+        entry: *const fn (*anyopaque, usize) Entry,
+        detach: *const fn (*anyopaque) void,
+        cursor: *const fn (*anyopaque) ?Cell,
+        paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+        layout: *const fn (*anyopaque, usize, usize) void,
+        set_theme_colors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
+        pointer_at: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
+        focus: *const fn (*anyopaque) anyerror!void,
+        set_focused: *const fn (*anyopaque, bool) anyerror!void,
+        focus_tab_edge: *const fn (*anyopaque, ui.dom.FocusDirection) anyerror!bool,
+        dispatch_tab_focus: *const fn (*anyopaque, *ui.KeyEvent, ui.dom.FocusDirection) anyerror!bool,
+        dispatch_key: *const fn (*anyopaque, *ui.KeyEvent) anyerror!bool,
+        dispatch_mouse: *const fn (*anyopaque, *ui.MouseEvent) anyerror!bool,
+        compute_editor_view_state: *const fn (*anyopaque, std.mem.Allocator) anyerror![]u8,
+        restore_editor_view_state: *const fn (*anyopaque, []const u8) anyerror!void,
+        destroy: *const fn (*anyopaque) void,
+    };
+};
 pub const DiffWidget = @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
 const FindController = @import("../../../../editor/contrib/find/browser/findController.zig").FindController;
 const word_character_classifier = @import("../../../../editor/common/core/wordCharacterClassifier.zig");
@@ -53,23 +88,22 @@ const completion = @import("../../../../editor/common/languages/completion.zig")
 const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const groups = @import("../../../services/editor/common/editorGroupsService.zig");
-const markdown_preview_mod = @import("../../../contrib/markdown/browser/markdownPreview.zig");
-const MarkdownPreview = markdown_preview_mod.MarkdownPreview;
-const MarkdownPreviewConfig = @import("../../../common/editor/markdownPreviewConfig.zig").MarkdownPreviewConfig;
 const StickyScrollHost = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
 const StickyScrollController = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
-const ExtensionEditor = @import("../../../contrib/extensions/browser/extensionEditor.zig").ExtensionEditor;
-const SettingsEditorPane = @import("../../../contrib/preferences/browser/settingsEditor2.zig").SettingsEditor2;
-const SettingsEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig").SettingsEditor2Input;
-const ExtensionsInput = @import("../../../contrib/extensions/common/extensionsInput.zig").ExtensionsInput;
-const ExtensionsWorkbenchService = @import("../../../contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
-const ImagePreviewPane = @import("../../../contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane;
-const ImagePreviewEditorInput = @import("../../../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
-
-const SearchEditorInput = @import("../../../contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
-const TerminalEditorInput = @import("../../../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput;
-const TerminalInstance = @import("../../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
-const terminal_editor = @import("../../../contrib/terminal/browser/terminalEditor.zig");
+pub const TextEditorHeader = struct {
+    context: *anyopaque,
+    rows: *const fn (*anyopaque) usize,
+    focused: *const fn (*anyopaque) bool,
+    configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
+    dispose: *const fn (*anyopaque) void,
+};
+pub const TerminalControl = struct {
+    instance: *anyopaque,
+    layout: *const fn (*anyopaque, usize, usize) void,
+    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    cursor: *const fn (*anyopaque, usize, usize) ?Cell,
+    release_input: *const fn (*EditorInput) void,
+};
 
 /// EditorMemento from editorPane.ts. The terminal keeps open pane controls
 /// alive until close; shutdown captures their view state into a bounded
@@ -146,26 +180,16 @@ pub const RestoredEditorPanes = struct {
     diff_options: @import("textDiffEditor.zig").Options = .{},
     editor_view_states: []const groups.SerializedEditorViewState = &.{},
     share_view_state: bool = false,
-    create_multi_diff: ?struct {
-        context: *anyopaque,
-        run: *const fn (*anyopaque, *@import("../../../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput, usize, usize) anyerror!*Tab,
-    } = null,
+    registry: *@import("editorPaneRegistry.zig").Registry,
     on_restore: ?struct { context: *anyopaque, run: *const fn (*anyopaque, *Tab) anyerror!void } = null,
 
     pub fn createPane(self: RestoredEditorPanes, allocator: Allocator, input: *EditorInput) !?*Tab {
-        if (std.mem.eql(u8, input.type_id, ImagePreviewEditorInput.ID)) {
-            return try Tab.initImageFromInput(self.view_factory, allocator, self.io, imageHandleFrom(@ptrCast(@alignCast(input.impl.?))), self.width, self.height, self.images, null);
+        if (self.registry.getEditorPane(input.type_id)) |descriptor| {
+            return try descriptor.createPane(input, .{ .width = self.width, .height = self.height, .restoring = true, .preserve_focus = true });
         }
         if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff_input| {
             const diff = try DiffView.createFromInput(self.view_factory, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
             return try Tab.initDiff(allocator, diff);
-        }
-        if (@import("../../../contrib/multiDiffEditor/browser/multiDiffEditorInput.zig").MultiDiffEditorInput.is(input)) |multi| {
-            const callback = self.create_multi_diff orelse return null;
-            const tab = try callback.run(callback.context, multi, self.width, self.height);
-            // The new pane retained the deserialized input.
-            multi.destroy();
-            return tab;
         }
         if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return null;
         const tab = try Tab.initFromInput(self.view_factory, allocator, @ptrCast(@alignCast(input.impl.?)));
@@ -192,9 +216,8 @@ pub const RestoredEditorPanes = struct {
             if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try diff.restoreEditorViewState(state);
         }
         if (tab.multi_diff) |multi| {
-            const resource = try multi.viewStateResource(tab.allocator);
-            defer tab.allocator.free(resource);
-            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try multi.restoreEditorViewState(state);
+            const resource = multi.source_uri;
+            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try multi.vtable.restore_editor_view_state(multi.context, state);
         } else try self.history.add(tab.editor.path);
     }
 };
@@ -205,35 +228,86 @@ pub const SettingsJsonRendererHandle = struct {
     deinit: *const fn (*anyopaque) void,
 };
 
-/// Type-erased image preview input for the editor service. The media-preview
-/// contribution owns the concrete input; the service uses this handle to open,
-/// find and dispose it without importing the contribution.
-pub const ImageInput = struct {
-    allocator: Allocator,
+/// Handle returned by a contribution's resource input factory. The tab
+/// consumes it on a successful mount. Copying creates an independent input
+/// for the target group.
+pub const ResourceInput = struct {
     base: *@import("../../../common/editor/editorInput.zig").EditorInput,
     context: *anyopaque,
     path: []const u8,
     dispose: *const fn (*anyopaque) void,
+    create: *const fn (Allocator, []const u8) anyerror!ResourceInput,
 };
 
-pub fn imageHandleFrom(input: *ImagePreviewEditorInput) ImageInput {
-    return .{
-        .allocator = input.allocator,
-        .base = &input.base,
-        .context = input,
-        .path = input.path,
-        .dispose = disposeImageInput,
-    };
-}
+pub const ImageControl = struct {
+    context: *anyopaque,
+    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    pointer: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
+    layout: *const fn (*anyopaque, usize, usize) anyerror!void,
+    theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
+    focus: *const fn (*anyopaque) void,
+    redraw: *const fn (*anyopaque) void,
+    reload: *const fn (*anyopaque) void,
+    invalidate: *const fn (*anyopaque) void,
+    destroy: *const fn (*anyopaque) void,
+};
 
-pub fn createImageInput(allocator: Allocator, path: []const u8) !ImageInput {
-    return imageHandleFrom(try ImagePreviewEditorInput.init(allocator, path));
-}
+/// Native rendering and invalidation hooks for the Markdown preview.
+pub const PreviewSurface = struct {
+    context: *anyopaque,
+    destroy: *const fn (*anyopaque) void,
+    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    pointer_at: *const fn (*anyopaque, usize, usize) anyerror!?ui.Pointer,
+    resize: *const fn (*anyopaque, usize, usize) anyerror!void,
+    invalidate_images: *const fn (*anyopaque) void,
+    set_async_io: *const fn (*anyopaque, Io) void,
+    resource_changed: *const fn (*anyopaque, []const u8) void,
+};
 
-fn disposeImageInput(context: *anyopaque) void {
-    const input: *ImagePreviewEditorInput = @ptrCast(@alignCast(context));
-    input.deinit();
-}
+/// A contribution supplies its native pane and may retain ownership of its
+/// input. The tab releases pane-owned inputs after disposing the native view.
+pub const RegisteredPane = struct {
+    context: *anyopaque,
+    /// Control exposed by the pane in place of the tab's text editor.
+    editor_control: ?*anyopaque = null,
+    paint: *const fn (*anyopaque, *ui.Frame, usize, usize, usize, usize) anyerror!void,
+    pointer: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
+    theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
+    destroy: *const fn (*anyopaque) void,
+    release_input: ?*const fn (*EditorInput) void = null,
+    focus: ?*const fn (*anyopaque) void = null,
+    set_input_options: ?*const fn (*anyopaque, *EditorInput) void = null,
+    key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
+    mouse: *const fn (*anyopaque, *const ui.MouseEvent) anyerror!bool,
+
+    pub fn init(pane: anytype) RegisteredPane {
+        const T = @TypeOf(pane);
+        const Adapter = struct {
+            fn get(context: *anyopaque) T {
+                return @ptrCast(@alignCast(context));
+            }
+            fn paint(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+                try get(context).paint(frame, x, y, w, h);
+            }
+            fn pointer(context: *anyopaque, x: usize, y: usize) !ui.Pointer {
+                return (try get(context).pointerAt(x, y)) orelse .default;
+            }
+            fn theme(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
+                get(context).setThemeColors(palette);
+            }
+            fn destroy(context: *anyopaque) void {
+                get(context).deinit();
+            }
+            fn key(context: *anyopaque, event: *const ui.KeyEvent) !bool {
+                return get(context).handleKey(event);
+            }
+            fn mouse(context: *anyopaque, event: *const ui.MouseEvent) !bool {
+                return get(context).handleMouse(event);
+            }
+        };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse };
+    }
+};
 
 pub const Tab = struct {
     allocator: Allocator,
@@ -245,6 +319,7 @@ pub const Tab = struct {
     /// File input for a normal tab; null for a diff tab.
     file_input: ?*FileEditorInput,
     text_resource_input: ?*TextResourceEditorInput = null,
+    pane_id: ?[]const u8 = null,
     /// The group-model input (a `FileEditorInput` or a `DiffEditorInput`).
     input: *EditorInput,
     controllers: ?*Controllers = null,
@@ -264,12 +339,12 @@ pub const Tab = struct {
     sticky_definition_host: ?StickyDefinitionHost = null,
     marker_navigation_services: ?MarkerNavigationServices = null,
     diff: ?*DiffView = null,
-    multi_diff: ?*MultiDiffPane = null,
+    multi_diff: ?MultiDiffControl = null,
     multi_diff_listener: ?usize = null,
     multi_diff_resources_listener: ?usize = null,
     multi_diff_documents_listener: ?usize = null,
     control_change_service: ?*groups.EditorGroupsService = null,
-    markdown_preview: ?*MarkdownPreview = null,
+    markdown_preview: ?PreviewSurface = null,
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
     // Dynamic previews are singleton webview inputs. In-place previews keep
     // the file input so edits, dirty state and undo survive switching back.
@@ -282,16 +357,13 @@ pub const Tab = struct {
         source_group: u32,
     } = null,
     /// Image preview pane; also marks this as an image tab.
-    image_preview: ?*ImagePreviewPane = null,
-    image_input: ?*ImagePreviewEditorInput = null,
-    extension_editor: ?*ExtensionEditor = null,
-    extension_input: ?*ExtensionsInput = null,
-    settings_editor: ?*SettingsEditorPane = null,
+    image_preview: ?ImageControl = null,
+    image_input: ?ResourceInput = null,
+    registered_pane: ?RegisteredPane = null,
     /// Contribution-owned JSON settings renderer attached to the editor.
     settings_json_renderer: ?SettingsJsonRendererHandle = null,
-    settings_input: ?*SettingsEditorInput = null,
-    terminal_input: ?*TerminalEditorInput = null,
-    search_editor_input: ?*SearchEditorInput = null,
+    terminal_control: ?TerminalControl = null,
+    text_editor_header: ?TextEditorHeader = null,
     image_runtime: ?*ui.image.Runtime = null,
     /// Io handed over by the workbench for async preview/image loads.
     async_io: ?Io = null,
@@ -333,7 +405,7 @@ pub const Tab = struct {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
+        const editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -379,7 +451,7 @@ pub const Tab = struct {
     pub fn initResourceFromInput(factory: EditorViewFactory, allocator: Allocator, input: *TextResourceEditorInput, width: usize, height: usize) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const editor = try Editor.createViewFromDocument(input.resolve(), width, height, .{ .reserve_scrollbar = true });
+        const editor = try editor_all.createViewFromDocument(input.resolve(), width, height, .{ .reserve_scrollbar = true });
         errdefer {
             const editor_allocator = editor.allocator;
             editor.deinit();
@@ -399,103 +471,14 @@ pub const Tab = struct {
         return self;
     }
 
-    pub fn initSearchEditor(factory: EditorViewFactory, allocator: Allocator, input: *SearchEditorInput) !*Tab {
+    pub fn hasCustomControl(self: *const Tab) bool {
+        return if (self.registered_pane) |pane| pane.editor_control != null else false;
+    }
+
+    pub fn initRegisteredPane(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, width: usize, height: usize, path: []const u8, hide_status: bool, pane: ?RegisteredPane) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const view = try factory(allocator, input.editor);
-        self.* = .{
-            .allocator = allocator,
-            .editor = input.editor,
-            .view = view,
-            .file_input = null,
-            .input = &input.base,
-            .search_editor_input = input,
-        };
-        return self;
-    }
-
-    /// Builds a read-only image preview tab. A text editor is still created
-    /// with an empty model so the many workbench paths that read
-    /// `tab.editor.path`/`view` keep working; it is read-only and never saved,
-    /// and `paint`/`layoutCells` route to the image pane instead.
-    /// Copies an image input for `copyEditor`. The group view stays generic
-    /// over the tab type, so this keeps the media-preview input out of it.
-    pub fn copyImageInput(allocator: Allocator, input: *ImagePreviewEditorInput) !*ImagePreviewEditorInput {
-        return ImagePreviewEditorInput.init(allocator, input.path);
-    }
-
-    pub fn initImage(
-        factory: EditorViewFactory,
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        width: usize,
-        height: usize,
-        runtime: *ui.image.Runtime,
-        window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
-    ) !*Tab {
-        const handle = try createImageInput(allocator, path);
-        return initImageFromInput(factory, allocator, io, handle, width, height, runtime, window) catch |err| {
-            handle.dispose(handle.context);
-            return err;
-        };
-    }
-
-    pub fn imageHandleOf(input: *ImagePreviewEditorInput) ImageInput {
-        return imageHandleFrom(input);
-    }
-
-    pub fn imageHandle(self: *const Tab) ?ImageInput {
-        return if (self.image_input) |input| imageHandleFrom(input) else null;
-    }
-
-    pub fn initImageFromInput(
-        factory: EditorViewFactory,
-        allocator: Allocator,
-        io: Io,
-        image_handle: ImageInput,
-        width: usize,
-        height: usize,
-        runtime: *ui.image.Runtime,
-        window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
-    ) !*Tab {
-        const self = try allocator.create(Tab);
-        errdefer allocator.destroy(self);
-        const image_input: *ImagePreviewEditorInput = @ptrCast(@alignCast(image_handle.context));
-
-        const editor = try Editor.createFromText(allocator, io, "", image_input.path, width, height);
-        errdefer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        editor.setReadOnly(true);
-
-        const view = try factory(allocator, editor);
-        errdefer view.deinit();
-
-        const pane = if (window) |events|
-            try ImagePreviewPane.initAsync(allocator, io, events, runtime, image_input.path)
-        else
-            try ImagePreviewPane.init(allocator, io, runtime, image_input.path);
-        errdefer pane.deinit();
-
-        self.* = .{
-            .allocator = allocator,
-            .editor = editor,
-            .view = view,
-            .file_input = null,
-            .image_input = image_input,
-            .image_preview = pane,
-            .image_runtime = runtime,
-            .input = &image_input.base,
-        };
-        return self;
-    }
-
-    pub fn initExtension(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *ExtensionsInput, service: *ExtensionsWorkbenchService, width: usize, height: usize, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
-        const self = try allocator.create(Tab);
-        errdefer allocator.destroy(self);
-        const editor = try Editor.createFromText(allocator, io, "", input.resource, width, height);
+        const editor = try editor_all.createFromText(allocator, io, "", path, width, height);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -503,73 +486,13 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
-        const pane = try ExtensionEditor.init(allocator, io, service, input, window);
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input.interface(), .extension_input = input, .extension_editor = pane };
+        if (hide_status) try view.setStatusBarVisible(false);
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .registered_pane = pane };
         return self;
     }
 
-    /// Settings editor tab. The pane owns its own document/input; the
-    /// placeholder editor/view only satisfies the legacy tab contract.
-    pub fn initSettings(
-        factory: EditorViewFactory,
-        allocator: Allocator,
-        io: Io,
-        input: *SettingsEditorInput,
-        width: usize,
-        height: usize,
-        window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-    ) !*Tab {
-        const self = try allocator.create(Tab);
-        errdefer allocator.destroy(self);
-        const editor = try Editor.createFromText(allocator, io, "", "Settings", width, height);
-        errdefer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        editor.setReadOnly(true);
-        const view = try factory(allocator, editor);
-        errdefer view.deinit();
-        const pane = try SettingsEditorPane.init(allocator, input, window);
-        errdefer pane.deinit();
-        self.* = .{
-            .allocator = allocator,
-            .editor = editor,
-            .view = view,
-            .file_input = null,
-            .input = &input.base,
-            .settings_editor = pane,
-            .settings_input = input,
-        };
-        return self;
-    }
-
-    /// The shell owns rendering and input. The editor shell carries a
-    /// read-only placeholder for workbench paths that still require Editor/View.
-    pub fn initTerminal(factory: EditorViewFactory, allocator: Allocator, io: Io, instance: *TerminalInstance) !*Tab {
-        const self = try allocator.create(Tab);
-        errdefer allocator.destroy(self);
-        const input = try TerminalEditorInput.init(allocator, instance);
-        errdefer input.deinit();
-        const editor = try Editor.createFromText(allocator, io, "", input.resource, 1, 1);
-        errdefer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        editor.setReadOnly(true);
-        const view = try factory(allocator, editor);
-        self.* = .{
-            .allocator = allocator,
-            .editor = editor,
-            .view = view,
-            .file_input = null,
-            .terminal_input = input,
-            .input = input.interface(),
-        };
-        return self;
-    }
-
-    pub fn terminalInstance(self: *const Tab) ?*TerminalInstance {
-        return if (self.terminal_input) |input| input.instance else null;
+    pub fn terminalInstance(self: *const Tab) ?*anyopaque {
+        return if (self.terminal_control) |control| control.instance else null;
     }
 
     /// Builds a diff tab around an already created `DiffView`.
@@ -592,10 +515,10 @@ pub const Tab = struct {
     /// Mounts a composite multi-file editor. The placeholder is only the
     /// stable legacy tab adapter; actual text controls belong to the visible
     /// item bindings and are resolved through activeDiffWidget.
-    pub fn initMultiDiff(factory: EditorViewFactory, allocator: Allocator, io: Io, pane: *MultiDiffPane) !*Tab {
+    pub fn initMultiDiff(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, pane: MultiDiffControl) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const editor = try Editor.createFromText(allocator, io, "", "Multi Diff Editor", 1, 1);
+        const editor = try editor_all.createFromText(allocator, io, "", "Multi Diff Editor", 1, 1);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -603,12 +526,12 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = pane.input.interface(), .multi_diff = pane };
-        self.multi_diff_listener = try pane.changed.listen(self, onMultiDiffChanged);
-        errdefer pane.changed.unlisten(self.multi_diff_listener.?);
-        self.multi_diff_resources_listener = try pane.input.on_did_change_resources.listen(self, onMultiDiffResourcesChanged);
-        errdefer pane.input.on_did_change_resources.unlisten(self.multi_diff_resources_listener.?);
-        self.multi_diff_documents_listener = try pane.input.document_set.on_did_change_documents.listen(self, onMultiDiffChanged);
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .multi_diff = pane };
+        self.multi_diff_listener = try pane.title.changed.listen(self, onMultiDiffChanged);
+        errdefer pane.title.changed.unlisten(self.multi_diff_listener.?);
+        self.multi_diff_resources_listener = try pane.resources_changed.listen(self, onMultiDiffResourcesChanged);
+        errdefer pane.resources_changed.unlisten(self.multi_diff_resources_listener.?);
+        self.multi_diff_documents_listener = try pane.documents_changed.listen(self, onMultiDiffChanged);
         return self;
     }
 
@@ -620,10 +543,10 @@ pub const Tab = struct {
         if (self.control_change_service) |service| try service.on_did_change_input_resources.fire(self.input);
     }
 
-    fn detachMultiDiffListeners(self: *Tab, pane: *MultiDiffPane) void {
-        if (self.multi_diff_listener) |id| pane.changed.unlisten(id);
-        if (self.multi_diff_resources_listener) |id| pane.input.on_did_change_resources.unlisten(id);
-        if (self.multi_diff_documents_listener) |id| pane.input.document_set.on_did_change_documents.unlisten(id);
+    fn detachMultiDiffListeners(self: *Tab, pane: MultiDiffControl) void {
+        if (self.multi_diff_listener) |id| pane.title.changed.unlisten(id);
+        if (self.multi_diff_resources_listener) |id| pane.resources_changed.unlisten(id);
+        if (self.multi_diff_documents_listener) |id| pane.documents_changed.unlisten(id);
         self.multi_diff_listener = null;
         self.multi_diff_resources_listener = null;
         self.multi_diff_documents_listener = null;
@@ -654,9 +577,9 @@ pub const Tab = struct {
 
     pub fn saveEditorViewState(self: *Tab, allocator: Allocator, group: u32) !?groups.SerializedEditorViewState {
         if (self.multi_diff) |multi| {
-            const resource = try multi.viewStateResource(allocator);
+            const resource = try allocator.dupe(u8, multi.source_uri);
             errdefer allocator.free(resource);
-            return .{ .group = group, .resource = resource, .state = try multi.computeEditorViewState(allocator) };
+            return .{ .group = group, .resource = resource, .state = try multi.vtable.compute_editor_view_state(multi.context, allocator) };
         }
         const diff = self.diff orelse return null;
         const resource = try diff.viewStateResource(allocator);
@@ -670,7 +593,7 @@ pub const Tab = struct {
     }
 
     pub fn attachCodeLensServices(self: *Tab, features: *LanguageFeaturesService, cache: *@import("../../../../editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache, commands: @import("../../../../editor/contrib/codelens/browser/codelensWidget.zig").CommandHost, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         const services: CodeLensServices = .{ .features = features, .cache = cache, .commands = commands, .window = window };
         self.code_lens_services = services;
         self.ensureControllers() catch return;
@@ -679,7 +602,7 @@ pub const Tab = struct {
     }
 
     pub fn attachInlayHintsServices(self: *Tab, services: InlayHintsServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.inlay_hints_services = services;
         self.ensureControllers() catch return;
         if (self.controllers) |controllers| controllers.attachInlayHintsServices(services) catch {};
@@ -687,7 +610,7 @@ pub const Tab = struct {
     }
 
     pub fn attachSemanticTokensServices(self: *Tab, services: SemanticTokensServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.semantic_tokens_services = services;
         self.ensureControllers() catch return;
         if (self.controllers) |controllers| controllers.attachSemanticTokensServices(services) catch {};
@@ -695,7 +618,7 @@ pub const Tab = struct {
     }
 
     pub fn attachRenameServices(self: *Tab, services: RenameServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.rename_services = services;
         self.ensureControllers() catch return;
         if (self.controllers) |controllers| controllers.attachRenameServices(services) catch {};
@@ -703,7 +626,7 @@ pub const Tab = struct {
     }
 
     pub fn attachCodeActionServices(self: *Tab, services: CodeActionServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.code_action_services = services;
         self.ensureControllers() catch return;
         if (self.controllers) |controllers| controllers.attachCodeActionServices(services) catch {};
@@ -717,13 +640,13 @@ pub const Tab = struct {
     }
 
     pub fn attachStickyDefinitionHost(self: *Tab, host: StickyDefinitionHost) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_definition_host = host;
         if (self.controllers) |controllers| controllers.attachStickyDefinitionHost(host);
     }
 
     pub fn attachStickyMenuServices(self: *Tab, services: StickyMenuServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_menu_services = services;
         if (self.controllers) |controllers| controllers.attachStickyMenuServices(services);
     }
@@ -746,7 +669,7 @@ pub const Tab = struct {
     }
 
     pub fn attachMarkerNavigationServices(self: *Tab, services: MarkerNavigationServices) void {
-        if (self.extension_editor != null or self.image_preview != null or self.terminal_input != null or self.markdown_panel != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.marker_navigation_services = services;
         self.ensureControllers() catch return;
         if (self.controllers) |controllers| controllers.attachMarkerNavigationServices(services) catch {};
@@ -779,9 +702,7 @@ pub const Tab = struct {
     pub fn detachMultiDiffControls(self: *Tab) void {
         const multi = self.multi_diff orelse return;
         self.detachMultiDiffListeners(multi);
-        multi.input.detachSource();
-        multi.detachServices();
-        multi.widget.setViewModel(null, .{}) catch {};
+        multi.vtable.detach(multi.context);
     }
 
     pub fn detachDiffGutterServices(self: *Tab) void {
@@ -789,7 +710,7 @@ pub const Tab = struct {
     }
 
     pub fn ensureControllers(self: *Tab) !void {
-        if (self.extension_editor != null or self.markdown_preview != null or self.image_preview != null or self.terminal_input != null or self.multi_diff != null) return;
+        if (self.hasCustomControl() or self.markdown_preview != null or self.image_preview != null or self.terminal_control != null or self.multi_diff != null) return;
         if (self.controllers == null) {
             self.controllers = try self.createControllers(self.editor, self.view);
         }
@@ -832,16 +753,12 @@ pub const Tab = struct {
     }
 
     pub fn setThemeColors(self: *Tab, palette: ?*const @import("../../themeColors.zig").ThemeColors) void {
-        if (self.extension_editor) |pane| {
-            pane.setThemeColors(palette);
-            return;
-        }
-        if (self.settings_editor) |pane| {
-            pane.setThemeColors(palette);
+        if (self.registered_pane) |pane| {
+            pane.theme(pane.context, palette);
             return;
         }
         if (self.multi_diff) |multi| {
-            multi.setThemeColors(palette);
+            multi.vtable.set_theme_colors(multi.context, palette);
         } else if (self.diff) |diff| {
             diff.setThemeColors(palette);
         } else self.view.setThemeColors(if (palette) |value| value.interface() else null);
@@ -850,16 +767,14 @@ pub const Tab = struct {
     }
 
     pub fn refresh(self: *Tab) !void {
-        if (self.extension_editor != null) return;
-        if (self.settings_editor) |pane| {
-            pane.focusPane();
+        if (self.registered_pane) |pane| {
+            if (pane.focus) |focus| focus(pane.context);
             return;
         }
         if (self.markdown_preview != null) return;
-        if (self.terminal_input != null) return;
+        if (self.terminal_control != null) return;
         if (self.image_preview) |pane| {
-            if (pane.dirty) return;
-            pane.dirty = true;
+            pane.redraw(pane.context);
             return;
         }
         if (self.multi_diff) |multi| {
@@ -880,14 +795,14 @@ pub const Tab = struct {
     /// A comparison only contributes the file-backed sides as working
     /// copies. Immutable virtual resources must never register as disk files.
     pub fn workingCopyCount(self: *const Tab) usize {
-        if (self.multi_diff) |multi| return multi.input.entries.len * 2;
+        if (self.multi_diff) |multi| return multi.vtable.count(multi.context) * 2;
         return 2;
     }
 
     pub fn workingCopyAt(self: *Tab, index: usize) ?*Editor {
         if (self.multi_diff) |multi| {
-            if (index / 2 >= multi.input.entries.len) return null;
-            const entry = multi.input.entries[index / 2];
+            if (index / 2 >= multi.vtable.count(multi.context)) return null;
+            const entry = multi.vtable.entry(multi.context, index / 2);
             const side = (if (index % 2 == 0) entry.original else entry.modified) orelse return null;
             return if (side.fileInput()) |input| input.editor else null;
         }
@@ -917,10 +832,6 @@ pub const Tab = struct {
 
     pub fn setImageRuntime(self: *Tab, runtime: *ui.image.Runtime) void {
         self.image_runtime = runtime;
-    }
-
-    pub fn imagePreview(self: *Tab) ?*ImagePreviewPane {
-        return self.image_preview;
     }
 
     pub fn setControlChangeService(self: *Tab, service: ?*groups.EditorGroupsService) void {
@@ -984,7 +895,7 @@ pub const Tab = struct {
             if (container.first_child) |old| _ = container.removeChild(old);
             _ = try container.appendChild(element);
         }
-        if (self.extension_editor != null or self.settings_editor != null or self.terminal_input != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
+        if (self.registered_pane != null or self.terminal_control != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.diff) |diff| {
             try diff.widget.mount(surface, element, x, y);
@@ -995,23 +906,19 @@ pub const Tab = struct {
 
     /// Prepares shared editor elements and paints preview and terminal cells.
     pub fn paint(self: *Tab, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
-        if (self.extension_editor) |pane| return pane.paint(frame, x, y, w, h);
-        if (self.settings_editor) |pane| return pane.paint(frame, x, y, w, h);
-        if (self.terminalInstance()) |instance| {
-            try terminal_editor.paint(instance, &frame.next, .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(w), .h = @floatFromInt(h) });
-            return;
-        }
+        if (self.registered_pane) |pane| return pane.paint(pane.context, frame, x, y, w, h);
+        if (self.terminal_control) |control| return control.paint(control.instance, frame, x, y, w, h);
         const zone_rows = self.editorTopInset();
         if (zone_rows != self.top_view_zone_rows and self.last_width > 0 and self.last_height > 0) {
             self.layoutCells(self.last_width, self.last_height);
         }
         if (self.image_preview) |pane| {
             if (self.last_width != w or self.last_height != h) try self.layoutImage(w, h);
-            try pane.paint(frame, x, y, w, h);
+            try pane.paint(pane.context, frame, x, y, w, h);
             return;
         }
         if (self.multi_diff) |multi| {
-            try multi.paint(frame, x, y, w, h);
+            try multi.vtable.paint(multi.context, frame, x, y, w, h);
             return;
         }
         if (self.diff) |diff| {
@@ -1019,7 +926,7 @@ pub const Tab = struct {
             return;
         }
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
-        if (self.markdown_preview) |preview| return preview.paint(frame, x, y, w, h);
+        if (self.markdown_preview) |preview| return preview.paint(preview.context, frame, x, y, w, h);
         try self.view.paint();
     }
 
@@ -1027,26 +934,22 @@ pub const Tab = struct {
     /// Markdown preview, the image pane and the diff
     /// widget; every surface answers from its own style tree.
     pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
-        if (self.extension_editor != null) return if (y == 3 or y == 5) .pointer else .default;
-        if (self.settings_editor) |pane| return (try pane.pointerAt(x, y)) orelse .default;
-        if (self.terminal_input != null) return .text;
+        if (self.registered_pane) |pane| return pane.pointer(pane.context, x, y);
+        if (self.terminal_control != null) return .text;
         if (self.image_preview) |pane| {
-            return (try pane.pointerAt(x, y)) orelse .default;
+            return (try pane.pointer(pane.context, x, y)) orelse .default;
         }
-        if (self.multi_diff) |multi| return multi.pointerAt(x, y);
+        if (self.multi_diff) |multi| return multi.vtable.pointer_at(multi.context, x, y);
         if (self.diff) |diff| return diff.widget.pointerAt(x, y);
-        if (self.markdown_preview) |preview| return (try preview.pointerAt(x, y)) orelse .default;
+        if (self.markdown_preview) |preview| return (try preview.pointer_at(preview.context, x, y)) orelse .default;
         return self.view.pointerAt(x, y);
     }
 
     pub fn cursorCell(self: *Tab) ?Cell {
-        if (self.terminalInstance()) |instance| {
-            const cursor = terminal_editor.cursorCell(instance, .{ .w = @floatFromInt(self.last_width), .h = @floatFromInt(self.last_height) }) orelse return null;
-            return .{ .row = cursor.row, .col = cursor.col };
-        }
-        if (self.extension_editor != null or self.settings_editor != null or self.image_preview != null or self.markdown_preview != null) return null;
+        if (self.terminal_control) |control| return control.cursor(control.instance, self.last_width, self.last_height);
+        if (self.hasCustomControl() or self.image_preview != null or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| {
-            const cell = multi.cursorCell() orelse return null;
+            const cell = multi.vtable.cursor(multi.context) orelse return null;
             return .{ .row = cell.row, .col = cell.col };
         }
         if (self.diff) |diff| {
@@ -1057,19 +960,18 @@ pub const Tab = struct {
     }
 
     pub fn focusEditor(self: *Tab) void {
-        if (self.extension_editor != null) return;
-        if (self.settings_editor) |pane| {
-            pane.focusPane();
+        if (self.registered_pane) |pane| {
+            if (pane.focus) |focus| focus(pane.context);
             return;
         }
         if (self.markdown_preview != null) return;
-        if (self.terminal_input != null) return;
+        if (self.terminal_control != null) return;
         if (self.image_preview) |pane| {
-            pane.setFocused(true);
+            pane.focus(pane.context);
             return;
         }
         if (self.multi_diff) |multi| {
-            multi.focus() catch {};
+            multi.vtable.focus(multi.context) catch {};
             return;
         }
         if (self.diff) |diff| {
@@ -1105,7 +1007,7 @@ pub const Tab = struct {
     }
 
     pub fn handleDiffMouse(self: *Tab, event: *ui.MouseEvent) !bool {
-        if (self.multi_diff) |multi| return multi.dispatchMouse(event);
+        if (self.multi_diff) |multi| return multi.vtable.dispatch_mouse(multi.context, event);
         const diff = self.diff orelse return false;
         try self.ensureControllers();
         return diff.widget.dispatchMouseWith(event, .{ .context = self, .dispatch = dispatchDiffPaneMouse, .leave = leaveDiffPaneMouse });
@@ -1145,7 +1047,7 @@ pub const Tab = struct {
 
     pub fn focusTabEdge(self: *Tab, direction: ui.dom.FocusDirection) void {
         if (self.multi_diff) |multi| {
-            _ = multi.focusTabEdge(direction) catch false;
+            _ = multi.vtable.focus_tab_edge(multi.context, direction) catch false;
         } else if (self.diff) |diff| {
             diff.widget.focusTabEdge(direction);
         } else {
@@ -1155,13 +1057,13 @@ pub const Tab = struct {
     }
 
     pub fn dispatchTabFocus(self: *Tab, event: *ui.KeyEvent, direction: ui.dom.FocusDirection) bool {
-        if (self.multi_diff) |multi| return multi.dispatchTabFocus(event, direction) catch false;
+        if (self.multi_diff) |multi| return multi.vtable.dispatch_tab_focus(multi.context, event, direction) catch false;
         if (self.diff) |diff| return diff.widget.dispatchTabFocus(event, direction);
         return self.view.dispatchTabFocus(event, direction);
     }
 
     pub fn handleDiffKey(self: *Tab, event: *ui.KeyEvent) bool {
-        if (self.multi_diff) |multi| return multi.dispatchKey(event) catch false;
+        if (self.multi_diff) |multi| return multi.vtable.dispatch_key(multi.context, event) catch false;
         const diff = self.diff orelse return false;
         if (diff.widget.accessible_viewer.visible()) return diff.handleKey(event);
         if (diff.widget.handleDeletedSelectionKey(event)) return true;
@@ -1174,7 +1076,7 @@ pub const Tab = struct {
 
     pub fn setEditorFocused(self: *Tab, focused: bool) void {
         if (self.multi_diff) |multi| {
-            multi.setFocused(focused) catch {};
+            multi.vtable.set_focused(multi.context, focused) catch {};
         } else if (self.diff) |diff| diff.widget.setEditorFocused(focused) else _ = self.view.setFocused(focused);
     }
 
@@ -1184,28 +1086,14 @@ pub const Tab = struct {
         return .{
             .context = self,
             .input = self.input,
-            .id = if (self.multi_diff != null) @import("../../../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else self.input.editor_id orelse self.input.type_id,
-            .multi_diff_file_list_host = if (self.multi_diff) |multi| .{
-                .context = multi,
-                .focus_file_list = struct {
-                    fn focus(context: *anyopaque) !void {
-                        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-                        try pane.focusFileList();
-                    }
-                }.focus,
-                .restore_focus_file_list = struct {
-                    fn focus(context: *anyopaque) void {
-                        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-                        pane.focusFileList() catch {};
-                    }
-                }.focus,
-            } else null,
+            .id = self.pane_id orelse self.input.editor_id orelse self.input.type_id,
+            .multi_diff_file_list_host = if (self.multi_diff) |multi| multi.file_list else null,
             .get_control_fn = struct {
                 fn get(context: *anyopaque) ?*anyopaque {
                     const tab: *Tab = @ptrCast(@alignCast(context));
-                    if (tab.extension_editor) |pane| return pane;
-                    if (tab.image_preview) |pane| return pane;
-                    if (tab.markdown_preview) |pane| return pane;
+                    if (tab.registered_pane) |pane| if (pane.editor_control) |custom| return custom;
+                    if (tab.image_preview) |pane| return pane.context;
+                    if (tab.markdown_preview) |pane| return pane.context;
                     if (tab.multi_diff) |multi| return multi.widget;
                     if (tab.diff) |diff| return diff.widget;
                     if (tab.terminalInstance()) |instance| return instance;
@@ -1231,137 +1119,32 @@ pub const Tab = struct {
     fn layoutImage(self: *Tab, width: usize, height: usize) !void {
         self.last_width = width;
         self.last_height = height;
-        if (self.image_preview) |pane| try pane.layout(@max(width, 1), @max(height, 1));
+        if (self.image_preview) |pane| try pane.layout(pane.context, @max(width, 1), @max(height, 1));
     }
 
     /// Type-erased multi-diff state for the editor title control. The title
     /// bar lives in `workbench/browser` and must not name the contribution's
     /// pane, widget, file-list or context-key types.
     pub fn multiDiffTitleView(self: *Tab) ?@import("./editorTitleControl.zig").MultiDiffView {
-        const pane = self.multi_diff orelse return null;
-        return .{
-            .context = pane,
-            .changed = &pane.changed,
-            .pane_id = @import("../../../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID,
-            .active_control = multiDiffActiveControl,
-            .get_context_key = multiDiffGetContextKey,
-            .all_collapsed = multiDiffAllCollapsed,
-            .render_side_by_side = multiDiffRenderSideBySide,
-            .file_list_available = multiDiffFileListAvailable,
-            .file_list_enabled = multiDiffFileListEnabled,
-            .file_list_visible = multiDiffFileListVisible,
-            .file_list_focused = multiDiffFileListFocused,
-            .file_list_view_mode = multiDiffFileListViewMode,
-            .file_list_position = multiDiffFileListPosition,
-        };
-    }
-
-    fn multiDiffActiveControl(context: *anyopaque) ?*DiffWidget {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.widget.activeControl();
-    }
-
-    fn multiDiffGetContextKey(context: *anyopaque, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.widget.impl.getContextKey(key);
-    }
-
-    fn multiDiffAllCollapsed(context: *anyopaque) bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.widget.impl.allCollapsed();
-    }
-
-    fn multiDiffRenderSideBySide(context: *anyopaque) ?bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.widget.impl.config.render_side_by_side;
-    }
-
-    fn multiDiffFileListAvailable(context: *anyopaque) bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.fileListAvailable();
-    }
-
-    fn multiDiffFileListEnabled(context: *anyopaque) bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.fileListEnabled();
-    }
-
-    fn multiDiffFileListVisible(context: *anyopaque) bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.fileListVisible();
-    }
-
-    fn multiDiffFileListFocused(context: *anyopaque) bool {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return pane.fileListFocused();
-    }
-
-    fn multiDiffFileListViewMode(context: *anyopaque) []const u8 {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return @tagName(pane.fileListViewMode());
-    }
-
-    fn multiDiffFileListPosition(context: *anyopaque) []const u8 {
-        const pane: *MultiDiffPane = @ptrCast(@alignCast(context));
-        return @tagName(pane.fileListPosition());
+        return if (self.multi_diff) |pane| pane.title else null;
     }
 
     /// getCodeEditor(activeEditorPane.getControl()) in the single-window
     /// terminal. A diff exposes its modified text control.
     pub fn codeEditorControl(self: *Tab) ?*Editor {
-        if (self.extension_editor != null or self.isImage() or self.terminal_input != null or self.markdown_preview != null) return null;
+        if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| return if (multi.widget.activeControl()) |editor| editor.interface().getModifiedEditor() else null;
         if (self.diff) |diff| return diff.widget.interface().getModifiedEditor();
         return self.editor;
     }
 
-    pub fn imageMetadataEvent(self: *Tab) ?*@import("../../../../base/common/event.zig").Emitter(void) {
-        const pane = self.image_preview orelse return null;
-        return &pane.editor.on_did_change_metadata;
-    }
-
-    /// Opaque image status snapshot owned by the media preview pane.
-    pub fn imageStatusInfo(self: *Tab) ?*const anyopaque {
-        const pane = self.image_preview orelse return null;
-        return @ptrCast(pane.statusInfoPtr());
-    }
-
-    pub fn handleSettingsKey(self: *Tab, event: *const ui.KeyEvent) !bool {
-        const pane = self.settings_editor orelse return false;
-        return pane.handleKey(event);
-    }
-
-    pub fn handleSettingsMouse(self: *Tab, event: *const ui.MouseEvent) !bool {
-        const pane = self.settings_editor orelse return false;
-        return pane.handleMouse(event);
-    }
-
-    pub fn handleImageKey(self: *Tab, event: *const ui.KeyEvent) @import("../../../contrib/mediaPreview/browser/imagePreviewPane.zig").Action {
-        const pane = self.image_preview orelse return .none;
-        return pane.handleKey(event);
-    }
-
-    pub fn handleImageMouse(
-        self: *Tab,
-        event: *const ui.MouseEvent,
-        focus_gained: bool,
-    ) @import("../../../contrib/mediaPreview/browser/imagePreviewPane.zig").Action {
-        const pane = self.image_preview orelse return .none;
-        return pane.handleMouse(event, focus_gained);
-    }
-
     pub fn reloadImage(self: *Tab) void {
-        if (self.image_preview) |pane| pane.reload();
+        if (self.image_preview) |pane| pane.reload(pane.context);
     }
 
     pub fn invalidateImages(self: *Tab) void {
-        if (self.image_preview) |pane| pane.invalidateImage();
-        if (self.markdown_preview) |preview| preview.invalidateImages();
-    }
-
-    pub fn imageUsesPath(self: *Tab, path: []const u8) bool {
-        const pane = self.image_preview orelse return false;
-        return pane.usesPath(path);
+        if (self.image_preview) |pane| pane.invalidate(pane.context);
+        if (self.markdown_preview) |preview| preview.invalidate_images(preview.context);
     }
 
     pub fn imagePath(self: *const Tab) ?[]const u8 {
@@ -1370,23 +1153,20 @@ pub const Tab = struct {
 
     fn editorTopInset(self: *Tab) usize {
         if (self.diff != null or self.multi_diff != null) return 0;
-        const query_rows = if (self.search_editor_input) |input| input.search_editor.headerRows() else 0;
+        const query_rows = if (self.text_editor_header) |header| header.rows(header.context) else 0;
         return query_rows;
     }
 
     pub fn layoutCells(self: *Tab, width: usize, height: usize) void {
         self.last_width = width;
         self.last_height = height;
-        if (self.terminalInstance()) |instance| {
-            terminal_editor.layout(instance, width, height);
-            return;
-        }
+        if (self.terminal_control) |control| return control.layout(control.instance, width, height);
         if (self.image_preview) |pane| {
-            pane.layout(@max(width, 1), @max(height, 1)) catch {};
+            pane.layout(pane.context, @max(width, 1), @max(height, 1)) catch {};
             return;
         }
         if (self.multi_diff) |multi| {
-            multi.layout(width, height);
+            multi.vtable.layout(multi.context, width, height);
             return;
         }
         if (self.diff) |diff| {
@@ -1394,7 +1174,7 @@ pub const Tab = struct {
             return;
         }
         if (self.markdown_preview) |preview| {
-            preview.resize(width, height) catch {};
+            preview.resize(preview.context, width, height) catch {};
             return;
         }
         const zone_rows = self.editorTopInset();
@@ -1417,82 +1197,11 @@ pub const Tab = struct {
         return false;
     }
 
-    /// Port of DynamicMarkdownPreview.create in the Markdown extension. A
-    /// WebviewInput gives the preview its own tab and normal group lifecycle.
-    pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
-        const self = try allocator.create(Tab);
-        errdefer allocator.destroy(self);
-        const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});
-        defer allocator.free(title);
-        const panel_input = try markdown_preview_mod.createPanelInput(allocator, title);
-        errdefer panel_input.dispose(panel_input.context);
-        const editor = try Editor.createFromText(allocator, source.editor.io, "", panel_input.resource_path, 1, 1);
-        errdefer {
-            editor.deinit();
-            allocator.destroy(editor);
-        }
-        editor.setReadOnly(true);
-        const view = try factory(allocator, editor);
-        errdefer view.deinit();
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
-        const preview = try self.createMarkdownPreview(source.editor, config, palette);
-        errdefer preview.deinit();
-        self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
-        self.markdown_preview = preview;
-        return self;
-    }
-
-    fn createMarkdownPreview(self: *Tab, editor: *Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
-        const preview = try MarkdownPreview.init(self.allocator, editor, self.window);
-        errdefer preview.deinit();
-        preview.setImageRuntime(self.image_runtime);
-        if (self.async_io) |io| preview.setAsyncIo(io);
-        preview.setConfig(config);
-        preview.setThemeColors(palette);
-        try preview.resize(self.last_width, self.last_height);
-        try preview.openFromEditor(editor);
-        return preview;
-    }
-
-    pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput) !void {
-        const panel = &self.markdown_panel.?;
-        if (panel.source == source) return;
-        const old = self.markdown_preview.?;
-        const preview = try self.createMarkdownPreview(source.editor, old.options, old.theme);
-        errdefer preview.deinit();
-        const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
-        defer self.allocator.free(title);
-        try panel.set_title(panel.context, title);
-        old.deinit();
-        panel.source.deinit();
-        panel.source = source.retain();
-        self.markdown_preview = preview;
-    }
-
-    pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !void {
-        if (self.markdown_preview) |preview| {
-            preview.deinit();
-            self.markdown_preview = null;
-        } else {
-            self.markdown_preview = try self.createMarkdownPreview(self.editor, config, palette);
-            self.view.detach();
-        }
-        self.layoutCells(self.last_width, self.last_height);
-    }
-
     /// Stores the workbench's async Io so previews created later can read
     /// images off the TUI thread. Called by the workbench when it creates a tab.
     pub fn setAsyncIo(self: *Tab, io: Io) void {
         self.async_io = io;
-        if (self.markdown_preview) |preview| preview.setAsyncIo(io);
-    }
-
-    pub fn setMarkdownPreviewConfig(self: *Tab, config: MarkdownPreviewConfig) void {
-        if (self.markdown_preview) |preview| preview.setConfig(config);
-    }
-
-    pub fn refreshMarkdownPreview(self: *Tab, force: bool) void {
-        if (self.markdown_preview) |preview| preview.refresh(force);
+        if (self.markdown_preview) |preview| preview.set_async_io(preview.context, io);
     }
 
     pub const SelectionListener = struct {
@@ -1515,7 +1224,7 @@ pub const Tab = struct {
     }
 
     pub fn getSelection(self: *Tab, allocator: Allocator) !?editor_common.IEditorPaneSelection {
-        if (self.extension_editor != null or self.isImage()) return null;
+        if (self.hasCustomControl() or self.isImage()) return null;
         const selections = try self.editor.getSelections();
         defer self.editor.allocator.free(selections);
         if (selections.len == 0) return null;
@@ -1582,20 +1291,15 @@ pub const Tab = struct {
             self.allocator.destroy(listeners);
             self.selection_listeners = null;
         }
-        if (self.extension_editor) |pane| {
-            pane.deinit();
-            self.extension_editor = null;
-        }
-        if (self.settings_editor) |pane| {
-            pane.deinit();
-            self.settings_editor = null;
+        if (self.registered_pane) |pane| {
+            pane.destroy(pane.context);
         }
         if (self.image_preview) |pane| {
-            pane.deinit();
+            pane.destroy(pane.context);
             self.image_preview = null;
         }
         if (self.markdown_preview) |preview| {
-            preview.deinit();
+            preview.destroy(preview.context);
             self.markdown_preview = null;
         }
         if (self.controllers) |controllers| {
@@ -1615,29 +1319,26 @@ pub const Tab = struct {
         self.view.deinit();
         if (self.multi_diff) |multi| {
             self.detachMultiDiffListeners(multi);
-            multi.destroy();
+            multi.vtable.destroy(multi.context);
             self.editor.deinit();
             self.allocator.destroy(self.editor);
-        } else if (self.settings_input != null) {
+        } else if (self.registered_pane) |pane| {
             self.editor.deinit();
             self.allocator.destroy(self.editor);
-        } else if (self.extension_input) |input| {
-            self.editor.deinit();
-            self.allocator.destroy(self.editor);
-            input.deinit();
+            if (pane.release_input) |release| release(self.input);
         } else if (self.image_input) |input| {
             self.editor.deinit();
             self.allocator.destroy(self.editor);
-            input.deinit();
+            input.dispose(input.context);
         } else if (self.markdown_panel) |panel| {
             panel.dispose(panel.context);
             panel.source.deinit();
             self.editor.deinit();
             self.allocator.destroy(self.editor);
-        } else if (self.terminal_input) |input| {
+        } else if (self.terminal_control) |control| {
             self.editor.deinit();
             self.allocator.destroy(self.editor);
-            input.deinit();
+            control.release_input(self.input);
         } else if (self.file_input) |input| {
             input.deinit();
         } else if (self.text_resource_input) |input| {
@@ -1645,8 +1346,8 @@ pub const Tab = struct {
             self.editor.deinit();
             allocator.destroy(self.editor);
             input.destroy();
-        } else if (self.search_editor_input) |input| {
-            input.deinit();
+        } else if (self.text_editor_header) |header| {
+            header.dispose(header.context);
         }
         self.allocator.destroy(self);
     }

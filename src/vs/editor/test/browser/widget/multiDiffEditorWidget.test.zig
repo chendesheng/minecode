@@ -1,6 +1,7 @@
 // Port of the multi-diff model/widget contracts tested by
 // `src/vs/editor/test/browser/widget/multiDiffEditorWidget.test.ts`.
 // Model lifecycle and the real terminal widget are tested independently.
+const editor_all = @import("../../../editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const model = @import("../../../browser/widget/multiDiffEditor/model.zig");
@@ -169,7 +170,7 @@ pub fn Tests(comptime View: type) type {
                 self.documents = .init(testing.allocator);
                 errdefer self.documents.deinit();
                 try self.documents.setDocuments(.{ .items = items });
-                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .view_factory = View.createHandle, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
+                self.widget = try Widget.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle, .open_file = openFile, .open_binary_diff = openBinaryDiff }, variant);
                 errdefer self.widget.destroy();
                 self.vm = try self.widget.createViewModel(self.documents.interface(), null);
                 errdefer self.vm.destroy();

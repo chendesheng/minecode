@@ -102,7 +102,7 @@ pub const EditorTabsControl = struct {
             if (std.mem.eql(u8, name, "multipleEditorsSelectedInGroup")) return .{ .boolean = model.selection.items.len > 1 };
             if (std.mem.eql(u8, name, "editorTabsVisible")) return .{ .boolean = pane.tabs_visible };
             if (std.mem.eql(u8, name, "splitEditorsVertically")) return .{ .boolean = self.owner.groups.preferredSideBySideDirection() == .DOWN };
-            if (std.mem.eql(u8, name, "resourceScheme")) return .{ .string = if (tab.terminal_input != null) "vscode-terminal" else "file" };
+            if (std.mem.eql(u8, name, "resourceScheme")) return .{ .string = if (tab.terminal_control != null) "vscode-terminal" else "file" };
             const value = self.owner.context_keys.getContextKeyValue(name);
             if (std.mem.eql(u8, name, "config.workbench.editor.enablePreview") and value == .undefined_value) return .{ .boolean = true };
             return value;

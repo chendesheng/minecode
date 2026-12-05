@@ -18,13 +18,56 @@ const Range = @import("../../../../editor/common/core/range.zig").Range;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
+const EditorOpening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
+const pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.zig");
+const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const IconRegistry = @import("../../../../platform/theme/common/iconRegistry.zig").IconRegistry;
+
+pub fn registerPane(opening: *EditorOpening, panes: *pane_registry.Registry, icons: *IconRegistry) !void {
+    _ = try icons.registerIcon(SearchEditorInput.icon_id, .{ .theme_icon = @import("../../../../base/common/codicons.zig").Codicon.search }, "Icon of the search editor label.");
+    try panes.registerEditorPane(.{ .id = "workbench.editor.searchEditor", .input_type_id = SearchEditorInput.ID, .context = opening, .create = createPane });
+}
+
+fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlacement) !*Tab {
+    const opening: *EditorOpening = @ptrCast(@alignCast(context));
+    const input = SearchEditorInput.fromBase(base) orelse return error.InvalidEditorInput;
+    const tab = try opening.allocator.create(Tab);
+    errdefer opening.allocator.destroy(tab);
+    tab.* = .{
+        .allocator = opening.allocator,
+        .editor = input.editor,
+        .view = try opening.view_factory(opening.allocator, input.editor),
+        .file_input = null,
+        .input = base,
+        .text_editor_header = .{ .context = input, .rows = Header.rows, .focused = Header.focused, .configure = Header.configure, .dispose = Header.dispose },
+    };
+    return tab;
+}
+
+const Header = struct {
+    fn input(ctx: *anyopaque) *SearchEditorInput {
+        return @ptrCast(@alignCast(ctx));
+    }
+    fn rows(ctx: *anyopaque) usize {
+        return input(ctx).search_editor.headerRows();
+    }
+    fn focused(ctx: *anyopaque) bool {
+        return input(ctx).search_editor.query_focused;
+    }
+    fn configure(ctx: *anyopaque, service: *ConfigurationService) void {
+        input(ctx).search_editor.configure(service);
+    }
+    fn dispose(ctx: *anyopaque) void {
+        input(ctx).deinit();
+    }
+};
+
 pub const SearchEditorFactory = struct {
     allocator: Allocator,
     io: std.Io,
     part: *EditorPart,
     workspace: *WorkspaceContextService,
     configuration: *const ?*ConfigurationService,
-    view_factory: @import("../../../browser/parts/editor/editorPane.zig").EditorViewFactory,
     window: *@import("../../../../base/common/windowDispatch.zig").Queue,
     host: struct {
         context: *anyopaque,
@@ -78,7 +121,7 @@ pub const SearchEditorFactory = struct {
         const self: *SearchEditorFactory = @ptrCast(@alignCast(context));
         const pane = self.part.activeView() orelse return;
         const tab = pane.activeTab() orelse return;
-        if (tab.search_editor_input) |input| input.search_editor.triggerSearch(0, true);
+        if (SearchEditorInput.fromBase(tab.input)) |input| input.search_editor.triggerSearch(0, true);
     }
 
     pub fn openResults(self: *SearchEditorFactory, config: search_editor.Config, snapshot: search_editor_serialization.Snapshot) !void {
@@ -95,7 +138,7 @@ pub const SearchEditorFactory = struct {
             query.deinit();
             return err;
         };
-        const tab = Tab.initSearchEditor(self.view_factory, self.allocator, input) catch |err| {
+        const tab = pane.createPaneAt(&input.base, .{ .width = dims.width, .height = dims.height }) catch |err| {
             input.deinit();
             return err;
         };
@@ -115,7 +158,7 @@ pub const SearchEditorFactory = struct {
     }
 
     pub fn openTarget(self: *SearchEditorFactory, tab: *Tab) bool {
-        const query = tab.search_editor_input.?.search_editor;
+        const query = SearchEditorInput.fromBase(tab.input).?.search_editor;
         const target = (query.targetAtCursor(tab.editor) catch null) orelse return false;
         self.host.open_match(self.host.context, target.path, target.range) catch |err| {
             tab.editor.setMessage("Open failed: {s}", .{@errorName(err)});

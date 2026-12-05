@@ -255,3 +255,174 @@ pub const MultiDiffEditor = struct {
         try self.widget.setViewState(.{ .allocator = self.allocator, .scrollState = parsed.value.scrollState, .docStates = parsed.value.docStates, .activeDiffItemKey = parsed.value.activeDiffItemKey });
     }
 };
+
+const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
+pub fn fromTab(tab: *pane_mod.Tab) ?*MultiDiffEditor {
+    return get((tab.multi_diff orelse return null).context);
+}
+
+fn get(context: *anyopaque) *MultiDiffEditor {
+    return @ptrCast(@alignCast(context));
+}
+
+pub fn control(pane: *MultiDiffEditor) pane_mod.MultiDiffControl {
+    return .{ .context = pane, .widget = pane.widget, .resources_changed = &pane.input.on_did_change_resources, .documents_changed = &pane.input.document_set.on_did_change_documents, .source_uri = pane.input.source_uri, .title = titleView(pane), .file_list = .{
+        .context = pane,
+        .focus_file_list = struct {
+            fn focus(context: *anyopaque) !void {
+                const owner: *MultiDiffEditor = @ptrCast(@alignCast(context));
+                try owner.focusFileList();
+            }
+        }.focus,
+        .restore_focus_file_list = struct {
+            fn focus(context: *anyopaque) void {
+                const owner: *MultiDiffEditor = @ptrCast(@alignCast(context));
+                owner.focusFileList() catch {};
+            }
+        }.focus,
+    }, .vtable = &control_vtable };
+}
+const control_vtable: pane_mod.MultiDiffControl.VTable = .{
+    .count = count,
+    .entry = entryAt,
+    .detach = detach,
+    .cursor = cursor,
+    .paint = paintControl,
+    .layout = layoutControl,
+    .set_theme_colors = setThemeColorsControl,
+    .pointer_at = pointerAtControl,
+    .focus = focusControl,
+    .set_focused = setFocusedControl,
+    .focus_tab_edge = focusTabEdgeControl,
+    .dispatch_tab_focus = dispatchTabFocusControl,
+    .dispatch_key = dispatchKeyControl,
+    .dispatch_mouse = dispatchMouseControl,
+    .compute_editor_view_state = computeEditorViewStateControl,
+    .restore_editor_view_state = restoreEditorViewStateControl,
+    .destroy = destroyControl,
+};
+
+fn count(context: *anyopaque) usize {
+    return get(context).input.entries.len;
+}
+fn entryAt(context: *anyopaque, index: usize) pane_mod.MultiDiffControl.Entry {
+    const entry = get(context).input.entries[index];
+    return .{ .item = entry.item, .original = entry.original, .modified = entry.modified };
+}
+fn detach(context: *anyopaque) void {
+    const pane = get(context);
+    pane.input.detachSource();
+    pane.detachServices();
+    pane.widget.setViewModel(null, .{}) catch {};
+}
+fn cursor(context: *anyopaque) ?editor_view.Cell {
+    const cell = get(context).cursorCell() orelse return null;
+    return .{ .row = cell.row, .col = cell.col };
+}
+fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) anyerror!void {
+    return get(context).paint(frame, x, y, width, height);
+}
+fn layoutControl(context: *anyopaque, width: usize, height: usize) void {
+    return get(context).layout(width, height);
+}
+fn setThemeColorsControl(context: *anyopaque, palette: ?*const ThemeColors) void {
+    return get(context).setThemeColors(palette);
+}
+fn pointerAtControl(context: *anyopaque, x: usize, y: usize) anyerror!ui.Pointer {
+    return get(context).pointerAt(x, y);
+}
+fn focusControl(context: *anyopaque) anyerror!void {
+    return get(context).focus();
+}
+fn setFocusedControl(context: *anyopaque, focused: bool) anyerror!void {
+    return get(context).setFocused(focused);
+}
+fn focusTabEdgeControl(context: *anyopaque, direction: ui.dom.FocusDirection) anyerror!bool {
+    return get(context).focusTabEdge(direction);
+}
+fn dispatchTabFocusControl(context: *anyopaque, input: *ui.KeyEvent, direction: ui.dom.FocusDirection) anyerror!bool {
+    return get(context).dispatchTabFocus(input, direction);
+}
+fn dispatchKeyControl(context: *anyopaque, input: *ui.KeyEvent) anyerror!bool {
+    return get(context).dispatchKey(input);
+}
+fn dispatchMouseControl(context: *anyopaque, input: *ui.MouseEvent) anyerror!bool {
+    return get(context).dispatchMouse(input);
+}
+fn computeEditorViewStateControl(context: *anyopaque, allocator: std.mem.Allocator) anyerror![]u8 {
+    return get(context).computeEditorViewState(allocator);
+}
+fn restoreEditorViewStateControl(context: *anyopaque, encoded: []const u8) anyerror!void {
+    return get(context).restoreEditorViewState(encoded);
+}
+fn destroyControl(context: *anyopaque) void {
+    return get(context).destroy();
+}
+
+fn titleView(pane: *MultiDiffEditor) @import("../../../browser/parts/editor/editorTitleControl.zig").MultiDiffView {
+    return .{
+        .context = pane,
+        .changed = &pane.changed,
+        .pane_id = ID,
+        .active_control = multiDiffActiveControl,
+        .get_context_key = multiDiffGetContextKey,
+        .all_collapsed = multiDiffAllCollapsed,
+        .render_side_by_side = multiDiffRenderSideBySide,
+        .file_list_available = multiDiffFileListAvailable,
+        .file_list_enabled = multiDiffFileListEnabled,
+        .file_list_visible = multiDiffFileListVisible,
+        .file_list_focused = multiDiffFileListFocused,
+        .file_list_view_mode = multiDiffFileListViewMode,
+        .file_list_position = multiDiffFileListPosition,
+    };
+}
+
+fn multiDiffActiveControl(context: *anyopaque) ?*pane_mod.DiffWidget {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.widget.activeControl();
+}
+
+fn multiDiffGetContextKey(context: *anyopaque, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.widget.impl.getContextKey(key);
+}
+
+fn multiDiffAllCollapsed(context: *anyopaque) bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.widget.impl.allCollapsed();
+}
+
+fn multiDiffRenderSideBySide(context: *anyopaque) ?bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.widget.impl.config.render_side_by_side;
+}
+
+fn multiDiffFileListAvailable(context: *anyopaque) bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.fileListAvailable();
+}
+
+fn multiDiffFileListEnabled(context: *anyopaque) bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.fileListEnabled();
+}
+
+fn multiDiffFileListVisible(context: *anyopaque) bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.fileListVisible();
+}
+
+fn multiDiffFileListFocused(context: *anyopaque) bool {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return pane.fileListFocused();
+}
+
+fn multiDiffFileListViewMode(context: *anyopaque) []const u8 {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return @tagName(pane.fileListViewMode());
+}
+
+fn multiDiffFileListPosition(context: *anyopaque) []const u8 {
+    const pane: *MultiDiffEditor = @ptrCast(@alignCast(context));
+    return @tagName(pane.fileListPosition());
+}

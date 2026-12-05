@@ -4,6 +4,7 @@
 // first-answer/merged requests; the contribution tests use the actual native
 // editor and its window deadlines. Undefined and null share Zig's optional
 // absent result representation.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const ArrayList = std.array_list.Managed;
 
@@ -365,7 +366,7 @@ const Harness = struct {
         errdefer allocator.destroy(self);
 
         const io = std.testing.io;
-        const editor = try Editor.createFromText(allocator, io, text, "test.txt", 80, 6);
+        const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 80, 6);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -538,6 +539,7 @@ const EditorDocument = @import("../../../../browser/widget/codeEditor/codeEditor
 const EditorRegistry = struct {
     editors: std.ArrayList(*Editor) = .empty,
     focused: ?*Editor = null,
+    services: @import("../../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection = .init(std.testing.allocator),
     session: highlighter.WordHighlighterSession = .init(std.testing.allocator),
 
     fn interface(self: *EditorRegistry) EditorService {
@@ -568,13 +570,15 @@ const EditorRegistry = struct {
 
     fn attach(self: *EditorRegistry, editor: *Editor) !void {
         self.session.editors = self.interface();
-        try editor.attachCodeEditorService(self.interface(), &self.session);
+        _ = try self.services.set(highlighter.session_service_id, &self.session);
+        try editor.attachCodeEditorService(self.interface(), &self.services);
     }
 
     fn deinit(self: *EditorRegistry) void {
         std.debug.assert(self.editors.items.len == 0);
         self.editors.deinit(std.testing.allocator);
         self.session.deinit();
+        self.services.deinit();
     }
 };
 
@@ -601,7 +605,7 @@ test "WordHighlighterContribution: retains model decorations only while another 
         var second_capture = Capture.init(a);
         defer second_capture.deinit();
         second_capture.focused = false;
-        const editor = try Editor.createFromText(a, io, "word word word", "shared.txt", 80, 6);
+        const editor = try editor_all.createFromText(a, io, "word word word", "shared.txt", 80, 6);
         defer {
             editor.deinit();
             a.destroy(editor);
@@ -644,12 +648,12 @@ test "WordHighlighterContribution: single and multiple model providers run again
     var right_capture = Capture.init(a);
     defer right_capture.deinit();
     right_capture.focused = false;
-    const left = try Editor.createFromText(a, io, "word word word", "original.txt", 80, 6);
+    const left = try editor_all.createFromText(a, io, "word word word", "original.txt", 80, 6);
     defer {
         left.deinit();
         a.destroy(left);
     }
-    const right = try Editor.createFromText(a, io, "word unrelated word", "modified.txt", 80, 6);
+    const right = try editor_all.createFromText(a, io, "word unrelated word", "modified.txt", 80, 6);
     defer {
         right.deinit();
         a.destroy(right);
@@ -695,7 +699,7 @@ test "WordHighlighterContribution: cancels in-flight merged results on setting a
     defer features.deinit();
     var capture = Capture.init(a);
     defer capture.deinit();
-    const editor = try Editor.createFromText(a, io, "word word word", "initial.txt", 80, 6);
+    const editor = try editor_all.createFromText(a, io, "word word word", "initial.txt", 80, 6);
     defer {
         editor.deinit();
         a.destroy(editor);

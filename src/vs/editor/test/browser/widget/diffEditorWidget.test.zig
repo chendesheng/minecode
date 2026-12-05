@@ -2,6 +2,8 @@
 // `vscode/src/vs/editor/test/browser/widget/diffEditorWidget.test.ts`.
 // The test root supplies the real terminal View. No test assertions or
 // widget behavior are replaced by a mock to remove the import boundary.
+const folding_contribution = @import("../../../contrib/folding/browser/folding.zig").FoldingController;
+const editor_all = @import("../../../editor.all.zig");
 const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
@@ -41,7 +43,7 @@ pub fn Tests(comptime View: type) type {
             defer first.release();
             const second = try EditorDocument.createFromText(a, testing.io, "second.txt", "another\nsecond\nthird", null);
             defer second.release();
-            const widget = try DiffEditorWidget.createDetached(View.createHandle, a, testing.io, 80, 8, .{});
+            const widget = try DiffEditorWidget.createDetached(editor_all.installContributions, View.createHandle, a, testing.io, 80, 8, .{});
             defer widget.destroy();
             const original_control = widget.original_editor;
             const modified_control = widget.modified_editor;
@@ -162,7 +164,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: derives show-moves and true-inline options" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 1200, 8, .{ .show_moves = true, .use_true_inline_view = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 1200, 8, .{ .show_moves = true, .use_true_inline_view = true });
             defer widget.destroy();
             try testing.expect(widget.sideBySide());
             try testing.expect(widget.showMoves());
@@ -186,7 +188,7 @@ pub fn Tests(comptime View: type) type {
 
         test "View: diff tab focus traverses widget controls then yields to the adjacent editor" {
             const a = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, a, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 100, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 100, 8, .{});
             defer widget.destroy();
             const browser = @import("../../../browser/editorBrowser.zig");
             const Control = struct {
@@ -259,7 +261,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             var queue: dispatch.Queue = .{ .io = testing.io, .window_events = .init(allocator) };
             defer queue.deinitWindowEvents();
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 40, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 40, 8, .{});
             var destroyed = false;
             defer if (!destroyed) widget.destroy();
             widget.attachWindow(&queue);
@@ -298,7 +300,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: accessible viewer groups, navigates and reveals the source line" {
             const allocator = testing.allocator;
             const io = std.testing.io;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", "before\nold\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-old\nend", "before\nnew\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-new\nend", "Original", "Modified", 80, 10, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "before\nold\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-old\nend", "before\nnew\n0\n1\n2\n3\n4\n5\n6\n7\n8\nlast-new\nend", "Original", "Modified", 80, 10, .{});
             defer widget.destroy();
             try widget.accessibleDiffViewerNext();
             try testing.expect(widget.accessible_viewer.visible());
@@ -337,7 +339,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: accessible-only mode does not close or reveal editors" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a", "b", "Original", "Modified", 80, 8, .{ .only_show_accessible_diff_viewer = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a", "b", "Original", "Modified", 80, 8, .{ .only_show_accessible_diff_viewer = true });
             defer widget.destroy();
             try testing.expect(widget.accessible_viewer.visible());
             var key: ui.KeyEvent = .{ .key = .escape };
@@ -350,7 +352,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: switch side maps selection across line and character changes" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "first\nold value\nlast", "inserted\nfirst\nnew value\nlast", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "first\nold value\nlast", "inserted\nfirst\nnew value\nlast", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             try widget.modified_editor.setCursorPosition(.{ .lineNumber = 4, .column = 2 });
             try testing.expectEqual(@as(usize, 3), widget.mapToOtherSide().startLineNumber);
@@ -368,7 +370,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: live options preserve both models and recompute only diff options" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "before\n  same\nend", "before\nsame\nend", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "before\n  same\nend", "before\nsame\nend", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             const original = widget.originalModel();
             const modified = widget.modifiedModel();
@@ -397,7 +399,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: compact smart-mode choice survives edits to the attached diff model" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "one\ntwo", "one\ninserted\ntwo", "Original", "Modified", 80, 8, .{ .compact_mode = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "one\ntwo", "one\ninserted\ntwo", "Original", "Modified", 80, 8, .{ .compact_mode = true });
             defer widget.destroy();
             try testing.expect(!widget.sideBySide());
             try testing.expectEqual(@as(?bool, true), widget.width_based_layout.smartInline());
@@ -418,7 +420,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: content events recompute the real model diff" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a", "a", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a", "a", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             const modified = widget.modifiedModel();
             widget.modified_editor.setReadOnly(false);
@@ -437,7 +439,7 @@ pub fn Tests(comptime View: type) type {
             var worker = Worker.init();
             worker.attachWindow(&queue);
             defer worker.deinit();
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", " a ", "a", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", " a ", "a", "Original", "Modified", 80, 8, .{});
             var alive = true;
             defer if (alive) widget.destroy();
             const modified = widget.modifiedModel();
@@ -493,6 +495,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -527,7 +530,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: middle insertion has no model line in the filler zone" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a\nc", "a\nb\nc", "Original", "Modified", 80, 6, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a\nc", "a\nb\nc", "Original", "Modified", 80, 6, .{});
             defer widget.destroy();
             try testing.expectEqual(@as(usize, 2), widget.originalModel().getLineCount());
             try testing.expectEqual(@as(usize, 3), widget.modifiedModel().getLineCount());
@@ -540,6 +543,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: a leading insertion uses one filler zone and no fake model decorations" {
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 testing.allocator,
                 std.testing.io,
@@ -584,7 +588,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const prefix = "01234567890123456789012345678901\n";
             const suffix = "\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten";
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", prefix ++ "old" ++ suffix, prefix ++ "new" ++ suffix, "Original", "Modified", 100, 5, .{ .diff_word_wrap = .on });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", prefix ++ "old" ++ suffix, prefix ++ "new" ++ suffix, "Original", "Modified", 100, 5, .{ .diff_word_wrap = .on });
             defer widget.destroy();
             const original = widget.original_editor;
             const modified = widget.modified_editor;
@@ -637,6 +641,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -669,7 +674,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: next change wraps from the last modified line before an EOF deletion" {
             const allocator = testing.allocator;
             const io = std.testing.io;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", "old\nkeep1\nkeep2\nremoved", "new\nkeep1\nkeep2", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "old\nkeep1\nkeep2\nremoved", "new\nkeep1\nkeep2", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             try testing.expectEqual(@as(usize, 2), widget.changeCount());
             const last_line = widget.modifiedModel().getLineCount();
@@ -685,6 +690,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -733,6 +739,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: gutter paints pure deletions and hunks after fillers" {
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 testing.allocator,
                 std.testing.io,
@@ -791,7 +798,7 @@ pub fn Tests(comptime View: type) type {
                     return .undefined_value;
                 }
             };
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\nb", "a\nB", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "a\nb", "a\nB", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             try widget.attachGutterServices(&menus, .{ .context = undefined, .get_value = UndefinedContext.getValue }, context_menu_service.interface());
             // The toolbar shows the hunk at the modified cursor line.
@@ -815,6 +822,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const common = "2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20";
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 std.testing.io,
@@ -850,6 +858,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try widget.dispatchMouse(&up));
 
             const no_overview = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 std.testing.io,
@@ -873,6 +882,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -892,13 +902,12 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: resolved modified editor shares a live working document" {
-            const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-            const source = try Editor.createFromText(testing.allocator, testing.io, "new\nend", "working.txt", 80, 8);
+            const source = try editor_all.createFromText(testing.allocator, testing.io, "new\nend", "working.txt", 80, 8);
             defer {
                 source.deinit();
                 testing.allocator.destroy(source);
             }
-            const widget = try DiffEditorWidget.createWithModelSources(View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "old\nend", "", "HEAD", "Working Tree", 80, 8, .{}, .{ .modified = source.document }, null);
+            const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "old\nend", "", "HEAD", "Working Tree", 80, 8, .{}, .{ .modified = source.document }, null);
             defer widget.destroy();
             try testing.expectEqual(source.model, widget.modifiedModel());
             try testing.expect(widget.modified_editor != source);
@@ -921,13 +930,12 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: shared view model survives virtualized widget disposal and rebind" {
-            const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-            const original = try Editor.createFromText(testing.allocator, testing.io, "old\nend", "old.txt", 80, 8);
+            const original = try editor_all.createFromText(testing.allocator, testing.io, "old\nend", "old.txt", 80, 8);
             defer {
                 original.deinit();
                 testing.allocator.destroy(original);
             }
-            const modified = try Editor.createFromText(testing.allocator, testing.io, "new\nend", "working.txt", 80, 8);
+            const modified = try editor_all.createFromText(testing.allocator, testing.io, "new\nend", "working.txt", 80, 8);
             defer {
                 modified.deinit();
                 testing.allocator.destroy(modified);
@@ -938,7 +946,7 @@ pub fn Tests(comptime View: type) type {
             try model.startListening();
             const sources: DiffEditorWidget.ModelSources = .{ .original = original.document, .modified = modified.document, .view_model = &model };
             {
-                const widget = try DiffEditorWidget.createWithModelSources(View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
+                const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
                 defer widget.destroy();
                 try testing.expectEqual(&model, widget.view_model);
                 try testing.expectEqual(@as(usize, 1), widget.changeCount());
@@ -948,7 +956,7 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(model.isDiffUpToDate());
             try testing.expectEqual(@as(usize, 2), model.stateRef().?.mappings[0].line_range_mapping.modified.length());
             {
-                const widget = try DiffEditorWidget.createWithModelSources(View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
+                const widget = try DiffEditorWidget.createWithModelSources(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "old.txt", "working.txt", "", "", "Original", "Modified", 80, 8, .{}, sources, null);
                 defer widget.destroy();
                 try testing.expectEqual(&model, widget.view_model);
                 {
@@ -961,7 +969,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: editable options and revert focused hunk are undoable" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "old\na\nb\nc\nd\ne\nf\ng\nlast-old\nend", "new\na\nb\nc\nd\ne\nf\ng\nlast-new\nend", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "old\na\nb\nc\nd\ne\nf\ng\nlast-old\nend", "new\na\nb\nc\nd\ne\nf\ng\nlast-new\nend", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             try testing.expect(widget.original_editor.isReadOnly());
             try testing.expect(!widget.modified_editor.isReadOnly());
@@ -1003,7 +1011,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: revert inner range does not revert other changes" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "one abc row xyz end", "two abc row uvw end", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "one abc row xyz end", "two abc row uvw end", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             const mappings = widget.state().?.mappings[0].line_range_mapping.inner_changes.?;
             try testing.expectEqual(@as(usize, 2), mappings.len);
@@ -1025,6 +1033,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -1054,6 +1063,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: wheel keeps the focused side while syncing both panes" {
             const common = "2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n";
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 testing.allocator,
                 std.testing.io,
@@ -1085,6 +1095,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: keyboard navigation reaches the focused editor and syncs scrolling" {
             const common = "2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15";
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 testing.allocator,
                 std.testing.io,
@@ -1114,6 +1125,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -1154,7 +1166,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: pure deletion paints a revert arrow in the filler margin" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nc", "Original", "Modified", 80, 20, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nc", "Original", "Modified", 80, 20, .{});
             defer widget.destroy();
             const filler: ui.Color = .{ .r = 19, .g = 83, .b = 147 };
             widget.zones.setColors(.{ .filler = filler });
@@ -1177,7 +1189,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: moved blocks connect real ranges and compare them through view zones" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz", "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc", "Original", "Modified", 80, 20, .{ .show_moves = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "aaaaaa\nbbbbbb\ncccccc\nxxxxxx\nyyyyyy\nzzzzzz", "xxxxxx\nyyyyyy\nzzzzzz\naaaaaa\nbbbbbb\ncccccc", "Original", "Modified", 80, 20, .{ .show_moves = true });
             defer widget.destroy();
             const move = &widget.state().?.moved_texts[0];
             try testing.expect(widget.paneWidths().moves > 0);
@@ -1208,7 +1220,7 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "diffEditorWidget: diff word wrap overrides both sides except hidden original" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb", "a\nB", "Original", "Modified", 80, 8, .{ .diff_word_wrap = .off });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb", "a\nB", "Original", "Modified", 80, 8, .{ .diff_word_wrap = .off });
             defer widget.destroy();
             try testing.expect(widget.original_editor.wrap_mode == .off);
             try testing.expect(widget.modified_editor.wrap_mode == .off);
@@ -1248,12 +1260,12 @@ pub fn Tests(comptime View: type) type {
                 }
             };
             const text = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nsecond line";
-            const widget = try DiffEditorWidget.create(Factory.create, testing.allocator, testing.io, "a.txt", "b.txt", text, text ++ "!", "Original", "Modified", 80, 8, .{ .diff_word_wrap = .off, .render_indicators = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, Factory.create, testing.allocator, testing.io, "a.txt", "b.txt", text, text ++ "!", "Original", "Modified", 80, 8, .{ .diff_word_wrap = .off, .render_indicators = true });
             defer widget.destroy();
         }
 
         test "diffEditorWidget: whitespace transaction delivers layout before zone notification" {
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 80, 3, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, std.testing.io, "a.txt", "b.txt", "a\nb\nc", "a\nB\nc", "Original", "Modified", 80, 3, .{});
             defer widget.destroy();
             const editor = widget.modified_editor;
             const Accessor = @import("../../../common/viewModel.zig").IWhitespaceChangeAccessor;
@@ -1294,7 +1306,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: whitespace rows affect paint hit tests and scrolling without changing model lines" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "first\nsecond\nthird\nfourth", "first\nsecond\nthird\nfourth", "Original", "Modified", 80, 4, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", "first\nsecond\nthird\nfourth", "first\nsecond\nthird\nfourth", "Original", "Modified", 80, 4, .{});
             defer widget.destroy();
             const editor = widget.modified_editor;
             const view = widget.modified_view;
@@ -1402,6 +1414,7 @@ pub fn Tests(comptime View: type) type {
             const original = "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz";
             const modified = "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ";
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -1433,7 +1446,7 @@ pub fn Tests(comptime View: type) type {
             const io = std.testing.io;
             const original = "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz";
             const modified = "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ";
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 30, .{ .hide_unchanged_regions = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 30, .{ .hide_unchanged_regions = true });
             defer widget.destroy();
             const region = &widget.view_model.unchangedRegions()[0];
             const initial = region.getHiddenModifiedRange().length();
@@ -1459,7 +1472,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: true inline single-line diff retains model and renders removed text struck through" {
             const allocator = testing.allocator;
             const io = std.testing.io;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", "a old value\nend", "a new value\nend", "Original", "Modified", 80, 8, .{
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "a old value\nend", "a new value\nend", "Original", "Modified", 80, 8, .{
                 .render_side_by_side = false,
                 .use_true_inline_view = true,
             });
@@ -1492,7 +1505,7 @@ pub fn Tests(comptime View: type) type {
         test "diffEditorWidget: computation result exposes real detailed and legacy changes" {
             const allocator = testing.allocator;
             const io = std.testing.io;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", "abc old def\nkeep\nlast", "abc new def\nkeep\ninserted\nlast", "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "abc old def\nkeep\nlast", "abc new def\nkeep\ninserted\nlast", "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             const interface = widget.interface();
             const result = interface.getDiffComputationResult().?;
@@ -1517,7 +1530,7 @@ pub fn Tests(comptime View: type) type {
             const io = std.testing.io;
             const colors = @import("../../../browser/widget/diffEditor/components/diffEditorDecorations.zig");
             for ([_]bool{ true, false }) |insert| {
-                const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", if (insert) "a\nc" else "a\nb\nc", if (insert) "a\nb\nc" else "a\nc", "Original", "Modified", 80, 8, .{});
+                const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", if (insert) "a\nc" else "a\nb\nc", if (insert) "a\nb\nc" else "a\nc", "Original", "Modified", 80, 8, .{});
                 defer widget.destroy();
                 const editor = if (insert) widget.modified_editor else widget.original_editor;
                 const view = if (insert) widget.modified_view else widget.original_view;
@@ -1535,7 +1548,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const io = std.testing.io;
             for ([_]bool{ true, false }) |enabled| {
-                const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", "a old value\nend", "a value\nend", "Original", "Modified", 80, 8, .{
+                const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", "a old value\nend", "a value\nend", "Original", "Modified", 80, 8, .{
                     .show_empty_decorations = enabled,
                 });
                 defer widget.destroy();
@@ -1555,6 +1568,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -1617,7 +1631,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: inline original line numbers follow real aligned model and hide options" {
             const allocator = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", "initial\nold\nlast", "initial\nnew\nlast", "Original", "Modified", 80, 8, .{ .render_side_by_side = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", "initial\nold\nlast", "initial\nnew\nlast", "Original", "Modified", 80, 8, .{ .render_side_by_side = false });
             defer widget.destroy();
             const original_width = widget.paneWidths().original;
             try testing.expect(original_width > 0);
@@ -1655,7 +1669,7 @@ pub fn Tests(comptime View: type) type {
                 try original.appendSlice(allocator, line);
             }
             try original.appendSlice(allocator, "end");
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", original.items, "end", "Original", "Modified", 80, 5, .{ .render_side_by_side = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, std.testing.io, "a.txt", "b.txt", original.items, "end", "Original", "Modified", 80, 5, .{ .render_side_by_side = false });
             defer widget.destroy();
             try testing.expectEqual(@as(usize, 1), widget.modifiedModel().getLineCount());
             const zones = try widget.modified_editor.viewLayout().getWhitespaces(allocator);
@@ -1684,7 +1698,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = testing.allocator;
             const original = "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz";
             const modified = "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ";
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{});
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{});
             defer widget.destroy();
             try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.regions.len);
             try testing.expectEqual(@as(usize, 1), widget.view_model.regionsState().?.original_decoration_ids.len);
@@ -1721,6 +1735,7 @@ pub fn Tests(comptime View: type) type {
             const original = "a\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nz";
             const modified = "A\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\nZ";
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -1768,7 +1783,7 @@ pub fn Tests(comptime View: type) type {
             }
             try original.appendSlice(allocator, "old end");
             try modified.appendSlice(allocator, "new end");
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 6, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_reveal_line_count = 2 });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 6, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_reveal_line_count = 2 });
             defer widget.destroy();
             const editor = widget.modified_editor;
             _ = editor.setScrollTop(2);
@@ -1817,7 +1832,7 @@ pub fn Tests(comptime View: type) type {
             }
             try original.appendSlice(a, "old end");
             try modified.appendSlice(a, "new end");
-            const widget = try DiffEditorWidget.create(View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 6, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_reveal_line_count = 2 });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 6, .{ .hide_unchanged_regions = true, .hide_unchanged_regions_reveal_line_count = 2 });
             defer widget.destroy();
             widget.attachWindow(&window);
             _ = widget.modified_editor.setScrollTop(2);
@@ -1883,7 +1898,7 @@ pub fn Tests(comptime View: type) type {
                 try original.appendSlice(a, value);
                 try modified.appendSlice(a, if (line == 50) "changed\n" else value);
             }
-            const widget = try DiffEditorWidget.create(View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 8, .{ .render_overview_ruler = true });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 8, .{ .render_overview_ruler = true });
             defer widget.destroy();
             widget.attachWindow(&window);
             const Pointer = struct {
@@ -1947,7 +1962,7 @@ pub fn Tests(comptime View: type) type {
                 try modified.appendSlice(allocator, if (i == 20) "const value20 = 100;" else line);
             }
             for ([_]bool{ true, false }) |side_by_side| {
-                const widget = try DiffEditorWidget.create(View.createHandle, allocator, io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 80, 50, .{
+                const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 80, 50, .{
                     .render_side_by_side = side_by_side,
                     .use_inline_view_when_space_is_limited = false,
                     .hide_unchanged_regions = true,
@@ -2044,7 +2059,7 @@ pub fn Tests(comptime View: type) type {
                 try original.appendSlice(a, content);
                 try modified.appendSlice(a, content);
             }
-            const widget = try DiffEditorWidget.create(View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 10, .{ .use_inline_view_when_space_is_limited = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 10, .{ .use_inline_view_when_space_is_limited = false });
             defer widget.destroy();
             const commands = @import("../../../contrib/codelens/browser/codelensWidget.zig").CommandHost{ .context = &provider, .execute = Provider.execute };
             const left = try Contribution.create(a, widget.original_editor, widget.original_view.terminal_view_host, widget.original_view.viewZones(), features.interface(), &cache, commands, &queue);
@@ -2086,7 +2101,7 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: inner editor options follow inline and hide-unchanged layout" {
             const a = testing.allocator;
-            const widget = try DiffEditorWidget.create(View.createHandle, a, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 100, 8, .{ .use_inline_view_when_space_is_limited = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, a, testing.io, "a.txt", "b.txt", "old", "new", "Original", "Modified", 100, 8, .{ .use_inline_view_when_space_is_limited = false });
             defer widget.destroy();
             const original = widget.original_view.terminal_view_host;
             const modified = widget.modified_view.terminal_view_host;
@@ -2118,16 +2133,15 @@ pub fn Tests(comptime View: type) type {
 
         test "diffEditorWidget: code editor state restores only matching folded content" {
             const a = testing.allocator;
-            const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
             const Position = @import("../../../common/core/position.zig").Position;
             const text = "outer\n  😀 content\n  inner\nlast";
-            const editor = try Editor.createFromText(a, testing.io, text, "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(a, testing.io, text, "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 a.destroy(editor);
             }
             try editor.setCursorPosition(Position.init(1, 1));
-            try editor.foldAtCursor();
+            try folding_contribution.get(editor).?.foldAtCursor();
             try testing.expect(!editor.isModelLineVisible(2));
             var saved = try editor.saveViewState(a);
             defer saved.deinit(a);
@@ -2138,11 +2152,11 @@ pub fn Tests(comptime View: type) type {
                 defer parsed.deinit();
                 try testing.expectEqual(1, parsed.value.collapsedRegions.len);
             }
-            try editor.unfoldAtCursor();
+            try folding_contribution.get(editor).?.unfoldAtCursor();
             try testing.expect(editor.isModelLineVisible(2));
             try editor.restoreViewState(saved);
             try testing.expect(!editor.isModelLineVisible(2));
-            const altered = try Editor.createFromText(a, testing.io, "outer\n  other content\n  inner\nlast", "test.txt", 40, 8);
+            const altered = try editor_all.createFromText(a, testing.io, "outer\n  other content\n  inner\nlast", "test.txt", 40, 8);
             defer {
                 altered.deinit();
                 a.destroy(altered);
@@ -2169,7 +2183,7 @@ pub fn Tests(comptime View: type) type {
             try original.appendSlice(allocator, "old end");
             try modified.appendSlice(allocator, "new end");
             const options: widget_mod.Options = .{ .hide_unchanged_regions = true, .use_inline_view_when_space_is_limited = false };
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 8, options);
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 120, 8, options);
             defer widget.destroy();
             widget.view_model.unchangedRegions()[0].showMoreBelow(7);
             try widget.view_model.notifyUnchangedRegions();
@@ -2182,7 +2196,7 @@ pub fn Tests(comptime View: type) type {
             var saved = try widget.saveViewState(allocator);
             defer saved.deinit(allocator);
             const hidden = widget.view_model.unchangedRegions()[0].getHiddenModifiedRange();
-            const restored = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 100, 8, options);
+            const restored = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 100, 8, options);
             defer restored.destroy();
             try restored.restoreViewState(saved);
             const original_selections = try restored.original_editor.getSelections();
@@ -2233,7 +2247,7 @@ pub fn Tests(comptime View: type) type {
             }
             try original.appendSlice(allocator, "old end");
             try modified.appendSlice(allocator, "new end");
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 160, 14, .{ .hide_unchanged_regions = true, .variant = .compact, .use_inline_view_when_space_is_limited = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original.items, modified.items, "Original", "Modified", 160, 14, .{ .hide_unchanged_regions = true, .variant = .compact, .use_inline_view_when_space_is_limited = false });
             defer widget.destroy();
             try widget.attachBreadcrumbs(try Factory.create(allocator, features.interface(), &models));
             try widget.modified_view.paint();
@@ -2258,7 +2272,7 @@ pub fn Tests(comptime View: type) type {
             const Range = @import("../../../common/core/range.zig").Range;
             const original = "first\nabc old def stale\nthird\nlast";
             const modified = "first\nabc new def fresh\nthird\nlast";
-            const widget = try DiffEditorWidget.create(View.createHandle, allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{ .render_gutter_menu = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, allocator, testing.io, "a.txt", "b.txt", original, modified, "Original", "Modified", 80, 8, .{ .render_gutter_menu = false });
             defer widget.destroy();
             try testing.expect(widget.revert_buttons.enabled);
             try testing.expectEqual(@as(usize, 1), widget.revert_buttons.buttons.items.len);
@@ -2337,7 +2351,7 @@ pub fn Tests(comptime View: type) type {
             defer copy.text.deinit(testing.allocator);
             var menus = ContextMenu.init(testing.allocator, &copy, Copy.report);
             defer menus.deinit();
-            const widget = try DiffEditorWidget.create(View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "first\nold\n\nlast", "first\nlast", "Original", "Modified", 80, 8, .{ .render_side_by_side = false });
+            const widget = try DiffEditorWidget.create(editor_all.installContributions, View.createHandle, testing.allocator, testing.io, "a.txt", "b.txt", "first\nold\n\nlast", "first\nlast", "Original", "Modified", 80, 8, .{ .render_side_by_side = false });
             defer widget.destroy();
             widget.attachActionServices(copy.interface(), menus.interface());
             widget.attachWindow(&window);
@@ -2414,6 +2428,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,
@@ -2447,6 +2462,7 @@ pub fn Tests(comptime View: type) type {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const widget = try DiffEditorWidget.create(
+                editor_all.installContributions,
                 View.createHandle,
                 allocator,
                 io,

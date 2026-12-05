@@ -20,6 +20,7 @@
 //   workspace edits are converted from service ranges (zero-based UTF-8 byte
 //   columns) to editor ranges (one-based).
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -27,7 +28,6 @@ const Io = std.Io;
 const markdown_language = @import("markdownLanguageClient.zig");
 const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const EditorDocument = editor_mod.EditorDocument;
-const Editor = editor_mod.Editor;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const Position = @import("../../../../editor/common/core/position.zig").Position;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
@@ -2497,7 +2497,7 @@ test "markdown features: image link hover and non-link null" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &service, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "![img](./cat.png)",
@@ -2606,7 +2606,7 @@ test "markdown features: file move edits are computed for workspace links" {
 
     const notes_path = try std.fs.path.join(allocator, &.{ root, "notes.md" });
     defer allocator.free(notes_path);
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "[target](./target.md)\n",

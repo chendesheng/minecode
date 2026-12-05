@@ -406,7 +406,7 @@ pub const EditorDropTarget = struct {
 
     pub fn dragTarget(self: *EditorDropTarget, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
         if (source.tab) |tab| {
-            if (tab.terminal_input != null and (if (self.host.terminal_panel_rect(self.host.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
+            if (tab.terminal_control != null and (if (self.host.terminal_panel_rect(self.host.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
                 return .terminal_panel;
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;

@@ -63,7 +63,9 @@
 //! scrollbar thumb is painted after the markers in the same cells, so it covers
 //! them on the rows it occupies, matching the terminal rendering of the
 //! browser's overlapping overview-ruler and slider layers.
+const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
 
+const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const ui = @import("ui");
 const cellMetrics = @import("./cellMetrics.zig");
@@ -2232,8 +2234,9 @@ pub const View = struct {
         _ = editor.scrollViewLines(0);
 
         {
-            const bracket_data = try editor.updateBracketMatches(self.hasEditorFocus());
-            const bracket_generation = editor.bracketMatchGeneration();
+            const matching = @import("../vs/editor/contrib/bracketMatching/browser/bracketMatching.zig");
+            const bracket_data = try matching.updateBracketMatches(editor, self.hasEditorFocus());
+            const bracket_generation = if (matching.BracketMatchingContribution.get(editor)) |controller| controller.matchGeneration() else 0;
             if (self.last_bracket_generation == null or self.last_bracket_generation.? != bracket_generation) {
                 var bracket_decorations = std.array_list.Managed(editorBrowser.Decoration).init(self.allocator);
                 defer bracket_decorations.deinit();
@@ -3362,7 +3365,7 @@ fn numberedLines(allocator: std.mem.Allocator, count: usize) ![]u8 {
 test "View: text, gutter and status" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 80, 5);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 80, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3398,7 +3401,7 @@ test "View: text, gutter and status" {
 test "View: content requests text, chrome requests default" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abc", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3428,7 +3431,7 @@ test "View: content requests text, chrome requests default" {
 test "View: CJK and tab runs keep the caret on the right cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "中\tq", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "中\tq", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3458,7 +3461,7 @@ test "View: CJK and tab runs keep the caret on the right cell" {
 test "View: wordWrap off scrolls long lines through the UI scroll view" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "0123456789abcdefghijklmnopqrstuvwxyz",
@@ -3533,7 +3536,7 @@ test "View: wordWrap off scrolls long lines through the UI scroll view" {
 test "View: wrapped continuation leaves a blank gutter cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "abcdefghij klmno",
@@ -3568,7 +3571,7 @@ test "View: primary caret follows clicks and movement across wrapped rows" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     // Five text cells per view line: abcde / fghij / klmno.
-    const editor = try Editor.createFromText(allocator, io, "abcdefghijklmno", "test.txt", 13, 6);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghijklmno", "test.txt", 13, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3596,7 +3599,7 @@ test "View: primary caret follows clicks and movement across wrapped rows" {
 test "View: secondary caret uses its wrapped view column" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3620,7 +3623,7 @@ test "View: wrapped caret follows painted indentation tabs and wide characters" 
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const text = "    abcdefghijklmnop 中\tQ";
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 20, 8);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 20, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3648,7 +3651,7 @@ test "View: wrapped caret follows painted indentation tabs and wide characters" 
 test "View: selection paints the theme background and dims covered text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3693,7 +3696,7 @@ test "View: selection spans wrapped continuation rows" {
     const io = std.testing.io;
     // Six gutter columns and the two-column overview ruler leave five text
     // columns, so this wraps as abcde / fghij.
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3726,7 +3729,7 @@ test "View: selection spans wrapped continuation rows" {
 test "View: selection uses the installed theme colors" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3772,7 +3775,7 @@ test "View: selection uses the installed theme colors" {
 test "View: inactive selection uses the inactive theme color" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3817,7 +3820,7 @@ test "View: inactive selection uses the inactive theme color" {
 test "View: forwards sticky go-to-definition to the attached host" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "fn main() {}\n", "test.zig", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "fn main() {}\n", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3842,7 +3845,7 @@ test "View: forwards sticky go-to-definition to the attached host" {
 test "View: focused standalone view exposes the hardware caret" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3859,7 +3862,7 @@ test "View: focused standalone view exposes the hardware caret" {
 test "View: current-line border paints on the cell-border plane" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3891,7 +3894,7 @@ test "View: current-line border paints on the cell-border plane" {
 test "View: high contrast selection uses the selection foreground" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3939,7 +3942,7 @@ test "View: high contrast selection uses the selection foreground" {
 test "View: selection shows whitespace markers by default" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a b\tc d", "test.txt", 30, 3);
+    const editor = try editor_all.createFromText(allocator, io, "a b\tc d", "test.txt", 30, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -3975,7 +3978,7 @@ test "View: selection shows whitespace markers by default" {
 test "View: editor.renderWhitespace setting overrides the selection default" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a b c", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "a b c", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4011,7 +4014,7 @@ test "View: editor.renderWhitespace setting overrides the selection default" {
 test "View: refresh keeps the frame diff and the cursor visible" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4118,7 +4121,7 @@ const TestOverlay = struct {
 test "View: overlay widget is placed top-right and takes focused keys" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abc", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4230,7 +4233,7 @@ const TestContentWidget = struct {
 test "View: content widget anchors to a model position" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4267,7 +4270,7 @@ test "View: content widget anchors to a model position" {
 test "View: content widget anchors on a wrapped line" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "aaaa bbbb cccc dddd", "test.txt", 23, 6);
+    const editor = try editor_all.createFromText(allocator, io, "aaaa bbbb cccc dddd", "test.txt", 23, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4299,7 +4302,7 @@ test "View: content widget anchors on a wrapped line" {
 test "View: content widget flips above and clamps to the text area" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 12, 4);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb\nc", "test.txt", 12, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4333,7 +4336,7 @@ test "View: content widget flips above and clamps to the text area" {
 test "View: content widgets try preferences in order and retain their container" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb\nc", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4374,7 +4377,7 @@ test "View: content widgets try preferences in order and retain their container"
 test "View: exact content widgets stay at the caret and only clamp their extent" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4402,7 +4405,7 @@ test "View: exact content widgets stay at the caret and only clamp their extent"
 test "View: overflowing content widgets render in the overflow host" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdef", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4435,7 +4438,7 @@ test "View: bracket colorization paints nesting levels" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ [ ] }\nplain", "test.zig", 30, 6, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "{ [ ] }\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4471,7 +4474,7 @@ test "View: bracket colorization paints nesting levels" {
 test "View: unexpected closing bracket paints red" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "}\nplain", "test.zig", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "}\nplain", "test.zig", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4497,7 +4500,7 @@ test "View: bracket match keeps the colorized foreground" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ x }", "test.zig", 30, 6, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "{ x }", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4528,7 +4531,7 @@ test "View: bracket colorization respects theme colors" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "{ x }\nplain", "test.zig", 30, 6, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "{ x }\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4566,7 +4569,7 @@ test "View: bracket colorization respects theme colors" {
 test "View: disabling bracket colorization leaves token colors" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "{ x }\nplain", "test.zig", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "{ x }\nplain", "test.zig", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4598,7 +4601,7 @@ test "View: strings are not bracket-colorized after eager tokenization" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "\"{\"\n{\n}\nplain", "test.zig", 30, 6, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "\"{\"\n{\n}\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4626,7 +4629,7 @@ test "View: strings are not bracket-colorized after eager tokenization" {
 test "View: word highlight decorations paint text and strong colors" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "word word", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "word word", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4658,7 +4661,7 @@ test "View: word highlight decorations paint text and strong colors" {
 test "View: hover highlight paints the anchor range" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdef", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abcdef", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4684,7 +4687,7 @@ test "View: hover highlight paints the anchor range" {
 test "View: guides from folded hidden lines do not overwrite text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "pub const Description = struct {\n    label: []u8,\n    description: []u8,\n\n    pub fn deinit(self: Description, allocator: Allocator) void {\n        allocator.free(self.label);\n    }\n};\n",
@@ -4700,7 +4703,7 @@ test "View: guides from folded hidden lines do not overwrite text" {
     defer view.deinit();
 
     try editor.setCursorPosition(Position.init(1, 1));
-    try editor.foldAtCursor();
+    try folding_contribution.get(editor).?.foldAtCursor();
     try view.refresh();
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -4716,7 +4719,7 @@ test "View: guides from folded hidden lines do not overwrite text" {
 test "View: gutter fold control collapses and expands a region" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "class A {\n  void f() {\n    x();\n  }\n}",
@@ -4791,7 +4794,7 @@ test "View: gutter fold control collapses and expands a region" {
 test "View: folding keeps a scrolled viewport at the same model line" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "pub const A = struct {\n    x: u8,\n};\npub const B = struct {\n    y: u8,\n};\npub const C = struct {\n    z: u8,\n};\n",
@@ -4819,7 +4822,7 @@ test "View: folding keeps a scrolled viewport at the same model line" {
 
 test "View: model-anchored view zones render retained content and recompute on hiding" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "first\nsecond\nthird\nfourth", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "first\nsecond\nthird\nfourth", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4901,7 +4904,7 @@ test "View: model-anchored view zones render retained content and recompute on h
 test "View: mouse target distinguishes text, empty area, gutter and status" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc", "test.txt", 23, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abc", "test.txt", 23, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4942,7 +4945,7 @@ test "View: mouse target distinguishes text, empty area, gutter and status" {
 test "View: the gutter keeps a blank cell before the text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -4974,7 +4977,7 @@ test "View: scrolling reuses the visible line DOM nodes" {
         const formatted = try std.fmt.bufPrint(&buffer, "line {d}\n", .{line + 1});
         try text.appendSlice(allocator, formatted);
     }
-    const editor = try Editor.createFromText(allocator, io, text.items, "test.txt", 30, 10);
+    const editor = try editor_all.createFromText(allocator, io, text.items, "test.txt", 30, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5039,7 +5042,7 @@ fn testMouse(kind: ui.MouseKind, x: usize, y: usize) ui.MouseEvent {
 test "View: a ruler after a multi-byte glyph checks the rendered cell, not the byte" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "é", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "é", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5064,7 +5067,7 @@ test "View: a ruler after a multi-byte glyph checks the rendered cell, not the b
 test "View: a left click places the caret and ignores gutter and status" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc\ndef", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, "abc\ndef", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5099,7 +5102,7 @@ test "View: a left click places the caret and ignores gutter and status" {
 test "View: clicks account for tabs, wide characters and wrapped lines" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "ab\tcd\na何b", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, "ab\tcd\na何b", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5122,7 +5125,7 @@ test "View: clicks account for tabs, wide characters and wrapped lines" {
 test "View: a click on a wrapped continuation maps to its model line" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 8, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghij", "test.txt", 8, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5140,7 +5143,7 @@ test "View: a click on a wrapped continuation maps to its model line" {
 
 test "View: click on a visible wrapped row does not reveal the next row" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "aaaa bbbbb ccccc ddddd eeeee fffff ggggg hhhhh iiiii jjjjj kkkkk lllll mmmmm nnnnn ooooo ppppp", "test.txt", 22, 5);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "aaaa bbbbb ccccc ddddd eeeee fffff ggggg hhhhh iiiii jjjjj kkkkk lllll mmmmm nnnnn ooooo ppppp", "test.txt", 22, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5161,7 +5164,7 @@ test "View: click on a visible wrapped row does not reveal the next row" {
 
 test "View: click on the visible horizontal edge does not scroll" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5179,7 +5182,7 @@ test "View: click on the visible horizontal edge does not scroll" {
 
 test "View: click counts dispatch word line and document selections through ViewController" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5206,7 +5209,7 @@ test "View: click counts dispatch word line and document selections through View
 
 test "View: clicking line numbers and alt-clicking content use navigation commands" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "alpha beta\nsecond row\nthird row", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5231,7 +5234,7 @@ test "View: clicking line numbers and alt-clicking content use navigation comman
 
 test "View: deferred horizontal reveal waits for rendering and cancels on external scroll" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n2\n3\n4\n5\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n2\n3\n4\n5\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "test.txt", 24, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5264,7 +5267,7 @@ test "View: deferred horizontal reveal waits for rendering and cancels on extern
 test "View: shift-click extends and a drag selects without clicking" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello world", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "hello world", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5318,7 +5321,7 @@ test "View: shift-click extends and a drag selects without clicking" {
 test "View: the wheel scrolls without moving the caret and clamps" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nline11",
@@ -5372,7 +5375,7 @@ test "View: the wheel scrolls without moving the caret and clamps" {
 test "View: cursor presentation follows visibility and editor cursor style" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5397,7 +5400,7 @@ test "View: cursor presentation follows visibility and editor cursor style" {
 test "View: matching brackets are highlighted while the cursor is on one" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "(a)\n(\n)\nx", "test.zig", 20, 6);
+    const editor = try editor_all.createFromText(allocator, io, "(a)\n(\n)\nx", "test.zig", 20, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5438,7 +5441,7 @@ test "View: matching brackets are highlighted while the cursor is on one" {
 test "View: a focused widget hides bracket highlights" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "(a)", "test.zig", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5466,7 +5469,7 @@ test "View: typing an auto-closed bracket highlights the pair" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 20, 4, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 20, 4, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5493,7 +5496,7 @@ test "View: typing an auto-closed bracket highlights the pair" {
 test "View: bracket highlights stay on their wrapped segment" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "(abcdefghij)", "test.zig", 13, 4);
+    const editor = try editor_all.createFromText(allocator, io, "(abcdefghij)", "test.zig", 13, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5523,7 +5526,7 @@ test "View: bracket highlights stay on their wrapped segment" {
 test "View: find decorations stay on their wrapped segment" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 14, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghij", "test.txt", 14, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5558,7 +5561,7 @@ test "View: find decorations stay on their wrapped segment" {
 test "View: bracket highlights include the synthetic wrap indentation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "    (abcdefghij)", "test.zig", 14, 8);
+    const editor = try editor_all.createFromText(allocator, io, "    (abcdefghij)", "test.zig", 14, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5610,7 +5613,7 @@ test "View: right column paints markers and the overlapping thumb" {
     const io = std.testing.io;
     const text = try numberedLines(allocator, 20);
     defer allocator.free(text);
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5675,7 +5678,7 @@ test "View: right column paints markers and the overlapping thumb" {
 test "View: short document has no scrollbar thumb" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5717,7 +5720,7 @@ test "View: mouse target distinguishes overview ruler and scrollbar" {
     const io = std.testing.io;
     const text = try numberedLines(allocator, 20);
     defer allocator.free(text);
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5758,7 +5761,7 @@ test "View: mouse target distinguishes overview ruler and scrollbar" {
 test "View: narrow terminal hides the scrollbar columns" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc", "test.txt", 4, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abc", "test.txt", 4, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5789,7 +5792,7 @@ test "View: narrow terminal hides the scrollbar columns" {
 test "View: overview markers honor the per-decoration flag" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb\nc", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5814,7 +5817,7 @@ test "View: overview markers honor the per-decoration flag" {
 test "View: overview marker theme ids resolve at paint time" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5847,7 +5850,7 @@ test "View: overview marker theme ids resolve at paint time" {
 test "View: overview markers follow wrapped view lines" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
+    const editor = try editor_all.createFromText(allocator, io, "abcdefghij", "test.txt", 13, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5873,7 +5876,7 @@ test "View: overview markers follow wrapped view lines" {
 test "View: three overview lanes use half-cell glyphs" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb\nc\nd", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb\nc\nd", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5918,7 +5921,7 @@ test "View: half-cell thumb uses quadrant edges" {
     const io = std.testing.io;
     const text = try numberedLines(allocator, 13);
     defer allocator.free(text);
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5956,7 +5959,7 @@ test "View: half-cell markers use quadrant glyphs" {
     const io = std.testing.io;
     const text = try numberedLines(allocator, 13);
     defer allocator.free(text);
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -5996,7 +5999,7 @@ test "View: single-line center marker uses one half-cell" {
     const io = std.testing.io;
     const text = try numberedLines(allocator, 13);
     defer allocator.free(text);
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6036,7 +6039,7 @@ test "View: indent guides mark leading whitespace and blank lines" {
         "        w()\n" ++
         "    end\n" ++
         "end";
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 9);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 9);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6085,7 +6088,7 @@ test "View: rendered whitespace uses one theme color and guides paint over it" {
         "fn  a  b\n" ++
         "    child\n" ++
         "        grand\n";
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6152,7 +6155,7 @@ test "View: rendered whitespace uses one theme color and guides paint over it" {
 test "View: space dot and tab arrow share the whitespace color" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "\tfoo bar\n", "test.txt", 30, 3);
+    const editor = try editor_all.createFromText(allocator, io, "\tfoo bar\n", "test.txt", 30, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6207,7 +6210,7 @@ test "View: space dot and tab arrow share the whitespace color" {
 test "View: rendered whitespace falls back to a dimmed foreground" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a b", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "a b", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6248,7 +6251,7 @@ test "View: rendered whitespace falls back to a dimmed foreground" {
 test "View: selected whitespace guide keeps the selection background" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "    x", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "    x", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6283,7 +6286,7 @@ test "View: selected whitespace guide keeps the selection background" {
 test "View: selected tab renders its marker after the indent guide" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "\tfoo", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "\tfoo", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6332,7 +6335,7 @@ test "View: selected tab renders its marker after the indent guide" {
 test "View: each selected tab renders after its own indent guide" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "\t\tfoo", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "\t\tfoo", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6362,7 +6365,7 @@ test "View: each selected tab renders after its own indent guide" {
 test "View: one-cell tab keeps its indent guide" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "\tfoo", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "\tfoo", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6415,7 +6418,7 @@ test "View: indent guides honor per-level theme colors" {
         "root\n" ++
         "    child\n" ++
         "        grand\n";
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6462,7 +6465,7 @@ test "View: bracket guides follow pairs and highlight the active pair" {
         "        y();\n" ++
         "    }\n" ++
         "}";
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6518,7 +6521,7 @@ test "View: last visible line keeps bracket guides closing below the viewport" {
         "    }\n" ++
         "}";
     // The status row leaves four text rows: lines 1-4 are visible.
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6581,7 +6584,7 @@ test "View: resizing the viewport recomputes guides for the new rows" {
         "    w()\n" ++
         "end";
     // Height 3 reserves the status row, so only lines 1-2 are visible.
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 3);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6617,7 +6620,7 @@ test "View: active indentation guide follows the cursor scope" {
         "        grand\n" ++
         "    sibling\n" ++
         "root";
-    const editor = try Editor.createFromText(allocator, io, text, "test.zig", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6654,7 +6657,7 @@ test "View: active indentation guide follows the cursor scope" {
 test "View: contribution highlights are stored as model decorations" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "alpha beta alpha", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "alpha beta alpha", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6784,7 +6787,7 @@ test "view: marker error ranges paint a curly underline" {
     const marker_decorations = try MarkerDecorationsService.init(allocator, &marker_service);
     defer marker_decorations.deinit();
 
-    const editor = try Editor.createFromText(allocator, io, "{\"a\": 1}", "broken.json", 24, 4);
+    const editor = try editor_all.createFromText(allocator, io, "{\"a\": 1}", "broken.json", 24, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6824,7 +6827,7 @@ test "view: marker error ranges paint a curly underline" {
 test "View: block decorations paint a bordered range under the text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree\nfour", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6872,7 +6875,7 @@ test "View: block decorations paint a bordered range under the text" {
 test "View: glyph margin paints a themed glyph and reports the gutter target" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6905,7 +6908,7 @@ test "View: glyph margin paints a themed glyph and reports the gutter target" {
 test "View: glyph margin compacts multiple lanes" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -6945,7 +6948,7 @@ test "View: glyph margin compacts multiple lanes" {
 
 test "View: glyph margin widgets win equal-z decorations and route mouse in model lanes" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "one long line one long line one long line\ntwo\nthree", "test.txt", 18, 12);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "one long line one long line one long line\ntwo\nthree", "test.txt", 18, 12);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7023,7 +7026,7 @@ test "View: glyph margin widgets win equal-z decorations and route mouse in mode
 test "View: collapsed end-of-line markers paint an underline cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc\n", "broken.js", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abc\n", "broken.js", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7060,7 +7063,7 @@ test "View: collapsed end-of-line markers paint an underline cell" {
 test "View: init, paint and invalidate batch renders" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 20, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7090,7 +7093,7 @@ test "View: has no terminal-only rebuild or resize method" {
 test "View: viewport change resizes in place and retains chrome roots" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "alpha\nbeta", "test.txt", 20, 6);
+    const editor = try editor_all.createFromText(allocator, io, "alpha\nbeta", "test.txt", 20, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7125,7 +7128,7 @@ test "View: viewport change resizes in place and retains chrome roots" {
 test "View: diff line backgrounds and filler rows composite over the dark theme" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7182,7 +7185,7 @@ test "View: diff line backgrounds and filler rows composite over the dark theme"
 
 test "View: extension-authored translucent background preserves text and clears with range" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "abcd\nsecond", "test.go", 20, 4);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "abcd\nsecond", "test.go", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7217,7 +7220,7 @@ test "View: extension-authored translucent background preserves text and clears 
 test "View: char-insert and char-delete inline classes paint cell backgrounds" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcd\nsecond", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abcd\nsecond", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7252,7 +7255,7 @@ test "View: char-insert and char-delete inline classes paint cell backgrounds" {
 test "View: char-insert fills the rest of a continuing row but not the final row" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abcd\nsecond", "test.txt", 20, 4);
+    const editor = try editor_all.createFromText(allocator, io, "abcd\nsecond", "test.txt", 20, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7278,7 +7281,7 @@ test "View: char-insert fills the rest of a continuing row but not the final row
 test "View: quick-diff gutter marker" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7317,7 +7320,7 @@ test "View: quick-diff gutter marker" {
 test "View: fold control sits before the quick-diff cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "class A {\n  void f() {\n    x();\n  }\n}",
@@ -7357,7 +7360,7 @@ test "View: fold control sits before the quick-diff cell" {
 test "View: gutter-only line highlight paints the margin" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7387,7 +7390,7 @@ test "View: gutter-only line highlight paints the margin" {
 test "View: margin decorations paint the gutter row" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7417,7 +7420,7 @@ test "View: margin decorations paint the gutter row" {
 test "View: line decoration classes paint the marker cell" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree", "test.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7452,7 +7455,7 @@ test "View: line decoration classes paint the marker cell" {
 test "View: focus-only line highlight follows forwarded focus" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7493,7 +7496,7 @@ test "View: focus-only line highlight follows forwarded focus" {
 test "View: rulers paint a guide column" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7517,7 +7520,7 @@ test "View: rulers paint a guide column" {
 test "View: scroll decoration shadows the first row" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11", "test.txt", 30, 4);
+    const editor = try editor_all.createFromText(allocator, io, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11", "test.txt", 30, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7540,7 +7543,7 @@ test "View: scroll decoration shadows the first row" {
 test "View: glyph hover contribution renders all lane messages and line number messages after the shared deadline" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven", "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive\nsix\nseven", "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7624,7 +7627,7 @@ test "View: glyph hover contribution renders all lane messages and line number m
 test "View: top inset reserves rows above the text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 30, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7652,7 +7655,7 @@ test "View: top inset reserves rows above the text" {
 test "View: fallback status row right-aligns the right text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one", "test.txt", 20, 3);
+    const editor = try editor_all.createFromText(allocator, io, "one", "test.txt", 20, 3);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7675,7 +7678,7 @@ test "View: bracket colorization follows a line insertion above the pair" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "plain\n[ ]\nplain", "test.zig", 30, 6, catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "plain\n[ ]\nplain", "test.zig", 30, 6, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7712,7 +7715,7 @@ test "View: bracket colorization follows a line insertion above the pair" {
 
 test "View: ghost text starts at the caret, clips at the edge and leaves the buffer intact" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "éx", "test.txt", 30, 7);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "éx", "test.txt", 30, 7);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7738,7 +7741,7 @@ test "View: ghost text starts at the caret, clips at the edge and leaves the buf
 
 test "View: multi-line ghost text uses an additional-lines view zone" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "f()", "test.py", 40, 8);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "f()", "test.py", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7763,7 +7766,7 @@ test "View: multi-line ghost text uses an additional-lines view zone" {
 
 test "View: inline completion displays the projected suffix and accepts the provider range" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "f() + 1", "test.py", 42, 8);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "f() + 1", "test.py", 42, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7788,7 +7791,7 @@ test "View: inline completion displays the projected suffix and accepts the prov
 
 test "View: inline edit shows its target range, jumps there and accepts the full proposal" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "one two", "test.txt", 30, 4);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "one two", "test.txt", 30, 4);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7816,14 +7819,14 @@ test "View: inline edit shows its target range, jumps there and accepts the full
 
 test "View: embedded editor releases its mounted document before view-zone clipping and reset" {
     const a = std.testing.allocator;
-    const parent_editor = try Editor.createFromText(a, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve", "parent.txt", 60, 5);
+    const parent_editor = try editor_all.createFromText(a, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve", "parent.txt", 60, 5);
     defer {
         parent_editor.deinit();
         a.destroy(parent_editor);
     }
     const parent = try View.init(a, parent_editor);
     defer parent.deinit();
-    const child_editor = try Editor.createFromText(a, std.testing.io, "embedded content", "child.txt", 40, 2);
+    const child_editor = try editor_all.createFromText(a, std.testing.io, "embedded content", "child.txt", 40, 2);
     defer {
         child_editor.deinit();
         a.destroy(child_editor);
@@ -7886,7 +7889,7 @@ test "View: embedded editor releases its mounted document before view-zone clipp
 test "View: horizontal scrollbar paints and scrolls the edit area without moving the caret" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five", "horizontal.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five", "horizontal.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7940,7 +7943,7 @@ test "View: horizontal scrollbar paints and scrolls the edit area without moving
 
 test "View: horizontal wheel reaches the editor scrollable from all edit area targets" {
     const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five\nline six", "trackpad.txt", 30, 6);
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five\nline six", "trackpad.txt", 30, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);

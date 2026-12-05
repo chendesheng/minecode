@@ -3,6 +3,7 @@
 
 // The test root injects the real terminal View; the tests keep their
 // upstream contribution path and all existing rendering assertions.
+const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
         const View = ViewType;
@@ -49,7 +50,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: typing opens suggestions and Enter accepts" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -99,7 +100,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: Escape dismisses and focus change cancels" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "alpha\nal", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "alpha\nal", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -145,7 +146,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: widget renders below the caret and filters" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "alpha\n", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "alpha\n", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -250,7 +251,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: accepted items execute their completion command" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -279,7 +280,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: deferred provider results refilter the open session" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "al", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "al", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -335,7 +336,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: additional edits and multi-cursor acceptance" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "a\nb", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -373,7 +374,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: commit character accepts before inserting" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -403,7 +404,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: resolve supplies documentation" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -426,7 +427,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: snippet placeholders become a session" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -464,7 +465,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: deferred provider reports loading then results" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "foo\nf", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -577,7 +578,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: resolved documentation appears in the details pane" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "foo\nf", "test.txt", 60, 10);
+            const editor = try editor_all.createFromText(allocator, io, "foo\nf", "test.txt", 60, 10);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -619,7 +620,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: snippet variables and mirrors" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "", "sample.zig", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "", "sample.zig", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -655,7 +656,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: snippet choice opens options and accepts one" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -694,7 +695,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: accepting a snippet inside a placeholder merges it" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -728,7 +729,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: snippet placeholder navigation helpers" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -761,7 +762,7 @@ pub fn Tests(comptime ViewType: type) type {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const completion_mod = @import("../../../../common/languages/completion.zig");
-            const editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);
@@ -802,7 +803,7 @@ pub fn Tests(comptime ViewType: type) type {
         test "SuggestController: insert mode does not replace the word before the cursor" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            const editor = try Editor.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);
+            const editor = try editor_all.createFromText(allocator, io, "alpha\na", "test.txt", 40, 8);
             defer {
                 editor.deinit();
                 allocator.destroy(editor);

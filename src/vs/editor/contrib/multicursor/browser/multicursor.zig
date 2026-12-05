@@ -394,10 +394,10 @@ const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCom
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 
 pub const editor_actions = [_]action_registry.Action2{
-    ActionCommand.action(.{ .id = "editor.action.insertCursorAbove", .title = "Add Cursor Above", .category = "Editor" }, false, ActionEditor.addCursorAbove),
-    ActionCommand.action(.{ .id = "editor.action.insertCursorBelow", .title = "Add Cursor Below", .category = "Editor" }, false, ActionEditor.addCursorBelow),
-    ActionCommand.action(.{ .id = "editor.action.addSelectionToNextFindMatch", .title = "Add Selection To Next Find Match", .category = "Selection" }, false, ActionEditor.selectNextOccurrence),
-    ActionCommand.action(.{ .id = "editor.action.selectHighlights", .title = "Select All Occurrences of Find Match", .category = "Selection" }, false, ActionEditor.selectAllOccurrences),
+    ActionCommand.action(.{ .id = "editor.action.insertCursorAbove", .title = "Add Cursor Above", .category = "Editor" }, false, addCursorAbove),
+    ActionCommand.action(.{ .id = "editor.action.insertCursorBelow", .title = "Add Cursor Below", .category = "Editor" }, false, addCursorBelow),
+    ActionCommand.action(.{ .id = "editor.action.addSelectionToNextFindMatch", .title = "Add Selection To Next Find Match", .category = "Selection" }, false, selectNextOccurrence),
+    ActionCommand.action(.{ .id = "editor.action.selectHighlights", .title = "Select All Occurrences of Find Match", .category = "Selection" }, false, selectAllOccurrencesInEditor),
     ActionCommand.action(.{ .id = "editor.action.insertCursorAtEndOfEachLineSelected", .title = "Add Cursors to Line Ends", .category = "Selection" }, false, selectionAction(addCursorsAtLineEnds)),
     ActionCommand.action(.{ .id = "editor.action.addCursorsToTop", .title = "Add Cursors to Top", .category = "Selection" }, false, selectionAction(addCursorsToTop)),
     ActionCommand.action(.{ .id = "editor.action.addCursorsToBottom", .title = "Add Cursors to Bottom", .category = "Selection" }, false, selectionAction(addCursorsToBottom)),
@@ -406,7 +406,7 @@ pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.addSelectionToPreviousFindMatch", .title = "Add Selection to Previous Find Match", .category = "Selection" }, false, searchAction(.add_previous)),
     ActionCommand.action(.{ .id = "editor.action.moveSelectionToNextFindMatch", .title = "Move Last Selection to Next Find Match", .category = "Selection" }, false, searchAction(.move_next)),
     ActionCommand.action(.{ .id = "editor.action.moveSelectionToPreviousFindMatch", .title = "Move Last Selection to Previous Find Match", .category = "Selection" }, false, searchAction(.move_previous)),
-    ActionCommand.action(.{ .id = "editor.action.changeAll", .title = "Change All Occurrences", .category = "Selection", .precondition = &ActionCommand.writable }, true, ActionEditor.selectAllOccurrences),
+    ActionCommand.action(.{ .id = "editor.action.changeAll", .title = "Change All Occurrences", .category = "Selection", .precondition = &ActionCommand.writable }, true, selectAllOccurrencesInEditor),
 };
 
 fn selectionAction(comptime operation: fn (Allocator, *TextModel, []const Selection) anyerror!?[]Selection) fn (*ActionEditor) anyerror!void {
@@ -441,10 +441,108 @@ fn focusAction(comptime previous: bool) fn (*ActionEditor) anyerror!void {
     }.run;
 }
 
-fn searchAction(comptime operation: ActionEditor.OccurrenceOperation) fn (*ActionEditor) anyerror!void {
+fn searchAction(comptime operation: OccurrenceOperation) fn (*ActionEditor) anyerror!void {
     return struct {
         fn run(editor: *ActionEditor) !void {
-            try editor.selectOccurrence(operation);
+            try selectOccurrence(editor, operation);
         }
     }.run;
 }
+
+const ModelChangedEvent = @import("../../../common/editorCommon.zig").IModelChangedEvent;
+pub const MultiCursorSelectionController = struct {
+    pub const ID = "editor.contrib.multiCursorController";
+    editor: *ActionEditor,
+    session: ?SearchSession = null,
+    will_change: usize,
+
+    pub fn create(editor: *ActionEditor) !*MultiCursorSelectionController {
+        const self = try editor.allocator.create(MultiCursorSelectionController);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor, .will_change = try editor.on_will_change_model.listen(self, willChange) };
+        return self;
+    }
+
+    fn willChange(_: ModelChangedEvent, self: *MultiCursorSelectionController) !void {
+        self.clear();
+    }
+
+    fn clear(self: *MultiCursorSelectionController) void {
+        if (self.session) |*session| session.deinit();
+        self.session = null;
+    }
+
+    pub fn dispose(self: *MultiCursorSelectionController) void {
+        self.editor.on_will_change_model.unlisten(self.will_change);
+        self.clear();
+        self.editor.allocator.destroy(self);
+    }
+    fn ensureMultiCursorSession(self: *MultiCursorSelectionController) !?*SearchSession {
+        const selections = try self.editor.getModelSelections();
+        defer self.editor.allocator.free(selections);
+
+        if (self.session) |*session| {
+            if (session.primary.equalsSelection(&selections[0])) return session;
+            self.clear();
+        }
+
+        self.session = try SearchSession.create(self.editor.allocator, self.editor.model, selections);
+        return if (self.session) |*session| session else null;
+    }
+};
+
+pub fn addCursorAbove(self: *ActionEditor) !void {
+    const cursors = try self.getCursorStates(self.allocator);
+    defer self.allocator.free(cursors);
+    const states = try addCursorUp(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
+    try self.applyCursorStates(states);
+}
+
+pub fn addCursorBelow(self: *ActionEditor) !void {
+    const cursors = try self.getCursorStates(self.allocator);
+    defer self.allocator.free(cursors);
+    const states = try addCursorDown(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
+    try self.applyCursorStates(states);
+}
+
+const OccurrenceOperation = enum { add_next, add_previous, move_next, move_previous };
+
+pub fn selectOccurrence(self: *ActionEditor, operation: OccurrenceOperation) !void {
+    const controller = self.getContribution(MultiCursorSelectionController) orelse return;
+    var session = (try controller.ensureMultiCursorSession()) orelse return;
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+    const result = (try switch (operation) {
+        .add_next => session.addSelectionToNext(self.model, selections),
+        .add_previous => session.addSelectionToPrevious(self.model, selections),
+        .move_next => session.moveSelectionToNext(self.model, selections),
+        .move_previous => session.moveSelectionToPrevious(self.model, selections),
+    }) orelse return;
+    defer self.allocator.free(result);
+    try self.updateSelectionsWithReason(result, .Explicit);
+    self.ensureCursorVisible();
+}
+
+pub fn selectNextOccurrence(self: *ActionEditor) !void {
+    try selectOccurrence(self, .add_next);
+}
+
+pub fn selectAllOccurrencesInEditor(self: *ActionEditor) !void {
+    const selections = try self.getModelSelections();
+    defer self.allocator.free(selections);
+
+    var session = (try SearchSession.create(self.allocator, self.model, selections)) orelse return;
+    defer session.deinit();
+
+    const result = try session.selectAll(self.model) orelse return;
+    defer self.allocator.free(result);
+    try self.updateSelectionsWithReason(result, .Explicit);
+    self.ensureCursorVisible();
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.insertCursorAbove", addCursorAbove),
+    ActionEditor.ShortcutAction.init("editor.action.insertCursorBelow", addCursorBelow),
+    ActionEditor.ShortcutAction.init("editor.action.selectNextOccurrence", selectNextOccurrence),
+    ActionEditor.ShortcutAction.init("editor.action.selectAllOccurrences", selectAllOccurrencesInEditor),
+};

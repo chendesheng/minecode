@@ -463,26 +463,30 @@ pub const GhostText = struct {
     }
 };
 
-test "GhostText: injected decoration retains owned text after caller proposal is freed" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "foo", "ghost.ts", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.setCursorPosition(Position.init(1, 4));
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "GhostText: injected decoration retains owned text after caller proposal is freed" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "foo", "ghost.ts", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 4));
 
-    var ghost: GhostText = .{ .editor = editor };
-    defer ghost.clear();
+            var ghost: GhostText = .{ .editor = editor };
+            defer ghost.clear();
 
-    const proposed = try allocator.dupe(u8, "foobar");
-    try std.testing.expect(try ghost.show(Range.init(1, 1, 1, 4), proposed));
-    @memset(proposed, 'X');
-    allocator.free(proposed);
+            const proposed = try allocator.dupe(u8, "foobar");
+            try std.testing.expect(try ghost.show(Range.init(1, 1, 1, 4), proposed));
+            @memset(proposed, 'X');
+            allocator.free(proposed);
 
-    const injected = try editor.model.getInjectedTextInLine(1);
-    defer editor.model.getAllocator().free(injected);
-    try std.testing.expectEqual(@as(usize, 1), injected.len);
-    try std.testing.expectEqualStrings("bar", injected[0].options.content);
+            const injected = try editor.model.getInjectedTextInLine(1);
+            defer editor.model.getAllocator().free(injected);
+            try std.testing.expectEqual(@as(usize, 1), injected.len);
+            try std.testing.expectEqualStrings("bar", injected[0].options.content);
+        }
+    };
 }

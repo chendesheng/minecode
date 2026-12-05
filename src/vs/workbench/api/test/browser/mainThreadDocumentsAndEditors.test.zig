@@ -1,8 +1,8 @@
 // Regression for the model URI contract of
 // `src/vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.ts`.
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const documents = @import("../../browser/mainThreadDocumentsAndEditors.zig");
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 
 test "documentsAndEditors: the document resource is the model URI" {
@@ -10,7 +10,7 @@ test "documentsAndEditors: the document resource is the model URI" {
     const io = std.testing.io;
     // The editor's path is a relative spelling; the model resource is the
     // canonical absolute URI language-feature requests carry.
-    var editor = try Editor.createFromText(allocator, io, "{\n  \"a\": 1\n}\n", "relative.json", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "{\n  \"a\": 1\n}\n", "relative.json", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);

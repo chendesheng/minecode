@@ -80,7 +80,7 @@ pub const StickyModelProvider = struct {
         var reporter = indent_range_provider.FoldingLimitReporter{
             .limit = indent_range_provider.MAX_FOLDING_REGIONS_FOR_INDENT_DEFAULT,
         };
-        const rules = self.editor.foldingRules();
+        const rules = (FoldingController.get(self.editor) orelse return null).foldingRules();
         var regions = try indent_range_provider.computeRanges(
             self.allocator,
             model,
@@ -256,3 +256,5 @@ fn stickyModelFromFoldingRegions(
     for (root.children) |child| child.parent = root;
     return root;
 }
+
+const FoldingController = @import("../../folding/browser/folding.zig").FoldingController;

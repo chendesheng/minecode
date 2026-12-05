@@ -72,6 +72,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+        pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
 
         /// Creates the part and the group view for the service's first group.
@@ -209,8 +210,8 @@ pub fn EditorPart(comptime GroupView: type) type {
                 }
                 for (pane.tabs.items) |tab| {
                     const desired = group_focused and pane.activeTab() == tab and
-                        tab.terminal_input == null and tab.markdown_preview == null and
-                        (tab.search_editor_input == null or !tab.search_editor_input.?.search_editor.query_focused);
+                        tab.terminal_control == null and tab.markdown_preview == null and
+                        (tab.text_editor_header == null or !tab.text_editor_header.?.focused(tab.text_editor_header.?.context));
                     if (@hasDecl(@typeInfo(@TypeOf(tab)).pointer.child, "setEditorFocused")) tab.setEditorFocused(desired) else _ = tab.view.setFocused(desired);
                 }
             }
@@ -879,10 +880,16 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasDecl(GroupView, "disposeEditorMenus")) for (self.group_views.items) |view| view.disposeEditorMenus();
         }
 
+        pub fn attachPaneRegistry(self: *Self, registry: *@import("editorPaneRegistry.zig").Registry) void {
+            self.pane_registry = registry;
+            for (self.group_views.items) |view| view.pane_registry = registry;
+        }
+
         fn createView(self: *Self, group: *editor_groups.EditorGroup) !*GroupView {
             const view = try self.allocator.create(GroupView);
             errdefer self.allocator.destroy(view);
             view.* = GroupView.init(self.allocator, group);
+            if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();

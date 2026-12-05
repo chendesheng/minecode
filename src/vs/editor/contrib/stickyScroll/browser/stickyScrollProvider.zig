@@ -232,7 +232,7 @@ pub const StickyLineCandidateProvider = struct {
                 const request = try SyntaxRangeProvider.init(
                     self.allocator,
                     self.editor.model,
-                    self.editor.maximumFoldingRegions(),
+                    (FoldingController.get(self.editor) orelse return).maximumFoldingRegions(),
                     .{ .context = self, .complete = syntaxReady },
                 );
                 self.pending_syntax = request;
@@ -468,3 +468,5 @@ test "sticky candidate lookup selects an exact or preceding start line" {
     try testing.expectEqual(1, lookup(&values, 7));
     try testing.expectEqual(2, lookup(&values, 10));
 }
+
+const FoldingController = @import("../../folding/browser/folding.zig").FoldingController;

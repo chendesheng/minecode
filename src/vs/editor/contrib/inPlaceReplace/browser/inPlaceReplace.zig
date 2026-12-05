@@ -4,8 +4,7 @@
 //  * the editor worker service is replaced by a direct call to the already
 //    ported `BasicInplaceReplace`; the lookup is synchronous, so upstream's
 //    `EditorState` validation after an async request is unnecessary;
-//  * the decoration is created and expired by the TUI host because this
-//    contribution has no editor object of its own;
+//  * a window deadline replaces the browser timer that clears the decoration;
 //  * the TUI dispatches Alt+. / Alt+, because terminals cannot encode the
 //    upstream Ctrl+Shift+Period / Ctrl+Shift+Comma chords. The action metadata
 //    still carries the upstream keybindings.
@@ -199,13 +198,118 @@ const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidge
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
 fn replacePreviousValue(editor: *ActionEditor) !void {
-    _ = try editor.inPlaceReplace(false);
+    _ = try inPlaceReplace(editor, false);
 }
 fn replaceNextValue(editor: *ActionEditor) !void {
-    _ = try editor.inPlaceReplace(true);
+    _ = try inPlaceReplace(editor, true);
 }
 
 pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.inPlaceReplace.up", .title = "Replace with Previous Value", .category = "Editor", .precondition = &ActionCommand.writable }, true, replacePreviousValue),
     ActionCommand.action(.{ .id = "editor.action.inPlaceReplace.down", .title = "Replace with Next Value", .category = "Editor", .precondition = &ActionCommand.writable }, true, replaceNextValue),
+};
+
+const InPlaceReplaceCommand = @import("inPlaceReplaceCommand.zig").InPlaceReplaceCommand;
+const ICommand = @import("../../../common/editorCommon.zig").ICommand;
+const command_runner = @import("../../../common/commands/commandRunner.zig");
+
+pub fn inPlaceReplace(self: *ActionEditor, up: bool) !bool {
+    if (!self.hasModel()) return false;
+    const controller = self.getContribution(InPlaceReplaceController) orelse return false;
+    self.closeTypingGroup();
+    const selection = self.modelSelection();
+    var result = (try compute(self.allocator, self.model, selection, up)) orelse return false;
+    defer result.deinit(self.allocator);
+
+    try self.killSecondaryCursors();
+    const primary = self.modelSelection();
+    const before = [_]Selection{primary};
+    var command = InPlaceReplaceCommand.init(result.range, result.selection, result.value);
+    const after = try command_runner.executeCommands(
+        self.allocator,
+        self.model,
+        &[_]?ICommand{command.interface()},
+        &before,
+    );
+    try self.applyCommandResult(after);
+    controller.decorate(result.highlight_range) catch {};
+
+    return true;
+}
+
+pub const shortcuts = [_]ActionEditor.ShortcutAction{
+    ActionEditor.ShortcutAction.init("editor.action.inPlaceReplace.up", replacePreviousValue),
+    ActionEditor.ShortcutAction.init("editor.action.inPlaceReplace.down", replaceNextValue),
+};
+
+const Window = @import("../../../../base/common/windowDispatch.zig");
+const time = @import("../../../../base/common/timeCompat.zig");
+const ModelDecorationOptions = @import("../../../common/model.zig").ModelDecorationOptions;
+/// In-place replace is rendered as an outline in the browser. A terminal cell
+/// cannot draw an outline, so the view underlines the range instead.
+var value_set_replacement_options = blk: {
+    var options = ModelDecorationOptions.init("in-place-replace", .NeverGrowsWhenTypingAtEdges);
+    options.className = "valueSetReplacement";
+    options.inlineClassName = "valueSetReplacement";
+    break :blk options;
+};
+
+pub const InPlaceReplaceController = struct {
+    pub const ID = "editor.contrib.inPlaceReplaceController";
+    editor: *ActionEditor,
+    timer: Window.Task = .{},
+    decoration: ?u64 = null,
+    window_listener: usize = undefined,
+    model_listener: usize = undefined,
+
+    pub fn create(editor: *ActionEditor) !*InPlaceReplaceController {
+        const self = try editor.allocator.create(InPlaceReplaceController);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor };
+        self.window_listener = try editor.on_did_change_window.listen(self, bindWindow);
+        errdefer editor.on_did_change_window.unlisten(self.window_listener);
+        self.model_listener = try editor.on_will_change_model.listen(self, willChangeModel);
+        if (editor.window_queue) |window| try bindWindow(window, self);
+        return self;
+    }
+
+    fn bindWindow(window: *Window.Queue, self: *InPlaceReplaceController) !void {
+        self.timer.schedule(null);
+        self.timer = .{ .queue = window, .context = self, .run = onDeadline };
+        if (self.decoration != null) self.timer.schedule(time.milliTimestamp(window.io) + 350);
+    }
+
+    fn decorate(self: *InPlaceReplaceController, range: Range) !void {
+        const model = self.editor.getModel() orelse return;
+        const ids = try model.deltaDecorations(if (self.decoration) |id| &.{id} else &.{}, &.{.{ .range = range, .options = &value_set_replacement_options }}, 5);
+        defer model.getAllocator().free(ids);
+        self.decoration = ids[0];
+        self.timer.schedule(time.milliTimestamp(self.editor.clockIo()) + 350);
+    }
+
+    fn clear(self: *InPlaceReplaceController) void {
+        self.timer.schedule(null);
+        const id = self.decoration orelse return;
+        self.decoration = null;
+        const model = self.editor.getModel() orelse return;
+        const ids = model.deltaDecorations(&.{id}, &.{}, 5) catch return;
+        model.getAllocator().free(ids);
+    }
+
+    fn willChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *InPlaceReplaceController) !void {
+        self.clear();
+    }
+
+    fn onDeadline(ctx: *anyopaque, _: i64, _: bool) bool {
+        const self: *InPlaceReplaceController = @ptrCast(@alignCast(ctx));
+        self.clear();
+        return true;
+    }
+
+    pub fn dispose(self: *InPlaceReplaceController) void {
+        self.editor.on_will_change_model.unlisten(self.model_listener);
+        self.editor.on_did_change_window.unlisten(self.window_listener);
+        self.clear();
+        self.editor.allocator.destroy(self);
+    }
 };

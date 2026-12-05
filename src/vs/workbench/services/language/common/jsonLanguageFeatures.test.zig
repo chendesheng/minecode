@@ -1,6 +1,7 @@
 // Tests for the workbench-owned JSON language features: client/document
 // synchronization, provider registration in the shared language-feature
 // registries, formatting, hover and marker publication.
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 
@@ -63,7 +64,7 @@ const Harness = struct {
     }
 
     fn openEditor(self: *Harness, path: []const u8, text: []const u8) !*Editor {
-        const editor = try Editor.createFromTextWithLanguageCatalog(self.allocator, testing.io, text, path, 80, 24, self.catalog.interface());
+        const editor = try editor_all.createFromTextWithLanguageCatalog(self.allocator, testing.io, text, path, 80, 24, self.catalog.interface());
         self.json.attachDocument(editor.document);
         return editor;
     }
@@ -99,7 +100,7 @@ test "jsonLanguageFeatures: diagnostics publish markers and clear on language ch
 
     var harness = try Harness.init(allocator);
     defer harness.deinit();
-    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
+    const editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -139,7 +140,7 @@ test "jsonLanguageFeatures: completion, symbols and formatting come from registe
 
     var harness = try Harness.init(allocator);
     defer harness.deinit();
-    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
+    const editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -211,7 +212,7 @@ test "jsonLanguageFeatures: hover forwards the schema result through the registr
 
     var harness = try Harness.init(allocator);
     defer harness.deinit();
-    const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
+    const editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, testing.io, &loaded, path, 80, 24, harness.catalog.interface(), .{});
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -232,7 +233,7 @@ test "jsonLanguageFeatures: incremental edits keep UTF-8 ranges and cancelled ou
     const allocator = testing.allocator;
     var harness = try Harness.init(allocator);
     defer harness.deinit();
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 24, harness.catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, testing.io, "{\"😀key\":1,\"é\":2}", "ranges.json", 80, 24, harness.catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -276,7 +277,7 @@ test "jsonLanguageFeatures: a pending outline request keeps its shared document 
     var harness = try Harness.init(allocator);
     defer harness.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(allocator, testing.io, "{\"name\":\"demo\"}", "pending.json", 80, 24, harness.catalog.interface());
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, testing.io, "{\"name\":\"demo\"}", "pending.json", 80, 24, harness.catalog.interface());
     harness.json.attachDocument(editor.document);
     const document = editor.document;
 

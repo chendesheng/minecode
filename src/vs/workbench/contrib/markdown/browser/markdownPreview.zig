@@ -16,6 +16,7 @@
 //! `ui` `img` elements inside that surface, so the ui layout/paint pipeline
 //! owns their placeholder cells and alt-text fallback.
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -172,6 +173,37 @@ pub const MarkdownPreview = struct {
     /// Attaches the workbench's terminal image runtime. Called once when the
     /// tab is created; a preview created without it keeps alt-text rendering.
     /// The surface's `ui` image store uploads and places the images.
+    fn surfaceInterface(self: *MarkdownPreview) pane_mod.PreviewSurface {
+        const Surface = struct {
+            fn get(ctx: *anyopaque) *MarkdownPreview {
+                return @ptrCast(@alignCast(ctx));
+            }
+            fn destroy(ctx: *anyopaque) void {
+                get(ctx).deinit();
+            }
+            fn paint(ctx: *anyopaque, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
+                try get(ctx).paint(frame, x, y, w, h);
+            }
+            fn pointer(ctx: *anyopaque, x: usize, y: usize) !?ui.Pointer {
+                return get(ctx).pointerAt(x, y);
+            }
+            fn resize(ctx: *anyopaque, w: usize, h: usize) !void {
+                try get(ctx).resize(w, h);
+            }
+            fn invalidate(ctx: *anyopaque) void {
+                get(ctx).invalidateImages();
+            }
+            fn setIo(ctx: *anyopaque, io: Io) void {
+                get(ctx).setAsyncIo(io);
+            }
+            fn changed(ctx: *anyopaque, path: []const u8) void {
+                const preview = get(ctx);
+                if (preview.usesImagePath(path)) preview.refresh(false);
+            }
+        };
+        return .{ .context = self, .destroy = Surface.destroy, .paint = Surface.paint, .pointer_at = Surface.pointer, .resize = Surface.resize, .invalidate_images = Surface.invalidate, .set_async_io = Surface.setIo, .resource_changed = Surface.changed };
+    }
+
     pub fn setImageRuntime(self: *MarkdownPreview, runtime: ?*ui.image.Runtime) void {
         if (self.runtime == runtime) return;
         self.runtime = runtime;
@@ -974,7 +1006,7 @@ test "markdownPreview: image sources load through the surface store" {
     runtime.setProtocol(.unicode_placeholders);
     runtime.setCellSize(8, 16);
 
-    const editor = try Editor.createFromText(allocator, io, "![shot](image.png)", markdown_path, 40, 10);
+    const editor = try editor_all.createFromText(allocator, io, "![shot](image.png)", markdown_path, 40, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1004,7 +1036,7 @@ test "markdownPreview: image sources load through the surface store" {
 test "markdownPreview: links request the pointer shape" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "See [link](https://example.com)\n\ntext\n\ntext\n\ntext\n\ntext",
@@ -1048,3 +1080,79 @@ const async_png_1x1 = [_]u8{
     0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
     0x44, 0xAE, 0x42, 0x60, 0x82,
 };
+
+const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
+const Tab = pane_mod.Tab;
+const EditorViewFactory = pane_mod.EditorViewFactory;
+const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
+const MarkdownPreviewConfig = preview_config.MarkdownPreviewConfig;
+const groups = @import("../../../services/editor/common/editorGroupsService.zig");
+
+pub fn fromTab(tab: *const Tab) ?*MarkdownPreview {
+    const surface = tab.markdown_preview orelse return null;
+    return @ptrCast(@alignCast(surface.context));
+}
+
+/// Port of DynamicMarkdownPreview.create in the Markdown extension. A
+/// WebviewInput gives the preview its own tab and normal group lifecycle.
+pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
+    const self = try allocator.create(Tab);
+    errdefer allocator.destroy(self);
+    const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});
+    defer allocator.free(title);
+    const panel_input = try createPanelInput(allocator, title);
+    errdefer panel_input.dispose(panel_input.context);
+    const editor = try editor_all.createFromText(allocator, source.editor.io, "", panel_input.resource_path, 1, 1);
+    errdefer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setReadOnly(true);
+    const view = try factory(allocator, editor);
+    errdefer view.deinit();
+    self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
+    const preview = try createMarkdownPreview(self, source.editor, config, palette);
+    errdefer preview.deinit();
+    self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
+    self.markdown_preview = preview.surfaceInterface();
+    return self;
+}
+
+fn createMarkdownPreview(self: *Tab, editor: *Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
+    const preview = try MarkdownPreview.init(self.allocator, editor, self.window);
+    errdefer preview.deinit();
+    preview.setImageRuntime(self.image_runtime);
+    if (self.async_io) |io| preview.setAsyncIo(io);
+    preview.setConfig(config);
+    preview.setThemeColors(palette);
+    try preview.resize(self.last_width, self.last_height);
+    try preview.openFromEditor(editor);
+    return preview;
+}
+
+pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput) !void {
+    const panel = &self.markdown_panel.?;
+    if (panel.source == source) return;
+    const old = fromTab(self).?;
+    const preview = try createMarkdownPreview(self, source.editor, old.options, old.theme);
+    errdefer preview.deinit();
+    const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
+    defer self.allocator.free(title);
+    try panel.set_title(panel.context, title);
+    old.deinit();
+    panel.source.deinit();
+    panel.source = source.retain();
+    self.markdown_preview = preview.surfaceInterface();
+}
+
+pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !void {
+    if (fromTab(self)) |preview| {
+        preview.deinit();
+        self.markdown_preview = null;
+    } else {
+        const preview = try createMarkdownPreview(self, self.editor, config, palette);
+        self.markdown_preview = preview.surfaceInterface();
+        self.view.detach();
+    }
+    self.layoutCells(self.last_width, self.last_height);
+}

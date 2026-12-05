@@ -95,6 +95,7 @@ const SubLayer = enum {
     editor_common,
     editor_browser,
     editor_contrib,
+    editor_all,
     workbench_browser,
     workbench_services,
     workbench_contrib,
@@ -108,6 +109,7 @@ fn subLayerOf(path: []const u8) ?SubLayer {
     const rest = path[prefix.len..];
     if (std.mem.startsWith(u8, rest, "editor/")) {
         const tail = rest["editor/".len..];
+        if (std.mem.eql(u8, tail, "editor.all.zig")) return .editor_all;
         const end = std.mem.indexOfScalar(u8, tail, '/') orelse return null;
         const name = tail[0..end];
         if (std.mem.eql(u8, name, "common")) return .editor_common;
@@ -131,8 +133,9 @@ fn subLayerOf(path: []const u8) ?SubLayer {
 
 fn subLayerViolation(from: SubLayer, to: SubLayer) bool {
     return switch (from) {
-        .editor_common => to == .editor_browser,
-        .editor_browser => to == .editor_contrib,
+        .editor_common => to == .editor_browser or to == .editor_all,
+        .editor_browser => to == .editor_contrib or to == .editor_all,
+        .editor_contrib => to == .editor_all,
         .workbench_browser => to == .workbench_contrib or to == .workbench_common_main,
         .workbench_services => to == .workbench_contrib or to == .workbench_api,
         else => false,

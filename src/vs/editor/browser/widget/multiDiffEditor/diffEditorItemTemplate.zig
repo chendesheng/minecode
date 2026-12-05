@@ -87,6 +87,7 @@ pub const DiffEditorItemTemplate = struct {
     };
     pub const Host = struct {
         context: *anyopaque,
+        install_contributions: Editor.InstallContributions,
         view_factory: *const fn (Allocator, *Editor) anyerror!*View,
         configure_diff: ?*const fn (*anyopaque, *Widget) anyerror!void = null,
         dispose_diff: ?*const fn (*anyopaque, *Widget) void = null,
@@ -711,7 +712,7 @@ pub const DiffEditorItemTemplate = struct {
         errdefer self.header.deinit();
         errdefer self.virtualized_template.deinit();
         try self.buildHeader();
-        self.editor = try Widget.createDetached(host.view_factory, allocator, io, config.width, 1, .{});
+        self.editor = try Widget.createDetached(host.install_contributions, host.view_factory, allocator, io, config.width, 1, .{});
         self.editor.attachWindow(queue);
         return self;
     }

@@ -439,7 +439,7 @@ pub const StickyScrollController = struct {
         };
         if (provider_version != self.editor.model.getVersionId()) return;
 
-        self.folding_model = self.editor.foldingModel();
+        self.folding_model = if (FoldingController.get(self.editor)) |contribution| contribution.foldingModel() else null;
         var next = self.findScrollWidgetState() catch {
             self.clearState();
             return;
@@ -670,3 +670,5 @@ test "sticky controller state equality helper is owned" {
     defer second.deinit();
     try testing.expect(first.equals(&second));
 }
+
+const FoldingController = @import("../../folding/browser/folding.zig").FoldingController;

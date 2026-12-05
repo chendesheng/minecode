@@ -133,7 +133,7 @@ pub const CodeEditorService = struct {
     }
 
     fn hasTextControl(tab: *const Tab) bool {
-        return !tab.isImage() and tab.terminal_input == null and tab.markdown_preview == null;
+        return !tab.isImage() and tab.terminal_control == null and tab.markdown_preview == null;
     }
 
     fn focusedEditor(context: *anyopaque) ?*Editor {

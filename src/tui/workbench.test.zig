@@ -1,4 +1,7 @@
 // Terminal workbench integration tests, driven through the host and service APIs.
+const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
+const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
+const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 fn expectLine(model: anytype, line: usize, expected: []const u8) !void {
     const content = try model.getLineContent(line);
     defer content.deinit();
@@ -33,6 +36,7 @@ const OutlinePane = outline_pane_mod.OutlinePane;
 const tui_editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
 const std = @import("std");
+const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -537,7 +541,7 @@ test "Workbench: native markdown outline, sticky sections and folding" {
 
     // Folding ranges from the same provider become real editor folding
     // regions (the heading line reports an expanded region).
-    _ = try tab.editor.folding.requestSyntax();
+    _ = try folding_contribution.get(tab.editor).?.state.?.requestSyntax();
     const fold_deadline = time_compat.milliTimestamp(io) + 10000;
     while (time_compat.milliTimestamp(io) < fold_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -822,7 +826,7 @@ test "Workbench: markdown preview toggle changes the current editor in place" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Title") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "world") != null);
 
-    const preview_surface = &tab.markdown_preview.?.surface.?;
+    const preview_surface = &terminal_markdown_preview.fromTab(tab).?.surface.?;
     var saw_title = false;
     var saw_world = false;
     var preview_row: usize = 0;
@@ -884,7 +888,7 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
     _ = tab.editor.setTopViewLine(31);
     const now = @import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io);
     while (workbench.window_events.nextTimeout(now + 60, 1) == 0) _ = workbench.window_events.dispatch(now + 60);
-    try std.testing.expect(preview_tab.markdown_preview.?.scroll > 0);
+    try std.testing.expect(terminal_markdown_preview.fromTab(preview_tab).?.scroll > 0);
     while (workbench.window_events.nextTimeout(now + 120, 1) == 0) _ = workbench.window_events.dispatch(now + 120);
 
     const before = tab.editor.topViewLine();
@@ -894,7 +898,7 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
         .y = 1,
         .delta_y = 20,
     };
-    _ = preview_tab.markdown_preview.?.handleMouse(&wheel, now + 100);
+    _ = terminal_markdown_preview.fromTab(preview_tab).?.handleMouse(&wheel, now + 100);
     try std.testing.expect(tab.editor.topViewLine() != before);
 }
 
@@ -2091,7 +2095,7 @@ fn waitForSearch(workbench: *Workbench) !void {
     while (true) {
         const sidebar_busy = if (workbench.search_window.view) |view| view.isSearchPending() else false;
         const tab = workbench.activeTab();
-        const editor_busy = if (tab != null and tab.?.search_editor_input != null) tab.?.search_editor_input.?.search_editor.isSearchPending() else false;
+        const editor_busy = if (tab != null and SearchEditorInput.fromBase(tab.?.input) != null) SearchEditorInput.fromBase(tab.?.input).?.search_editor.isSearchPending() else false;
         if (!sidebar_busy and !editor_busy) return;
         const now = clock.milliTimestamp(std.testing.io);
         if (now >= end) return error.SearchCompletionTimeout;
@@ -3662,7 +3666,7 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try workbench.commands.execute("workbench.action.openSettings");
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     const tab = workbench.activeTab().?;
-    const pane = tab.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("Settings", tab.input.getName());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -3711,7 +3715,7 @@ test "Workbench: Settings row context menu resets a setting" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     // Keep exercising keyboard navigation, but locate the row by its stable
     // setting ID rather than assuming a fixed number of registered settings.
@@ -3751,7 +3755,7 @@ test "Workbench: array setting list editor adds and saves an item" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     var key = ui.KeyEvent{ .key = .{ .text = "watcherInclude" } };
     _ = try pane.handleKey(&key);
@@ -3797,7 +3801,7 @@ test "Workbench: object setting editor adds and saves an entry" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     var key = ui.KeyEvent{ .key = .{ .text = "search.exclude" } };
     _ = try pane.handleKey(&key);
@@ -3846,7 +3850,7 @@ test "Workbench: Settings search is debounced and flushes before navigation" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
     const initial_count = pane.settings_count;
     try std.testing.expect(initial_count > 0);
 
@@ -3879,7 +3883,7 @@ test "Workbench: settings search suggests and applies @ filters" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     var key = ui.KeyEvent{ .key = .{ .text = "scrollback @" } };
     _ = try pane.handleKey(&key);
@@ -3909,7 +3913,7 @@ test "Workbench: settings filter menu applies a modified filter" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -3941,7 +3945,7 @@ test "Workbench: invalid setting values are rejected before writing" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     try pane.updateValue("terminal.integrated.tabs.location", .{ .string = "sideways" });
     try std.testing.expect(pane.status_message != null);
@@ -3968,7 +3972,7 @@ test "Workbench: settings row menu opens the edit-in-JSON target" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
     var key = ui.KeyEvent{ .key = .tab };
     _ = try pane.handleKey(&key);
@@ -3994,7 +3998,7 @@ test "Workbench: openDefaultSettings shows the read-only defaults" {
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.commands.execute("workbench.action.openDefaultSettings");
-    const pane = workbench.activeTab().?.settings_editor orelse return error.TestUnexpectedResult;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
     try std.testing.expect(pane.show_defaults);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -4064,7 +4068,7 @@ test "Workbench: activity bar gear opens the manage menu" {
     try std.testing.expect(workbench.context_menu_service.current != null);
     try chooseContextMenuItem(workbench, "Settings");
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-    try std.testing.expect(workbench.activeTab().?.settings_editor != null);
+    try std.testing.expect(@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) != null);
 }
 
 test "Workbench: user keybindings override defaults, honor when and removals" {
@@ -4296,7 +4300,9 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try sidebar.openInEditor();
     try waitForSearch(workbench);
     const tab = workbench.activeTab().?;
-    const input = tab.search_editor_input.?;
+    const input = SearchEditorInput.fromBase(tab.input).?;
+    try std.testing.expectEqualStrings(SearchEditorInput.ID, input.base.editor_id.?);
+    try std.testing.expectEqualStrings("workbench.editor.searchEditor", tab.interface().getId());
     const query = input.search_editor;
     try std.testing.expectEqualStrings("alpha", query.form.value(.search));
     try std.testing.expectEqual(@as(usize, 1), query.form.contextLines());
@@ -6334,7 +6340,7 @@ test "Workbench: image files open in an image preview tab without touching the f
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const message_text = try paneTextAlloc(allocator, tab.image_preview.?);
+    const message_text = try paneTextAlloc(allocator, @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?);
     defer allocator.free(message_text);
     try std.testing.expect(std.mem.indexOf(u8, message_text, "kitty graphics") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "kitty graphics") != null);
@@ -6368,7 +6374,7 @@ test "Workbench: a capable terminal uploads and paints the image" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\x1b_Ga=t,f=100") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
     var saw_placeholder = false;
-    const surface = &tab.image_preview.?.surface.?;
+    const surface = &@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.surface.?;
     var row: usize = 0;
     while (row < surface.grid().rows) : (row += 1) {
         var col: usize = 0;
@@ -6397,13 +6403,13 @@ test "Workbench: a capable terminal uploads and paints the image" {
     }
     picker.setActiveIndex(zoom_index orelse return error.TestExpectedZoomLevel);
     picker.accept();
-    try std.testing.expectEqual(@as(f64, 2), tagScale(tab.image_preview.?.currentScale()));
+    try std.testing.expectEqual(@as(f64, 2), tagScale(@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.currentScale()));
 
     // Zoomed clicks change the pane's scale too.
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 2 };
     try std.testing.expectEqual(
         @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").Action.changed,
-        tab.handleImageMouse(&click, false),
+        @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.handleMouse(&click, false),
     );
 }
 
@@ -6420,7 +6426,7 @@ test "Workbench: image files reload on change and open in a text editor" {
     defer workbench_window.deinit();
     terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
     const tab = workbench.activeTab().?;
-    const pane = tab.image_preview.?;
+    const pane = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?;
     const before = pane.editor.load_id;
 
     var frame_requested = false;
@@ -6526,9 +6532,9 @@ test "Workbench: markdown preview shows displayable images" {
     var plain: std.Io.Writer.Allocating = .init(allocator);
     defer plain.deinit();
     try renderFrame(workbench, &plain.writer);
-    try std.testing.expectEqual(@as(usize, 0), tab.markdown_preview.?.document.?.images.len);
+    try std.testing.expectEqual(@as(usize, 0), terminal_markdown_preview.fromTab(tab).?.document.?.images.len);
     var saw_alt = false;
-    const preview_surface = &tab.markdown_preview.?.surface.?;
+    const preview_surface = &terminal_markdown_preview.fromTab(tab).?.surface.?;
     var alt_row: usize = 0;
     while (alt_row < preview_surface.grid().rows) : (alt_row += 1) {
         const text = try preview_surface.grid().rowText(allocator, alt_row);
@@ -6550,7 +6556,7 @@ test "Workbench: markdown preview shows displayable images" {
     }
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null);
 
-    const preview = tab.markdown_preview.?;
+    const preview = terminal_markdown_preview.fromTab(tab).?;
     try std.testing.expect(preview.document != null);
     try std.testing.expectEqual(@as(usize, 1), preview.document.?.images.len);
 
@@ -7374,7 +7380,7 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try std.testing.expectEqualStrings("Preview source.md", preview.input.getName());
         try std.testing.expectEqualStrings("markdown.preview", preview.input.editor_id.?);
         try std.testing.expect(source.markdown_preview == null);
-        try std.testing.expectEqual(source.editor, preview.markdown_preview.?.editor);
+        try std.testing.expectEqual(source.editor, terminal_markdown_preview.fromTab(preview).?.editor);
         const boundary = ui.cell.snap(source_group.rect.right());
         const y = ui.cell.snap(source_group.rect.y) + source_group.chromeHeight() + 1;
         try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .button = .left, .x = boundary, .y = y }));
@@ -7383,14 +7389,14 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .up, .x = boundary + 6, .y = y }));
         try std.testing.expectEqual(boundary + 6, ui.cell.snap(source_group.rect.right()));
         try renderFrame(wb, &out.writer);
-        try std.testing.expectEqual(ui.cell.snap(target.rect.w), preview.markdown_preview.?.width);
+        try std.testing.expectEqual(ui.cell.snap(target.rect.w), terminal_markdown_preview.fromTab(preview).?.width);
 
         try wb.commands.execute("markdown.showSource");
         try std.testing.expectEqual(source_group, wb.activePane().?);
         try source.editor.insertText("LiveEdit");
         while (wb.window_events.nextTimeout(time_compat.milliTimestamp(std.testing.io) + 350, 1) == 0) _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 350);
         try renderFrame(wb, &out.writer);
-        const rendered = try preview.markdown_preview.?.surface.?.grid().rowText(allocator, 0);
+        const rendered = try terminal_markdown_preview.fromTab(preview).?.surface.?.grid().rowText(allocator, 0);
         defer allocator.free(rendered);
         try std.testing.expect(std.mem.indexOf(u8, rendered, "LiveEdit") != null);
         try wb.openPath(other);
@@ -7445,7 +7451,7 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     _ = try wb.closeActive();
     try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
     try std.testing.expectEqual(preview, wb.activeTab().?);
-    try std.testing.expectEqual(document, preview.markdown_preview.?.editor.model);
+    try std.testing.expectEqual(document, terminal_markdown_preview.fromTab(preview).?.editor.model);
     try wb.markdown_previews.showSource();
     try std.testing.expect(wb.activeTab().?.isMarkdown());
     try std.testing.expectEqual(document, wb.activeTab().?.editor.model);
@@ -8674,7 +8680,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try workbench.commands.execute(terminal_ids.move_to_editor);
     const pane = workbench.activePane().?;
     const tab = pane.activeTab().?;
-    try std.testing.expectEqual(instance, tab.terminalInstance().?);
+    try std.testing.expectEqual(instance, @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input).?);
     try std.testing.expectEqual(@as(usize, 0), service.count());
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
     const keys = try workbench.ensureContextKeys();
@@ -11299,7 +11305,7 @@ test "Workbench: configuration events update a mounted markdown preview" {
     try wb.setUserSettingsPaths(&.{settings});
     const pane = wb.activePane().?;
     try wb.markdown_previews.togglePreview(pane);
-    const preview = pane.activeTab().?.markdown_preview.?;
+    const preview = terminal_markdown_preview.fromTab(pane.activeTab().?).?;
     try std.testing.expect(preview.options.scroll_preview_with_editor);
     try wb.setUserConfigurationValue("markdown.preview.scrollPreviewWithEditor", .{ .bool = false });
     try std.testing.expect(!preview.options.scroll_preview_with_editor);
@@ -11909,8 +11915,8 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     try std.testing.expect(try terminal_workbench.handlePanelKey(wb, &.{ .key = .enter }));
     for (0..32) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1000);
     const tab = wb.activeTab().?;
-    try std.testing.expect(tab.multi_diff != null);
-    try std.testing.expect(tab.multi_diff.?.input.is_transient);
+    try std.testing.expect(multi_diff_editor_mod.fromTab(tab) != null);
+    try std.testing.expect(multi_diff_editor_mod.fromTab(tab).?.input.is_transient);
     const resources = try session.provider.resources(a);
     defer a.free(resources);
     const preview_model = wb.model_service_api.getModel(resources[0].modified.?).?.textEditorModel;
@@ -11927,7 +11933,7 @@ test "Diff editor commands: refactor preview shows real multi-diff models and ap
     try expectLine(original, 1, "bld");
     try std.testing.expect(!pane.hasInput());
     try std.testing.expectEqual(initial_panel, wb.geometry().panelShown());
-    try std.testing.expect(wb.activeTab().?.multi_diff == null);
+    try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?) == null);
 }
 
 test "Diff editor commands: refactor preview restores per-grouping tree state and uses registered title and context menus" {
@@ -13201,14 +13207,14 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action % 80, .y = action / 80 };
     try std.testing.expect(try graph.handleMouse(&event, rect));
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
-    const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expect(!vm.isLoading());
     try std.testing.expectEqual(@as(usize, 4), vm.items().len);
@@ -13331,16 +13337,16 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     wb.setFocus(.sidebar);
     var mouse: ui.MouseEvent = .{ .kind = .down, .button = .middle, .x = b_click % 60, .y = b_click / 60 };
     try std.testing.expect(try changes.handleMouse(&mouse, rect));
-    try std.testing.expect(wb.activeTab().?.multi_diff.?.input.isResolvingDocuments());
+    try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?).?.input.isResolvingDocuments());
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading() and multi.input.entries.len == 2) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
-    const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
     try std.testing.expect(multi.input.source_binding != null);
     try std.testing.expect(std.mem.startsWith(u8, multi.input.source_uri, "scm-multi-diff-source:"));
     try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
@@ -13530,13 +13536,13 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     try std.testing.expect(wb.workingCopyService().hasResource(b_path));
     try wb.commands.execute("git.viewStagedChanges");
     for (0..6000) |_| {
-        if (wb.activeTab()) |active| if (active != tab and active.multi_diff != null) {
-            if (!active.multi_diff.?.widget.getViewModel().?.isLoading()) break;
+        if (wb.activeTab()) |active| if (active != tab and multi_diff_editor_mod.fromTab(active) != null) {
+            if (!multi_diff_editor_mod.fromTab(active).?.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    const staged = (wb.activeTab() orelse return error.TestExpectedMultiDiffTab).multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const staged = multi_diff_editor_mod.fromTab((wb.activeTab() orelse return error.TestExpectedMultiDiffTab)) orelse return error.TestExpectedMultiDiffTab;
     try std.testing.expect(staged != multi);
     try std.testing.expectEqual(@as(usize, 1), staged.input.entries.len);
     try expectLine(staged.input.entries[0].item.original.?.textModel.?.model, 1, "a old");
@@ -13584,13 +13590,13 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
         try wb.initGit();
         try wb.commands.execute("git.viewChanges");
         for (0..6000) |_| {
-            if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+            if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
                 if (!multi.widget.getViewModel().?.isLoading()) break;
             };
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
-        const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+        const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
         const vm = multi.widget.getViewModel().?;
         try std.testing.expectEqual(@as(usize, 2), vm.items().len);
         try vm.items()[0].setCollapsed(true);
@@ -13616,7 +13622,7 @@ test "Workbench: serialize and restore multiple diff resources after the SCM pro
     const wb = restored.workbench;
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
-    const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
     try std.testing.expect(multi.widget.getViewModel().?.isLoading());
     try std.testing.expect(multi.input.source_binding != null);
     try wb.setUserSettingsPaths(&.{settings_path});
@@ -13686,14 +13692,14 @@ test "Workbench: serialize and restore multiple explicit file resources without 
         },
     });
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
     const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
-    const multi = tab.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expectEqual(@as(usize, 2), vm.items().len);
     try std.testing.expectEqualStrings("Explicit files (3 files)", multi.input.base.getName());
@@ -13760,13 +13766,13 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try wb.commands.execute("multiDiffEditor.viewFileListAsTree");
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-first"), .resources = &res });
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    const first = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const first = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
     const composite = first.composite orelse return error.TestExpectedFileList;
     const file_list = composite.file_list orelse return error.TestExpectedFileList;
     try std.testing.expect(first.fileListVisible());
@@ -13821,13 +13827,13 @@ test "Workbench: serialize and restore multiple diff file list actions share foc
     try std.testing.expect(first.fileListVisible());
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:files-list-second"), .resources = &res });
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (multi != first and !multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    const second = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const second = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
     try std.testing.expect(second != first and second.fileListVisible());
     try wb.commands.execute("multiDiffEditor.toggleFileList");
     try std.testing.expect(!first.fileListVisible() and !second.fileListVisible());
@@ -13871,7 +13877,7 @@ test "Workbench: serialize and restore multiple diff file list preferences befor
         defer window.deinit();
         const wb = window.workbench;
         try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:prefs"), .resources = &.{.{ .modified = try std.Uri.parse(encoded) }} });
-        const pane = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+        const pane = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
         try std.testing.expect(pane.fileListVisible());
         try wb.commands.execute("multiDiffEditor.viewFileListAsTree");
         try wb.commands.execute("multiDiffEditor.positionFileListLeft");
@@ -13887,7 +13893,7 @@ test "Workbench: serialize and restore multiple diff file list preferences befor
     const restored = try TestWindow.initWithOptions(allocator, io, &.{}, 120, 25, options, .{ .data = restored_state, .registry = &registry });
     defer restored.deinit();
     const wb = restored.workbench;
-    const pane = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const pane = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
     const composite = pane.composite orelse return error.TestExpectedFileList;
     try std.testing.expect(!pane.fileListVisible());
     try std.testing.expectEqual(common.MultiDiffEditorFileListViewMode.tree, composite.mode);
@@ -13916,7 +13922,7 @@ test "Workbench: serialize and restore multiple diff layout debug log follows th
     wb.ensureConfigurationReady();
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:layout-debug"), .resources = &.{.{ .modified = try std.Uri.parse(encoded) }} });
     const source_group = wb.activePane().?;
-    const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiffTab;
+    const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiffTab;
     for (0..6000) |_| {
         if (!multi.widget.getViewModel().?.isLoading()) break;
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -13985,13 +13991,13 @@ test "Workbench: git scm integration shares canonical virtual diff models across
     const working = wb.editors.findResolvedFileInput(io, path).?.editor.document;
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:shared-virtual"), .resources = &.{.{ .original = model.uri(), .modified = working.model.uri() }} });
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    const multi = wb.activeTab().?.multi_diff.?;
+    const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?).?;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expectEqual(@as(usize, 1), vm.items().len);
     try std.testing.expectEqual(original, vm.items()[0].original);
@@ -14048,13 +14054,13 @@ test "Workbench: git scm integration resolves a Git revision and an outside work
     const git_uri = try @import("../extensions/git/src/uri.zig").toGitUri(arena.allocator(), tracked, "HEAD");
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:mixed-git-file"), .resources = &.{.{ .original = git_uri, .modified = working.model.uri() }} });
     for (0..6000) |_| {
-        if (wb.activeTab()) |tab| if (tab.multi_diff) |multi| {
+        if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
             if (!multi.widget.getViewModel().?.isLoading()) break;
         };
         _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
     }
-    const multi = wb.activeTab().?.multi_diff.?;
+    const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?).?;
     const vm = multi.widget.getViewModel().?;
     try std.testing.expectEqual(@as(usize, 1), vm.items().len);
     try expectLine(vm.items()[0].original.model, 1, "revision");
@@ -14421,12 +14427,12 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
         try std.testing.expect(try wb.commands.platform.executeWithArgument("git.viewChanges", command_argument.from(resource_group, group)));
         for (0..5000) |_| {
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-            if (wb.activeTab()) |active| if (active.multi_diff) |multi| {
+            if (wb.activeTab()) |active| if (multi_diff_editor_mod.fromTab(active)) |multi| {
                 if (!multi.input.isResolvingDocuments() and !multi.widget.getViewModel().?.isLoading()) break;
             };
             std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
         }
-        const multi = wb.activeTab().?.multi_diff orelse return error.TestExpectedMultiDiff;
+        const multi = multi_diff_editor_mod.fromTab(wb.activeTab().?) orelse return error.TestExpectedMultiDiff;
         const entry = multi.widget.getViewModel().?.items()[0];
         try expectLine(entry.original.model, 1, "second base");
         try expectLine(entry.modified.model, 1, "second working");
@@ -14527,7 +14533,7 @@ test "Workbench: git scm integration discovers Git URI repositories in empty win
             // the regular file editor has been closed. Keep its repository
             // when the workspace no longer contains any folders.
             try wb.commands.execute("workbench.action.closeActiveEditor");
-            try std.testing.expect(wb.activeTab().?.multi_diff != null);
+            try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?) != null);
             try wb.setWorkspaceFolders(&.{});
             try std.testing.expectEqual(second_provider, wb.git_model.repositoryForRoot(roots[1]).?);
 
@@ -15494,13 +15500,16 @@ test "Workbench: extensions panel lists, filters, opens and disables" {
     pumpOpenForTests(workbench);
     const active = workbench.activeTab() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("Extension: User Ext", active.input.getName());
-    try std.testing.expectEqualStrings("pub.user-ext", active.extension_input.?.identifier);
-    const detail = active.extension_editor orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("extensions-editor-label-icon", active.input.getIcon().?.theme_icon.id);
+    try std.testing.expect(workbench.icon_registry.getIcon(active.input.getIcon().?.theme_icon.id) != null);
+    try std.testing.expectEqualStrings("pub.user-ext", @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").fromTab(active).?.input.identifier);
+    const detail = @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").fromTab(active) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(*anyopaque, @ptrCast(detail)), active.interface().getControl().?);
     try std.testing.expectEqualStrings("# User extension guide\n\nHello from README.", detail.readme);
     try std.testing.expectEqual(@as(usize, 4), detail.tab_count);
     try detail.selectTab(.changelog);
     try std.testing.expectEqualStrings("# Changes\n\nVersion two.", detail.changelog.?);
-    try workbench.editor_opening.openExtension(service, "PUB.USER-EXT");
+    try @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, "PUB.USER-EXT");
     try std.testing.expect(workbench.activeTab().? == active);
     try service.refresh();
     try std.testing.expectEqualStrings("User Ext", detail.extension.?.display_name);
@@ -15532,10 +15541,10 @@ test "Workbench: extensions panel lists, filters, opens and disables" {
     // Opening a preview is deferred past the originating mouse handler.
     try std.testing.expect(workbench.activeTab().? == active);
     const deadline = time_compat.milliTimestamp(io) + 2_000;
-    while (!std.mem.eql(u8, workbench.activeTab().?.extension_input.?.identifier, "pub.system-ext") and time_compat.milliTimestamp(io) < deadline) {
+    while (!std.mem.eql(u8, @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").fromTab(workbench.activeTab().?).?.input.identifier, "pub.system-ext") and time_compat.milliTimestamp(io) < deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
     }
-    try std.testing.expectEqualStrings("pub.system-ext", workbench.activeTab().?.extension_input.?.identifier);
+    try std.testing.expectEqualStrings("pub.system-ext", @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").fromTab(workbench.activeTab().?).?.input.identifier);
     // Exact-ID search includes installed results before querying Marketplace.
     service.gallery_url = try allocator.dupe(u8, "http://127.0.0.1:1");
     try view.input_box.setValue("@id:pub.user-ext");

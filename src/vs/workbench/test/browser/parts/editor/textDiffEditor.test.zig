@@ -1,6 +1,7 @@
 // Terminal snapshot input and diff pane integration cases for
 // `src/vs/workbench/browser/parts/editor/textDiffEditor.ts`.
 // The test root injects the real terminal editor view.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
@@ -27,10 +28,9 @@ pub fn Tests(comptime View: type) type {
         }
 
         test "DiffView: shares a file input and forwards its dirty state without replacing it on refresh" {
-            const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
             const FileInput = @import("../../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
             const allocator = testing.allocator;
-            const source = try Editor.createFromText(allocator, testing.io, "modified\nend", "/repo/a.zig", 80, 8);
+            const source = try editor_all.createFromText(allocator, testing.io, "modified\nend", "/repo/a.zig", 80, 8);
             const file = try FileInput.init(allocator, source);
             defer file.deinit();
             const view = try DiffView.createWithSources(View.createHandle, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);

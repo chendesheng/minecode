@@ -1471,423 +1471,427 @@ pub const TerminalViewHost = struct {
     }
 };
 
-test "terminal view host renders lines through the ported ViewLines" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\tb\nsecond", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "terminal view host renders lines through the ported ViewLines" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "a\tb\nsecond", "test.zig", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
 
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
 
-    try host.renderRange(1, 2);
-    try std.testing.expectEqual(@as(i32, 5), host.view.getViewLines().getLineWidth(1));
-    try std.testing.expectEqual(@as(i32, 6), host.view.getViewLines().getLineWidth(2));
-    try std.testing.expectEqual(@as(f64, 6), host.getMaxLineWidth());
-    try std.testing.expectEqual(@as(f64, 6), host.max_line_width);
+            try host.renderRange(1, 2);
+            try std.testing.expectEqual(@as(i32, 5), host.view.getViewLines().getLineWidth(1));
+            try std.testing.expectEqual(@as(i32, 6), host.view.getViewLines().getLineWidth(2));
+            try std.testing.expectEqual(@as(f64, 6), host.getMaxLineWidth());
+            try std.testing.expectEqual(@as(f64, 6), host.max_line_width);
 
-    const first = host.getRenderedLine(1).?;
-    try std.testing.expectEqualStrings("a   b", first.rendered.bytes);
-    const second = host.getRenderedLine(2).?;
-    try std.testing.expectEqualStrings("second", second.rendered.bytes);
+            const first = host.getRenderedLine(1).?;
+            try std.testing.expectEqualStrings("a   b", first.rendered.bytes);
+            const second = host.getRenderedLine(2).?;
+            try std.testing.expectEqualStrings("second", second.rendered.bytes);
 
-    // The gutter text comes from the ported `LineNumbersOverlay`.
-    try std.testing.expectEqualStrings("1", host.getLineNumber(1).?.text);
-    try std.testing.expectEqualStrings("2", host.getLineNumber(2).?.text);
+            // The gutter text comes from the ported `LineNumbersOverlay`.
+            try std.testing.expectEqualStrings("1", host.getLineNumber(1).?.text);
+            try std.testing.expectEqualStrings("2", host.getLineNumber(2).?.text);
 
-    // The current-line overlay owns the cursor-line highlight decision.
-    const highlight = host.getCurrentLineHighlight(1).?;
-    try std.testing.expect(highlight.highlight);
-    try std.testing.expect(highlight.in_content);
+            // The current-line overlay owns the cursor-line highlight decision.
+            const highlight = host.getCurrentLineHighlight(1).?;
+            try std.testing.expect(highlight.highlight);
+            try std.testing.expect(highlight.in_content);
 
-    // The cursor overlay reports the primary cursor in view coordinates.
-    const cursors = host.getCursorRenderData();
-    try std.testing.expect(cursors.len > 0);
-    try std.testing.expectEqual(@as(usize, 1), cursors[0].position.lineNumber);
-}
-
-test "terminal view host computes layout and font metrics" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "one\ntwo", "test.zig", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    // One cell is one monospace character; the computed layout therefore sees
-    // real (non-zero) character widths instead of zero-initialized font info.
-    const font_info = host.options.get(.fontInfo);
-    try std.testing.expect(font_info.isMonospace);
-    try std.testing.expectEqual(@as(f64, 1), font_info.typicalHalfwidthCharacterWidth);
-    try std.testing.expectEqual(@as(f64, 2), font_info.typicalFullwidthCharacterWidth);
-    try std.testing.expectEqual(@as(f64, 1), font_info.maxDigitWidth);
-
-    // `computeOptions` turns the configured word wrap into a viewport-wrapping
-    // decision; the default options word wrap is off.
-    host.options.set(.wordWrap, .off);
-    host.prepareFrame();
-    try std.testing.expect(!host.options.get(.wrappingInfo).is_viewport_wrapping);
-
-    host.options.set(.wordWrap, .on);
-    host.prepareFrame();
-    try std.testing.expect(host.options.get(.wrappingInfo).is_viewport_wrapping);
-    try std.testing.expect(host.options.get(.layoutInfo).is_viewport_wrapping);
-
-    // The ported word-wrap indicator part is live; its default option is off.
-    try std.testing.expect(!host.wordWrapIndicator().isEnabled());
-}
-
-test "view zones keep insertion order and report changes" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "a\nb\nc", "test.zig", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-    const zones = &host.view.view_zones;
-    const ChangeAccessor = @import("../../editorBrowser.zig").IViewZoneChangeAccessor;
-
-    var ids: [2][]const u8 = undefined;
-    const changed = try zones.changeViewZones(&ids, struct {
-        fn run(out: *[2][]const u8, accessor: ChangeAccessor) anyerror!void {
-            out[0] = try accessor.addZone(.{ .after_line_number = 1 });
-            out[1] = try accessor.addZone(.{ .after_line_number = 2 });
+            // The cursor overlay reports the primary cursor in view coordinates.
+            const cursors = host.getCursorRenderData();
+            try std.testing.expect(cursors.len > 0);
+            try std.testing.expectEqual(@as(usize, 1), cursors[0].position.lineNumber);
         }
-    }.run);
-    try std.testing.expect(changed);
-    try std.testing.expectEqual(@as(usize, 2), zones.zones.count());
-    // `StringArrayHashMap` preserves creation order, like the upstream
-    // string-keyed `_zones` object used for overlapping-zone paint/dom-top
-    // notifications.
-    try std.testing.expectEqualStrings(ids[0], zones.zones.keys()[0]);
-    try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[1]);
 
-    const removed = try zones.changeViewZones(ids[0], struct {
-        fn run(zone_id: []const u8, accessor: ChangeAccessor) anyerror!void {
-            try accessor.removeZone(zone_id);
+        test "terminal view host computes layout and font metrics" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_factory.createFromText(allocator, std.testing.io, "one\ntwo", "test.zig", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            // One cell is one monospace character; the computed layout therefore sees
+            // real (non-zero) character widths instead of zero-initialized font info.
+            const font_info = host.options.get(.fontInfo);
+            try std.testing.expect(font_info.isMonospace);
+            try std.testing.expectEqual(@as(f64, 1), font_info.typicalHalfwidthCharacterWidth);
+            try std.testing.expectEqual(@as(f64, 2), font_info.typicalFullwidthCharacterWidth);
+            try std.testing.expectEqual(@as(f64, 1), font_info.maxDigitWidth);
+
+            // `computeOptions` turns the configured word wrap into a viewport-wrapping
+            // decision; the default options word wrap is off.
+            host.options.set(.wordWrap, .off);
+            host.prepareFrame();
+            try std.testing.expect(!host.options.get(.wrappingInfo).is_viewport_wrapping);
+
+            host.options.set(.wordWrap, .on);
+            host.prepareFrame();
+            try std.testing.expect(host.options.get(.wrappingInfo).is_viewport_wrapping);
+            try std.testing.expect(host.options.get(.layoutInfo).is_viewport_wrapping);
+
+            // The ported word-wrap indicator part is live; its default option is off.
+            try std.testing.expect(!host.wordWrapIndicator().isEnabled());
         }
-    }.run);
-    try std.testing.expect(removed);
-    try std.testing.expectEqual(@as(usize, 1), zones.zones.count());
-    try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[0]);
 
-    // A callback that only reads zones performs no change.
-    const unchanged = try zones.changeViewZones({}, struct {
-        fn run(_: void, _: ChangeAccessor) anyerror!void {}
-    }.run);
-    try std.testing.expect(!unchanged);
-}
+        test "view zones keep insertion order and report changes" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_factory.createFromText(allocator, std.testing.io, "a\nb\nc", "test.zig", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+            const zones = &host.view.view_zones;
+            const ChangeAccessor = @import("../../editorBrowser.zig").IViewZoneChangeAccessor;
 
-test "terminal view host forwards view focus and color theme" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromText(allocator, std.testing.io, "one", "test.zig", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
+            var ids: [2][]const u8 = undefined;
+            const changed = try zones.changeViewZones(&ids, struct {
+                fn run(out: *[2][]const u8, accessor: ChangeAccessor) anyerror!void {
+                    out[0] = try accessor.addZone(.{ .after_line_number = 1 });
+                    out[1] = try accessor.addZone(.{ .after_line_number = 2 });
+                }
+            }.run);
+            try std.testing.expect(changed);
+            try std.testing.expectEqual(@as(usize, 2), zones.zones.count());
+            // `StringArrayHashMap` preserves creation order, like the upstream
+            // string-keyed `_zones` object used for overlapping-zone paint/dom-top
+            // notifications.
+            try std.testing.expectEqualStrings(ids[0], zones.zones.keys()[0]);
+            try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[1]);
 
-    _ = host.view.setFocused(true);
-    try std.testing.expect(editor.hasViewFocus());
-    try std.testing.expect(host.view.hasFocus());
-    _ = host.view.setFocused(false);
-    try std.testing.expect(!editor.hasViewFocus());
+            const removed = try zones.changeViewZones(ids[0], struct {
+                fn run(zone_id: []const u8, accessor: ChangeAccessor) anyerror!void {
+                    try accessor.removeZone(zone_id);
+                }
+            }.run);
+            try std.testing.expect(removed);
+            try std.testing.expectEqual(@as(usize, 1), zones.zones.count());
+            try std.testing.expectEqualStrings(ids[1], zones.zones.keys()[0]);
 
-    try std.testing.expect(host.setColorTheme(.LIGHT));
-    try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.viewLineOptions().theme_type);
-    try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.view.getViewLines().view_line_options.theme_type);
-    // The event is not re-dispatched for an unchanged scheme.
-    try std.testing.expect(!host.setColorTheme(.LIGHT));
-}
-
-test "terminal view host selects wrapped continuation lines" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    // Gutter is six columns, so this wraps at five text columns:
-    // abcde / fghij.
-    const editor = try Editor.createFromText(allocator, io, "abcdefghij", "test.txt", 11, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    try host.renderRange(1, 2);
-    try editor.setSelection(Range.init(1, 1, 1, 11));
-    try host.renderRange(1, 2);
-
-    // Selection columns are view columns: the continuation view line starts at
-    // column 1, so both visual rows are covered from their first cell.
-    const first = host.getSelectionRanges(1).?;
-    try std.testing.expectEqual(@as(usize, 1), first.ranges.len);
-    try std.testing.expectEqual(@as(i32, 0), first.ranges[0].left);
-    try std.testing.expectEqual(@as(i32, 5), first.ranges[0].width);
-
-    const second = host.getSelectionRanges(2).?;
-    try std.testing.expectEqual(@as(usize, 1), second.ranges.len);
-    try std.testing.expectEqual(@as(i32, 0), second.ranges[0].left);
-    try std.testing.expectEqual(@as(i32, 5), second.ranges[0].width);
-
-    const view_lines = host.viewRef().getViewLines();
-    const visible = view_lines.linesVisibleRangesForRange(Range.init(1, 1, 2, 6), true).?;
-    try std.testing.expectEqual(@as(usize, 2), visible.len);
-    try std.testing.expect(visible[0].continuesOnNextLine);
-    try std.testing.expect(!visible[1].continuesOnNextLine);
-
-    // The same mapping is used for hit testing inside a wrapped line.
-    const position = view_lines.visibleRangeForPosition(Position.init(2, 2)).?;
-    try std.testing.expectEqual(@as(i32, 1), position.left);
-}
-
-test "terminal view host widens selection into a model line break" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "abc\ndef", "test.txt", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    try host.renderRange(1, 2);
-    try editor.setSelection(Range.init(1, 2, 2, 2));
-    try host.renderRange(1, 2);
-
-    // Upstream adds one character width on the line before a model line break,
-    // so the newline is part of the selected region.
-    const first = host.getSelectionRanges(1).?;
-    try std.testing.expectEqual(@as(usize, 1), first.ranges.len);
-    try std.testing.expectEqual(@as(i32, 1), first.ranges[0].left);
-    try std.testing.expectEqual(@as(i32, 3), first.ranges[0].width);
-
-    const second = host.getSelectionRanges(2).?;
-    try std.testing.expectEqual(@as(usize, 1), second.ranges.len);
-    try std.testing.expectEqual(@as(i32, 0), second.ranges[0].left);
-    try std.testing.expectEqual(@as(i32, 1), second.ranges[0].width);
-}
-
-test "terminal view host updates the current-line overlay on cursor moves" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "a\nb", "test.zig", 20, 4);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    try host.renderRange(1, 2);
-    try std.testing.expect(host.getCurrentLineHighlight(1).?.highlight);
-    try std.testing.expect(!host.getCurrentLineHighlight(2).?.highlight);
-
-    try editor.moveDown(false);
-    try host.renderRange(1, 2);
-    try std.testing.expect(!host.getCurrentLineHighlight(1).?.highlight);
-    try std.testing.expect(host.getCurrentLineHighlight(2).?.highlight);
-}
-
-test "terminal view host receives cursor and scroll events from the editor" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo\nthree", "test.zig", 40, 2);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    const Counter = struct {
-        cursors: usize = 0,
-        scrolls: usize = 0,
-
-        fn onCursor(context: *anyopaque, _: *const view_events.ViewCursorStateChangedEvent) bool {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.cursors += 1;
-            return false;
+            // A callback that only reads zones performs no change.
+            const unchanged = try zones.changeViewZones({}, struct {
+                fn run(_: void, _: ChangeAccessor) anyerror!void {}
+            }.run);
+            try std.testing.expect(!unchanged);
         }
-        fn onScroll(context: *anyopaque, _: *const view_events.ViewScrollChangedEvent) bool {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.scrolls += 1;
-            return false;
+
+        test "terminal view host forwards view focus and color theme" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_factory.createFromText(allocator, std.testing.io, "one", "test.zig", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            _ = host.view.setFocused(true);
+            try std.testing.expect(editor.hasViewFocus());
+            try std.testing.expect(host.view.hasFocus());
+            _ = host.view.setFocused(false);
+            try std.testing.expect(!editor.hasViewFocus());
+
+            try std.testing.expect(host.setColorTheme(.LIGHT));
+            try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.viewLineOptions().theme_type);
+            try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.view.getViewLines().view_line_options.theme_type);
+            // The event is not re-dispatched for an unchanged scheme.
+            try std.testing.expect(!host.setColorTheme(.LIGHT));
+        }
+
+        test "terminal view host selects wrapped continuation lines" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            // Gutter is six columns, so this wraps at five text columns:
+            // abcde / fghij.
+            const editor = try editor_factory.createFromText(allocator, io, "abcdefghij", "test.txt", 11, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            try host.renderRange(1, 2);
+            try editor.setSelection(Range.init(1, 1, 1, 11));
+            try host.renderRange(1, 2);
+
+            // Selection columns are view columns: the continuation view line starts at
+            // column 1, so both visual rows are covered from their first cell.
+            const first = host.getSelectionRanges(1).?;
+            try std.testing.expectEqual(@as(usize, 1), first.ranges.len);
+            try std.testing.expectEqual(@as(i32, 0), first.ranges[0].left);
+            try std.testing.expectEqual(@as(i32, 5), first.ranges[0].width);
+
+            const second = host.getSelectionRanges(2).?;
+            try std.testing.expectEqual(@as(usize, 1), second.ranges.len);
+            try std.testing.expectEqual(@as(i32, 0), second.ranges[0].left);
+            try std.testing.expectEqual(@as(i32, 5), second.ranges[0].width);
+
+            const view_lines = host.viewRef().getViewLines();
+            const visible = view_lines.linesVisibleRangesForRange(Range.init(1, 1, 2, 6), true).?;
+            try std.testing.expectEqual(@as(usize, 2), visible.len);
+            try std.testing.expect(visible[0].continuesOnNextLine);
+            try std.testing.expect(!visible[1].continuesOnNextLine);
+
+            // The same mapping is used for hit testing inside a wrapped line.
+            const position = view_lines.visibleRangeForPosition(Position.init(2, 2)).?;
+            try std.testing.expectEqual(@as(i32, 1), position.left);
+        }
+
+        test "terminal view host widens selection into a model line break" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "abc\ndef", "test.txt", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            try host.renderRange(1, 2);
+            try editor.setSelection(Range.init(1, 2, 2, 2));
+            try host.renderRange(1, 2);
+
+            // Upstream adds one character width on the line before a model line break,
+            // so the newline is part of the selected region.
+            const first = host.getSelectionRanges(1).?;
+            try std.testing.expectEqual(@as(usize, 1), first.ranges.len);
+            try std.testing.expectEqual(@as(i32, 1), first.ranges[0].left);
+            try std.testing.expectEqual(@as(i32, 3), first.ranges[0].width);
+
+            const second = host.getSelectionRanges(2).?;
+            try std.testing.expectEqual(@as(usize, 1), second.ranges.len);
+            try std.testing.expectEqual(@as(i32, 0), second.ranges[0].left);
+            try std.testing.expectEqual(@as(i32, 1), second.ranges[0].width);
+        }
+
+        test "terminal view host updates the current-line overlay on cursor moves" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "a\nb", "test.zig", 20, 4);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            try host.renderRange(1, 2);
+            try std.testing.expect(host.getCurrentLineHighlight(1).?.highlight);
+            try std.testing.expect(!host.getCurrentLineHighlight(2).?.highlight);
+
+            try editor.moveDown(false);
+            try host.renderRange(1, 2);
+            try std.testing.expect(!host.getCurrentLineHighlight(1).?.highlight);
+            try std.testing.expect(host.getCurrentLineHighlight(2).?.highlight);
+        }
+
+        test "terminal view host receives cursor and scroll events from the editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "one\ntwo\nthree", "test.zig", 40, 2);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            const Counter = struct {
+                cursors: usize = 0,
+                scrolls: usize = 0,
+
+                fn onCursor(context: *anyopaque, _: *const view_events.ViewCursorStateChangedEvent) bool {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.cursors += 1;
+                    return false;
+                }
+                fn onScroll(context: *anyopaque, _: *const view_events.ViewScrollChangedEvent) bool {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.scrolls += 1;
+                    return false;
+                }
+            };
+            var counter = Counter{};
+            var handler = ViewEventHandler.init(&counter, .{
+                .onCursorStateChanged = Counter.onCursor,
+                .onScrollChanged = Counter.onScroll,
+            });
+            editor.addViewEventHandler(&handler);
+            defer editor.removeViewEventHandler(&handler);
+
+            try host.renderRange(1, 2);
+            counter.cursors = 0;
+            counter.scrolls = 0;
+
+            try editor.moveDown(false);
+            try std.testing.expect(counter.cursors > 0);
+
+            counter.scrolls = 0;
+            try std.testing.expect(editor.scrollViewLines(1));
+            try std.testing.expect(counter.scrolls > 0);
+        }
+
+        test "terminal view host dispatches ViewDecorationsChanged when the model generation changes" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "one\ntwo", "test.zig", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            const Counter = struct {
+                decorations: usize = 0,
+                fn onDecorations(ctx: *anyopaque, _: *const @import("../../../common/viewEvents.zig").ViewDecorationsChangedEvent) bool {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    self.decorations += 1;
+                    return false;
+                }
+            };
+            var counter = Counter{};
+            var handler = @import("../../../common/viewEventHandler.zig").ViewEventHandler.init(&counter, .{
+                .onDecorationsChanged = Counter.onDecorations,
+            });
+            editor.addViewEventHandler(&handler);
+            defer editor.removeViewEventHandler(&handler);
+
+            try host.renderRange(1, 2);
+            // The first frame dispatches for the initial decoration generation.
+            const before = counter.decorations;
+            try std.testing.expect(before >= 1);
+
+            var options = @import("../../../common/model.zig").ModelDecorationOptions.init("line-insert", .AlwaysGrowsWhenTypingAtEdges);
+            options.className = "line-insert";
+            options.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-added primary";
+            options.isWholeLine = true;
+            const delta = [_]@import("../../../common/model.zig").ModelDeltaDecoration{.{
+                .range = Range.init(1, 1, 1, 1),
+                .options = &options,
+            }};
+            const ids = try editor.model.deltaDecorations(&.{}, &delta, 70);
+            defer std.testing.allocator.free(ids);
+
+            try host.renderRange(1, 2);
+            try std.testing.expect(counter.decorations > before);
+
+            // Both decoration overlays are registered and expose the prepared data.
+            var found_line_decorations = false;
+            var found_whole_line = false;
+            for (host.view.content_overlays.items) |overlay| {
+                if (overlay == &host.line_decorations.base) found_line_decorations = true;
+                if (overlay == &host.decorations_overlay.base) found_whole_line = true;
+            }
+            try std.testing.expect(found_line_decorations);
+            try std.testing.expect(found_whole_line);
+            try std.testing.expect(host.lineDecorations(1) != null);
+            try std.testing.expectEqual(@as(usize, 1), host.decorationsForLine(1).len);
+            try std.testing.expectEqualStrings("line-insert", host.decorationsForLine(1)[0].class_name);
+        }
+
+        test "terminal view host exposes marker range cell decorations" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "one\ntwo", "test.zig", 40, 5);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+
+            var options = @import("../../../common/model.zig").ModelDecorationOptions.init("squiggly-error", .AlwaysGrowsWhenTypingAtEdges);
+            options.className = "squiggly-error";
+            options.showIfCollapsed = true;
+            const delta = [_]@import("../../../common/model.zig").ModelDeltaDecoration{.{
+                .range = Range.init(1, 2, 1, 4),
+                .options = &options,
+            }};
+            const ids = try editor.model.deltaDecorations(&.{}, &delta, 71);
+            defer allocator.free(ids);
+
+            try host.renderRange(1, 2);
+
+            const line = host.decorationsForLine(1);
+            try std.testing.expectEqual(@as(usize, 1), line.len);
+            try std.testing.expectEqualStrings("squiggly-error", line[0].class_name);
+            const range = line[0].cell_range.?;
+            try std.testing.expectEqual(@as(usize, 1), range.start);
+            try std.testing.expectEqual(@as(usize, 3), range.end);
+        }
+
+        test "overview ruler ignores unrelated view events and updates on ruler decorations" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_factory.createFromTextWithOptions(allocator, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix", "ruler.txt", 40, 4, .{ .reserve_scrollbar = true });
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const host = try TerminalViewHost.init(allocator, editor);
+            defer host.deinit();
+            try host.renderViewport();
+            const ruler = &host.view.scrollbar.overview;
+            try std.testing.expect(!ruler.base.handler.shouldRender());
+            _ = editor.scrollViewLines(1);
+            try std.testing.expect(!ruler.base.handler.shouldRender());
+
+            const model = @import("../../../common/model.zig");
+            var plain = model.ModelDecorationOptions.init("inline", .AlwaysGrowsWhenTypingAtEdges);
+            plain.inlineClassName = "test";
+            const plain_ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &plain }}, 0);
+            defer allocator.free(plain_ids);
+            try std.testing.expect(!ruler.base.handler.shouldRender());
+            var highlighted = model.ModelDecorationOptions.init("ruler", .AlwaysGrowsWhenTypingAtEdges);
+            highlighted.overviewRuler = .{ .position = .Right, .color = .{ 25, 40, 80 } };
+            const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(5, 1, 5, 2), .options = &highlighted }}, 0);
+            defer allocator.free(ids);
+            try std.testing.expect(ruler.base.handler.shouldRender());
+            try host.renderViewport();
+            try std.testing.expectEqual(@as(usize, 1), ruler.decorations.len);
+            for (ruler.rows) |row| {
+                if (row) |marker| if (std.meta.eql(marker.color, [3]u8{ 25, 40, 80 })) return;
+            }
+            return error.MissingOverviewMarker;
+        }
+
+        test "TerminalViewHost: margin geometry does not materialize bracket decorations" {
+            const a = std.testing.allocator;
+            const editor = try editor_factory.createFromText(a, std.testing.io, "const x = (1);\nconst y = (2);", "test.zig", 70, 8);
+            defer {
+                editor.deinit();
+                a.destroy(editor);
+            }
+            var options = @import("../../../common/model.zig").ModelDecorationOptions.init("insert-line", .AlwaysGrowsWhenTypingAtEdges);
+            options.linesDecorationsClassName = "insert-sign";
+            const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(2, 1, 2, 1), .options = &options }}, 0);
+            defer a.free(ids);
+            const host = try TerminalViewHost.init(a, editor);
+            defer host.deinit();
+            const brackets = editor.model.bracketPairs();
+            try std.testing.expect(!brackets.hasDocument());
+            host.prepareFrame();
+            try std.testing.expect(!brackets.hasDocument());
+            try std.testing.expectEqual(@as(usize, 1), editor.lineDecorationsWidth());
         }
     };
-    var counter = Counter{};
-    var handler = ViewEventHandler.init(&counter, .{
-        .onCursorStateChanged = Counter.onCursor,
-        .onScrollChanged = Counter.onScroll,
-    });
-    editor.addViewEventHandler(&handler);
-    defer editor.removeViewEventHandler(&handler);
-
-    try host.renderRange(1, 2);
-    counter.cursors = 0;
-    counter.scrolls = 0;
-
-    try editor.moveDown(false);
-    try std.testing.expect(counter.cursors > 0);
-
-    counter.scrolls = 0;
-    try std.testing.expect(editor.scrollViewLines(1));
-    try std.testing.expect(counter.scrolls > 0);
-}
-
-test "terminal view host dispatches ViewDecorationsChanged when the model generation changes" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.zig", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    const Counter = struct {
-        decorations: usize = 0,
-        fn onDecorations(ctx: *anyopaque, _: *const @import("../../../common/viewEvents.zig").ViewDecorationsChangedEvent) bool {
-            const self: *@This() = @ptrCast(@alignCast(ctx));
-            self.decorations += 1;
-            return false;
-        }
-    };
-    var counter = Counter{};
-    var handler = @import("../../../common/viewEventHandler.zig").ViewEventHandler.init(&counter, .{
-        .onDecorationsChanged = Counter.onDecorations,
-    });
-    editor.addViewEventHandler(&handler);
-    defer editor.removeViewEventHandler(&handler);
-
-    try host.renderRange(1, 2);
-    // The first frame dispatches for the initial decoration generation.
-    const before = counter.decorations;
-    try std.testing.expect(before >= 1);
-
-    var options = @import("../../../common/model.zig").ModelDecorationOptions.init("line-insert", .AlwaysGrowsWhenTypingAtEdges);
-    options.className = "line-insert";
-    options.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-added primary";
-    options.isWholeLine = true;
-    const delta = [_]@import("../../../common/model.zig").ModelDeltaDecoration{.{
-        .range = Range.init(1, 1, 1, 1),
-        .options = &options,
-    }};
-    const ids = try editor.model.deltaDecorations(&.{}, &delta, 70);
-    defer std.testing.allocator.free(ids);
-
-    try host.renderRange(1, 2);
-    try std.testing.expect(counter.decorations > before);
-
-    // Both decoration overlays are registered and expose the prepared data.
-    var found_line_decorations = false;
-    var found_whole_line = false;
-    for (host.view.content_overlays.items) |overlay| {
-        if (overlay == &host.line_decorations.base) found_line_decorations = true;
-        if (overlay == &host.decorations_overlay.base) found_whole_line = true;
-    }
-    try std.testing.expect(found_line_decorations);
-    try std.testing.expect(found_whole_line);
-    try std.testing.expect(host.lineDecorations(1) != null);
-    try std.testing.expectEqual(@as(usize, 1), host.decorationsForLine(1).len);
-    try std.testing.expectEqualStrings("line-insert", host.decorationsForLine(1)[0].class_name);
-}
-
-test "terminal view host exposes marker range cell decorations" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "one\ntwo", "test.zig", 40, 5);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-
-    var options = @import("../../../common/model.zig").ModelDecorationOptions.init("squiggly-error", .AlwaysGrowsWhenTypingAtEdges);
-    options.className = "squiggly-error";
-    options.showIfCollapsed = true;
-    const delta = [_]@import("../../../common/model.zig").ModelDeltaDecoration{.{
-        .range = Range.init(1, 2, 1, 4),
-        .options = &options,
-    }};
-    const ids = try editor.model.deltaDecorations(&.{}, &delta, 71);
-    defer allocator.free(ids);
-
-    try host.renderRange(1, 2);
-
-    const line = host.decorationsForLine(1);
-    try std.testing.expectEqual(@as(usize, 1), line.len);
-    try std.testing.expectEqualStrings("squiggly-error", line[0].class_name);
-    const range = line[0].cell_range.?;
-    try std.testing.expectEqual(@as(usize, 1), range.start);
-    try std.testing.expectEqual(@as(usize, 3), range.end);
-}
-
-test "overview ruler ignores unrelated view events and updates on ruler decorations" {
-    const allocator = std.testing.allocator;
-    const editor = try Editor.createFromTextWithOptions(allocator, std.testing.io, "one\ntwo\nthree\nfour\nfive\nsix", "ruler.txt", 40, 4, .{ .reserve_scrollbar = true });
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    const host = try TerminalViewHost.init(allocator, editor);
-    defer host.deinit();
-    try host.renderViewport();
-    const ruler = &host.view.scrollbar.overview;
-    try std.testing.expect(!ruler.base.handler.shouldRender());
-    _ = editor.scrollViewLines(1);
-    try std.testing.expect(!ruler.base.handler.shouldRender());
-
-    const model = @import("../../../common/model.zig");
-    var plain = model.ModelDecorationOptions.init("inline", .AlwaysGrowsWhenTypingAtEdges);
-    plain.inlineClassName = "test";
-    const plain_ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &plain }}, 0);
-    defer allocator.free(plain_ids);
-    try std.testing.expect(!ruler.base.handler.shouldRender());
-    var highlighted = model.ModelDecorationOptions.init("ruler", .AlwaysGrowsWhenTypingAtEdges);
-    highlighted.overviewRuler = .{ .position = .Right, .color = .{ 25, 40, 80 } };
-    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(5, 1, 5, 2), .options = &highlighted }}, 0);
-    defer allocator.free(ids);
-    try std.testing.expect(ruler.base.handler.shouldRender());
-    try host.renderViewport();
-    try std.testing.expectEqual(@as(usize, 1), ruler.decorations.len);
-    for (ruler.rows) |row| {
-        if (row) |marker| if (std.meta.eql(marker.color, [3]u8{ 25, 40, 80 })) return;
-    }
-    return error.MissingOverviewMarker;
-}
-
-test "TerminalViewHost: margin geometry does not materialize bracket decorations" {
-    const a = std.testing.allocator;
-    const editor = try Editor.createFromText(a, std.testing.io, "const x = (1);\nconst y = (2);", "test.zig", 70, 8);
-    defer {
-        editor.deinit();
-        a.destroy(editor);
-    }
-    var options = @import("../../../common/model.zig").ModelDecorationOptions.init("insert-line", .AlwaysGrowsWhenTypingAtEdges);
-    options.linesDecorationsClassName = "insert-sign";
-    const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(2, 1, 2, 1), .options = &options }}, 0);
-    defer a.free(ids);
-    const host = try TerminalViewHost.init(a, editor);
-    defer host.deinit();
-    const brackets = editor.model.bracketPairs();
-    try std.testing.expect(!brackets.hasDocument());
-    host.prepareFrame();
-    try std.testing.expect(!brackets.hasDocument());
-    try std.testing.expectEqual(@as(usize, 1), editor.lineDecorationsWidth());
 }

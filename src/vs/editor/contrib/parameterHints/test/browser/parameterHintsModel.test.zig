@@ -1,7 +1,7 @@
 // Port of trigger, retrigger, cancellation and coalescing cases in
 // `src/vs/editor/contrib/parameterHints/test/browser/parameterHintsModel.test.ts`.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
-const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const languages = @import("../../../../common/languages.zig");
 const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../../common/core/position.zig").Position;
@@ -41,7 +41,7 @@ const Probe = struct {
 
 test "ParameterHintsModel: typed triggers coalesce, retrigger with previous signature, and cancel" {
     const a = std.testing.allocator;
-    const editor = try Editor.createFromText(a, std.testing.io, "", "test.txt", 40, 8);
+    const editor = try editor_all.createFromText(a, std.testing.io, "", "test.txt", 40, 8);
     defer {
         editor.deinit();
         a.destroy(editor);

@@ -63,7 +63,6 @@ pub fn terminalActionServices(host: *TerminalWorkbench) terminal_actions.Termina
         .configuration = &host.configuration,
         .configuration_api = host.configuration_api,
         .part = host.part,
-        .factory = host.view_factory,
         .tabbed_view = &host.terminal_tabbed_view,
         .input = host.quick_access.inputService(),
         .dialogs = host.dialog_api,

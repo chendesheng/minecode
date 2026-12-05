@@ -564,7 +564,7 @@ pub const GroupActions = struct {
         const input = group.getEditorByIndex(index) orelse return;
         try group.openEditor(input);
         if (record_history) if (self.part.activeView()) |pane| {
-            if (pane.activeTab()) |tab| if (tab.terminal_input == null) try self.history.add(tab.editor.path);
+            if (pane.activeTab()) |tab| if (tab.terminal_control == null) try self.history.add(tab.editor.path);
         };
     }
 

@@ -10,6 +10,7 @@
 // constructed; save, encoding and the working copy belong to the workbench
 // text-file model attached when the document is registered.
 
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
@@ -89,7 +90,7 @@ pub const FileEditorSerializer = struct {
         const editor = blk: {
             for (self.resolved_documents.items) |document| {
                 if (text_files.samePath(self.allocator, self.io, document.path, data)) {
-                    break :blk Editor.createViewFromDocument(document, self.width, self.height, .{ .reserve_scrollbar = true }) catch return null;
+                    break :blk editor_all.createViewFromDocument(document, self.width, self.height, .{ .reserve_scrollbar = true }) catch return null;
                 }
             }
             var files = @import("../../../../../platform/files/common/fileService.zig").DiskFileService.init(self.allocator, self.io);
@@ -103,7 +104,7 @@ pub const FileEditorSerializer = struct {
                 .encoding_name = @tagName(loaded.encoding),
                 .absolute_path = loaded.absolute_path,
             };
-            const created = Editor.createFromLoadedText(self.allocator, self.io, &resolved, data, self.width, self.height, .{ .reserve_scrollbar = true, .undo_store = self.undo_store }) catch return null;
+            const created = editor_all.createFromLoadedText(self.allocator, self.io, &resolved, data, self.width, self.height, .{ .reserve_scrollbar = true, .undo_store = self.undo_store }) catch return null;
             self.resolved_documents.append(self.allocator, created.document) catch |err| {
                 created.deinit();
                 self.allocator.destroy(created);
@@ -125,11 +126,11 @@ test "FileEditorInput exposes path and dirty state" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
-    const editor_a = try Editor.createFromText(allocator, io, "alpha", "a.txt", 20, 5);
+    const editor_a = try editor_all.createFromText(allocator, io, "alpha", "a.txt", 20, 5);
     const input_a = try FileEditorInput.init(allocator, editor_a);
     defer input_a.deinit();
 
-    const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 20, 5);
+    const editor_b = try editor_all.createFromText(allocator, io, "beta", "b.txt", 20, 5);
     const input_b = try FileEditorInput.init(allocator, editor_b);
     defer input_b.deinit();
 
@@ -142,7 +143,7 @@ test "FileEditorInput exposes path and dirty state" {
     try std.testing.expect(!input_b.base.isDirty());
 
     try std.testing.expect(input_a.base.matches(.{ .input = &input_b.base }) == false);
-    const same_path = try FileEditorInput.init(allocator, try Editor.createFromText(allocator, io, "", "a.txt", 20, 5));
+    const same_path = try FileEditorInput.init(allocator, try editor_all.createFromText(allocator, io, "", "a.txt", 20, 5));
     defer same_path.deinit();
     try std.testing.expect(input_a.base.matches(.{ .input = &same_path.base }));
 }
@@ -155,11 +156,11 @@ test "FileEditorInput drives the editor group model" {
     var group = try group_mod.EditorGroupModel.init(allocator, .{});
     defer group.deinit();
 
-    const editor_a = try Editor.createFromText(allocator, io, "alpha", "a.txt", 30, 6);
+    const editor_a = try editor_all.createFromText(allocator, io, "alpha", "a.txt", 30, 6);
     const input_a = try FileEditorInput.init(allocator, editor_a);
     defer input_a.deinit();
 
-    const editor_b = try Editor.createFromText(allocator, io, "beta", "b.txt", 30, 6);
+    const editor_b = try editor_all.createFromText(allocator, io, "beta", "b.txt", 30, 6);
     const input_b = try FileEditorInput.init(allocator, editor_b);
     defer input_b.deinit();
 
@@ -203,7 +204,7 @@ test "FileEditorSerializer round-trips a path" {
     defer serializer.deinit();
     const ser = serializer.interface();
 
-    const editor = try Editor.createFromText(allocator, io, "alpha", "serialized.txt", 20, 5);
+    const editor = try editor_all.createFromText(allocator, io, "alpha", "serialized.txt", 20, 5);
     const input = try FileEditorInput.init(allocator, editor);
     defer input.deinit();
 

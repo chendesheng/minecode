@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/snippet/test/browser/snippetController2.test.ts`.
 // Fixtures start with the upstream model.setValue text, when specified,
 // because the terminal test harness creates its model from a buffer.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Controller = @import("../../browser/snippetController2.zig").SnippetController2;
@@ -14,7 +15,7 @@ const Fixture = struct {
     ctrl: *Controller,
 
     fn init(text: []const u8, setup_selections: bool) !Fixture {
-        const editor = try Editor.createFromText(a, std.testing.io, text, "test.txt", 80, 24);
+        const editor = try editor_all.createFromText(a, std.testing.io, text, "test.txt", 80, 24);
         errdefer {
             editor.deinit();
             a.destroy(editor);

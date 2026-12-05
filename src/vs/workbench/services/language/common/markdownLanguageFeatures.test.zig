@@ -2,6 +2,7 @@
 // start, structural provider registration, window-dispatched document symbols
 // and folding, and deferred request conversion into editor ranges.
 
+const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const features_mod = @import("markdownLanguageFeatures.zig");
@@ -10,7 +11,6 @@ const LanguageFeaturesService = @import("../../../../editor/common/services/lang
 const languages = @import("../../../../editor/common/languages.zig");
 const completion = @import("../../../../editor/common/languages/completion.zig");
 const Position = @import("../../../../editor/common/core/position.zig").Position;
-const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 test "markdown features: lazy client registers structural providers" {
     const allocator = testing.allocator;
@@ -21,7 +21,7 @@ test "markdown features: lazy client registers structural providers" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# One\n\ntext\n",
@@ -50,7 +50,7 @@ test "markdown features: document symbols and folding complete through the windo
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# One\n\n## Two\ntext\n",
@@ -132,7 +132,7 @@ test "markdown features: incremental edits resynchronize document symbols" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &service, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# One\ntext\n",
@@ -195,7 +195,7 @@ test "markdown features: definitions, highlights and document links" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\n[ref]: http://example.com\n\n[ref] [head](#head)\n",
@@ -295,7 +295,7 @@ test "markdown features: path completions complete through the deferred request"
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\n[link](#)\n",
@@ -357,7 +357,7 @@ test "markdown features: selection ranges complete through the deferred request"
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\nparagraph text\n",
@@ -413,7 +413,7 @@ test "markdown features: reference provider returns link and heading locations" 
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\n[link](#head)\n",
@@ -455,7 +455,7 @@ test "markdown features: rename prepares and edits a heading" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\n[link](#head)\n",
@@ -548,7 +548,7 @@ test "markdown features: rename skeleton drives the registered async provider" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\n[link](#head)\n",
@@ -609,7 +609,7 @@ test "markdown features: rename reports the provider rejection message" {
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n\nplain text\n",
@@ -664,7 +664,7 @@ test "markdown features: organize link definitions action applies its workspace 
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "[b]: http://b\n[a]: http://a\n\n[b] [a]\n",
@@ -734,7 +734,7 @@ test "markdown features: extract link definition action returns its edit and ren
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "[link](other.md)\n",
@@ -793,7 +793,7 @@ test "markdown features: unused link definition quick fix applies its workspace 
     const markdown = try MarkdownLanguageFeatures.create(allocator, &features, testing.io, null);
     defer markdown.deinit();
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "[unused]: http://example.com\n",
@@ -893,7 +893,7 @@ test "markdown features: occurrencesHighlight disabled suppresses document highl
         }
     }.get);
 
-    const editor = try Editor.createFromTextWithLanguageCatalog(
+    const editor = try editor_all.createFromTextWithLanguageCatalog(
         allocator,
         testing.io,
         "# Head\n[go](#head)\n",

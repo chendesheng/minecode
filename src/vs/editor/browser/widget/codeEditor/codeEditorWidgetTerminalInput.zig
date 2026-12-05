@@ -89,7 +89,7 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
         },
         .left => {
             if (event.mods.alt and event.mods.shift) {
-                editor.growSelection(false) catch |err| editor.setMessage("shrink selection failed: {s}", .{@errorName(err)});
+                _ = editor.executeShortcutCommand("editor.action.smartSelect.shrink") catch |err| editor.setMessage("shrink selection failed: {s}", .{@errorName(err)});
             } else if (event.mods.ctrl) {
                 editor.moveWordLeft(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)});
             } else {
@@ -98,7 +98,7 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
         },
         .right => {
             if (event.mods.alt and event.mods.shift) {
-                editor.growSelection(true) catch |err| editor.setMessage("expand selection failed: {s}", .{@errorName(err)});
+                _ = editor.executeShortcutCommand("editor.action.smartSelect.expand") catch |err| editor.setMessage("expand selection failed: {s}", .{@errorName(err)});
             } else if (event.mods.ctrl) {
                 editor.moveWordRight(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)});
             } else {
@@ -107,12 +107,12 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
         },
         .up => {
             if (event.mods.ctrl and event.mods.alt) {
-                editor.addCursorAbove() catch |err| editor.setMessage("add cursor failed: {s}", .{@errorName(err)});
+                _ = editor.executeShortcutCommand("editor.action.insertCursorAbove") catch |err| editor.setMessage("add cursor failed: {s}", .{@errorName(err)});
             } else if (event.mods.alt) {
                 if (event.mods.shift) {
-                    editor.copyLines(false) catch |err| editor.setMessage("copy lines failed: {s}", .{@errorName(err)});
+                    _ = editor.executeShortcutCommand("editor.action.copyLinesUp") catch |err| editor.setMessage("copy lines failed: {s}", .{@errorName(err)});
                 } else {
-                    editor.moveLines(false) catch |err| editor.setMessage("move lines failed: {s}", .{@errorName(err)});
+                    _ = editor.executeShortcutCommand("editor.action.moveLinesUp") catch |err| editor.setMessage("move lines failed: {s}", .{@errorName(err)});
                 }
             } else {
                 editor.moveUp(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)});
@@ -120,12 +120,12 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
         },
         .down => {
             if (event.mods.ctrl and event.mods.alt) {
-                editor.addCursorBelow() catch |err| editor.setMessage("add cursor failed: {s}", .{@errorName(err)});
+                _ = editor.executeShortcutCommand("editor.action.insertCursorBelow") catch |err| editor.setMessage("add cursor failed: {s}", .{@errorName(err)});
             } else if (event.mods.alt) {
                 if (event.mods.shift) {
-                    editor.copyLines(true) catch |err| editor.setMessage("copy lines failed: {s}", .{@errorName(err)});
+                    _ = editor.executeShortcutCommand("editor.action.copyLinesDown") catch |err| editor.setMessage("copy lines failed: {s}", .{@errorName(err)});
                 } else {
-                    editor.moveLines(true) catch |err| editor.setMessage("move lines failed: {s}", .{@errorName(err)});
+                    _ = editor.executeShortcutCommand("editor.action.moveLinesDown") catch |err| editor.setMessage("move lines failed: {s}", .{@errorName(err)});
                 }
             } else {
                 editor.moveDown(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)});

@@ -622,117 +622,121 @@ test "editorScrollbar: thumb edges use the exact fractional size" {
     try testing.expectEqual(@as(usize, 5), halves.end);
 }
 
-test "editorScrollbar: wheel sensitivity, fast scroll and remainder" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-    const io = std.testing.io;
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "editorScrollbar: wheel sensitivity, fast scroll and remainder" {
+            const testing = std.testing;
+            const allocator = testing.allocator;
+            const io = std.testing.io;
 
-    var text: std.Io.Writer.Allocating = .init(allocator);
-    defer text.deinit();
-    for (0..50) |i| try text.writer.print("line {d}\n", .{i});
+            var text: std.Io.Writer.Allocating = .init(allocator);
+            defer text.deinit();
+            for (0..50) |i| try text.writer.print("line {d}\n", .{i});
 
-    const editor = try Editor.createFromText(allocator, io, text.written(), "test.txt", 40, 12);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var scrollbar = TerminalScrollbar.init(allocator);
-    defer scrollbar.deinit();
+            const editor = try editor_factory.createFromText(allocator, io, text.written(), "test.txt", 40, 12);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var scrollbar = TerminalScrollbar.init(allocator);
+            defer scrollbar.deinit();
 
-    // A quarter sensitivity leaves a sub-line remainder.
-    try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
-    try testing.expectEqual(@as(usize, 1), editor.topViewLine());
-    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
-    try testing.expectEqual(@as(usize, 2), editor.topViewLine());
+            // A quarter sensitivity leaves a sub-line remainder.
+            try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
+            try testing.expectEqual(@as(usize, 1), editor.topViewLine());
+            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
+            try testing.expectEqual(@as(usize, 2), editor.topViewLine());
 
-    // Default sensitivity moves one input line per reported line.
-    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 1.0, 1.0, true));
-    try testing.expectEqual(@as(usize, 5), editor.topViewLine());
+            // Default sensitivity moves one input line per reported line.
+            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 1.0, 1.0, true));
+            try testing.expectEqual(@as(usize, 5), editor.topViewLine());
 
-    // Alt applies fastScrollSensitivity.
-    try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(
-        editor,
-        0,
-        2,
-        .{ .alt = true },
-        1.0,
-        5.0,
-        true,
-    ));
-    try testing.expectEqual(@as(usize, 15), editor.topViewLine());
+            // Alt applies fastScrollSensitivity.
+            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(
+                editor,
+                0,
+                2,
+                .{ .alt = true },
+                1.0,
+                5.0,
+                true,
+            ));
+            try testing.expectEqual(@as(usize, 15), editor.topViewLine());
 
-    // Clamps at the end of the scroll-beyond range: the last line can reach
-    // the top of the viewport.
-    _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 1000, .{}, 1.0, 1.0, true);
-    try testing.expectEqual(editor.viewLineCount(), editor.topViewLine());
-}
-
-test "editorScrollbar: track press jumps and thumb drag scrolls" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-    const io = std.testing.io;
-
-    var text: std.Io.Writer.Allocating = .init(allocator);
-    defer text.deinit();
-    for (0..50) |i| try text.writer.print("line {d}\n", .{i});
-
-    const editor = try Editor.createFromText(allocator, io, text.written(), "test.txt", 40, 12);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var scrollbar = TerminalScrollbar.init(allocator);
-    defer scrollbar.deinit();
-    const height = editor.textHeight();
-    const cols = editor.screen_width;
-    const state = scrollbar.state(editor);
-    try testing.expect(state.isNeeded());
-    const geometry = thumbGeometry(state, height);
-
-    // A press below the thumb jumps toward the end of the document.
-    scrollbar.beginDrag(editor, cols - 1, height - 1, cols, 1, height);
-    try testing.expect(scrollbar.isDragging());
-    const track_top = editor.topViewLine();
-    try testing.expect(track_top > 1);
-    if (height > 1) try testing.expect(scrollbar.dragTo(editor, height - 2, height));
-    scrollbar.endDrag();
-    try testing.expect(!scrollbar.isDragging());
-
-    try testing.expect(scrollbar.setHovered(true));
-    try testing.expect(!scrollbar.setHovered(true));
-    try testing.expect(scrollbar.setHovered(false));
-
-    // Grabbing the thumb and dragging two rows down advances the viewport.
-    scrollbar.beginDrag(editor, cols - 1, geometry.top, cols, 1, height);
-    try testing.expect(scrollbar.isDragging());
-    const before = editor.topViewLine();
-    const target = @min(height - 1, geometry.top + 2);
-    _ = scrollbar.dragTo(editor, target, height);
-    scrollbar.endDrag();
-    try testing.expect(editor.topViewLine() >= before);
-}
-
-test "editorScrollbar: unchanged thumb rows keep their glyphs when the viewport grows" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const lines: [40]u8 = @splat('\n');
-    const editor = try Editor.createFromText(allocator, io, &lines, "test.txt", 40, 12);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 32 });
-    defer doc.deinit();
-    const root = try doc.createElement(.div);
-    doc.setRoot(root);
-    var scrollbar = TerminalScrollbar.init(allocator);
-    defer scrollbar.deinit();
-
-    for ([_]usize{ 12, 32 }) |height| {
-        editor.setViewport(40, height);
-        try scrollbar.render(&doc, root, editor, editor.textHeight(), 40, 2, null);
-        for (scrollbar.cells.items[0..2]) |cell| {
-            try std.testing.expectEqualStrings("▐█", cell.node.first_child.?.asText().data);
+            // Clamps at the end of the scroll-beyond range: the last line can reach
+            // the top of the viewport.
+            _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 1000, .{}, 1.0, 1.0, true);
+            try testing.expectEqual(editor.viewLineCount(), editor.topViewLine());
         }
-    }
+
+        test "editorScrollbar: track press jumps and thumb drag scrolls" {
+            const testing = std.testing;
+            const allocator = testing.allocator;
+            const io = std.testing.io;
+
+            var text: std.Io.Writer.Allocating = .init(allocator);
+            defer text.deinit();
+            for (0..50) |i| try text.writer.print("line {d}\n", .{i});
+
+            const editor = try editor_factory.createFromText(allocator, io, text.written(), "test.txt", 40, 12);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var scrollbar = TerminalScrollbar.init(allocator);
+            defer scrollbar.deinit();
+            const height = editor.textHeight();
+            const cols = editor.screen_width;
+            const state = scrollbar.state(editor);
+            try testing.expect(state.isNeeded());
+            const geometry = thumbGeometry(state, height);
+
+            // A press below the thumb jumps toward the end of the document.
+            scrollbar.beginDrag(editor, cols - 1, height - 1, cols, 1, height);
+            try testing.expect(scrollbar.isDragging());
+            const track_top = editor.topViewLine();
+            try testing.expect(track_top > 1);
+            if (height > 1) try testing.expect(scrollbar.dragTo(editor, height - 2, height));
+            scrollbar.endDrag();
+            try testing.expect(!scrollbar.isDragging());
+
+            try testing.expect(scrollbar.setHovered(true));
+            try testing.expect(!scrollbar.setHovered(true));
+            try testing.expect(scrollbar.setHovered(false));
+
+            // Grabbing the thumb and dragging two rows down advances the viewport.
+            scrollbar.beginDrag(editor, cols - 1, geometry.top, cols, 1, height);
+            try testing.expect(scrollbar.isDragging());
+            const before = editor.topViewLine();
+            const target = @min(height - 1, geometry.top + 2);
+            _ = scrollbar.dragTo(editor, target, height);
+            scrollbar.endDrag();
+            try testing.expect(editor.topViewLine() >= before);
+        }
+
+        test "editorScrollbar: unchanged thumb rows keep their glyphs when the viewport grows" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const lines: [40]u8 = @splat('\n');
+            const editor = try editor_factory.createFromText(allocator, io, &lines, "test.txt", 40, 12);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 32 });
+            defer doc.deinit();
+            const root = try doc.createElement(.div);
+            doc.setRoot(root);
+            var scrollbar = TerminalScrollbar.init(allocator);
+            defer scrollbar.deinit();
+
+            for ([_]usize{ 12, 32 }) |height| {
+                editor.setViewport(40, height);
+                try scrollbar.render(&doc, root, editor, editor.textHeight(), 40, 2, null);
+                for (scrollbar.cells.items[0..2]) |cell| {
+                    try std.testing.expectEqualStrings("▐█", cell.node.first_child.?.asText().data);
+                }
+            }
+        }
+    };
 }

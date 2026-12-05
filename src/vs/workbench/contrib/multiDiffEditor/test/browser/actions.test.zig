@@ -1,4 +1,5 @@
 // Port of `src/vs/workbench/contrib/multiDiffEditor/test/browser/actions.test.ts`.
+const editor_all = @import("../../../../../editor/editor.all.zig");
 const std = @import("std");
 const action_registry = @import("../../../../../platform/actions/common/actions.zig");
 const actions = @import("../../browser/actions.zig");
@@ -105,7 +106,7 @@ pub fn Tests(comptime NativeView: type) type {
         test "MultiDiffEditor Actions: opens layout debug in an auxiliary window from the Agents Window" {
             const a = std.testing.allocator;
             var queue: queue_mod.Queue = .{ .io = std.testing.io };
-            const widget = try Widget.create(a, std.testing.io, &queue, .{ .context = @constCast(&{}), .view_factory = NativeView.createHandle }, .noCards);
+            const widget = try Widget.create(a, std.testing.io, &queue, .{ .context = @constCast(&{}), .install_contributions = editor_all.installContributions, .view_factory = NativeView.createHandle }, .noCards);
             defer widget.destroy();
             try widget.layout(80, 12);
             var probe: Probe = .{ .widget = widget, .input = EditorInput.init(a, @import("../../browser/multiDiffEditorInput.zig").ID) };

@@ -9,6 +9,17 @@ const TerminalEditorService = @import("./terminalEditorService.zig").TerminalEdi
 pub const TerminalEditorInput = struct {
     pub const ID = "workbench.editors.terminal";
 
+    pub const editor_id = "terminalEditor";
+
+    pub fn get(base: *EditorInput) ?*TerminalEditorInput {
+        if (!std.mem.eql(u8, base.type_id, ID)) return null;
+        return @ptrCast(@alignCast(base.impl orelse return null));
+    }
+
+    pub fn instanceOf(base: *EditorInput) ?*TerminalInstance {
+        return (get(base) orelse return null).instance;
+    }
+
     base: EditorInput,
     allocator: std.mem.Allocator,
     resource: []u8,
@@ -28,7 +39,7 @@ pub const TerminalEditorInput = struct {
         const caps = @import("../../../common/editor.zig").EditorInputCapabilities;
         self.base.capabilities = caps.Readonly | caps.ForceReveal | caps.CanDropIntoEditor | caps.ForceDescription;
         self.base.impl = self;
-        self.base.editor_id = "terminalEditor";
+        self.base.editor_id = editor_id;
         self.base.resource = resource;
         self.base.get_name_fn = getName;
         self.base.get_description_fn = getDescription;

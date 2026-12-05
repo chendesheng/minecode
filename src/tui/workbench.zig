@@ -1,7 +1,9 @@
 //! Terminal host for the workbench. Owns tty input bytes between reads,
 //! dispatches file-descriptor readiness, composites the parts and overlays,
 //! and writes completed frames.
+const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
 const std = @import("std");
+const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = @import("tui.zig");
@@ -596,7 +598,7 @@ fn renderSearchEditorQueries(self: *Workbench) !void {
     for (self.part.group_views.items) |pane| {
         if (self.part.maximized_group != null and self.part.maximized_group != pane) continue;
         const tab = pane.activeTab() orelse continue;
-        const input = tab.search_editor_input orelse continue;
+        const input = SearchEditorInput.fromBase(tab.input) orelse continue;
         const query = input.search_editor;
         const width = ui.cell.snap(pane.rect.w);
         const height = ui.cell.snap(pane.rect.h) -| pane.chromeHeight();
@@ -1301,11 +1303,11 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
             if (pane.title_action_hit) |hit| {
                 if (event.x >= hit.start and event.x < hit.end) {
                     if (pane.activeTab()) |tab| {
-                        if (tab.search_editor_input) |input| {
+                        if (SearchEditorInput.fromBase(tab.input)) |input| {
                             input.search_editor.triggerSearch(0, true);
                             return true;
                         }
-                        if (tab.terminalInstance()) |instance| {
+                        if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
                             self.service.activateGroup(pane.group);
                             if (event.x == hit.start + 1) {
                                 self.terminal_action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
@@ -1469,7 +1471,7 @@ fn invalidateImageParts(self: *Workbench) void {
                 tab.invalidateImages();
                 continue;
             }
-            if (tab.markdown_preview) |preview| {
+            if (terminal_markdown_preview.fromTab(tab)) |preview| {
                 preview.invalidateImages();
                 preview.forceRefresh() catch {};
             }
@@ -1581,7 +1583,7 @@ pub fn handleTerminalMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     }
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
-    const instance = tab.terminalInstance() orelse return false;
+    const instance = @import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse return false;
     const chrome: f64 = @floatFromInt(pane.chromeHeight());
     const rect: ui.Rect = .{ .x = pane.rect.x, .y = pane.rect.y + chrome, .w = pane.rect.w, .h = @max(0, pane.rect.h - chrome) };
     if (!terminal_panel.contains(rect, event.x, event.y)) return false;
@@ -2389,7 +2391,7 @@ pub fn handlePanelKey(self: *Workbench, event: *const ui.KeyEvent) !bool {
 pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
     if (self.focus != .editor) return false;
     const tab = self.activeTab() orelse return false;
-    const input = tab.search_editor_input orelse return false;
+    const input = SearchEditorInput.fromBase(tab.input) orelse return false;
     const query = input.search_editor;
     if (event.key == .enter and !event.mods.alt and !event.mods.ctrl and !query.query_focused) {
         return self.search_window.factory.openTarget(tab);
@@ -2400,7 +2402,7 @@ pub fn handleSearchEditorKey(self: *Workbench, event: *ui.KeyEvent) bool {
 pub fn handleSearchEditorMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     const pane = self.part.viewAt(event.x, event.y) orelse return false;
     const tab = pane.activeTab() orelse return false;
-    const input = tab.search_editor_input orelse return false;
+    const input = SearchEditorInput.fromBase(tab.input) orelse return false;
     const query = input.search_editor;
     const top = ui.cell.snap(pane.rect.y) + pane.chromeHeight();
     if (event.y < top) return false;

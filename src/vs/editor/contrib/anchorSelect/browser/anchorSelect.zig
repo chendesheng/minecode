@@ -119,25 +119,29 @@ pub const editor_actions = [_]action_registry.Action2{
     EditorCommand.action(.{ .id = "editor.action.cancelSelectionAnchor", .title = "Cancel Selection Anchor", .category = "Selection", .precondition = &anchor_set_expr }, false, operation(SelectionAnchorController.cancelSelectionAnchor)),
 };
 
-test "anchorSelect: set, go, select, cancel" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "hello world", "test.txt", 40, 8);
-    defer {
-        editor.deinit();
-        allocator.destroy(editor);
-    }
-    try editor.setCursorPosition(Position.init(1, 3));
-    const controller = try SelectionAnchorController.getOrCreate(editor);
-    controller.setSelectionAnchor();
-    try std.testing.expect(controller.decorationRange() != null);
-    try std.testing.expectEqual(@as(usize, 3), controller.decorationRange().?.column);
-    try editor.setCursorPosition(Position.init(1, 8));
-    controller.goToSelectionAnchor();
-    try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().column);
-    controller.setSelectionAnchor();
-    try editor.setCursorPosition(Position.init(1, 9));
-    controller.selectFromAnchorToCursor();
-    try std.testing.expectEqual(Position.init(1, 9), editor.modelCursorPosition());
-    try std.testing.expect(controller.decorationRange() == null);
+pub fn EditorTests(comptime editor_factory: type) type {
+    return struct {
+        test "anchorSelect: set, go, select, cancel" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_factory.createFromText(allocator, io, "hello world", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 3));
+            const controller = try SelectionAnchorController.getOrCreate(editor);
+            controller.setSelectionAnchor();
+            try std.testing.expect(controller.decorationRange() != null);
+            try std.testing.expectEqual(@as(usize, 3), controller.decorationRange().?.column);
+            try editor.setCursorPosition(Position.init(1, 8));
+            controller.goToSelectionAnchor();
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().column);
+            controller.setSelectionAnchor();
+            try editor.setCursorPosition(Position.init(1, 9));
+            controller.selectFromAnchorToCursor();
+            try std.testing.expectEqual(Position.init(1, 9), editor.modelCursorPosition());
+            try std.testing.expect(controller.decorationRange() == null);
+        }
+    };
 }

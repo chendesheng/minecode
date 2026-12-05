@@ -1,4 +1,6 @@
+const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
+const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const TestWindow = @import("../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(@import("workbench.zig").TerminalWorkbench, @import("./editorView.zig").View.createHandle);
 const builtin = @import("builtin");
 const Io = std.Io;
@@ -623,7 +625,7 @@ pub fn main(init: std.process.Init) !u8 {
         var preview_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
         defer preview_catalog.deinit();
         if (declarative) |*registry| try preview_catalog.setDeclarative(registry);
-        var editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, preview_catalog.interface(), .{});
+        var editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, preview_catalog.interface(), .{});
         if (json_features) |features| features.attachDocument(editor.document);
         defer {
             editor.deinit();
@@ -1110,7 +1112,7 @@ pub fn main(init: std.process.Init) !u8 {
                     const modal_host = helix_runtime.host orelse vim_runtime.host;
                     if (modal_host) |host| {
                         const editor_focused = workbench.focus == .editor;
-                        const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.extension_editor == null and tab.settings_editor == null and tab.markdown_preview == null and tab.terminal_input == null else false;
+                        const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
                         if (!workbench.is_pasting and editor_focused and normal_tab and
                             dispatchExtensionKey(workbench, host, event))
                         {
@@ -1129,20 +1131,16 @@ pub fn main(init: std.process.Init) !u8 {
                     if (terminal_workbench.handleWatermarkKey(workbench, event)) continue;
 
                     const current = workbench.activeTab() orelse continue;
-                    if (current.extension_editor) |pane| {
-                        if (try pane.handleKey(event)) needs_render = true;
+                    if (current.registered_pane) |pane| {
+                        if (try pane.key(pane.context, event)) needs_render = true;
                         continue;
                     }
-                    if (current.settings_editor != null) {
-                        if (try current.handleSettingsKey(event)) needs_render = true;
-                        continue;
-                    }
-                    if (current.markdown_preview) |preview| {
+                    if (terminal_markdown_preview.fromTab(current)) |preview| {
                         preview.handleKey(event);
                         continue;
                     }
                     if (current.isImage()) {
-                        switch (current.handleImageKey(event)) {
+                        switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
                             .changed => {
                                 needs_render = true;
                             },
@@ -1216,20 +1214,15 @@ pub fn main(init: std.process.Init) !u8 {
                     var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse continue;
                     const current = target.tab;
                     const adjusted = &target.event;
-                    if (current.extension_editor) |pane| {
+                    if (current.registered_pane) |pane| {
                         if (event.kind == .down) workbench.focusEditor();
-                        if (try pane.handleMouse(adjusted)) needs_render = true;
-                        continue;
-                    }
-                    if (current.settings_editor != null) {
-                        if (event.kind == .down) workbench.focusEditor();
-                        if (try current.handleSettingsMouse(adjusted)) needs_render = true;
+                        if (try pane.mouse(pane.context, adjusted)) needs_render = true;
                         continue;
                     }
                     if (current.isImage()) {
                         const focus_gained = workbench.focus != .editor;
                         if (event.kind == .down) workbench.focusEditor();
-                        switch (current.handleImageMouse(adjusted, focus_gained)) {
+                        switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
                             .changed => {
                                 needs_render = true;
                             },
@@ -1246,7 +1239,7 @@ pub fn main(init: std.process.Init) !u8 {
                         const modal_host = helix_runtime.host orelse vim_runtime.host;
                         if (modal_host) |host| host.resetKeyInput();
                     }
-                    if (current.markdown_preview) |preview| {
+                    if (terminal_markdown_preview.fromTab(current)) |preview| {
                         if (preview.handleMouse(adjusted, now_ms)) |line| {
                             try workbench.markdown_previews.showSource();
                             if (workbench.activeTab()) |source| {
@@ -1699,7 +1692,7 @@ fn disableVimForHelix(context: *anyopaque) void {
 test "app: q inserts text" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "hello", "test.txt", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "hello", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1719,7 +1712,7 @@ test "app: move lines and line comment shortcuts" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "a\nb", "test.zig", 40, 8, catalog.interface());
+    var editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "a\nb", "test.zig", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1748,7 +1741,7 @@ test "app: move lines and line comment shortcuts" {
 test "app: folding shortcuts fold and unfold the current region" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(
+    var editor = try editor_all.createFromText(
         allocator,
         io,
         "class A {\n  void f() {\n    x();\n  }\n}",
@@ -1778,7 +1771,7 @@ test "app: folding shortcuts fold and unfold the current region" {
 test "app: jump to bracket shortcut" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "(a)", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1795,7 +1788,7 @@ test "app: jump to bracket shortcut" {
 test "app: indent lines shortcut" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "a", "test.txt", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1816,7 +1809,7 @@ test "app: typing an open bracket auto-closes it" {
     const io = std.testing.io;
     var catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
     defer catalog.deinit();
-    var editor = try Editor.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, catalog.interface());
+    var editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "", "test.zig", 40, 8, catalog.interface());
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1836,7 +1829,7 @@ test "app: typing an open bracket auto-closes it" {
 test "app: Ctrl-F opens the find bar through the byte decoder" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "alpha beta\nalpha gamma",
@@ -1928,7 +1921,7 @@ test "app: the word under the caret highlights its occurrences" {
     const allocator = std.testing.allocator;
     defer word_character_classifier.freeWordClassifierCache();
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "word word word other", "test.txt", 60, 5);
+    const editor = try editor_all.createFromText(allocator, io, "word word word other", "test.txt", 60, 5);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1981,7 +1974,7 @@ test "app: the word under the caret highlights its occurrences" {
 test "app: hover coordinate host uses the wrapped segment start" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "aaaa bbbb cccc dddd", "test.zig", 20, 6);
+    const editor = try editor_all.createFromText(allocator, io, "aaaa bbbb cccc dddd", "test.zig", 20, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2004,7 +1997,7 @@ test "app: hover coordinate host uses the wrapped segment start" {
 test "app: hovering a word shows the rendered markdown hover" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(allocator, io, "const value = 42;\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore", "test.zig", 60, 8);
+    const editor = try editor_all.createFromText(allocator, io, "const value = 42;\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore\nmore", "test.zig", 60, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2266,7 +2259,7 @@ test "app: hover renders a GFM table and task list" {
     // The fenced code block is highlighted by the workbench-owned tokenizer;
     // register it explicitly so the test is independent of suite order.
     @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(io, "zig");
-    const editor = try Editor.createFromText(allocator, io, "value here", "test.zig", 72, 80);
+    const editor = try editor_all.createFromText(allocator, io, "value here", "test.zig", 72, 80);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2389,7 +2382,7 @@ test "app: hover renders a GFM table and task list" {
 test "app: long hover content scrolls without moving the editor" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try Editor.createFromText(
+    const editor = try editor_all.createFromText(
         allocator,
         io,
         "value\nvalue\nvalue\nvalue\nvalue\nvalue\nvalue\nvalue\nvalue\nvalue",
@@ -2477,7 +2470,7 @@ test "app: decoded clicks, drags and wheel reach the editor" {
     const io = std.testing.io;
     const text =
         "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9";
-    const editor = try Editor.createFromText(allocator, io, text, "test.txt", 40, 6);
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 6);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2563,7 +2556,7 @@ test "app: decoded clicks, drags and wheel reach the editor" {
 test "app: smart select shortcuts expand and shrink the selection" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "fooBar", "test.txt", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "fooBar", "test.txt", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2589,7 +2582,7 @@ test "app: smart select shortcuts expand and shrink the selection" {
 test "app: in-place replace shortcut cycles the value" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "true", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "true", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2611,7 +2604,7 @@ test "app: in-place replace shortcut cycles the value" {
 test "app: navigation keys resolve through the keybinding registry" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "abc", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -2643,7 +2636,7 @@ test "app: navigation keys resolve through the keybinding registry" {
 test "app: editing keys resolve through the keybinding registry" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "abc", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);

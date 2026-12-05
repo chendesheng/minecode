@@ -1,6 +1,7 @@
 // Regression tests for the ported in-place-replace contribution. Upstream has
 // no dedicated suite for this contribution, so these cover the command cursor
 // states, the value-set lookup and the editor integration.
+const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -20,7 +21,6 @@ const command_runner = @import("../../../../common/commands/commandRunner.zig");
 
 const in_place_replace = @import("../../../../contrib/inPlaceReplace/browser/inPlaceReplace.zig");
 const InPlaceReplaceCommand = @import("../../../../contrib/inPlaceReplace/browser/inPlaceReplaceCommand.zig").InPlaceReplaceCommand;
-const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
 const language_id = "inPlaceReplaceTestLanguage";
 
@@ -208,7 +208,7 @@ test "InPlaceReplaceCommand: keeps the cursor for an empty selection" {
 test "in-place replace: editor integration and decoration expiry" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    var editor = try Editor.createFromText(allocator, io, "true", "test.zig", 40, 8);
+    var editor = try editor_all.createFromText(allocator, io, "true", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -216,23 +216,57 @@ test "in-place replace: editor integration and decoration expiry" {
 
     var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = io };
     editor.attachWindow(&queue);
-    try std.testing.expect(try editor.inPlaceReplace(true));
+    try std.testing.expect(try in_place_replace.inPlaceReplace(editor, true));
     const value = try editor.model.getValue(.TextDefined, false);
     defer value.deinit();
     try std.testing.expectEqualStrings("false", value.items);
 
     // The replacement decoration lives until the owner-specific deadline.
-    const due = editor.in_place_replace_task.at.?;
+    const controller = editor.getContribution(in_place_replace.InPlaceReplaceController).?;
+    const due = controller.timer.at.?;
     for (0..64) |_| {
         if (queue.nextTimeout(due - 1, 1) != 0) break;
         _ = queue.dispatch(due - 1);
     }
-    try std.testing.expectEqual(due, editor.in_place_replace_task.at.?);
+    try std.testing.expectEqual(due, controller.timer.at.?);
     for (0..64) |_| {
-        if (editor.in_place_replace_task.at == null) break;
+        if (controller.timer.at == null) break;
         _ = queue.dispatch(due);
     }
-    try std.testing.expect(editor.in_place_replace_task.at == null);
+    try std.testing.expect(controller.timer.at == null);
+}
+
+test "in-place replace: detaching a split editor only clears its own highlight and deadline" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = io };
+    const first = try editor_all.createFromText(a, io, "true true", "shared.txt", 40, 8);
+    defer {
+        first.deinit();
+        a.destroy(first);
+    }
+    const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    const second = try Editor.createViewFromEditor(first, 40, 8);
+    defer {
+        second.deinit();
+        a.destroy(second);
+    }
+    first.attachWindow(&queue);
+    second.attachWindow(&queue);
+    try std.testing.expect(try first.executeShortcutCommand("editor.action.inPlaceReplace.down"));
+    try second.setCursorPosition(.{ .lineNumber = 1, .column = 7 });
+    try std.testing.expect(try second.executeShortcutCommand("editor.action.inPlaceReplace.down"));
+    const one = first.getContribution(in_place_replace.InPlaceReplaceController).?;
+    const two = second.getContribution(in_place_replace.InPlaceReplaceController).?;
+    const first_id = one.decoration.?;
+    const second_id = two.decoration.?;
+    try std.testing.expect(first_id != second_id);
+    try first.setModel(null);
+    try std.testing.expect(one.timer.at == null);
+    try std.testing.expect(second.model.getDecorationRange(first_id) == null);
+    try std.testing.expect(second.model.getDecorationRange(second_id) != null);
+    try std.testing.expect(two.timer.at != null);
+    try std.testing.expect(!try in_place_replace.inPlaceReplace(first, true));
 }
 
 test "in-place replace: action metadata matches upstream" {
