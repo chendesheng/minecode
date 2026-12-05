@@ -15,8 +15,29 @@ pub fn resolveColor(theme: ?IColorTheme, id: []const u8, fallback: [3]u8) ui.Col
     return .{ .r = value.r, .g = value.g, .b = value.b };
 }
 
+pub fn optionalColor(theme: IColorTheme, id: []const u8) ?ui.Color {
+    const value = theme.getColor(id, false) orelse return null;
+    return .{ .r = value.r, .g = value.g, .b = value.b };
+}
+
 pub fn resolveColorOr(theme: ?IColorTheme, id: []const u8, fallback: ui.Color) ui.Color {
     return resolveColor(theme, id, .{ fallback.r, fallback.g, fallback.b });
+}
+
+pub fn hoverTheme(theme: ?IColorTheme) @import("../../base/browser/ui/hover/hoverWidget.zig").Theme {
+    if (theme == null) return .{};
+    return .{
+        .background = resolveColor(theme, "editorHoverWidget.background", .{ 37, 37, 38 }),
+        .foreground = resolveColor(theme, "editorHoverWidget.foreground", .{ 204, 204, 204 }),
+        .border = resolveColor(theme, "editorHoverWidget.border", .{ 69, 69, 69 }),
+        .focused_border = resolveColor(theme, "focusBorder", .{ 96, 130, 200 }),
+        .scrollbar = resolveColor(theme, "scrollbarSlider.background", .{ 90, 90, 90 }),
+        .scrollbar_thumb = resolveColor(theme, "scrollbarSlider.hoverBackground", .{ 160, 160, 160 }),
+        .status_background = resolveColorOr(theme, "editorHoverWidget.statusBarBackground", resolveColor(theme, "editorHoverWidget.background", .{ 37, 37, 38 })),
+        .status_foreground = resolveColor(theme, "editorHoverWidget.foreground", .{ 225, 225, 225 }),
+        .status_action = resolveColor(theme, "textLink.foreground", .{ 120, 180, 255 }),
+        .status_disabled = resolveColor(theme, "disabledForeground", .{ 225, 225, 225 }),
+    };
 }
 
 pub fn resolveForeground(theme: ?IColorTheme) ui.Color {

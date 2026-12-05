@@ -2,6 +2,7 @@
 // highlight) for the terminal editor. The browser dispatcher keeps the generic
 // key/paste/text routing; this contribution-level module owns the encoded
 // contribution interactions.
+const ViewBinding = @import("../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const input = @import("ui").input;
 const Editor = @import("../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -20,7 +21,7 @@ const dispatch = dispatchMod.dispatch;
 pub fn handleKeyEvent(
     view: IEditorKeyTarget,
     initial_hover: ?*ContentHoverController,
-    word_highlighter: *WordHighlighterContribution,
+    initial_word_highlighter: ?*WordHighlighterContribution,
     initial_suggest: ?*SuggestController,
     editor: *Editor,
     event: *input.KeyEvent,
@@ -50,7 +51,9 @@ pub fn handleKeyEvent(
             }
         }
     }
-    if (word_highlighter.handleKey(event)) return false;
+    if (initial_word_highlighter orelse editor.getInstantiatedContribution(WordHighlighterContribution)) |highlighter| {
+        if (highlighter.handleKey(event)) return false;
+    }
     if (view.dispatchKey(event)) return false;
     return dispatch(editor, fallback orelse event.*, is_pasting);
 }
@@ -105,4 +108,22 @@ pub fn handleMouseEvent(
         if (suggest) |controller| controller.cancel();
     }
     return view.dispatchMouse(event);
+}
+
+pub fn cancelSuggestions(editor: *Editor) void {
+    if (editor.getInstantiatedContribution(SuggestController)) |suggest| suggest.cancel();
+}
+
+pub fn hideHovers(editor: *Editor) void {
+    if (editor.getInstantiatedContribution(ContentHoverController)) |hover| hover.hideContentHover();
+    if (editor.getInstantiatedContribution(@import("hover/browser/glyphHoverController.zig").GlyphHoverController)) |glyph| glyph.hideGlyphHover();
+}
+
+const View = @import("../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+pub const view_input = ViewBinding.ContributionInput{ .key = onKey, .mouse = onMouse, .hide_hovers = hideHovers, .cancel_suggestions = cancelSuggestions };
+fn onKey(view: *View, event: *input.KeyEvent, pasting: *bool, now_ms: i64, fallback: ?input.KeyEvent) !bool {
+    return handleKeyEvent(view.interface(), null, null, null, view.editor, event, pasting, now_ms, fallback);
+}
+fn onMouse(view: *View, event: *input.MouseEvent) !bool {
+    return handleMouseEvent(view, null, null, view.editor, event);
 }

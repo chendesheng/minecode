@@ -4,6 +4,7 @@
 // The editor contribution and Find-widget session wiring are not portable here.
 // The module keeps cursor insertion, line-end cursor helpers, and occurrence
 // selection. Occurrence matching uses the model search APIs directly.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -409,9 +410,9 @@ pub const editor_actions = [_]action_registry.Action2{
     ActionCommand.action(.{ .id = "editor.action.changeAll", .title = "Change All Occurrences", .category = "Selection", .precondition = &ActionCommand.writable }, true, selectAllOccurrencesInEditor),
 };
 
-fn selectionAction(comptime operation: fn (Allocator, *TextModel, []const Selection) anyerror!?[]Selection) fn (*ActionEditor) anyerror!void {
+fn selectionAction(comptime operation: fn (Allocator, *TextModel, []const Selection) anyerror!?[]Selection) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             const model = editor.getModel() orelse return;
             const before = try editor.getSelections();
             defer editor.allocator.free(before);
@@ -422,9 +423,9 @@ fn selectionAction(comptime operation: fn (Allocator, *TextModel, []const Select
     }.run;
 }
 
-fn focusAction(comptime previous: bool) fn (*ActionEditor) anyerror!void {
+fn focusAction(comptime previous: bool) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             const states = try editor.getCursorStates(editor.allocator);
             defer editor.allocator.free(states);
             if (states.len < 2) return;
@@ -441,9 +442,9 @@ fn focusAction(comptime previous: bool) fn (*ActionEditor) anyerror!void {
     }.run;
 }
 
-fn searchAction(comptime operation: OccurrenceOperation) fn (*ActionEditor) anyerror!void {
+fn searchAction(comptime operation: OccurrenceOperation) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             try selectOccurrence(editor, operation);
         }
     }.run;
@@ -491,50 +492,50 @@ pub const MultiCursorSelectionController = struct {
     }
 };
 
-pub fn addCursorAbove(self: *ActionEditor) !void {
+pub fn addCursorAbove(self: ICodeEditor) !void {
     const cursors = try self.getCursorStates(self.allocator);
     defer self.allocator.free(cursors);
-    const states = try addCursorUp(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
+    const states = try addCursorUp(self.allocator, self.cursorConfiguration(), self.cursorModel(), cursors);
     try self.applyCursorStates(states);
 }
 
-pub fn addCursorBelow(self: *ActionEditor) !void {
+pub fn addCursorBelow(self: ICodeEditor) !void {
     const cursors = try self.getCursorStates(self.allocator);
     defer self.allocator.free(cursors);
-    const states = try addCursorDown(self.allocator, &self.cursor_config, self.model_adapter.interface(), cursors);
+    const states = try addCursorDown(self.allocator, self.cursorConfiguration(), self.cursorModel(), cursors);
     try self.applyCursorStates(states);
 }
 
 const OccurrenceOperation = enum { add_next, add_previous, move_next, move_previous };
 
-pub fn selectOccurrence(self: *ActionEditor, operation: OccurrenceOperation) !void {
+pub fn selectOccurrence(self: ICodeEditor, operation: OccurrenceOperation) !void {
     const controller = self.getContribution(MultiCursorSelectionController) orelse return;
     var session = (try controller.ensureMultiCursorSession()) orelse return;
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
     const result = (try switch (operation) {
-        .add_next => session.addSelectionToNext(self.model, selections),
-        .add_previous => session.addSelectionToPrevious(self.model, selections),
-        .move_next => session.moveSelectionToNext(self.model, selections),
-        .move_previous => session.moveSelectionToPrevious(self.model, selections),
+        .add_next => session.addSelectionToNext(self.getModel() orelse return, selections),
+        .add_previous => session.addSelectionToPrevious(self.getModel() orelse return, selections),
+        .move_next => session.moveSelectionToNext(self.getModel() orelse return, selections),
+        .move_previous => session.moveSelectionToPrevious(self.getModel() orelse return, selections),
     }) orelse return;
     defer self.allocator.free(result);
     try self.updateSelectionsWithReason(result, .Explicit);
     self.ensureCursorVisible();
 }
 
-pub fn selectNextOccurrence(self: *ActionEditor) !void {
+pub fn selectNextOccurrence(self: ICodeEditor) !void {
     try selectOccurrence(self, .add_next);
 }
 
-pub fn selectAllOccurrencesInEditor(self: *ActionEditor) !void {
-    const selections = try self.getModelSelections();
+pub fn selectAllOccurrencesInEditor(self: ICodeEditor) !void {
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
 
-    var session = (try SearchSession.create(self.allocator, self.model, selections)) orelse return;
+    var session = (try SearchSession.create(self.allocator, self.getModel() orelse return, selections)) orelse return;
     defer session.deinit();
 
-    const result = try session.selectAll(self.model) orelse return;
+    const result = try session.selectAll(self.getModel() orelse return) orelse return;
     defer self.allocator.free(result);
     try self.updateSelectionsWithReason(result, .Explicit);
     self.ensureCursorVisible();

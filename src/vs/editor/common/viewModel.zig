@@ -254,6 +254,9 @@ pub const OverviewDecoration = struct {
 };
 
 pub const IViewModel = struct {
+    /// Terminal projection of the upstream model and whitespace transaction.
+    get_model: ?*const fn (*anyopaque) @import("model.zig").ITextModel = null,
+    change_whitespace: ?*const fn (*anyopaque, *anyopaque, WhitespaceCallback) anyerror!void = null,
     get_all_overview_ruler_decorations: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]OverviewDecoration = null,
     context: *anyopaque,
     /// Upstream `IViewModel.viewLayout`.
@@ -297,6 +300,19 @@ pub const IViewModel = struct {
         options: BracketGuideOptions,
         allocator: std.mem.Allocator,
     ) anyerror![]LineGuides,
+
+    pub const WhitespaceCallback = *const fn (*anyopaque, IWhitespaceChangeAccessor) anyerror!void;
+
+    pub fn changeWhitespace(self: IViewModel, value: anytype, comptime callback: fn (@TypeOf(value), IWhitespaceChangeAccessor) anyerror!void) !void {
+        const change = self.change_whitespace orelse return error.ViewZonePartNotAttached;
+        var context = value;
+        try change(self.context, @ptrCast(&context), struct {
+            fn apply(raw: *anyopaque, accessor: IWhitespaceChangeAccessor) !void {
+                const user: *@TypeOf(value) = @ptrCast(@alignCast(raw));
+                try callback(user.*, accessor);
+            }
+        }.apply);
+    }
 
     pub fn setFocus(self: IViewModel, focused: bool) void {
         if (self.set_focus) |set_focus| set_focus(self.context, focused);
@@ -558,6 +574,7 @@ fn testLineTokens(allocator: std.mem.Allocator, content: []const u8) !@import(".
 fn noopSetMaxLineWidth(_: *anyopaque, _: f64) void {}
 
 pub const IViewLayout = struct {
+    get_whitespaces: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]IEditorWhitespace = null,
     context: *anyopaque,
     get_scroll_width: *const fn (context: *anyopaque) f64,
     get_scroll_height: *const fn (context: *anyopaque) f64,
@@ -573,6 +590,11 @@ pub const IViewLayout = struct {
     /// Upstream view-layout scroll boundary for reveal requests.
     set_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition, scroll_type: @import("./editorCommon.zig").ScrollType) void = null,
     validate_scroll_position: ?*const fn (context: *anyopaque, position: @import("../../base/common/scrollable.zig").INewScrollPosition) @import("../../base/common/scrollable.zig").IScrollPosition = null,
+
+    pub fn getWhitespaces(self: IViewLayout, allocator: std.mem.Allocator) ![]IEditorWhitespace {
+        const get = self.get_whitespaces orelse return error.ViewZonePartNotAttached;
+        return get(self.context, allocator);
+    }
 
     pub fn getScrollWidth(self: IViewLayout) f64 {
         return self.get_scroll_width(self.context);

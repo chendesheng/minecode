@@ -8,6 +8,8 @@ const components = @import("../../../base/common/stdUri.zig").Components;
 const dispatch = @import("../../../base/common/windowDispatch.zig");
 const ITextEditorSelection = @import("../../editor/common/editor.zig").ITextEditorSelection;
 
+pub const opener_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IOpenerService, "openerService");
+
 /// URI and editor options subset of the upstream IOpenerService. The host
 /// owns URI resolution, dispatch and the external-browser boundary. Selection
 /// coordinates are those of the target URI (one-based UTF-16).

@@ -16,7 +16,7 @@ pub fn originalResource(input: *EditorInput) ?std.Uri {
     const FileInput = @import("editors/fileEditorInputTerminal.zig").FileEditorInput;
     if (std.mem.eql(u8, input.type_id, FileInput.TYPE_ID) and input.impl != null) {
         const file: *FileInput = @ptrCast(@alignCast(input.impl.?));
-        return file.editor.model.uri();
+        return file.document.model.uri();
     }
     const path = input.resource orelse return null;
     if (!std.fs.path.isAbsolute(path)) return null;

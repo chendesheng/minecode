@@ -16,7 +16,6 @@
 //! `ui` `img` elements inside that surface, so the ui layout/paint pipeline
 //! owns their placeholder cells and alt-text fallback.
 
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -85,7 +84,9 @@ pub const MarkdownPreview = struct {
     mermaid: @import("markdownRenderWorker.zig").Renderer,
     math: @import("markdownRenderWorker.zig").Renderer,
     allocator: Allocator,
-    editor: *Editor,
+    editor: ?*Editor,
+    source_document: *@import("../../../../editor/common/services/editorDocument.zig").EditorDocument,
+    editor_dispose_listener: usize,
     runtime: ?*ui.image.Runtime = null,
     base_dir: []u8 = &.{},
     /// Io used by the worker scripts and the remote image transport. The
@@ -140,6 +141,8 @@ pub const MarkdownPreview = struct {
         self.* = .{
             .allocator = allocator,
             .editor = editor,
+            .source_document = editor.document,
+            .editor_dispose_listener = undefined,
             .content_listener = undefined,
             .image_specs = std.array_list.Managed(preview_doc.ImageSpec).init(allocator),
             .window = window,
@@ -165,6 +168,9 @@ pub const MarkdownPreview = struct {
             .onCursorStateChanged = onCursorStateChanged,
         });
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onSourceContentChanged);
+        errdefer editor.model.removeDidChangeContentListener(self.content_listener);
+        self.editor_dispose_listener = try editor.on_will_dispose.listen(self, onEditorDispose);
+        editor.document.retain();
         editor.addViewEventHandler(&self.view_handler);
         self.last_version = editor.model.getVersionId();
         return self;
@@ -299,6 +305,15 @@ pub const MarkdownPreview = struct {
         self.dirty = true;
     }
 
+    fn onEditorDispose(_: void, self: *MarkdownPreview) anyerror!void {
+        self.editor.?.removeViewEventHandler(&self.view_handler);
+        self.editor = null;
+    }
+
+    fn clockIo(self: *const MarkdownPreview) Io {
+        return if (self.window) |window| window.io else self.source_document.io;
+    }
+
     pub fn deinit(self: *MarkdownPreview) void {
         self.mermaid.deinit();
         self.math.deinit();
@@ -308,8 +323,12 @@ pub const MarkdownPreview = struct {
         self.request_service = null;
         self.image_specs.deinit();
         if (self.base_dir.len > 0) self.allocator.free(self.base_dir);
-        self.editor.model.removeDidChangeContentListener(self.content_listener);
-        self.editor.removeViewEventHandler(&self.view_handler);
+        self.source_document.model.removeDidChangeContentListener(self.content_listener);
+        if (self.editor) |editor| {
+            editor.on_will_dispose.unlisten(self.editor_dispose_listener);
+            editor.removeViewEventHandler(&self.view_handler);
+        }
+        self.source_document.release();
         self.refresh_timer.cancel();
         self.scrolling_timer.cancel();
         self.scroll_disabled_timer.cancel();
@@ -388,7 +407,7 @@ pub const MarkdownPreview = struct {
 
     pub fn open(self: *MarkdownPreview, start_line: ?f64) !void {
         self.visible = true;
-        if (self.content == null or self.last_version != self.editor.model.getVersionId()) {
+        if (self.content == null or self.last_version != self.source_document.model.getVersionId()) {
             try self.updatePreview(false);
         }
         self.first_update = false;
@@ -417,7 +436,7 @@ pub const MarkdownPreview = struct {
             return;
         }
         if (!self.refresh_timer.isScheduled()) {
-            self.refresh_timer.schedule(self.editor.clockIo(), 300, refreshDue, self);
+            self.refresh_timer.schedule(self.clockIo(), 300, refreshDue, self);
         }
         self.first_update = false;
     }
@@ -537,12 +556,12 @@ pub const MarkdownPreview = struct {
     fn updatePreview(self: *MarkdownPreview, force: bool) !void {
         _ = force;
         if (self.content_width == 0) return;
-        var value = try self.editor.model.getValue(.TextDefined, false);
+        var value = try self.source_document.model.getValue(.TextDefined, false);
         defer value.deinit();
 
-        self.mermaid.reset(self.editor.model.getVersionId());
-        self.math.reset(self.editor.model.getVersionId());
-        var content = try markdown.parseDocument(self.allocator, self.editor.clockIo(), value.items, .{
+        self.mermaid.reset(self.source_document.model.getVersionId());
+        self.math.reset(self.source_document.model.getVersionId());
+        var content = try markdown.parseDocument(self.allocator, self.clockIo(), value.items, .{
             .mermaid = .{ .context = &self.mermaid, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup },
             .math = if (self.options.math_enabled) .{ .context = &self.math, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup } else null,
             .preview_breaks = self.options.preview_breaks,
@@ -557,7 +576,7 @@ pub const MarkdownPreview = struct {
         if (self.content) |*old| old.deinit();
         self.content = content;
         self.document = document;
-        self.last_version = self.editor.model.getVersionId();
+        self.last_version = self.source_document.model.getVersionId();
         self.last_error = null;
 
         if (previous_line) |line| {
@@ -595,13 +614,13 @@ pub const MarkdownPreview = struct {
         switch (source) {
             .editor => {
                 self.scroll_disabled = true;
-                self.scroll_disabled_timer.schedule(self.editor.clockIo(), 50, clearScrollDisabled, self);
+                self.scroll_disabled_timer.schedule(self.clockIo(), 50, clearScrollDisabled, self);
             },
             .preview => {
                 if (!self.scroll_disabled and self.options.scroll_editor_with_preview) {
                     if (!self.reveal_timer.isScheduled()) {
-                        self.applyReveal(time_compat.milliTimestamp(self.editor.clockIo()));
-                        self.reveal_timer.schedule(self.editor.clockIo(), 50, flushReveal, self);
+                        self.applyReveal(time_compat.milliTimestamp(self.clockIo()));
+                        self.reveal_timer.schedule(self.clockIo(), 50, flushReveal, self);
                     } else {
                         self.pending_reveal = true;
                     }
@@ -621,9 +640,9 @@ pub const MarkdownPreview = struct {
         _ = now_ms;
         const line = self.currentTopLine() orelse return;
         self.monitor.setPreviousLine(line);
-        scrolling.scrollEditorToLine(line, self.editor);
+        scrolling.scrollEditorToLine(line, self.editor orelse return);
         self.is_scrolling = true;
-        self.scrolling_timer.schedule(self.editor.clockIo(), 200, clearScrolling, self);
+        self.scrolling_timer.schedule(self.clockIo(), 200, clearScrolling, self);
     }
 
     fn sourceLineAt(self: *MarkdownPreview, row: usize) ?usize {
@@ -634,7 +653,7 @@ pub const MarkdownPreview = struct {
             @floatFromInt(self.scroll),
         ) orelse return null;
         if (std.math.isNan(line)) return null;
-        const line_count = self.editor.model.getLineCount();
+        const line_count = self.source_document.model.getLineCount();
         return @min(line_count, @max(1, @as(usize, @intFromFloat(@floor(line))) + 1));
     }
 
@@ -643,7 +662,7 @@ pub const MarkdownPreview = struct {
             self.active_block = 0;
             return;
         };
-        const position = self.editor.modelCursorPosition();
+        const position = (self.editor orelse return).modelCursorPosition();
         const line = @as(f64, @floatFromInt(position.lineNumber -| 1));
         const found = scroll_sync.getElementsForSourceLine(document, line);
         self.active_block = if (found.previous) |element| element.block_id else 0;
@@ -909,8 +928,8 @@ pub const MarkdownPreview = struct {
     fn onScrollChanged(context: *anyopaque, event: *const viewEvents.ViewScrollChangedEvent) bool {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         if (!event.scrollTopChanged or !self.visible) return false;
-        if (topmost.getVisibleLine(self.editor)) |line| {
-            self.monitor.updateLine(line, time_compat.milliTimestamp(self.editor.clockIo()));
+        if (topmost.getVisibleLine(self.editor orelse return false)) |line| {
+            self.monitor.updateLine(line, time_compat.milliTimestamp(self.clockIo()));
             self.monitor_task.schedule(self.monitor.due_ms);
         }
         return false;
@@ -947,7 +966,7 @@ pub const MarkdownPreview = struct {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         if (self.pending_reveal) {
             self.pending_reveal = false;
-            self.applyReveal(time_compat.milliTimestamp(self.editor.clockIo()));
+            self.applyReveal(time_compat.milliTimestamp(self.clockIo()));
         }
     }
 };
@@ -1006,7 +1025,7 @@ test "markdownPreview: image sources load through the surface store" {
     runtime.setProtocol(.unicode_placeholders);
     runtime.setCellSize(8, 16);
 
-    const editor = try editor_all.createFromText(allocator, io, "![shot](image.png)", markdown_path, 40, 10);
+    const editor = try Editor.createFromText(allocator, io, "![shot](image.png)", markdown_path, 40, 10);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1036,7 +1055,7 @@ test "markdownPreview: image sources load through the surface store" {
 test "markdownPreview: links request the pointer shape" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try editor_all.createFromText(
+    const editor = try Editor.createFromText(
         allocator,
         io,
         "See [link](https://example.com)\n\ntext\n\ntext\n\ntext\n\ntext",
@@ -1095,14 +1114,14 @@ pub fn fromTab(tab: *const Tab) ?*MarkdownPreview {
 
 /// Port of DynamicMarkdownPreview.create in the Markdown extension. A
 /// WebviewInput gives the preview its own tab and normal group lifecycle.
-pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
+pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, source: *FileEditorInput, source_editor: *Editor, group: *groups.EditorGroup, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors, runtime: *ui.image.Runtime, async_io: ?Io, window: *@import("../../../../base/common/windowDispatch.zig").Queue) !*Tab {
     const self = try allocator.create(Tab);
     errdefer allocator.destroy(self);
     const title = try std.fmt.allocPrint(allocator, "Preview {s}", .{source.base.getName()});
     defer allocator.free(title);
     const panel_input = try createPanelInput(allocator, title);
     errdefer panel_input.dispose(panel_input.context);
-    const editor = try editor_all.createFromText(allocator, source.editor.io, "", panel_input.resource_path, 1, 1);
+    const editor = try Editor.createFromText(allocator, source.document.io, "", panel_input.resource_path, 1, 1);
     errdefer {
         editor.deinit();
         allocator.destroy(editor);
@@ -1111,7 +1130,7 @@ pub fn initMarkdownPanel(factory: EditorViewFactory, allocator: Allocator, sourc
     const view = try factory(allocator, editor);
     errdefer view.deinit();
     self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
-    const preview = try createMarkdownPreview(self, source.editor, config, palette);
+    const preview = try createMarkdownPreview(self, source_editor, config, palette);
     errdefer preview.deinit();
     self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
     self.markdown_preview = preview.surfaceInterface();
@@ -1130,11 +1149,11 @@ fn createMarkdownPreview(self: *Tab, editor: *Editor, config: MarkdownPreviewCon
     return preview;
 }
 
-pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput) !void {
+pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: *Editor) !void {
     const panel = &self.markdown_panel.?;
-    if (panel.source == source) return;
+    if (panel.source == source and fromTab(self).?.editor == source_editor) return;
     const old = fromTab(self).?;
-    const preview = try createMarkdownPreview(self, source.editor, old.options, old.theme);
+    const preview = try createMarkdownPreview(self, source_editor, old.options, old.theme);
     errdefer preview.deinit();
     const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
     defer self.allocator.free(title);

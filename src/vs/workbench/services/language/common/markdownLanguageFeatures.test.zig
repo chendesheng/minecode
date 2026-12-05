@@ -84,7 +84,7 @@ test "markdown features: document symbols and folding complete through the windo
     const disposable = try providers[0].request_document_symbols.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .context = &symbols, .complete = SymbolHarness.ready },
     );
     defer if (disposable) |value| value.dispose();
@@ -111,7 +111,7 @@ test "markdown features: document symbols and folding complete through the windo
     const fold_disposable = try folding_providers[0].request_folding_ranges.?(
         folding_providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .context = &folds, .complete = FoldHarness.ready },
     );
     defer fold_disposable.dispose();
@@ -165,7 +165,7 @@ test "markdown features: incremental edits resynchronize document symbols" {
     const first = try providers[0].request_document_symbols.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .context = &harness, .complete = Harness.ready },
     );
     defer if (first) |value| value.dispose();
@@ -177,7 +177,7 @@ test "markdown features: incremental edits resynchronize document symbols" {
     const second = try providers[0].request_document_symbols.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .context = &harness, .complete = Harness.ready },
     );
     defer if (second) |value| value.dispose();
@@ -216,7 +216,7 @@ test "markdown features: definitions, highlights and document links" {
     const links = try definitions[0].provide_definition(
         definitions[0].context,
         allocator,
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 5, .column = 2 },
         .None,
     );
@@ -245,7 +245,7 @@ test "markdown features: definitions, highlights and document links" {
     const disposable = try highlights[0].request_document_highlights.?(
         highlights[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 3, .column = 2 },
         .None,
         .{ .context = &highlight_harness, .complete = HighlightHarness.ready },
@@ -272,7 +272,7 @@ test "markdown features: definitions, highlights and document links" {
     var link_harness = LinkHarness{};
     const link_request = try markdown.requestLinksForModel(
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .context = &link_harness, .complete = LinkHarness.ready },
     );
     try testing.expect(link_request != null);
@@ -319,7 +319,7 @@ test "markdown features: path completions complete through the deferred request"
     const request = (try providers[0].provide_completion_items_deferred.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 3, .column = 9 },
         .{},
         .None,
@@ -392,7 +392,7 @@ test "markdown features: selection ranges complete through the deferred request"
     const disposable = try providers[0].request_selection_ranges.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         &positions,
         .{ .context = &harness, .complete = Harness.ready },
     );
@@ -434,7 +434,7 @@ test "markdown features: reference provider returns link and heading locations" 
     const locations = try providers[0].provide_references(
         providers[0].context,
         allocator,
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 1, .column = 4 },
         .{ .include_declaration = true },
         .None,
@@ -489,7 +489,7 @@ test "markdown features: rename prepares and edits a heading" {
     const location_request = try providers[0].request_rename_location.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 1, .column = 4 },
         .{ .context = &location, .complete = LocationHarness.ready },
     );
@@ -515,7 +515,7 @@ test "markdown features: rename prepares and edits a heading" {
     const edits_request = try providers[0].request_rename_edits.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 1, .column = 4 },
         "New Head",
         .{ .context = &edits, .complete = EditsHarness.ready },
@@ -641,7 +641,7 @@ test "markdown features: rename reports the provider rejection message" {
     const request = try providers[0].request_rename_location.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 3, .column = 4 },
         .{ .context = &harness, .complete = Harness.ready },
     );
@@ -698,7 +698,7 @@ test "markdown features: organize link definitions action applies its workspace 
     const request = (try providers[0].request_code_actions.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 4, .endColumn = 9 },
         .{ .only = "source", .trigger_kind = 1 },
         .None,
@@ -766,7 +766,7 @@ test "markdown features: extract link definition action returns its edit and ren
     const request = (try providers[0].request_code_actions.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 17 },
         .{ .only = "refactor", .trigger_kind = 1 },
         .None,
@@ -842,7 +842,7 @@ test "markdown features: unused link definition quick fix applies its workspace 
     const request = (try providers[0].request_code_actions.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .startLineNumber = 1, .startColumn = 1, .endLineNumber = 1, .endColumn = 30 },
         .{
             .only = "quickfix",
@@ -927,7 +927,7 @@ test "markdown features: occurrencesHighlight disabled suppresses document highl
     const req = try providers[0].request_document_highlights.?(
         providers[0].context,
         arena.allocator(),
-        editor.model,
+        editor.model.interface(),
         .{ .lineNumber = 1, .column = 3 },
         .None,
         .{ .context = &harness, .complete = Harness.ready },

@@ -2,7 +2,9 @@
 // src/vs/workbench/contrib/remote/browser/tunnelView.ts. The terminal quick
 // input presents the prompts. Its private tunnel provider accepts local ports.
 const std = @import("std");
-const api = @import("../../../api/common/extensionApi.zig");
+const Action2 = @import("../../../../platform/actions/common/actions.zig").Action2;
+const CommandRegistry = @import("../../../../platform/commands/common/commands.zig").CommandRegistry;
+const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const model = @import("../../../services/remote/common/tunnelModel.zig");
 const TunnelService = @import("../../../../platform/tunnel/common/tunnel.zig").TunnelService;
 const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
@@ -13,37 +15,36 @@ const forward_id = "remote.tunnel.forwardCommandPalette";
 const close_id = "remote.tunnel.closeCommandPalette";
 
 pub const TunnelView = struct {
-    commands: api.ICommandService,
-    window: api.IWindowService,
+    commands: *CommandRegistry,
+    message_context: *anyopaque,
+    set_message: *const fn (*anyopaque, []const u8) void,
     quick_input: *QuickInputService,
     tunnels: *TunnelService,
     arena: std.heap.ArenaAllocator,
-    registrations: [2]api.IDisposable = @splat(.none),
 
-    pub fn init(self: *TunnelView, api_context: *const api.IExtensionContext, quick_input: *QuickInputService, tunnels: *TunnelService) !void {
-        self.* = .{ .commands = api_context.commands, .window = api_context.window, .quick_input = quick_input, .tunnels = tunnels, .arena = .init(api_context.allocator) };
-        errdefer self.deinit();
-        self.registrations[0] = try self.commands.register(forward_id, "Forward a Port", .{ .category = "Ports", .context = self, .run = choosePort });
-        self.registrations[1] = try self.commands.register(close_id, "Stop Forwarding Port", .{ .category = "Ports", .context = self, .run = chooseTunnel });
+    pub fn actions(self: *TunnelView) [2]Action2 {
+        return .{
+            .{ .command = .{ .id = forward_id, .title = "Forward a Port", .category = "Ports" }, .context = self, .f1 = true, .run_fn = choosePort },
+            .{ .command = .{ .id = close_id, .title = "Stop Forwarding Port", .category = "Ports" }, .context = self, .f1 = true, .run_fn = chooseTunnel },
+        };
     }
 
     pub fn deinit(self: *TunnelView) void {
         if (self.quick_input.handler_context == @as(*anyopaque, @ptrCast(self))) self.quick_input.hide();
-        for (self.registrations) |registration| registration.dispose();
         self.arena.deinit();
     }
 
-    fn choosePort(context: *anyopaque) !void {
+    fn choosePort(context: *anyopaque, _: ServicesAccessor) !void {
         const self: *TunnelView = @ptrCast(@alignCast(context));
         try self.quick_input.showPick(&.{}, .{ .placeholder = "Port number or address (eg. 3000 or 10.10.10.10:2000).", .allow_free_input = true }, forward, self);
     }
 
     fn forward(context: *anyopaque, picker: *QuickPick) !void {
         const self: *TunnelView = @ptrCast(@alignCast(context));
-        const parsed = model.parseAddress(picker.value.items) orelse return self.window.setMessage("Forwarded port should be a number or a host:port.");
-        if (parsed.port >= 65536) return self.window.setMessage("Port number must be ≥ 0 and < 65536.");
+        const parsed = model.parseAddress(picker.value.items) orelse return self.set_message(self.message_context, "Forwarded port should be a number or a host:port.");
+        if (parsed.port >= 65536) return self.set_message(self.message_context, "Port number must be ≥ 0 and < 65536.");
         self.tunnels.openTunnel(.{ .host = parsed.host, .port = @intCast(parsed.port) }) catch |err| {
-            self.window.setMessage(switch (err) {
+            self.set_message(self.message_context, switch (err) {
                 error.PortAlreadyForwarded => "Port is already forwarded",
                 error.ExecutableNotFound => "Install the Microsoft Dev Tunnels CLI and add devtunnel to PATH",
                 error.OnlyLocalPortsSupported => "The Dev Tunnels CLI forwards local ports only",
@@ -53,7 +54,7 @@ pub const TunnelView = struct {
         };
     }
 
-    fn chooseTunnel(context: *anyopaque) !void {
+    fn chooseTunnel(context: *anyopaque, _: ServicesAccessor) !void {
         const self: *TunnelView = @ptrCast(@alignCast(context));
         if (self.quick_input.isVisible()) self.quick_input.hide();
         _ = self.arena.reset(.retain_capacity);

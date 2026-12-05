@@ -61,7 +61,7 @@ pub const DeleteWordPartRight = struct {
     }
 };
 
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const codes = @import("../../../../base/common/keyCodes.zig");
@@ -80,16 +80,16 @@ fn macBinding(comptime id: []const u8, comptime key: codes.KeyCode, comptime sel
 
 fn moveAction(comptime id: []const u8, comptime title: []const u8, comptime left: bool, comptime select: bool) actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             const selections = try editor.getSelections();
             defer editor.allocator.free(selections);
             for (selections) |*selection| {
                 if (left) {
                     const command = WordPartLeftCommand{ .in_selection_mode = select };
-                    selection.* = command.apply(&editor.word_separators, editor.model_adapter.interface(), selection.*, selections.len > 1);
+                    selection.* = command.apply(editor.wordSeparators(), editor.cursorModel(), selection.*, selections.len > 1);
                 } else {
                     const command = WordPartRightCommand{ .in_selection_mode = select };
-                    selection.* = command.apply(&editor.word_separators, editor.model_adapter.interface(), selection.*);
+                    selection.* = command.apply(editor.wordSeparators(), editor.cursorModel(), selection.*);
                 }
             }
             editor.pushUndoStop();
@@ -106,7 +106,7 @@ fn deleteAction(comptime id: []const u8, comptime title: []const u8, comptime op
         fn range(context: DeleteWordContext) ?Range {
             return operation(context);
         }
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             try word_operations_contrib.executeDelete(editor, range, true);
         }
     };

@@ -163,6 +163,241 @@ pub const TextModelSnapshot = struct {
 };
 
 pub const TextModel = struct {
+    pub fn interface(self: *TextModel) Model.ITextModel {
+        return .{ .context = self, .vtable = &model_vtable };
+    }
+
+    const model_vtable = Model.ITextModel.VTable{
+        .isTooLargeForSyncing = struct {
+            fn call(context: *anyopaque) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.isTooLargeForSyncing();
+            }
+        }.call,
+        .isTooLargeForTokenization = struct {
+            fn call(context: *anyopaque) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.isTooLargeForTokenization();
+            }
+        }.call,
+        .hasAccurateTokensForLine = struct {
+            fn call(context: *anyopaque, lineNumber: usize) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.hasAccurateTokensForLine(lineNumber);
+            }
+        }.call,
+        .getAllocator = struct {
+            fn call(context: *anyopaque) Allocator {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getAllocator();
+            }
+        }.call,
+        .findMatches = struct {
+            fn call(context: *anyopaque, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) anyerror!std.ArrayList(FindMatch) {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.findMatches(searchString, rawSearchScope, isRegex, matchCase, wordSeparators, captureMatches, limitResultCount);
+            }
+        }.call,
+        .findNextBracket = struct {
+            fn call(context: *anyopaque, position: Position) ?BracketInfo {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.bracketPairs().findNextBracket(position);
+            }
+        }.call,
+        .findPrevBracket = struct {
+            fn call(context: *anyopaque, position: Position) ?BracketInfo {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.bracketPairs().findPrevBracket(position);
+            }
+        }.call,
+        .getLanguageConfigurationService = struct {
+            fn call(context: *anyopaque) *LanguageConfigurationService {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.bracketPairs().languageConfigurationService;
+            }
+        }.call,
+        .uri = struct {
+            fn call(context: *anyopaque) Uri {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.uri();
+            }
+        }.call,
+        .clockIo = struct {
+            fn call(context: *anyopaque) Io {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.clockIo();
+            }
+        }.call,
+        .getLanguageId = struct {
+            fn call(context: *anyopaque) []const u8 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLanguageId();
+            }
+        }.call,
+        .getVersionId = struct {
+            fn call(context: *anyopaque) u32 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getVersionId();
+            }
+        }.call,
+        .getAlternativeVersionId = struct {
+            fn call(context: *anyopaque) u32 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getAlternativeVersionId();
+            }
+        }.call,
+        .getLineCount = struct {
+            fn call(context: *anyopaque) usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineCount();
+            }
+        }.call,
+        .getLineLength = struct {
+            fn call(context: *anyopaque, lineNumber: usize) usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineLength(lineNumber);
+            }
+        }.call,
+        .getLineMaxColumn = struct {
+            fn call(context: *anyopaque, lineNumber: usize) usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineMaxColumn(lineNumber);
+            }
+        }.call,
+        .getLineContent = struct {
+            fn call(context: *anyopaque, lineNumber: usize) anyerror!String {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineContent(lineNumber);
+            }
+        }.call,
+        .getValue = struct {
+            fn call(context: *anyopaque, eol: ?EndOfLinePreference, preserveBOM: bool) anyerror!String {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getValue(eol, preserveBOM);
+            }
+        }.call,
+        .getValueInRange = struct {
+            fn call(context: *anyopaque, rawRange: Range, eol: ?EndOfLinePreference) anyerror!String {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getValueInRange(rawRange, eol);
+            }
+        }.call,
+        .getWordAtPosition = struct {
+            fn call(context: *anyopaque, position: Position) ?WordAtPosition {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getWordAtPosition(position);
+            }
+        }.call,
+        .getWordUntilPosition = struct {
+            fn call(context: *anyopaque, position: Position) WordAtPosition {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getWordUntilPosition(position);
+            }
+        }.call,
+        .validatePosition = struct {
+            fn call(context: *anyopaque, position: Position) Position {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.validatePosition(position);
+            }
+        }.call,
+        .validateRange = struct {
+            fn call(context: *anyopaque, _range: Range) Range {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.validateRange(_range);
+            }
+        }.call,
+        .getOffsetAt = struct {
+            fn call(context: *anyopaque, rawPosition: Position) usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getOffsetAt(rawPosition);
+            }
+        }.call,
+        .getPositionAt = struct {
+            fn call(context: *anyopaque, rawOffset: usize) Position {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getPositionAt(rawOffset);
+            }
+        }.call,
+        .getFullModelRange = struct {
+            fn call(context: *anyopaque) Range {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getFullModelRange();
+            }
+        }.call,
+        .getEOL = struct {
+            fn call(context: *anyopaque) EOL {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getEOL();
+            }
+        }.call,
+        .getOptions = struct {
+            fn call(context: *anyopaque) TextModelResolvedOptions {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getOptions();
+            }
+        }.call,
+        .forceTokenization = struct {
+            fn call(context: *anyopaque, lineNumber: usize) void {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.forceTokenization(lineNumber);
+            }
+        }.call,
+        .isCheapToTokenize = struct {
+            fn call(context: *anyopaque, lineNumber: usize) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.isCheapToTokenize(lineNumber);
+            }
+        }.call,
+        .getLanguageIdAtPosition = struct {
+            fn call(context: *anyopaque, lineNumber: usize, column: usize) []const u8 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLanguageIdAtPosition(lineNumber, column);
+            }
+        }.call,
+        .getLineFirstNonWhitespaceColumn = struct {
+            fn call(context: *anyopaque, lineNumber: usize) anyerror!usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineFirstNonWhitespaceColumn(lineNumber);
+            }
+        }.call,
+        .getLineLastNonWhitespaceColumn = struct {
+            fn call(context: *anyopaque, lineNumber: usize) anyerror!usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getLineLastNonWhitespaceColumn(lineNumber);
+            }
+        }.call,
+        .getValueLength = struct {
+            fn call(context: *anyopaque, eol: ?EndOfLinePreference, preserveBOM: bool) usize {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.getValueLength(eol, preserveBOM);
+            }
+        }.call,
+        .id = struct {
+            fn call(context: *anyopaque) []const u8 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.id;
+            }
+        }.call,
+        .isDisposed = struct {
+            fn call(context: *anyopaque) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model._isDisposing();
+            }
+        }.call,
+        .getLineTokens = struct {
+            fn call(context: *anyopaque, line: usize) anyerror!LineTokens {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.tokenization().getLineTokens(line);
+            }
+        }.call,
+        .encodedLanguageId = struct {
+            fn call(context: *anyopaque) anyerror!u8 {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.tokenization().tokens.super._languageIdCodec.encodeLanguageId(model.getLanguageId());
+            }
+        }.call,
+    };
+
     var MODEL_ID: u64 = 0;
     const MODEL_SYNC_LIMIT = 50 * 1024 * 1024; // 50 MB,  // used in tests
     const LARGE_FILE_SIZE_THRESHOLD = 20 * 1024 * 1024; // 20 MB;

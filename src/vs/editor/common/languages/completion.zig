@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const TextModel = @import("../model/textModel.zig").TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
 const CancellationToken = @import("../../../base/common/cancellation.zig").CancellationToken;
@@ -82,7 +82,7 @@ pub const CompletionItemProvider = struct {
     provide_completion_items: *const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         trigger: CompletionContext,
         token: CancellationToken,
@@ -91,7 +91,7 @@ pub const CompletionItemProvider = struct {
     provide_completion_items_deferred: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         trigger: CompletionContext,
         token: CancellationToken,
@@ -99,7 +99,7 @@ pub const CompletionItemProvider = struct {
     resolve_completion_item: ?*const fn (
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         item: CompletionItem,
     ) anyerror!CompletionItem = null,
 };

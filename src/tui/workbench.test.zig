@@ -1,4 +1,5 @@
 // Terminal workbench integration tests, driven through the host and service APIs.
+const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
 const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
@@ -36,6 +37,8 @@ const OutlinePane = outline_pane_mod.OutlinePane;
 const tui_editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
 const std = @import("std");
+const RegisteredFind = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
+
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
@@ -63,7 +66,6 @@ const editor_groups = @import("../vs/workbench/services/editor/common/editorGrou
 const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
 const extensions_enablement = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig");
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
-const extensions_views_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsViews.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 const editor_input = @import("../vs/workbench/common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
@@ -2290,7 +2292,7 @@ test "Workbench: an inactive result model updates only its file and can regain m
     try std.testing.expectEqual(2, view.matchCount());
     const files = try view.model.result.matches(allocator);
     defer allocator.free(files);
-    const editor = w.findOpenInput(a).?.editor;
+    const editor = (@import("../vs/workbench/services/editor/browser/editorService.zig").EditorService{ .part = w.part }).findOpenFileTab(io, a).?.editor;
     const edited = if (files[0].model == editor.model) files[0] else files[1];
     const other = if (edited == files[0]) files[1] else files[0];
     const original_match = other.matches()[0];
@@ -3102,7 +3104,7 @@ test "Workbench: quick access row buttons open to the side, configure shortcuts 
     try std.testing.expect(try terminal_workbench.handleQuickAccessKey(workbench, &enter));
     try std.testing.expect(!quick.isOpen());
     try std.testing.expectEqualStrings("keybindings.json", workbench.activeTab().?.input.getName());
-    try std.testing.expectEqualStrings(command, workbench.activeTab().?.controllers.?.find.state.search_string);
+    try std.testing.expectEqualStrings(command, workbench.activeTab().?.editor.getContribution(RegisteredFind).?.state.search_string);
 }
 
 test "Workbench: quick open renders and an outside click only closes it" {
@@ -4149,7 +4151,7 @@ test "Find reads language options before paint and observes settings changes imm
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings});
-    const find = workbench.activeTab().?.controllers.?.find;
+    const find = workbench.activeTab().?.editor.getContribution(RegisteredFind).?;
     try std.testing.expect(!find.model.cursor_move_on_type);
     try std.testing.expect(!find.widget().history_enabled);
     try std.testing.expectEqual(.never, find.seed_search_string_from_selection);
@@ -5947,14 +5949,14 @@ test "Workbench: LSP navigation, references and symbol picker" {
     defer allocator.free(path);
 
     const Fake = struct {
-        fn definition(_: *anyopaque, allocator_: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+        fn definition(_: *anyopaque, allocator_: Allocator, model: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             const uri = try std_uri.resourceKey(allocator_, model.uri());
             const links = try allocator_.alloc(languages.LocationLink, 1);
             const range = Range.init(2, 1, 2, 6);
             links[0] = .{ .uri = uri, .range = range, .target_selection_range = range };
             return links;
         }
-        fn references(_: *anyopaque, allocator_: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
+        fn references(_: *anyopaque, allocator_: Allocator, model: ITextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
             const uri = try std_uri.resourceKey(allocator_, model.uri());
             const locations = try allocator_.alloc(languages.Location, 2);
             locations[0] = .{ .uri = try allocator_.dupe(u8, uri), .range = Range.init(1, 1, 1, 6) };
@@ -5962,7 +5964,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
             allocator_.free(uri);
             return locations;
         }
-        fn symbols(context: *anyopaque, allocator_: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: CancellationToken) ![]languages.DocumentSymbol {
+        fn symbols(context: *anyopaque, allocator_: Allocator, model: ITextModel, _: CancellationToken) ![]languages.DocumentSymbol {
             const requests: *usize = @ptrCast(@alignCast(context));
             requests.* += 1;
             _ = model;
@@ -6047,7 +6049,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expectEqual(@as(usize, 0), workbench.references_view.history.entries.items.len);
 
     try std.testing.expect(try workbench.showHover());
-    try std.testing.expect(tab.controllers.?.hover.?.isVisible());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
 
 test "Workbench: LSP no-result message keeps the word" {
@@ -6059,7 +6061,7 @@ test "Workbench: LSP no-result message keeps the word" {
     defer allocator.free(path);
 
     const Fake = struct {
-        fn empty(_: *anyopaque, _: Allocator, _: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+        fn empty(_: *anyopaque, _: Allocator, _: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             return &.{};
         }
     };
@@ -6092,13 +6094,13 @@ test "Workbench: F12 and Shift+F12 dispatch through keybindings" {
     defer allocator.free(path);
 
     const Fake = struct {
-        fn definition(_: *anyopaque, allocator_: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+        fn definition(_: *anyopaque, allocator_: Allocator, model: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             const uri = try std_uri.resourceKey(allocator_, model.uri());
             const links = try allocator_.alloc(languages.LocationLink, 1);
             links[0] = .{ .uri = uri, .range = Range.init(2, 1, 2, 5), .target_selection_range = Range.init(2, 1, 2, 5) };
             return links;
         }
-        fn references(_: *anyopaque, allocator_: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
+        fn references(_: *anyopaque, allocator_: Allocator, model: ITextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
             const uri = try std_uri.resourceKey(allocator_, model.uri());
             const locations = try allocator_.alloc(languages.Location, 2);
             locations[0] = .{ .uri = try allocator_.dupe(u8, uri), .range = Range.init(1, 1, 1, 5) };
@@ -6157,7 +6159,7 @@ test "Workbench: same-file navigation reuses the current editor across path form
     const Fake = struct {
         dir: []const u8,
         base: []const u8,
-        fn definition(context: *anyopaque, allocator_: Allocator, _: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+        fn definition(context: *anyopaque, allocator_: Allocator, _: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             const self: *@This() = @ptrCast(@alignCast(context));
             const uri = try std.fmt.allocPrint(allocator_, "file:///{s}/./{s}", .{ self.dir, self.base });
             const links = try allocator_.alloc(languages.LocationLink, 1);
@@ -6956,10 +6958,10 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(try workbench.showHover());
     const controllers = tab.controllers orelse return error.TestUnexpectedResult;
-    try std.testing.expect(controllers.hover.?.isVisible());
+    try std.testing.expect(controllers.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
     try std.testing.expect(!keys.getContextKeyValue("hoverFocused").boolean);
-    const content = controllers.hover.?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;
+    const content = controllers.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.indexOf(u8, content, "Error: boom") != null);
 
     try renderFrame(workbench, &out.writer);
@@ -7229,7 +7231,7 @@ test "Workbench: the find bar reserves a view-zone row" {
     defer workbench_window.deinit();
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
-    const find = tab.controllers.?.find.widget();
+    const find = tab.editor.getContribution(RegisteredFind).?.widget();
     find.open();
     // The model-anchored zone is present before the next paint, rather than
     // being discovered by a top-inset comparison during Tab.paint.
@@ -7290,8 +7292,8 @@ test "Diff editor commands: each find overlay owns a real view zone on its model
     const original_model = widget.originalModel();
     const modified_model = widget.modifiedModel();
     try tab.ensureControllers();
-    const modified = tab.controllers.?.find.widget();
-    const original = tab.original_controllers.?.find.widget();
+    const modified = tab.editor.getContribution(RegisteredFind).?.widget();
+    const original = tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.widget();
     widget.setFocus(.modified);
     try wb.commands.execute("actions.find");
     try std.testing.expect(modified.view_zone_id != null);
@@ -7475,7 +7477,7 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     _ = try wb.closeActive();
     try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
     try std.testing.expectEqual(preview, wb.activeTab().?);
-    try std.testing.expectEqual(document, terminal_markdown_preview.fromTab(preview).?.editor.model);
+    try std.testing.expectEqual(document, terminal_markdown_preview.fromTab(preview).?.source_document.model);
     try wb.markdown_previews.showSource();
     try std.testing.expect(wb.activeTab().?.isMarkdown());
     try std.testing.expectEqual(document, wb.activeTab().?.editor.model);
@@ -7495,7 +7497,7 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     defer allocator.free(settings);
 
     const Symbols = struct {
-        fn provide(_: *anyopaque, arena: Allocator, _: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: CancellationToken) ![]languages.DocumentSymbol {
+        fn provide(_: *anyopaque, arena: Allocator, _: ITextModel, _: CancellationToken) ![]languages.DocumentSymbol {
             return arena.dupe(languages.DocumentSymbol, &.{
                 .{ .name = "VisibleClass", .kind = 5, .range = Range.init(1, 1, 1, 4), .selection_range = Range.init(1, 1, 1, 4) },
                 .{ .name = "HiddenFunction", .kind = 12, .range = Range.init(2, 1, 2, 4), .selection_range = Range.init(2, 1, 2, 4) },
@@ -9866,8 +9868,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } }));
         try std.testing.expect(try terminal_workbench.handleGlobalKey(workbench, &.{ .key = .f2 }));
         try std.testing.expect(peek.child_focused);
-        try std.testing.expectEqual(embedded.widget.modified_editor, workbench.code_editor_api.getFocusedCodeEditor().?);
-        try std.testing.expectEqual(embedded.widget.modified_editor, workbench.code_editor_api.getFocusedDiffEditor().?.getModifiedControl().?.editor);
+        try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
+        try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedDiffEditor().?.getModifiedControl().?.editor);
         try renderFrame(workbench, &peek_frame.writer);
         const caret = tab.cursorCell() orelse return error.TestExpectedEmbeddedCursor;
         try std.testing.expect(caret.row > @as(usize, @intFromFloat(@max(0, peek.peek.zone.top))));
@@ -10126,7 +10128,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try std.testing.expectEqual(@as(usize, 2), tab.diff.?.widget.changeCount());
     try std.testing.expect(!tab.editor.isReadOnly());
     try std.testing.expect(tab.diff.?.widget.original_editor.isReadOnly());
-    try std.testing.expectEqual(working_input.editor.model, tab.editor.model);
+    try std.testing.expectEqual(working_input.document.model, tab.editor.model);
     try std.testing.expectEqualStrings("git", tab.diff.?.widget.originalModel().uri().scheme);
     try std.testing.expectEqualStrings("file", tab.editor.model.uri().scheme);
     try std.testing.expect(tab.diff.?.model.modified_path.ptr != working_resource.absolute_path.ptr);
@@ -10145,9 +10147,9 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     const widget = tab.diff.?.widget;
     try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
     try std.testing.expectEqual(@as(usize, 0), quick_diff.count());
-    try std.testing.expectEqual(widget.modified_editor, workbench.code_editor_api.getActiveCodeEditor().?);
+    try std.testing.expectEqual(widget.modified_editor.interface(), workbench.code_editor_api.getActiveCodeEditor().?);
     widget.setFocus(.original);
-    try std.testing.expectEqual(widget.original_editor, workbench.code_editor_api.getFocusedCodeEditor().?);
+    try std.testing.expectEqual(widget.original_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
     try workbench.commands.execute("editor.action.copyLinesDownAction");
     try std.testing.expect(!widget.original_editor.isDirty());
     widget.setFocus(.modified);
@@ -10168,13 +10170,13 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
     try widget.modified_editor.insertText("x");
     try std.testing.expect(tab.input.isDirty());
-    try std.testing.expect(working_input.editor.isDirty());
-    try expectLine(working_input.editor.model, 1, "xone");
+    try std.testing.expect(working_input.document.isDirty());
+    try expectLine(working_input.document.model, 1, "xone");
     try widget.modified_editor.undo();
     try std.testing.expect(!tab.input.isDirty());
-    try std.testing.expect(!working_input.editor.isDirty());
+    try std.testing.expect(!working_input.document.isDirty());
     _ = try tab.input.save(0);
-    try expectLine(working_input.editor.model, 1, "one");
+    try expectLine(working_input.document.model, 1, "one");
 
     // Staged and untracked diffs open with distinct titles/keys.
     try workbench.openDiff(staged_path, .head, .index);
@@ -11013,7 +11015,7 @@ test "line actions resolve the active code editor when focus leaves it and honor
     const tab = workbench.activeTab().?;
     _ = tab.view.setFocused(false);
     try std.testing.expect(workbench.code_editor_api.getFocusedCodeEditor() == null);
-    try std.testing.expectEqual(tab.editor, workbench.code_editor_api.getActiveCodeEditor().?);
+    try std.testing.expectEqual(tab.editor.interface(), workbench.code_editor_api.getActiveCodeEditor().?);
     try workbench.commands.execute("editor.action.copyLinesDownAction");
     var value = try tab.editor.model.getValue(null, false);
     defer value.deinit();
@@ -11296,22 +11298,22 @@ test "Editor: actions resolve the same mounted contribution through getContribut
     const Words = @import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution;
     const Hover = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
     const Suggest = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
-    try std.testing.expectEqual(tab.controllers.?.find, tab.editor.getContribution(Find).?);
+    try std.testing.expectEqual(tab.view, tab.editor.getInstantiatedContribution(Find).?.mounted_view.?);
     try std.testing.expect(tab.editor.getInstantiatedContribution(Sticky) == null);
     try std.testing.expect(tab.editor.getInstantiatedContribution(Hover) == null);
     try std.testing.expect(tab.editor.getInstantiatedContribution(Suggest) == null);
     const sticky = tab.editor.getContribution(Sticky).?;
-    try std.testing.expectEqual(sticky, tab.controllers.?.sticky.?);
-    try std.testing.expectEqual(tab.controllers.?.word_highlighter, tab.editor.getContribution(Words).?);
+    try std.testing.expectEqual(tab.view, sticky.mounted_view.?);
+    try std.testing.expectEqual(tab.view, tab.editor.getInstantiatedContribution(Words).?.mounted_view.?);
     const hover = tab.editor.getContribution(Hover).?;
-    try std.testing.expectEqual(hover, tab.controllers.?.hover.?);
+    try std.testing.expectEqual(tab.view, hover.mounted.?.view);
     try std.testing.expect(tab.editor.getInstantiatedContribution(Suggest) == null);
     var key: ui.KeyEvent = .{ .key = .right };
     var pasting = false;
     _ = try tab.handleEditorKey(&key, &pasting, time_compat.milliTimestamp(std.testing.io), null);
-    try std.testing.expectEqual(tab.controllers.?.suggest.?, tab.editor.getInstantiatedContribution(Suggest).?);
+    try std.testing.expectEqual(tab.view, tab.editor.getInstantiatedContribution(Suggest).?.mounted_view.?);
     try wb.commands.execute("actions.find");
-    try std.testing.expect(tab.controllers.?.find.state.is_revealed);
+    try std.testing.expect(tab.editor.getContribution(RegisteredFind).?.state.is_revealed);
 }
 
 test "Workbench: configuration events update a mounted markdown preview" {
@@ -11620,23 +11622,23 @@ test "Diff editor commands resolve the active snapshot pane through their servic
     // Generic delegated position/selection/reveal APIs remain on modified
     // even while editor contributions correctly target the focused original.
     const delegated = widget.interface().getModifiedEditor().?;
-    try std.testing.expectEqual(widget.modified_editor, delegated);
-    try std.testing.expectEqual(delegated, tab.codeEditorControl().?);
+    try std.testing.expectEqual(widget.modified_editor.interface(), delegated);
+    try std.testing.expectEqual(delegated, tab.codeEditorControl().?.interface());
     try delegated.setPosition(.{ .lineNumber = 2, .column = 1 });
-    try std.testing.expectEqual(@as(usize, 2), delegated.modelSelection().positionLineNumber);
+    try std.testing.expectEqual(@as(usize, 2), delegated.getSelection().positionLineNumber);
     try std.testing.expectEqual(widget.original_editor, widget.focusedEditor());
     // Each inner editor owns its own find controller, including on read-only snapshots.
     var find_key = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(tab.handleDiffKey(&find_key));
-    try std.testing.expect(tab.original_controllers.?.find.isOpen());
-    try std.testing.expect(!tab.controllers.?.find.isOpen());
-    try tab.original_controllers.?.find.startReplace();
-    try std.testing.expect(!tab.original_controllers.?.find.state.is_replace_revealed);
+    try std.testing.expect(tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.isOpen());
+    try std.testing.expect(!tab.editor.getContribution(RegisteredFind).?.isOpen());
+    try tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.startReplace();
+    try std.testing.expect(!tab.diff.?.widget.original_editor.getContribution(RegisteredFind).?.state.is_replace_revealed);
     try wb.commands.execute("workbench.action.compareEditor.focusOtherSide");
     try std.testing.expectEqual(widget.modified_editor, widget.focusedEditor());
     find_key = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(tab.handleDiffKey(&find_key));
-    try std.testing.expect(tab.controllers.?.find.isOpen());
+    try std.testing.expect(tab.editor.getContribution(RegisteredFind).?.isOpen());
     try wb.commands.execute("diffEditor.setViewMode.inline");
     try finishConfigurationUpdates(wb);
     try std.testing.expect(tab.diff.?.widget.inlineMode());
@@ -11702,19 +11704,19 @@ test "Diff editor commands resolve the active snapshot pane through their servic
 test "Diff editor commands: CodeLens action uses the active provider context and command picker" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
+
     const Provider = struct {
         runs: usize = 0,
         refresh: bool = false,
         changed: @import("../vs/base/common/event.zig").Emitter(void),
         pending: ?struct { value: languages.CodeLens, callback: languages.CodeLensResolveCallback } = null,
-        fn provide(context: *anyopaque, arena: Allocator, model: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+        fn provide(context: *anyopaque, arena: Allocator, model: ITextModel, _: CancellationToken) !?languages.CodeLensList {
             const self: *@This() = @ptrCast(@alignCast(context));
             const line1 = try model.getLineContent(1);
             defer line1.deinit();
             return .{ .lenses = try arena.dupe(languages.CodeLens, &.{.{ .range = Range.init(1, 1, 1, 1), .command = if (self.refresh and std.mem.eql(u8, line1.items, "new")) null else .{ .id = "test.runLens", .title = "Run lens" } }}) };
         }
-        fn requestResolve(context: *anyopaque, _: Allocator, _: *TextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?@import("../vs/base/common/lifecycle.zig").IDisposable {
+        fn requestResolve(context: *anyopaque, _: Allocator, _: ITextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?@import("../vs/base/common/lifecycle.zig").IDisposable {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.pending = .{ .value = symbol, .callback = callback };
             return .{ .context = self, .disposeFn = cancelResolve };
@@ -11753,9 +11755,9 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     var registered = true;
     defer if (registered) registration.dispose();
     for (0..24) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
-    try std.testing.expect(tab.controllers.?.code_lens.?.enabled);
+    try std.testing.expect(tab.editor.getInstantiatedContribution(Lens).?.enabled);
     try std.testing.expect(widget.original_editor.getInstantiatedContribution(Lens) != null);
-    try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Lens) == tab.controllers.?.code_lens.?);
+    try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Lens).?.editor == tab.editor);
     try std.testing.expect(tab.editor.has_code_lens_provider);
     const source = wb.commands.source();
     const picks = try source.get_picks(source.context, a);
@@ -11770,7 +11772,7 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     try std.testing.expectEqualStrings("Run lens", picker.activeItem().?.label);
     // The provider refreshes while the quick picker still contains the
     // original resolved command. Its replacement hasn't resolved yet.
-    const controller = tab.controllers.?.code_lens.?;
+    const controller = tab.editor.getInstantiatedContribution(Lens).?;
     const picked_model = controller.model.?;
     provider.refresh = true;
     try provider.changed.fire({});
@@ -11792,7 +11794,7 @@ test "Diff editor commands: CodeLens action uses the active provider context and
     registration.dispose();
     registered = false;
     try std.testing.expect(!tab.editor.has_code_lens_provider);
-    const cached = tab.controllers.?.code_lens.?;
+    const cached = tab.editor.getInstantiatedContribution(Lens).?;
     try std.testing.expectEqual(@as(usize, 1), cached.widgets.items.len);
     const expiry = cached.cache_expiry.at orelse return error.TestExpectedCodeLensExpiry;
     for (0..128) |_| {
@@ -11815,13 +11817,13 @@ test "Diff editor commands: CodeLens action uses the active provider context and
 test "Diff editor commands: Quick Fix queries the focused real model and executes the selected action" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
+
     const Controller = @import("../vs/editor/contrib/codeAction/browser/codeActionController.zig").CodeActionController;
     const Provider = struct {
-        last_invoked: ?*TextModel = null,
+        last_invoked: ?ITextModel = null,
         runs: usize = 0,
         const kinds: []const []const u8 = &.{ "quickfix", "refactor" };
-        fn provide(context: *anyopaque, arena: Allocator, model: *TextModel, _: Range, action_context: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+        fn provide(context: *anyopaque, arena: Allocator, model: ITextModel, _: Range, action_context: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (action_context.trigger_kind == 1) self.last_invoked = model;
             const ranges = try arena.dupe(Range, &.{Range.init(1, 1, 1, 3)});
@@ -11859,7 +11861,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     try std.testing.expect(widget.modified_editor.getInstantiatedContribution(Controller) != null);
     try wb.commands.execute("editor.action.quickFix");
     for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
-    try std.testing.expectEqual(widget.modified_editor.model, provider.last_invoked.?);
+    try std.testing.expect(provider.last_invoked.?.eql(widget.modified_editor.model.interface()));
     const menu = wb.context_menu_service.current orelse return error.MissingCodeActionMenu;
     try std.testing.expectEqualStrings("Quick Fix", menu.items.items[0].label);
     try std.testing.expectEqualStrings("Fix selection", menu.items.items[1].label);
@@ -11879,7 +11881,7 @@ test "Diff editor commands: Quick Fix queries the focused real model and execute
     widget.setFocus(.original);
     try wb.commands.execute("editor.action.quickFix");
     for (0..12) |_| _ = wb.window_events.dispatch(std.math.maxInt(i64));
-    try std.testing.expectEqual(widget.original_editor.model, provider.last_invoked.?);
+    try std.testing.expect(provider.last_invoked.?.eql(widget.original_editor.model.interface()));
     try std.testing.expect(wb.context_menu_service.handleKey(&.{ .key = .escape }));
     try std.testing.expectEqual(@as(usize, 1), provider.runs);
     // An unavailable scoped action uses the shared model-anchored message,
@@ -13270,7 +13272,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     }
     try std.testing.expect(added and deleted and binary and changed);
     try std.testing.expect(multi.widget.activeControl() != null);
-    try std.testing.expectEqual(multi.widget.activeControl().?.modified_editor, wb.code_editor_api.getActiveCodeEditor().?);
+    try std.testing.expectEqual(multi.widget.activeControl().?.modified_editor.interface(), wb.code_editor_api.getActiveCodeEditor().?);
     const widget = multi.widget.activeControl().?;
     try std.testing.expect(widget.native_input_services != null);
     try std.testing.expect(widget.currentOptions().diff_code_lens);
@@ -14012,7 +14014,7 @@ test "Workbench: git scm integration shares canonical virtual diff models across
     try std.testing.expectEqual(original, second.original_input.resolve());
     try std.testing.expectEqual(model, reference.object.textEditorModel);
     try std.testing.expect(first.modified_input.resolve() != second.modified_input.resolve());
-    const working = wb.editors.findResolvedFileInput(io, path).?.editor.document;
+    const working = wb.editors.findResolvedFileInput(io, path).?.document;
     try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:shared-virtual"), .resources = &.{.{ .original = model.uri(), .modified = working.model.uri() }} });
     for (0..6000) |_| {
         if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
@@ -14954,21 +14956,21 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     const a = std.testing.allocator;
     const io = std.testing.io;
     const markers = @import("../vs/platform/markers/common/markers.zig");
-    const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
+
     const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
     const Disposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
     const Provider = struct {
         calls: usize = 0,
         cancelled: usize = 0,
         runs: usize = 0,
-        last_model: ?*TextModel = null,
+        last_model: ?ITextModel = null,
         last_range: ?Range = null,
         only_quickfix: bool = false,
         callback: ?languages.CodeActionCallback = null,
-        fn provide(_: *anyopaque, _: Allocator, _: *TextModel, _: Range, _: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+        fn provide(_: *anyopaque, _: Allocator, _: ITextModel, _: Range, _: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
             return .{};
         }
-        fn request(context: *anyopaque, _: Allocator, model: *TextModel, range: Range, action_context: languages.CodeActionContext, _: CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
+        fn request(context: *anyopaque, _: Allocator, model: ITextModel, range: Range, action_context: languages.CodeActionContext, _: CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
             const self: *@This() = @ptrCast(@alignCast(context));
             if (action_context.trigger_kind != 1) {
                 callback.complete(callback.context, .{});
@@ -15048,7 +15050,7 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     const modified = diff.modified_editor.getContribution(HoverController).?;
     modified.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, true);
     try std.testing.expectEqual(@as(usize, 1), provider.calls);
-    try std.testing.expectEqual(diff.modifiedModel(), provider.last_model.?);
+    try std.testing.expect(provider.last_model.?.eql(diff.modifiedModel().interface()));
     try std.testing.expectEqual(range, provider.last_range.?);
     try std.testing.expect(provider.only_quickfix);
     const status = modified.widget().widget.rendered.?.status_bar;
@@ -15283,14 +15285,14 @@ test "Diff editor commands: accessible hover uses the focused real pane and upda
     const Provider = struct {
         original: *TextModel,
         increased: usize = 0,
-        fn provide(context: *anyopaque, model: *TextModel, _: Position, _: CancellationToken, hover_context: ?*const languages.HoverContext) !?languages.Hover {
+        fn provide(context: *anyopaque, model: ITextModel, _: Position, _: CancellationToken, hover_context: ?*const languages.HoverContext) !?languages.Hover {
             const self: *@This() = @ptrCast(@alignCast(context));
             const detailed = if (hover_context) |value| if (value.verbosity_request) |request| request.verbosity_delta > 0 else false else false;
             if (detailed) self.increased += 1;
             return .{
                 .id = if (detailed) 2 else 1,
                 .range = Range.init(1, 1, 1, 5),
-                .contents = if (model == self.original)
+                .contents = if (model.eql(self.original.interface()))
                     (if (detailed) &.{.{ .value = "Original details" }} else &.{.{ .value = "Original summary" }})
                 else
                     (if (detailed) &.{.{ .value = "Modified details" }} else &.{.{ .value = "Modified summary" }}),
@@ -15382,7 +15384,7 @@ test "Word highlights drive the active editor context and upstream F7 action bef
     const wb = window.workbench;
     const keys = (try wb.ensureContextKeys()).interface();
     const tab = wb.activeTab().?;
-    const contribution = tab.controllers.?.word_highlighter;
+    const contribution = tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution).?;
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
     const f7: ui.KeyEvent = .{ .key = .f7 };
     try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &f7));
@@ -15711,7 +15713,7 @@ test "Workbench: JSON lazy activation, completion, and formatting use the window
         if (provider.provide_completion_items_deferred != null) json_provider = provider;
     }
     const active_provider = json_provider orelse return error.MissingDeferredCompletionProvider;
-    const request = (try active_provider.provide_completion_items_deferred.?(active_provider.context, arena.allocator(), editor.model, Position.init(2, 4), .{}, .None)).?;
+    const request = (try active_provider.provide_completion_items_deferred.?(active_provider.context, arena.allocator(), editor.model.interface(), Position.init(2, 4), .{}, .None)).?;
     defer request.cancel(request.context);
     request.on_complete(request.context, &probe, Probe.ready);
     try std.testing.expect(!probe.done);
@@ -17712,7 +17714,7 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     const wb = window.workbench;
     try wb.enableLanguageFeatures();
     const Fake = struct {
-        fn definition(_: *anyopaque, a: Allocator, model: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+        fn definition(_: *anyopaque, a: Allocator, model: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
             const links = try a.alloc(languages.LocationLink, 1);
             const range = Range.init(1, 1, 1, 11);
             links[0] = .{ .uri = try std_uri.resourceKey(a, model.uri()), .range = range, .target_selection_range = range };

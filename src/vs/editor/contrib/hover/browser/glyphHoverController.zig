@@ -39,6 +39,32 @@ pub const GlyphHoverController = struct {
     decoration_listener: ?usize = null,
     scroll_handler: ViewEventHandler = .{},
 
+    theme_listener: ?usize = null,
+    config_attached: bool = false,
+    pub fn canMount(editor: *Editor) bool {
+        return editor.getModel() != null;
+    }
+    pub fn mountView(editor: *Editor, view: *View) !void {
+        const self = try getOrCreate(editor, view, @import("hoverContribution.zig").hoverSettings(view));
+        errdefer self.unmountView();
+        if (!self.config_attached) {
+            try view.addConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
+            self.config_attached = true;
+        }
+        if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+        try onTheme(view.themeColors(), self);
+        if (editor.window_queue) |window| self.attachWindow(window);
+    }
+    pub const unmountView = unbindHost;
+    fn onConfigurationChanged(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *GlyphHoverController = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.hover) or event.hasChanged(.multiCursorModifier)) self.applySettings(@import("hoverContribution.zig").hoverSettings(self.view.?));
+    }
+    fn onTheme(colors: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme, self: *GlyphHoverController) !void {
+        const theme_mod = @import("../../../common/editorTheme.zig");
+        self.setTheme(theme_mod.hoverTheme(colors), if (colors) |theme| theme_mod.optionalColor(theme, "textCodeBlock.background") else null);
+    }
+
     pub fn getOrCreate(editor: *Editor, view: *View, settings: HoverSettings) !*GlyphHoverController {
         if (editor.getContribution(GlyphHoverController)) |existing| {
             try existing.bindHost(view);
@@ -77,6 +103,10 @@ pub const GlyphHoverController = struct {
     }
 
     pub fn unbindHost(self: *GlyphHoverController) void {
+        if (self.config_attached) self.view.?.removeConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
+        self.config_attached = false;
+        if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
+        self.theme_listener = null;
         self.detachModel();
         if (self.widget) |widget| widget.unbindHost();
         self.view = null;

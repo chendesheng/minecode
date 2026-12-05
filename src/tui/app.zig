@@ -1,3 +1,4 @@
+const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
@@ -8,7 +9,6 @@ const tui = @import("./tui.zig");
 const vscode_profile = @import("./vscodeProfile.zig");
 const ui = @import("ui");
 const input = ui.input;
-const terminal_input = @import("../vs/workbench/contrib/terminal/browser/terminalInput.zig");
 const Editor = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const desktop = @import("../vs/workbench/electron-browser/desktop.contribution.zig");
 const KeybindingService = @import("../vs/workbench/services/keybinding/browser/keybindingService.zig").KeybindingService;
@@ -23,8 +23,8 @@ const extensions_registry = @import("../vs/workbench/services/extensions/common/
 const ExtensionStateStorage = @import("extensionStateStorage.zig").ExtensionStateStorage;
 const ExtensionEnablementService = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig").ExtensionEnablementService;
 const ExtensionsWorkbenchService = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig").ExtensionsWorkbenchService;
-const VimRuntime = @import("../vs/workbench/contrib/vim/browser/vimRuntime.zig").VimRuntime;
-const HelixRuntime = @import("../vs/workbench/contrib/helix/browser/helixRuntime.zig").HelixRuntime;
+const VimRuntime = @import("../extensions/vim/src/vimRuntime.zig").VimRuntime;
+const HelixRuntime = @import("../extensions/helix/src/helixRuntime.zig").HelixRuntime;
 const json_language = @import("../vs/workbench/services/language/common/jsonLanguageClient.zig");
 const session = @import("../vs/workbench/browser/parts/editor/editorSession.zig");
 const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
@@ -793,7 +793,7 @@ pub fn main(init: std.process.Init) !u8 {
                     merge_request.?.input1,
                     merge_request.?.input2,
                     merge_request.?.result,
-                    file_input.editor.document,
+                    file_input.document,
                     workbench.configuration,
                 );
                 var status_buffer: [128]u8 = undefined;
@@ -1254,14 +1254,11 @@ pub fn main(init: std.process.Init) !u8 {
                         if (current.handleDiffMouse(adjusted) catch false) needs_render = true;
                         continue;
                     }
-                    const tab_controllers = current.controllers orelse blk: {
-                        try current.ensureControllers();
-                        break :blk current.controllers.?;
-                    };
+                    try current.ensureControllers();
                     handleMouseEvent(
                         View.nativeView(current.view),
-                        tab_controllers.hover,
-                        tab_controllers.suggest,
+                        null,
+                        null,
                         current.editor,
                         adjusted,
                     ) catch |err| {
@@ -1308,7 +1305,7 @@ fn handleQuickInputOrInlineCompletionKey(workbench: *Workbench, inline_completio
     if (event.key != .tab and event.key != .escape) return false;
     const tab = workbench.activeTab() orelse return false;
     if (!tab.view.isFocused() or !tab.view.hasEditorFocus()) return false;
-    const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.controllers) |c| if (c.suggest) |suggest| suggest.isOpen() else false else false);
+    const suggest_open = tab.editor.snippet_state.in_snippet_mode or (if (tab.editor.getInstantiatedContribution(SuggestController)) |suggest| suggest.isOpen() else false);
     if (suggest_open) return false;
 
     if (event.key == .tab) {
@@ -2231,7 +2228,7 @@ test "app: vim motions reach the hover before the extension key handler" {
     const tab = workbench.activeTab().?;
     try tab.editor.setCursorPosition(Position.init(1, 7));
     try std.testing.expect(try workbench.showHover());
-    try std.testing.expect(tab.controllers.?.hover.?.isVisible());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 
     const FakeHost = struct {
         calls: usize = 0,
@@ -2252,17 +2249,17 @@ test "app: vim motions reach the hover before the extension key handler" {
     // receives the key and moves the cursor.
     try std.testing.expect(dispatchExtensionKey(workbench, &host, &motion));
     try std.testing.expectEqual(@as(usize, 1), host.calls);
-    try std.testing.expect(!tab.controllers.?.hover.?.isVisible());
+    try std.testing.expect(!tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 
     // A focused hover owns the keyboard: the extension handler is skipped and
     // the normal view dispatch gives the key to the hover box.
     try std.testing.expect(try workbench.showHover());
     try std.testing.expect(try workbench.showHover());
-    try std.testing.expect(tab.controllers.?.hover.?.isFocused());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isFocused());
     host.calls = 0;
     try std.testing.expect(!dispatchExtensionKey(workbench, &host, &motion));
     try std.testing.expectEqual(@as(usize, 0), host.calls);
-    try std.testing.expect(tab.controllers.?.hover.?.isVisible());
+    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
 
 test "app: hover renders a GFM table and task list" {
@@ -2280,7 +2277,6 @@ test "app: hover renders a GFM table and task list" {
     const view = try View.init(allocator, editor);
     defer view.deinit();
 
-    const TextModel = @import("../vs/editor/common/model/textModel.zig").TextModel;
     const CancellationToken = @import("../vs/base/common/cancellation.zig").CancellationToken;
     const Provider = struct {
         contents: [1]languages.IMarkdownString = .{.{ .value =
@@ -2300,7 +2296,7 @@ test "app: hover renders a GFM table and task list" {
 
         fn provide(
             context: *anyopaque,
-            _: *TextModel,
+            _: ITextModel,
             _: Position,
             _: CancellationToken,
             _: ?*const languages.HoverContext,
@@ -2413,7 +2409,7 @@ test "app: long hover content scrolls without moving the editor" {
     const LongProvider = struct {
         contents: [1]languages.IMarkdownString = undefined,
 
-        fn provide(context: *anyopaque, _: *@import("../vs/editor/common/model/textModel.zig").TextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) anyerror!?languages.Hover {
+        fn provide(context: *anyopaque, _: ITextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) anyerror!?languages.Hover {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.contents[0] = .{ .value = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven\n\neight\n\nnine\n\nten" };
             return .{ .contents = &self.contents, .range = Range.init(1, 1, 1, 5) };

@@ -237,7 +237,7 @@ pub const AutoIndentOperation = struct {
         const actual = try auto_indent.getIndentActionForType(
             allocator,
             .{ .autoIndent = config.autoIndent },
-            model,
+            model.interface(),
             rangeFromSelection(selection),
             ch,
             converter.interface(),
@@ -247,7 +247,7 @@ pub const AutoIndentOperation = struct {
 
         const current = try language_configuration_registry.getIndentationAtPosition(
             allocator,
-            model,
+            model.interface(),
             selection.startLineNumber,
             selection.startColumn,
         );
@@ -382,7 +382,7 @@ pub const EnterOperation = struct {
             return normalizedLineCommand(allocator, config, range, eol, leadingWhitespaceUpTo(line.items, range.startColumn));
         }
 
-        var action = try enter_action.getEnterAction(allocator, config.autoIndent, model, range, service);
+        var action = try enter_action.getEnterAction(allocator, config.autoIndent, model.interface(), range, service);
         if (action) |*enter_action_value| {
             defer enter_action_value.deinit(allocator);
             switch (enter_action_value.indentAction) {
@@ -456,7 +456,7 @@ pub const EnterOperation = struct {
             var indent_result = try auto_indent.getIndentForEnter(
                 allocator,
                 config.autoIndent,
-                model,
+                model.interface(),
                 range,
                 converter.interface(),
                 service,

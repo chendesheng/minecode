@@ -2,6 +2,7 @@
 // Model/list subscriptions and the real PeekViewWidget belong to one marker
 // navigation session; cross-resource navigation uses the editor service's
 // asynchronous open continuation rather than a retained initiating editor.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
@@ -31,6 +32,7 @@ pub const Services = struct {
 
 pub const MarkerController = struct {
     pub const ID = "editor.contrib.markerController";
+    theme_listener: ?usize = null,
     allocator: std.mem.Allocator,
     editor: *Editor,
     view: ?*View = null,
@@ -43,6 +45,32 @@ pub const MarkerController = struct {
     pending_action: ?MarkerNavigationWidget.Action = null,
     pending_menu_action: ?[]u8 = null,
     action_task: dispatch.Task = .{},
+
+    pub fn canMount(editor: *Editor) bool {
+        return editor.window_queue != null and editor.language_features != null and editor.contribution_services != null;
+    }
+    fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, window: *dispatch.Queue) !Services {
+        return .{
+            .marker_navigation = (try accessor.get(navigation.marker_navigation_service_id)).*,
+            .editors = (try accessor.get(code_editors.code_editor_service_id)).*,
+            .opener = (try accessor.get(@import("../../../../platform/opener/common/opener.zig").opener_service_id)).*,
+            .window = window,
+            .menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id),
+            .context_keys = (try accessor.get(contextkey.context_key_service_id)).getContext(),
+        };
+    }
+    pub fn mountView(editor: *Editor, view: *View) !void {
+        const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor.window_queue.?}) catch |err| switch (err) {
+            error.UnknownService => return,
+            else => return err,
+        };
+        const self = try getOrCreate(editor, view, services);
+        if (self.theme_listener == null) self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
+    }
+    pub const unmountView = unbind;
+    fn onTheme(_: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme, self: *MarkerController) !void {
+        if (self.widget) |widget| widget.applyTheme();
+    }
 
     pub fn getOrCreate(editor: *Editor, view: *View, services: Services) !*MarkerController {
         if (editor.getInstantiatedContribution(MarkerController)) |existing| {
@@ -80,6 +108,7 @@ pub const MarkerController = struct {
     }
 
     pub fn dispose(self: *MarkerController) void {
+        if (self.theme_listener) |id| self.editor.on_did_change_color_theme.unlisten(id);
         self.unbind();
         self.allocator.destroy(self);
     }
@@ -180,13 +209,13 @@ pub const MarkerController = struct {
         try services.editors.openCodeEditor(.{ .resource = try std.Uri.parse(encoded), .selection = selection, .on_opened = if (next) resumeNext else resumePrevious });
     }
 
-    fn resumeNext(editor: *Editor) void {
+    fn resumeNext(editor: ICodeEditor) void {
         if (editor.getContribution(MarkerController)) |controller| {
             controller.close(true);
             controller.navigate(true, true) catch {};
         }
     }
-    fn resumePrevious(editor: *Editor) void {
+    fn resumePrevious(editor: ICodeEditor) void {
         if (editor.getContribution(MarkerController)) |controller| {
             controller.close(true);
             controller.navigate(false, true) catch {};
@@ -238,7 +267,7 @@ pub const marker_actions = [_]actions.Action2{
     markerAction("editor.action.marker.prevInFiles", "Go to Previous Problem in Files (Error, Warning, Info)", false, true, keys.KeyMod.Shift | @backingInt(keys.KeyCode.F8)),
     blk: {
         var command = EditorCommand.action(.{ .id = "closeMarkersNavigation", .title = "Close Problems Navigation", .precondition = &navigation_visible }, false, struct {
-            fn run(editor: *Editor) !void {
+            fn run(editor: ICodeEditor) !void {
                 if (editor.getInstantiatedContribution(MarkerController)) |controller| controller.close(true);
             }
         }.run);
@@ -250,7 +279,7 @@ pub const marker_actions = [_]actions.Action2{
 
 fn markerAction(comptime id: []const u8, comptime title: []const u8, comptime next: bool, comptime multi_file: bool, comptime key: u32) actions.Action2 {
     var command = EditorCommand.action(.{ .id = id, .title = title, .icon = if (multi_file) null else if (next) "arrowDown" else "arrowUp" }, false, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             if (editor.getContribution(MarkerController)) |controller| try controller.navigate(next, multi_file);
         }
     }.run);

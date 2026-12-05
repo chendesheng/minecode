@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/codeAction/test/browser/codeActionModel.test.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const a = std.testing.allocator;
@@ -28,7 +29,7 @@ const Provider = struct {
     automatic: ?languages.CodeActionCallback = null,
     canceled: bool = false,
     const actions = [_]languages.CodeAction{.{ .title = "test", .kind = "quickfix", .command = .{ .id = "test-command", .title = "test" } }};
-    fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: *TextModel, range: Range, call: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
+    fn provide(context: *anyopaque, allocator: std.mem.Allocator, _: ITextModel, range: Range, call: languages.CodeActionContext, _: CancellationToken) !languages.CodeActionList {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.invoked += 1;
         if (self.nearby) {
@@ -40,7 +41,7 @@ const Provider = struct {
         if (call.trigger_kind == 2) return if (self.only_manual) .{} else .{ .actions = &actions };
         return .{ .actions = &actions, .disposable = Disposable.from(Provider, self, disposeManual) };
     }
-    fn request(context: *anyopaque, allocator: std.mem.Allocator, model: *TextModel, range: Range, call: languages.CodeActionContext, token: CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
+    fn request(context: *anyopaque, allocator: std.mem.Allocator, model: ITextModel, range: Range, call: languages.CodeActionContext, token: CancellationToken, callback: languages.CodeActionCallback) !?Disposable {
         const self: *Provider = @ptrCast(@alignCast(context));
         if (self.delay_first and self.invoked == 0) {
             self.invoked += 1;

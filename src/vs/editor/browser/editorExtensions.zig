@@ -52,7 +52,7 @@ pub const EditorActionOptions = struct {
 /// over the workbench's active editor. Writability belongs to the target's
 /// scoped context, including the two distinct controls in a diff editor.
 pub const EditorCommand = struct {
-    const Editor = @import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    const ICodeEditor = @import("editorBrowser.zig").ICodeEditor;
     const Accessor = @import("../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
     const platform_actions = @import("../../platform/actions/common/actions.zig");
@@ -61,7 +61,7 @@ pub const EditorCommand = struct {
 
     /// Zig adapter for the EditorAction constructor and its runEditorCommand
     /// implementation. The declaring contribution owns the descriptor.
-    pub fn action(comptime command: platform_actions.ICommandAction, comptime requires_writable: bool, comptime operation: fn (*Editor) anyerror!void) platform_actions.Action2 {
+    pub fn action(comptime command: platform_actions.ICommandAction, comptime requires_writable: bool, comptime operation: fn (ICodeEditor) anyerror!void) platform_actions.Action2 {
         return .{
             .command = command,
             .f1 = true,
@@ -74,7 +74,7 @@ pub const EditorCommand = struct {
         };
     }
 
-    pub fn runEditorCommand(accessor: Accessor, requires_writable: bool, comptime run: fn (*Editor) anyerror!void) !void {
+    pub fn runEditorCommand(accessor: Accessor, requires_writable: bool, comptime run: fn (ICodeEditor) anyerror!void) !void {
         const service = try accessor.get(@import("services/codeEditorService.zig").code_editor_service_id);
         const editor = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
         if (requires_writable and editor.isReadOnly()) return;
@@ -86,7 +86,7 @@ pub const EditorCommand = struct {
 /// editor-local values must come from the owning code-editor control rather
 /// than the currently active diff side. Menu snapshots query this context.
 pub const EditorScopedContext = struct {
-    editor: *@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor,
+    editor: @import("editorBrowser.zig").ICodeEditor,
     parent: @import("../../platform/contextkey/common/contextkey.zig").IContext,
     const contextkey = @import("../../platform/contextkey/common/contextkey.zig");
 
@@ -95,24 +95,7 @@ pub const EditorScopedContext = struct {
     }
     fn get(context: *anyopaque, key: []const u8) contextkey.ContextKeyValue {
         const self: *EditorScopedContext = @ptrCast(@alignCast(context));
-        if (std.mem.eql(u8, key, "editorReadonly")) return .{ .boolean = self.editor.isReadOnly() };
-        if (std.mem.eql(u8, key, "editorHasRenameProvider")) return .{ .boolean = self.editor.rename_available };
-        if (std.mem.eql(u8, key, "renameInputVisible")) return .{ .boolean = self.editor.rename_input_visible };
-        if (std.mem.eql(u8, key, "config.editor.rename.enablePreview")) return .{ .boolean = self.editor.rename_preview };
-        if (std.mem.eql(u8, key, "editorHasSignatureHelpProvider")) return .{ .boolean = self.editor.parameter_hints_available };
-        if (std.mem.eql(u8, key, "parameterHintsVisible")) return .{ .boolean = self.editor.parameter_hints_visible };
-        if (std.mem.eql(u8, key, "parameterHintsMultipleSignatures")) return .{ .boolean = self.editor.parameter_hints_multiple };
-        if (std.mem.eql(u8, key, "editorHasCodeActionsProvider")) return .{ .boolean = self.editor.has_code_action_provider };
-        if (std.mem.eql(u8, key, "editorLangId")) return .{ .string = if (self.editor.getModel()) |model| model.getLanguageId() else "" };
-        if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = if (self.editor.getModel()) |model| model.uri().scheme else "" };
-        if (std.mem.eql(u8, key, "inSnippetMode")) return .{ .boolean = self.editor.snippet_state.in_snippet_mode };
-        if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = self.editor.snippet_state.has_next_tabstop };
-        if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = self.editor.snippet_state.has_prev_tabstop };
-        if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = self.editor.snippet_state.in_snippet_choice };
-        if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = self.editor.in_diff_editor };
-        if (std.mem.eql(u8, key, "isWordWrapMinified")) return .{ .boolean = self.editor.is_word_wrap_minified };
-        if (std.mem.eql(u8, key, "isDominatedByLongLines")) return .{ .boolean = self.editor.is_dominated_by_long_lines };
-        return self.parent.getValue(key);
+        return self.editor.getContextKeyValue(key) orelse self.parent.getValue(key);
     }
 };
 
@@ -217,4 +200,20 @@ test "editorExtensions: action metadata and run callback" {
     try std.testing.expect(try registry.run("test.action"));
     try std.testing.expect(state.ran);
     try std.testing.expect(!try registry.run("missing.action"));
+}
+
+/// Built-in registrations have process lifetime. Each widget instantiates its own contributions.
+pub fn EditorExtensionsRegistry(comptime Widget: type) type {
+    return struct {
+        pub const Installer = *const fn (*Widget) anyerror!void;
+        var installer: std.atomic.Value(?Installer) = .init(null);
+
+        pub fn registerDefaultContributions(callback: Installer) void {
+            installer.store(callback, .release);
+        }
+
+        pub fn getDefaultInstaller() ?Installer {
+            return installer.load(.acquire);
+        }
+    };
 }

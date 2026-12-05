@@ -5,9 +5,9 @@
 // root registers the descriptor.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const extension_api = @import("../../../api/common/extensionApi.zig");
-const modal_adapter = @import("../../../api/browser/modalHostAdapter.zig");
-const vim_engine = @import("../../../../editor/contrib/vim/browser/vimEngine.zig");
+const extension_api = @import("../../../vs/workbench/api/common/extensionApi.zig");
+const modal_adapter = @import("../../../vs/workbench/api/browser/modalHostAdapter.zig");
+const vim_engine = @import("../../../vs/editor/contrib/vim/browser/vimEngine.zig");
 const VimEngine = vim_engine.VimEngine;
 const Registers = vim_engine.Registers;
 const IExtensionContext = extension_api.IExtensionContext;

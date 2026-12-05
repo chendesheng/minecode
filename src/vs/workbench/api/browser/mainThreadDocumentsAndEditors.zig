@@ -7,7 +7,6 @@
 // `$acceptModelChanged` and
 // `$acceptEditorPropertiesChanged` payloads, including the UTF-16 conversion of
 // selections and visible ranges.
-const editor_all = @import("../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
@@ -309,11 +308,10 @@ pub const ModelCollection = struct {
         return if (self.documentForResource(key)) |document| document.model else null;
     }
 
-    pub fn writableEditorForResource(self: *ModelCollection, key: []const u8) ?*Editor {
+    pub fn writableDocumentForResource(self: *ModelCollection, key: []const u8) ?*EditorDocument {
         const document = self.documentForResource(key) orelse return null;
         if (!std.mem.eql(u8, document.model.uri().scheme, "file")) return null;
-        for (document.editors.items) |editor| if (!editor.isReadOnly()) return editor;
-        return null;
+        return if (document.hasWritableView()) document else null;
     }
 
     /// The model set is independent of mounted code-editor controls.
@@ -633,12 +631,12 @@ test "documentsAndEditors: diff model resources survive editor focus changes and
     defer models.deinit();
     const original_doc = try EditorDocument.createFromText(a, std.testing.io, "/diff-model.txt", "a\r\n😀x", try std.Uri.parse("git:/diff-model.txt?HEAD"));
     defer original_doc.release();
-    const original = try editor_all.createViewFromDocument(original_doc, 40, 8, .{});
+    const original = try Editor.createViewFromDocument(original_doc, 40, 8, .{});
     defer {
         original.deinit();
         a.destroy(original);
     }
-    const modified = try editor_all.createFromText(a, std.testing.io, "new", "/diff-model.txt", 40, 8);
+    const modified = try Editor.createFromText(a, std.testing.io, "new", "/diff-model.txt", 40, 8);
     defer {
         modified.deinit();
         a.destroy(modified);
@@ -685,8 +683,8 @@ test "documentsAndEditors: mirrors unmounted resource documents without syntheti
     defer first.release();
     const other = try EditorDocument.createFromText(a, std.testing.io, "/repo/b.txt", "other", try std.Uri.parse("git:/repo/b.txt?HEAD"));
     defer other.release();
-    try std.testing.expectEqual(@as(usize, 0), first.editors.items.len);
-    try std.testing.expectEqual(@as(usize, 0), other.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 0), first.views.items.len);
+    try std.testing.expectEqual(@as(usize, 0), other.views.items.len);
     try collection.synchronizeDocuments(&.{ first, other });
     try std.testing.expectEqual(@as(usize, 2), host.added);
     const key = try std_uri.resourceKey(a, other.model.uri());

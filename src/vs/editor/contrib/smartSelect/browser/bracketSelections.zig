@@ -8,13 +8,13 @@
 // `isOpeningBracket`, so bracket direction is inferred from the language
 // configuration. A symmetric bracket that is both an opening and a closing
 // bracket is treated as opening, matching the parser's left-to-right bias.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
-const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const LanguageConfigurationService = @import("../../../common/languages/languageConfigurationRegistry.zig").LanguageConfigurationService;
 const languages = @import("../../../common/languages.zig");
 const SelectionRange = languages.SelectionRange;
@@ -34,7 +34,7 @@ pub const BracketSelectionRangeProvider = struct {
     fn provide(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         token: CancellationToken,
     ) anyerror![]const []const SelectionRange {
@@ -45,13 +45,13 @@ pub const BracketSelectionRangeProvider = struct {
     pub fn provideSelectionRanges(
         self: *BracketSelectionRangeProvider,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         token: CancellationToken,
     ) ![]const []const SelectionRange {
         _ = self;
         ensureTokenized(model);
-        const service = model.bracketPairs().languageConfigurationService;
+        const service = model.getLanguageConfigurationService();
 
         const result = try allocator.alloc([]SelectionRange, positions.len);
         errdefer allocator.free(result);
@@ -80,7 +80,7 @@ pub const BracketSelectionRangeProvider = struct {
     }
 };
 
-fn ensureTokenized(model: *TextModel) void {
+fn ensureTokenized(model: ITextModel) void {
     var line_number: usize = 1;
     while (line_number <= model.getLineCount()) : (line_number += 1) {
         if (!model.hasAccurateTokensForLine(line_number)) {
@@ -91,7 +91,7 @@ fn ensureTokenized(model: *TextModel) void {
 
 fn bracketsRight(
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     service: *LanguageConfigurationService,
     start_position: Position,
     ranges: *std.StringHashMap(std.ArrayList(Range)),
@@ -104,7 +104,7 @@ fn bracketsRight(
     var scans: usize = 0;
     while (scans < max_scans) : (scans += 1) {
         if (token.isCancellationRequested()) return;
-        const bracket = model.bracketPairs().findNextBracket(pos) orelse break;
+        const bracket = model.findNextBracket(pos) orelse break;
         const text = bracket.bracketText;
 
         if (isOpeningBracket(service, bracket.languageId, text)) {
@@ -128,7 +128,7 @@ fn bracketsRight(
 
 fn bracketsLeft(
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     service: *LanguageConfigurationService,
     start_position: Position,
     ranges: *std.StringHashMap(std.ArrayList(Range)),
@@ -142,7 +142,7 @@ fn bracketsLeft(
     var scans: usize = 0;
     while (scans < max_scans) : (scans += 1) {
         if (token.isCancellationRequested()) return;
-        const bracket = model.bracketPairs().findPrevBracket(pos) orelse break;
+        const bracket = model.findPrevBracket(pos) orelse break;
         const text = bracket.bracketText;
 
         if (!isOpeningBracket(service, bracket.languageId, text)) {
@@ -173,7 +173,7 @@ fn bracketsLeft(
     }
 }
 
-fn addBracketLeading(bucket: *ArrayList(SelectionRange), model: *TextModel, bracket: Range) !void {
+fn addBracketLeading(bucket: *ArrayList(SelectionRange), model: ITextModel, bracket: Range) !void {
     if (bracket.startLineNumber == bracket.endLineNumber) return;
 
     // xxxxxxxx {

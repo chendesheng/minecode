@@ -2522,6 +2522,6 @@ pub const SearchWindow = struct {
     fn searchTextModel(context: *anyopaque, path: []const u8) ?*@import("../../../../editor/common/model/textModel.zig").TextModel {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
         const input = (EditorService{ .part = self.part }).findOpenFileInput(self.io, path) orelse return null;
-        return input.editor.model;
+        return input.document.model;
     }
 };

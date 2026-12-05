@@ -7,7 +7,7 @@
 // tabs that were never shown, while the view/widget instances stay stable for
 // the lifetime of the tab (unlike re-creating them on every switch).
 
-const editor_all = @import("../../../../editor/editor.all.zig");
+const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -20,7 +20,6 @@ const Cell = editor_view.Cell;
 pub const EditorViewFactory = editor_view.EditorViewFactory;
 const ModelDecorationSink = @import("../../../../editor/browser/widget/codeEditor/terminalModelDecorations.zig").ModelDecorationSink;
 const editor_input_dispatch = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
-const editor_input_actions = @import("../../../../editor/contrib/editorInputActions.zig");
 const FileEditorInput = @import("../../../common/editor/fileEditorInput.zig").FileEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
@@ -61,8 +60,6 @@ pub const MultiDiffControl = struct {
     };
 };
 pub const DiffWidget = @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
-const FindController = @import("../../../../editor/contrib/find/browser/findController.zig").FindController;
-const word_character_classifier = @import("../../../../editor/common/core/wordCharacterClassifier.zig");
 const editorBrowser = @import("../../../../editor/browser/editorBrowser.zig");
 const Position = @import("../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
@@ -70,26 +67,11 @@ const Selection = @import("../../../../editor/common/core/selection.zig").Select
 const editor_common = @import("../../../common/editor.zig");
 const ViewEventHandler = @import("../../../../editor/common/viewEventHandler.zig").ViewEventHandler;
 const view_events = @import("../../../../editor/common/viewEvents.zig");
-const cursor_events = @import("../../../../editor/common/cursorEvents.zig");
-const text_editor_selection = @import("./textEditor.zig");
+const text_editor_selection = @import("editor.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
 const languages = @import("../../../../editor/common/languages.zig");
-const hoverTypes = @import("../../../../editor/contrib/hover/browser/hoverTypes.zig");
-const ContentHoverController = @import("../../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
-const InlayHintsHover = @import("../../../../editor/contrib/inlayHints/browser/inlayHintsHover.zig").InlayHintsHover;
-const MarkdownHoverParticipant = @import("../../../../editor/contrib/hover/browser/markdownHoverParticipant.zig").MarkdownHoverParticipant;
-const MarkerHoverParticipant = @import("../../../../editor/contrib/hover/browser/markerHoverParticipant.zig").MarkerHoverParticipant;
-const WordHighlighterContribution = @import("../../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution;
-const SuggestController = @import("../../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
-const WordBasedCompletionProvider = @import("../../../../editor/contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
-const TuiHoverProvider = @import("../../../../editor/contrib/hover/browser/terminalHoverProvider.zig").TuiHoverProvider;
-const completion = @import("../../../../editor/common/languages/completion.zig");
-const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const groups = @import("../../../services/editor/common/editorGroupsService.zig");
-const StickyScrollHost = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollHost.zig").StickyScrollHost;
-const StickyScrollController = @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController;
 pub const TextEditorHeader = struct {
     context: *anyopaque,
     rows: *const fn (*anyopaque) usize,
@@ -166,78 +148,13 @@ pub const EditorMemento = struct {
     }
 };
 
-/// Restores the terminal view for an input already deserialized by its group.
-/// The group owns the view from addTab onward. The model keeps its original
-/// active, pinned, sticky and preview selections.
-pub const RestoredEditorPanes = struct {
-    view_factory: EditorViewFactory,
-    io: Io,
-    width: usize,
-    height: usize,
-    images: *ui.image.Runtime,
-    history: *@import("../../../services/history/browser/historyService.zig").HistoryService,
-    working_copies: *@import("../../../services/workingCopy/common/workingCopyService.zig").WorkingCopyService,
-    diff_options: @import("textDiffEditor.zig").Options = .{},
-    editor_view_states: []const groups.SerializedEditorViewState = &.{},
-    share_view_state: bool = false,
-    registry: *@import("editorPaneRegistry.zig").Registry,
-    on_restore: ?struct { context: *anyopaque, run: *const fn (*anyopaque, *Tab) anyerror!void } = null,
-
-    pub fn createPane(self: RestoredEditorPanes, allocator: Allocator, input: *EditorInput) !?*Tab {
-        if (self.registry.getEditorPane(input.type_id)) |descriptor| {
-            return try descriptor.createPane(input, .{ .width = self.width, .height = self.height, .restoring = true, .preserve_focus = true });
-        }
-        if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff_input| {
-            const diff = try DiffView.createFromInput(self.view_factory, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
-            return try Tab.initDiff(allocator, diff);
-        }
-        if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return null;
-        const tab = try Tab.initFromInput(self.view_factory, allocator, @ptrCast(@alignCast(input.impl.?)));
-        tab.setImageRuntime(self.images);
-        return tab;
-    }
-
-    pub fn didRestore(self: RestoredEditorPanes, tab: *Tab, group: u32) !void {
-        try tab.view.setStatusBarVisible(false);
-        if (self.on_restore) |callback| {
-            try callback.run(callback.context, tab);
-        } else {
-            const text_file_model = @import("../../../services/textfile/common/textFileEditorModel.zig");
-            for (0..tab.workingCopyCount()) |index| if (tab.workingCopyAt(index)) |editor| {
-                self.working_copies.acquireWorkingCopy(text_file_model.workingCopyForEditor(editor)) catch |err| switch (err) {
-                    error.AlreadyRegistered => {},
-                    else => return err,
-                };
-            };
-        }
-        if (tab.diff) |diff| {
-            const resource = try diff.viewStateResource(tab.allocator);
-            defer tab.allocator.free(resource);
-            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try diff.restoreEditorViewState(state);
-        }
-        if (tab.multi_diff) |multi| {
-            const resource = multi.source_uri;
-            if (EditorMemento.loadEditorState(self.editor_view_states, group, resource, self.share_view_state)) |state| try multi.vtable.restore_editor_view_state(multi.context, state);
-        } else try self.history.add(tab.editor.path);
-    }
-};
-
 /// Type-erased handle for the preferences contribution's JSON renderer.
 pub const SettingsJsonRendererHandle = struct {
     context: *anyopaque,
     deinit: *const fn (*anyopaque) void,
 };
 
-/// Handle returned by a contribution's resource input factory. The tab
-/// consumes it on a successful mount. Copying creates an independent input
-/// for the target group.
-pub const ResourceInput = struct {
-    base: *@import("../../../common/editor/editorInput.zig").EditorInput,
-    context: *anyopaque,
-    path: []const u8,
-    dispose: *const fn (*anyopaque) void,
-    create: *const fn (Allocator, []const u8) anyerror!ResourceInput,
-};
+pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 pub const ImageControl = struct {
     context: *anyopaque,
@@ -324,20 +241,8 @@ pub const Tab = struct {
     input: *EditorInput,
     controllers: ?*Controllers = null,
     original_controllers: ?*Controllers = null,
-    code_lens_services: ?CodeLensServices = null,
-    code_action_services: ?CodeActionServices = null,
-    rename_services: ?RenameServices = null,
-    semantic_tokens_services: ?SemanticTokensServices = null,
-    inlay_hints_services: ?InlayHintsServices = null,
-    hover_opener: ?MarkerHoverParticipantOpener = null,
-    hover_menus: ?MarkerHoverMenuServices = null,
-    hover_clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
-    hover_keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
-    hover_keybinding_context: ?*anyopaque = null,
-    command_host: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
     sticky_menu_services: ?StickyMenuServices = null,
     sticky_definition_host: ?StickyDefinitionHost = null,
-    marker_navigation_services: ?MarkerNavigationServices = null,
     diff: ?*DiffView = null,
     multi_diff: ?MultiDiffControl = null,
     multi_diff_listener: ?usize = null,
@@ -405,7 +310,7 @@ pub const Tab = struct {
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
         };
-        const editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
+        const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -414,7 +319,7 @@ pub const Tab = struct {
         const view = try factory(allocator, editor);
         errdefer view.deinit();
 
-        const input = try FileEditorInput.init(allocator, editor);
+        const input = try FileEditorInput.init(allocator, editor.document);
         errdefer input.deinit();
 
         self.* = .{
@@ -427,18 +332,17 @@ pub const Tab = struct {
         return self;
     }
 
-    /// Builds a tab around an input that already owns its editor, used when a
-    /// serialized group restores file inputs before the tab list is rebuilt.
-    pub fn initFromInput(factory: EditorViewFactory, allocator: Allocator, input: *FileEditorInput) !*Tab {
+    /// On success, the pane takes ownership of both the input and the mounted editor.
+    pub fn initFromInput(factory: EditorViewFactory, allocator: Allocator, input: *FileEditorInput, editor: *Editor) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
 
-        const view = try factory(allocator, input.editor);
+        const view = try factory(allocator, editor);
         errdefer view.deinit();
 
         self.* = .{
             .allocator = allocator,
-            .editor = input.editor,
+            .editor = editor,
             .view = view,
             .file_input = input,
             .input = &input.base,
@@ -451,7 +355,7 @@ pub const Tab = struct {
     pub fn initResourceFromInput(factory: EditorViewFactory, allocator: Allocator, input: *TextResourceEditorInput, width: usize, height: usize) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const editor = try editor_all.createViewFromDocument(input.resolve(), width, height, .{ .reserve_scrollbar = true });
+        const editor = try Editor.createViewFromDocument(input.resolve(), width, height, .{ .reserve_scrollbar = true });
         errdefer {
             const editor_allocator = editor.allocator;
             editor.deinit();
@@ -478,7 +382,7 @@ pub const Tab = struct {
     pub fn initRegisteredPane(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, width: usize, height: usize, path: []const u8, hide_status: bool, pane: ?RegisteredPane) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const editor = try editor_all.createFromText(allocator, io, "", path, width, height);
+        const editor = try Editor.createFromText(allocator, io, "", path, width, height);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -518,7 +422,7 @@ pub const Tab = struct {
     pub fn initMultiDiff(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, pane: MultiDiffControl) !*Tab {
         const self = try allocator.create(Tab);
         errdefer allocator.destroy(self);
-        const editor = try editor_all.createFromText(allocator, io, "", "Multi Diff Editor", 1, 1);
+        const editor = try Editor.createFromText(allocator, io, "", "Multi Diff Editor", 1, 1);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -587,58 +491,6 @@ pub const Tab = struct {
         return .{ .group = group, .resource = resource, .state = try diff.computeEditorViewState(allocator) };
     }
 
-    fn codeLensColors(palette: ?*const theme_colors_mod.ThemeColors) @import("../../../../editor/contrib/codelens/browser/codelensWidget.zig").Colors {
-        const colors = palette orelse return .{};
-        return .{ .foreground = colors.color("editorCodeLens.foreground", .{ 130, 130, 130 }), .hover = colors.color("editorLink.activeForeground", .{ 82, 170, 255 }) };
-    }
-
-    pub fn attachCodeLensServices(self: *Tab, features: *LanguageFeaturesService, cache: *@import("../../../../editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache, commands: @import("../../../../editor/contrib/codelens/browser/codelensWidget.zig").CommandHost, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        const services: CodeLensServices = .{ .features = features, .cache = cache, .commands = commands, .window = window };
-        self.code_lens_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachCodeLensServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachCodeLensServices(services) catch {};
-    }
-
-    pub fn attachInlayHintsServices(self: *Tab, services: InlayHintsServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.inlay_hints_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachInlayHintsServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachInlayHintsServices(services) catch {};
-    }
-
-    pub fn attachSemanticTokensServices(self: *Tab, services: SemanticTokensServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.semantic_tokens_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachSemanticTokensServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachSemanticTokensServices(services) catch {};
-    }
-
-    pub fn attachRenameServices(self: *Tab, services: RenameServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.rename_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachRenameServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachRenameServices(services) catch {};
-    }
-
-    pub fn attachCodeActionServices(self: *Tab, services: CodeActionServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.code_action_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachCodeActionServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachCodeActionServices(services) catch {};
-    }
-
-    pub fn attachCommandHost(self: *Tab, commands: @import("../../../../editor/common/languages.zig").CommandHost) void {
-        self.command_host = commands;
-        if (self.controllers) |controllers| controllers.setCommands(commands);
-        if (self.original_controllers) |controllers| controllers.setCommands(commands);
-    }
-
     pub fn attachStickyDefinitionHost(self: *Tab, host: StickyDefinitionHost) void {
         if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_definition_host = host;
@@ -649,44 +501,6 @@ pub const Tab = struct {
         if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
         self.sticky_menu_services = services;
         if (self.controllers) |controllers| controllers.attachStickyMenuServices(services);
-    }
-
-    pub fn attachHoverServices(
-        self: *Tab,
-        opener: MarkerHoverParticipantOpener,
-        menus: MarkerHoverMenuServices,
-        clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
-        keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
-        keybinding_context: ?*anyopaque,
-    ) void {
-        self.hover_opener = opener;
-        self.hover_menus = menus;
-        self.hover_clipboard = clipboard;
-        self.hover_keybinding_label = keybinding_label;
-        self.hover_keybinding_context = keybinding_context;
-        if (self.controllers) |controllers| controllers.attachHoverServices(opener, menus, clipboard, keybinding_label, keybinding_context);
-        if (self.original_controllers) |controllers| controllers.attachHoverServices(opener, menus, clipboard, keybinding_label, keybinding_context);
-    }
-
-    pub fn attachMarkerNavigationServices(self: *Tab, services: MarkerNavigationServices) void {
-        if (self.hasCustomControl() or self.image_preview != null or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.marker_navigation_services = services;
-        self.ensureControllers() catch return;
-        if (self.controllers) |controllers| controllers.attachMarkerNavigationServices(services) catch {};
-        if (self.original_controllers) |controllers| controllers.attachMarkerNavigationServices(services) catch {};
-    }
-
-    pub fn detachCodeLensServices(self: *Tab) void {
-        if (self.controllers) |controllers| controllers.detachCodeLensServices();
-        if (self.original_controllers) |controllers| controllers.detachCodeLensServices();
-        self.code_lens_services = null;
-    }
-
-    pub fn attachDiffBreadcrumbs(self: *Tab, features: *LanguageFeaturesService, models: *@import("../../../../editor/contrib/documentSymbols/browser/outlineModel.zig").OutlineModelService) void {
-        const diff = self.diff orelse return;
-        if (diff.widget.breadcrumbs_factory != null) return;
-        const factory = @import("../../../../editor/contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(self.allocator, features.interface(), models) catch return;
-        diff.widget.attachBreadcrumbs(factory) catch {};
     }
 
     pub fn detachDiffBreadcrumbs(self: *Tab) void {
@@ -722,34 +536,16 @@ pub const Tab = struct {
     fn createControllers(self: *Tab, control: *Editor, view: *View) !*Controllers {
         const controllers = try Controllers.init(self.allocator, control, view);
         errdefer controllers.deinit();
-        try controllers.attachWidgets();
         if (self.window) |window| controllers.attachWindow(window);
-        if (self.code_lens_services) |services| try controllers.attachCodeLensServices(services);
-        if (self.code_action_services) |services| try controllers.attachCodeActionServices(services);
-        if (self.rename_services) |services| try controllers.attachRenameServices(services);
-        if (self.semantic_tokens_services) |services| try controllers.attachSemanticTokensServices(services);
-        if (self.inlay_hints_services) |services| try controllers.attachInlayHintsServices(services);
-        if (self.hover_opener) |opener| if (self.hover_menus) |menus| controllers.attachHoverServices(opener, menus, self.hover_clipboard, self.hover_keybinding_label, self.hover_keybinding_context);
         if (self.sticky_menu_services) |services| controllers.attachStickyMenuServices(services);
         if (self.sticky_definition_host) |host| controllers.attachStickyDefinitionHost(host);
-        if (self.marker_navigation_services) |services| try controllers.attachMarkerNavigationServices(services);
         return controllers;
     }
 
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, is_pasting: *bool, now_ms: i64, fallback: ?ui.KeyEvent) !bool {
         try self.ensureControllers();
-        const controllers = self.controllers orelse return false;
-        return editor_input_actions.handleKeyEvent(
-            self.view.interface(),
-            controllers.hover,
-            controllers.word_highlighter,
-            controllers.suggest,
-            self.editor,
-            event,
-            is_pasting,
-            now_ms,
-            fallback,
-        );
+        if (self.controllers == null) return false;
+        return editor_input_dispatch.handleViewKey(self.editor, self.view, event, is_pasting, now_ms, fallback);
     }
 
     pub fn setThemeColors(self: *Tab, palette: ?*const @import("../../themeColors.zig").ThemeColors) void {
@@ -762,8 +558,6 @@ pub const Tab = struct {
         } else if (self.diff) |diff| {
             diff.setThemeColors(palette);
         } else self.view.setThemeColors(if (palette) |value| value.interface() else null);
-        if (self.controllers) |controllers| controllers.setThemeColors(palette);
-        if (self.original_controllers) |controllers| controllers.setThemeColors(palette);
     }
 
     pub fn refresh(self: *Tab) !void {
@@ -799,12 +593,12 @@ pub const Tab = struct {
         return 2;
     }
 
-    pub fn workingCopyAt(self: *Tab, index: usize) ?*Editor {
+    pub fn workingCopyAt(self: *Tab, index: usize) ?*@import("../../../../editor/common/services/editorDocument.zig").EditorDocument {
         if (self.multi_diff) |multi| {
             if (index / 2 >= multi.vtable.count(multi.context)) return null;
             const entry = multi.vtable.entry(multi.context, index / 2);
             const side = (if (index % 2 == 0) entry.original else entry.modified) orelse return null;
-            return if (side.fileInput()) |input| input.editor else null;
+            return if (side.fileInput()) |input| input.document else null;
         }
         if (self.diff) |diff| {
             const side = switch (index) {
@@ -813,9 +607,9 @@ pub const Tab = struct {
                 else => return null,
             };
             const input = side.fileInput() orelse return null;
-            return input.editor;
+            return input.document;
         }
-        return if (index == 0 and self.file_input != null) self.editor else null;
+        return if (index == 0 and self.file_input != null) self.editor.document else null;
     }
 
     pub fn isDiff(self: *const Tab) bool {
@@ -1020,7 +814,7 @@ pub const Tab = struct {
             const other = if (side == .original) self.controllers else self.original_controllers;
             if (other) |inactive| inactive.hideHovers();
         }
-        return editor_input_actions.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
+        return editor_input_dispatch.handleViewMouse(controllers.editor, view, event);
     }
 
     fn leaveDiffPaneMouse(context: *anyopaque) void {
@@ -1041,8 +835,8 @@ pub const Tab = struct {
 
     pub fn cancelEditorPopups(self: *Tab) void {
         self.hideEditorHovers();
-        if (self.controllers) |controllers| if (controllers.suggest) |suggest| suggest.cancel();
-        if (self.original_controllers) |controllers| if (controllers.suggest) |suggest| suggest.cancel();
+        if (self.controllers) |controllers| if (ViewBinding.input(controllers.editor)) |input| input.cancel_suggestions(controllers.editor);
+        if (self.original_controllers) |controllers| if (ViewBinding.input(controllers.editor)) |input| input.cancel_suggestions(controllers.editor);
     }
 
     pub fn focusTabEdge(self: *Tab, direction: ui.dom.FocusDirection) void {
@@ -1069,7 +863,7 @@ pub const Tab = struct {
         if (diff.widget.handleDeletedSelectionKey(event)) return true;
         self.ensureControllers() catch return diff.handleKey(event);
         const controllers = (if (diff.widget.focused == .original) self.original_controllers else self.controllers) orelse return diff.handleKey(event);
-        _ = editor_input_actions.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &diff.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
+        _ = editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, &diff.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null) catch return false;
         diff.widget.syncScrollAfterInput();
         return true;
     }
@@ -1107,13 +901,6 @@ pub const Tab = struct {
         return self.input;
     }
 
-    /// Points the tab's registry-backed controllers at the workbench service.
-    /// Called when language features are enabled after tabs already exist.
-    pub fn attachLanguageRegistry(self: *Tab, features: *LanguageFeaturesService) void {
-        if (self.controllers) |controllers| controllers.attachLanguageRegistry(features);
-        if (self.original_controllers) |controllers| controllers.attachLanguageRegistry(features);
-    }
-
     /// Lays the editor view out in the group pane. The height is the editor
     /// content height; the tab strip row is owned by the workbench.
     fn layoutImage(self: *Tab, width: usize, height: usize) !void {
@@ -1133,8 +920,8 @@ pub const Tab = struct {
     /// terminal. A diff exposes its modified text control.
     pub fn codeEditorControl(self: *Tab) ?*Editor {
         if (self.hasCustomControl() or self.isImage() or self.terminal_control != null or self.markdown_preview != null) return null;
-        if (self.multi_diff) |multi| return if (multi.widget.activeControl()) |editor| editor.interface().getModifiedEditor() else null;
-        if (self.diff) |diff| return diff.widget.interface().getModifiedEditor();
+        if (self.multi_diff) |multi| return if (multi.widget.activeControl()) |editor| editor.modified_editor else null;
+        if (self.diff) |diff| return diff.widget.modified_editor;
         return self.editor;
     }
 
@@ -1204,10 +991,61 @@ pub const Tab = struct {
         if (self.markdown_preview) |preview| preview.set_async_io(preview.context, io);
     }
 
-    pub const SelectionListener = struct {
-        context: *anyopaque,
-        callback: *const fn (context: *anyopaque, reason: editor_common.EditorPaneSelectionChangeReason) void,
-    };
+    const NavigationPane = @import("../../../services/editor/common/editorService.zig").NavigationPane;
+    pub const SelectionListener = NavigationPane.SelectionListener;
+
+    pub fn navigationPane(self: *Tab) NavigationPane {
+        return .{
+            .context = self,
+            .path = self.editor.path,
+            .top_line = self.editor.topViewLine(),
+            .selection = navigationSelection,
+            .subscribe = subscribeNavigation,
+            .unsubscribe = unsubscribeNavigation,
+            .restore = restoreNavigation,
+            .report_error = navigationError,
+            .focus = focusNavigation,
+        };
+    }
+
+    fn fromNavigation(context: *anyopaque) *Tab {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn navigationSelection(context: *anyopaque, allocator: Allocator, text_only: bool) !?editor_common.IEditorPaneSelection {
+        const self = fromNavigation(context);
+        if (text_only) return self.getTextSelection(allocator);
+        return self.getSelection(allocator);
+    }
+
+    fn subscribeNavigation(context: *anyopaque, selection: SelectionListener, content: NavigationPane.ContentListener) !void {
+        const self = fromNavigation(context);
+        try self.addSelectionListener(selection);
+        self.editor.addWorkingCopyContentListener(content);
+    }
+
+    fn unsubscribeNavigation(context: *anyopaque, selection: SelectionListener, content: NavigationPane.ContentListener) void {
+        const self = fromNavigation(context);
+        self.removeSelectionListener(selection);
+        self.editor.removeWorkingCopyContentListener(content);
+    }
+
+    fn restoreNavigation(context: *anyopaque, options: ?editor_common.EditorOptions, top_line: usize) void {
+        const self = fromNavigation(context);
+        if (options) |value| if (value.selection) |restored| {
+            self.editor.setTextEditorSelectionSource(.PROGRAMMATIC);
+            self.editor.setSelections(&.{restored}) catch {};
+        };
+        _ = self.editor.setTopViewLine(top_line);
+    }
+
+    fn navigationError(context: *anyopaque, err: anyerror) void {
+        fromNavigation(context).editor.setMessage("navigation restore failed: {s}", .{@errorName(err)});
+    }
+
+    fn focusNavigation(context: *anyopaque) void {
+        fromNavigation(context).focusEditor();
+    }
 
     fn onSelectionEvent(context: *anyopaque, event: *const view_events.ViewCursorStateChangedEvent) bool {
         const self: *Tab = @ptrCast(@alignCast(context));
@@ -1225,6 +1063,10 @@ pub const Tab = struct {
 
     pub fn getSelection(self: *Tab, allocator: Allocator) !?editor_common.IEditorPaneSelection {
         if (self.hasCustomControl() or self.isImage()) return null;
+        return self.getTextSelection(allocator);
+    }
+
+    fn getTextSelection(self: *Tab, allocator: Allocator) !?editor_common.IEditorPaneSelection {
         const selections = try self.editor.getSelections();
         defer self.editor.allocator.free(selections);
         if (selections.len == 0) return null;
@@ -1272,7 +1114,6 @@ pub const Tab = struct {
     pub fn deinit(self: *Tab) void {
         if (self.settings_json_renderer) |renderer| renderer.deinit(renderer.context);
         self.settings_json_renderer = null;
-        self.detachCodeLensServices();
         // Disposable.onWillDispose: detach consumers while the code editor's
         // event handlers and its model still exist.
         if (self.on_will_dispose) |*event| {
@@ -1340,6 +1181,8 @@ pub const Tab = struct {
             self.allocator.destroy(self.editor);
             control.release_input(self.input);
         } else if (self.file_input) |input| {
+            self.editor.deinit();
+            self.allocator.destroy(self.editor);
             input.deinit();
         } else if (self.text_resource_input) |input| {
             const allocator = self.editor.allocator;
@@ -1353,101 +1196,6 @@ pub const Tab = struct {
     }
 };
 
-fn requestViewRender(context: ?*anyopaque) void {
-    const view: *View = @ptrCast(@alignCast(context orelse return));
-    view.invalidate();
-}
-
-fn SuggestControllerHostForView(view: *View, commands: ?@import("../../../../editor/common/languages.zig").CommandHost) @import("../../../../editor/contrib/suggest/browser/suggestController.zig").SuggestControllerHost {
-    return .{
-        .context = view,
-        .text_height = viewTextHeight,
-        .visible_row_of = viewVisibleRowOf,
-        .request_frame = viewRequestFrame,
-        .focus_editor = viewFocusEditor,
-        .has_editor_focus = viewHasEditorFocus,
-        .quick_suggestions = viewQuickSuggestions,
-        .quick_suggestions_delay = viewQuickSuggestionsDelay,
-        .suggest_on_trigger_characters = viewSuggestOnTriggerCharacters,
-        .accept_suggestion_on_enter = viewAcceptSuggestionOnEnter,
-        .accept_suggestion_on_commit_character = viewAcceptSuggestionOnCommitCharacter,
-        .suggest_insert_mode_replace = viewSuggestInsertModeReplace,
-        .show_deprecated = viewShowDeprecated,
-        .suggest_filters = viewSuggestFilters,
-        .suggest_selection = viewSuggestSelection,
-        .suggest_show_status_bar = viewSuggestShowStatusBar,
-        .snippet_suggestions = viewSnippetSuggestions,
-        .commands = commands,
-    };
-}
-
-fn viewQuickSuggestions(context: *anyopaque) @import("../../../../editor/common/config/editorOptions.zig").QuickSuggestionsOptions {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.quickSuggestions);
-}
-fn viewQuickSuggestionsDelay(context: *anyopaque) i32 {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.quickSuggestionsDelay);
-}
-fn viewSuggestOnTriggerCharacters(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.suggestOnTriggerCharacters);
-}
-fn viewAcceptSuggestionOnEnter(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.acceptSuggestionOnEnter);
-}
-fn viewAcceptSuggestionOnCommitCharacter(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.acceptSuggestionOnCommitCharacter);
-}
-fn viewSuggestInsertModeReplace(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.suggestInsertModeReplace();
-}
-fn viewShowDeprecated(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.options.get(.showDeprecated);
-}
-fn viewSuggestFilters(context: *anyopaque) @import("../../../../editor/browser/config/terminalEditorConfiguration.zig").SuggestFilters {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.suggestFilters();
-}
-fn viewSuggestSelection(context: *anyopaque) @import("../../../../editor/browser/config/terminalEditorConfiguration.zig").SuggestSelection {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.suggestSelection();
-}
-fn viewSuggestShowStatusBar(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.suggestShowStatusBar();
-}
-fn viewSnippetSuggestions(context: *anyopaque) @import("../../../../editor/common/config/editorOptions.zig").SnippetSuggestions {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.terminal_view_host.snippetSuggestions();
-}
-
-const CodeActionController = @import("../../../../editor/contrib/codeAction/browser/codeActionController.zig").CodeActionController;
-const InlayHintsServices = @import("../../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").Services;
-const InlayHintsController = @import("../../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
-const SemanticTokensServices = @import("../../../../editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").Services;
-const ViewportSemanticTokensContribution = @import("../../../../editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").ViewportSemanticTokensContribution;
-const RenameServices = @import("../../../../editor/contrib/rename/browser/rename.zig").Services;
-const RenameController = @import("../../../../editor/contrib/rename/browser/rename.zig").RenameController;
-const CodeActionServices = @import("../../../../editor/contrib/codeAction/browser/codeActionController.zig").Services;
-const MarkerHoverParticipantOpener = @import("../../../../editor/contrib/hover/browser/markerHoverParticipant.zig").Opener;
-const MarkerHoverMenuServices = @import("../../../../editor/contrib/hover/browser/markerHoverParticipant.zig").MenuServices;
-const MarkerController = @import("../../../../editor/contrib/gotoError/browser/gotoError.zig").MarkerController;
-const MarkerNavigationServices = @import("../../../../editor/contrib/gotoError/browser/gotoError.zig").Services;
-const CodeLensContribution = @import("../../../../editor/contrib/codelens/browser/codelensController.zig").CodeLensContribution;
-const CodeLensServices = struct {
-    features: *LanguageFeaturesService,
-    cache: *@import("../../../../editor/contrib/codelens/browser/codeLensCache.zig").CodeLensCache,
-    commands: @import("../../../../editor/contrib/codelens/browser/codelensWidget.zig").CommandHost,
-    window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-};
-
-/// The per-tab editor contributions. Mirrors the construction order in the
-/// single-editor app so the find/hover/word/suggest behavior is identical.
 pub const StickyMenuServices = struct {
     menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
     commands: @import("../../../../editor/common/languages.zig").CommandHost,
@@ -1463,356 +1211,20 @@ pub const Controllers = struct {
     allocator: Allocator,
     editor: *Editor,
     search_highlight_sink: ModelDecorationSink,
-    hover_sink: ModelDecorationSink,
-    word_sink: ModelDecorationSink,
-
-    find: *FindController,
     view: *View,
-    sticky_host: StickyScrollHost,
-    sticky: ?*StickyScrollController,
-    hover_provider: TuiHoverProvider,
-    hover_providers: [1]languages.HoverProvider,
-    hover_participant: MarkdownHoverParticipant,
-    marker_hover_participant: MarkerHoverParticipant,
-    inlay_hover_participant: InlayHintsHover,
-    participants: [3]hoverTypes.IEditorHoverParticipant,
-    hover: ?*ContentHoverController,
-    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
-    hover_keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
-    hover_keybinding_context: ?*anyopaque = null,
-    commands: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
-    glyph_hover: ?*@import("../../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController,
-    word_highlighter: *WordHighlighterContribution,
-    word_provider: WordBasedCompletionProvider,
-    completion_providers: [2]completion.CompletionItemProvider,
-    completion_count: usize = 1,
-    hover_registration: ?IDisposable = null,
-    suggest: ?*SuggestController,
-    parameter_hints: ?*@import("../../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController,
-    code_lens: ?*CodeLensContribution,
-    code_lens_services: ?CodeLensServices,
-    code_action: ?*CodeActionController,
-    rename: ?*RenameController,
-    viewport_semantic_tokens: ?*ViewportSemanticTokensContribution,
-    inlay_hints: ?*InlayHintsController,
-    code_action_services: ?CodeActionServices,
-    hover_opener: ?MarkerHoverParticipantOpener,
-    hover_menus: ?MarkerHoverMenuServices,
-    marker_navigation_services: ?MarkerNavigationServices,
-    marker_navigation: ?*MarkerController,
-    language_features: ?*LanguageFeaturesService,
-    window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
-    widgets_attached: bool = false,
-
-    /// Applies the palette-derived hover code-block background and the find
-    /// bar theme. Upstream resolves these through CSS variables and the
-    /// workbench theme service; the terminal layer passes the resolved cells.
-    pub fn hideHovers(self: *Controllers) void {
-        if (self.hover) |hover| hover.hideContentHover();
-        if (self.glyph_hover) |glyph| glyph.hideGlyphHover();
-    }
-
-    pub fn setThemeColors(self: *Controllers, palette: ?*const theme_colors_mod.ThemeColors) void {
-        self.marker_hover_participant.setThemeColors(if (palette) |colors| colors.interface() else null);
-        var code_background: ?ui.Color = null;
-        if (palette) |colors| {
-            if (colors.rawColor("textCodeBlock.background")) |raw| {
-                code_background = colors.compositeColor(raw);
-            }
-            var selection_background: ?ui.Color = null;
-            var selection_foreground: ?ui.Color = null;
-            if (colors.rawColor("editor.selectionBackground")) |raw| {
-                selection_background = colors.compositeColor(raw);
-            }
-            if (colors.rawColor("editor.selectionForeground")) |raw| {
-                selection_foreground = colors.compositeColor(raw);
-            }
-            const suggest_theme: @import("../../../../editor/contrib/suggest/browser/suggestWidget.zig").Theme = .{
-                .background = colors.color("editorSuggestWidget.background", .{ 30, 31, 38 }),
-                .foreground = colors.color("editorSuggestWidget.foreground", .{ 220, 220, 220 }),
-                .dim_foreground = colors.color("editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
-                .selected_background = colors.color("editorSuggestWidget.selectedBackground", .{ 58, 62, 82 }),
-                .selected_foreground = colors.color("editorSuggestWidget.selectedForeground", .{ 255, 255, 255 }),
-                .scrollbar_foreground = colors.color("scrollbarSlider.background", .{ 160, 160, 170 }),
-                .border = colors.color("editorSuggestWidget.border", .{ 69, 69, 69 }),
-                .focus_border = colors.color("editorSuggestWidget.focusBorder", .{ 0, 122, 204 }),
-                .selected_icon = colors.color("editorSuggestWidget.selectedIconForeground", .{ 255, 255, 255 }),
-                .status_foreground = colors.color("editorSuggestWidgetStatus.foreground", .{ 204, 204, 204 }),
-                .highlight = colors.color("editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),
-                .focus_highlight = colors.color("editorSuggestWidget.focusHighlightForeground", .{ 140, 142, 150 }),
-            };
-            self.find.setTheme(.{
-                .background = colors.color("editorWidget.background", .{ 45, 45, 55 }),
-                .foreground = colors.color("editorWidget.foreground", .{ 230, 230, 230 }),
-                .dim_foreground = colors.color("input.placeholderForeground", .{ 140, 140, 150 }),
-                .hover_background = colors.color("toolbar.hoverBackground", .{ 72, 72, 92 }),
-                .sash_hover_border = colors.sashHoverBorder(),
-                .input_background = colors.color("input.background", .{ 30, 30, 35 }),
-                .input_foreground = colors.color("input.foreground", .{ 230, 230, 230 }),
-                .placeholder = colors.color("input.placeholderForeground", .{ 140, 140, 150 }),
-                .active_background = colors.color("inputOption.activeBackground", .{ 230, 230, 230 }),
-                .active_foreground = colors.color("inputOption.activeForeground", .{ 45, 45, 55 }),
-                .selection_background = selection_background,
-                .selection_foreground = selection_foreground,
-                .error_foreground = colors.color("errorForeground", .{ 244, 135, 113 }),
-            });
-            if (self.suggest) |suggest| suggest.setTheme(suggest_theme);
-            const hover_theme = theme_colors_mod.ThemeColors.hoverTheme(palette);
-            if (self.hover) |hover| hover.setTheme(hover_theme);
-            if (self.glyph_hover) |glyph| glyph.setTheme(hover_theme, code_background);
-        } else {
-            if (self.hover) |hover| hover.setTheme(.{});
-            if (self.glyph_hover) |glyph| glyph.setTheme(.{}, null);
-            self.find.setTheme(.{});
-        }
-        if (self.hover != null) {
-            self.hover_participant.setCodeBackground(code_background);
-            self.inlay_hover_participant.setCodeBackground(code_background);
-        }
-        if (self.code_lens) |lens| lens.setColors(Tab.codeLensColors(palette));
-        if (self.marker_navigation) |controller| if (controller.widget) |widget| widget.applyTheme();
-    }
 
     pub fn init(allocator: Allocator, editor: *Editor, view: *View) !*Controllers {
         const self = try allocator.create(Controllers);
         errdefer allocator.destroy(self);
-
-        self.allocator = allocator;
-        self.editor = editor;
-        self.sticky = null;
-        self.hover = null;
-        self.glyph_hover = null;
-        self.suggest = null;
-        self.parameter_hints = null;
-        self.code_lens = null;
-        self.code_lens_services = null;
-        self.code_action = null;
-        self.rename = null;
-        self.viewport_semantic_tokens = null;
-        self.inlay_hints = null;
-        self.code_action_services = null;
-        self.hover_opener = null;
-        self.hover_menus = null;
-        self.marker_navigation_services = null;
-        self.marker_navigation = null;
-        self.language_features = editor.language_features;
-        self.window = null;
-        self.hover_registration = null;
-        self.widgets_attached = false;
-
-        self.search_highlight_sink = ModelDecorationSink.incrementalSearch(editor.model);
-        editor.setSearchHighlightSink(.{
-            .context = self.search_highlight_sink.context(),
-            .set = ModelDecorationSink.set,
-        });
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .search_highlight_sink = ModelDecorationSink.incrementalSearch(editor.model) };
+        editor.setSearchHighlightSink(.{ .context = self.search_highlight_sink.context(), .set = ModelDecorationSink.set });
         errdefer editor.setSearchHighlightSink(null);
-        self.find = try FindController.getOrCreate(editor);
-        self.find.widget().layout_context = view;
-        self.find.widget().on_layout = requestViewRender;
-        errdefer {
-            self.find.widget().layout_context = null;
-            self.find.widget().on_layout = null;
-        }
-        editor.setFindController(self.find, FindController.startFromContext);
-        errdefer editor.setFindController(null, null);
-
-        self.view = view;
-        self.sticky_host = @as(*const StickyScrollHost, @ptrCast(@alignCast(view.stickyScrollHost()))).*;
-        self.hover_sink = .{ .model = editor.model, .owner = 4 };
-        self.word_sink = .{ .model = editor.model, .owner = 3 };
-
-        self.word_highlighter = try WordHighlighterContribution.getOrCreate(editor, .{
-            .context = view,
-            .decoration_context = self.word_sink.context(),
-            .has_text_focus = viewHasWordTextFocus,
-            .set_decorations = ModelDecorationSink.set,
-            .request_frame = viewRequestFrame,
-        }, wordHighlightSettings(view));
-        errdefer self.word_highlighter.unbindHost();
-
-        errdefer self.detachDeferredContributions();
-        const ParameterHintsController = @import("../../../../editor/contrib/parameterHints/browser/parameterHints.zig").ParameterHintsController;
-        self.parameter_hints = try ParameterHintsController.getOrCreate(editor, view, if (self.language_features) |features| &features.signature_help_provider else null, self.window);
-        const hints = view.terminal_view_host.options.get(.parameterHints);
-        self.parameter_hints.?.model.configure(hints.enabled, hints.cycle);
-        if (editor.getInstantiatedContribution(StickyScrollController) != null) {
-            try createSticky(self);
-        } else try @import("../../../../editor/contrib/stickyScroll/browser/stickyScrollContribution.zig").register(editor, self, createSticky);
-        if (editor.getInstantiatedContribution(ContentHoverController) != null) {
-            try createHover(self);
-        } else try @import("../../../../editor/contrib/hover/browser/hoverContribution.zig").register(editor, self, createHover);
-        const GlyphHoverController = @import("../../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController;
-        if (editor.getInstantiatedContribution(GlyphHoverController) != null) {
-            try createGlyphHover(self);
-        } else try @import("../../../../editor/contrib/hover/browser/hoverContribution.zig").registerGlyph(editor, self, createGlyphHover);
-        if (editor.getInstantiatedContribution(SuggestController) != null) {
-            try createSuggest(self);
-        } else try SuggestController.registerFactory(editor, self, createSuggest);
-
-        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
-        self.find.applyConfiguration(view.terminal_view_host.options.get(.find));
-        self.find.widget().attachViewZones(editor, view.terminal_view_host, view.viewZones());
-        errdefer self.find.widget().detachViewZones();
-        try view.addConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
-        errdefer view.removeConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
+        errdefer ViewBinding.setView(editor, null) catch {};
+        try ViewBinding.setView(editor, view);
         return self;
     }
-
-    fn createSticky(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.sticky != null) return;
-        const sticky = try StickyScrollController.getOrCreate(self.editor, self.sticky_host.interface());
-        errdefer sticky.unbindHost();
-        self.sticky_host.attach(sticky);
-        if (self.window) |window| sticky.attachWindow(window);
-        if (self.widgets_attached) try self.view.addOverlayWidget(sticky.widget.interface());
-        self.sticky = sticky;
-    }
-
-    fn createHover(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.hover != null) return;
-        const allocator = self.allocator;
-        const editor = self.editor;
-        const view = self.view;
-
-        self.hover_provider = TuiHoverProvider.init(allocator);
-        self.hover_provider.setModel(editor.model);
-        errdefer self.hover_provider.deinit();
-        self.hover_providers = .{self.hover_provider.interface()};
-
-        const features = self.language_features;
-        if (features) |service| {
-            self.hover_registration = service.hover_provider.register(.{ .language = "*" }, self.hover_provider.interface()) catch null;
-        }
-        errdefer {
-            if (self.hover_registration) |registration| registration.dispose();
-            self.hover_registration = null;
-        }
-        self.hover_participant = if (features) |service|
-            MarkdownHoverParticipant.initWithRegistry(allocator, editor.model, &self.hover_providers, &service.hover_provider)
-        else
-            MarkdownHoverParticipant.init(allocator, editor.model, &self.hover_providers);
-        errdefer self.hover_participant.deinit();
-        self.marker_hover_participant = MarkerHoverParticipant.init(
-            allocator,
-            editor.model,
-            editor.marker_decorations,
-        );
-        self.marker_hover_participant.opener = self.hover_opener;
-        self.marker_hover_participant.menus = self.hover_menus;
-        if (self.code_action_services) |services| self.marker_hover_participant.code_actions = .{ .editor = self.editor, .registry = services.registry, .window = services.window };
-        errdefer self.marker_hover_participant.deinit();
-        self.inlay_hover_participant = InlayHintsHover.init(editor);
-        errdefer self.inlay_hover_participant.deinit();
-        self.participants = .{
-            self.marker_hover_participant.interface(),
-            self.hover_participant.interface(),
-            self.inlay_hover_participant.interface(),
-        };
-
-        const settings = hoverSettings(view);
-        self.hover_participant.show_long_line_warning = settings.show_long_line_warning;
-        const hover = try ContentHoverController.getOrCreate(editor, &self.participants, settings, .{
-            .context = view,
-            .decoration_context = self.hover_sink.context(),
-            .text_height = viewTextHeight,
-            .visible_row_of = viewVisibleRowOf,
-            .request_frame = viewRequestFrame,
-            .focus_editor = viewFocusEditor,
-            .set_hover_decoration = setHoverModelDecoration,
-            .clipboard = self.clipboard,
-            .keybinding_label = self.hover_keybinding_label,
-            .keybinding_context = self.hover_keybinding_context,
-            .coordinates = .{
-                .context = view,
-                .model_column_at_view_line_start = viewModelColumnAtViewLineStart,
-            },
-        });
-        errdefer hover.unbindModel();
-        if (self.window) |window| hover.attachWindow(window);
-        if (self.widgets_attached) try view.addContentWidget(hover.widget().contentWidget());
-        self.hover = hover;
-        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
-    }
-
-    fn createGlyphHover(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.glyph_hover != null) return;
-        const GlyphHoverController = @import("../../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController;
-        const glyph = try GlyphHoverController.getOrCreate(self.editor, self.view, hoverSettings(self.view));
-        if (self.window) |window| glyph.attachWindow(window);
-        self.glyph_hover = glyph;
-        self.setThemeColors(if (self.view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
-    }
-
-    fn createSuggest(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.suggest != null) return;
-        const editor = self.editor;
-        const view = self.view;
-        const features = self.language_features;
-
-        self.word_provider = WordBasedCompletionProvider.init();
-        self.completion_providers[0] = self.word_provider.interface();
-        self.completion_count = 1;
-        const suggest_host = SuggestControllerHostForView(view, self.commands);
-        const suggest = try SuggestController.getOrCreate(editor, if (features != null) &.{} else self.completion_providers[0..self.completion_count], suggest_host, if (features) |service| &service.completion_provider else null);
-        errdefer suggest.unbindHost();
-        if (self.window) |window| suggest.attachWindow(window);
-        if (self.widgets_attached) try view.addContentWidget(suggest.widgetInterface());
-        self.suggest = suggest;
-        self.setThemeColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null);
-    }
-
-    pub fn attachInlayHintsServices(self: *Controllers, services: InlayHintsServices) !void {
-        if (self.inlay_hints != null) return;
-        const opts = &self.view.terminal_view_host.options;
-        self.inlay_hints = try InlayHintsController.getOrCreate(self.editor, services, opts.get(.inlayHints));
-        self.inlay_hints.?.configure(opts.get(.inlayHints), opts.get(.multiCursorModifier) != .alt_key);
-    }
-
-    pub fn attachSemanticTokensServices(self: *Controllers, services: SemanticTokensServices) !void {
-        if (self.viewport_semantic_tokens != null) return;
-        self.viewport_semantic_tokens = try ViewportSemanticTokensContribution.getOrCreate(self.editor, services);
-    }
-
-    pub fn attachRenameServices(self: *Controllers, services: RenameServices) !void {
-        if (self.rename != null) return;
-        self.rename = try RenameController.getOrCreate(self.editor, self.view, services);
-    }
-
-    pub fn attachCodeActionServices(self: *Controllers, services: CodeActionServices) !void {
-        if (self.code_action_services != null) return;
-        self.code_action_services = services;
-        errdefer self.code_action_services = null;
-        if (self.editor.getInstantiatedContribution(CodeActionController) != null) {
-            try createCodeAction(self);
-        } else try CodeActionController.registerFactory(self.editor, self, createCodeAction);
-        if (self.hover != null) self.marker_hover_participant.code_actions = .{ .editor = self.editor, .registry = services.registry, .window = services.window };
-    }
-
-    pub fn attachHoverServices(
-        self: *Controllers,
-        opener: MarkerHoverParticipantOpener,
-        menus: MarkerHoverMenuServices,
-        clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
-        keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8,
-        keybinding_context: ?*anyopaque,
-    ) void {
-        self.hover_opener = opener;
-        self.hover_menus = menus;
-        self.clipboard = clipboard;
-        self.hover_keybinding_label = keybinding_label;
-        self.hover_keybinding_context = keybinding_context;
-        if (self.hover) |hover| {
-            hover.setClipboard(clipboard);
-            hover.setKeybindingResolver(keybinding_context, keybinding_label);
-        }
-        if (self.hover != null) {
-            self.marker_hover_participant.opener = opener;
-            self.marker_hover_participant.menus = menus;
-        }
+    pub fn hideHovers(self: *Controllers) void {
+        if (ViewBinding.input(self.editor)) |input| input.hide_hovers(self.editor);
     }
 
     pub fn attachStickyMenuServices(self: *Controllers, services: StickyMenuServices) void {
@@ -1823,185 +1235,14 @@ pub const Controllers = struct {
         self.view.attachStickyDefinition(host.context, host.go, host.has);
     }
 
-    pub fn setCommands(self: *Controllers, commands: @import("../../../../editor/common/languages.zig").CommandHost) void {
-        self.commands = commands;
-        if (self.suggest) |suggest| suggest.setCommands(commands);
-    }
-
-    pub fn attachMarkerNavigationServices(self: *Controllers, services: MarkerNavigationServices) !void {
-        if (self.marker_navigation_services != null) return;
-        self.marker_navigation_services = services;
-        errdefer self.marker_navigation_services = null;
-        if (self.editor.getInstantiatedContribution(MarkerController) != null) {
-            try createMarkerNavigation(self);
-        } else try MarkerController.registerFactory(self.editor, self, createMarkerNavigation);
-    }
-
-    fn createMarkerNavigation(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.marker_navigation != null) return;
-        const services = self.marker_navigation_services orelse return error.MarkerNavigationUnavailable;
-        self.marker_navigation = try MarkerController.getOrCreate(self.editor, self.view, services);
-    }
-
-    fn detachMarkerNavigationServices(self: *Controllers) void {
-        self.editor.unregisterContributionFactory(MarkerController, self);
-        if (self.marker_navigation) |controller| controller.unbind();
-        self.marker_navigation = null;
-        self.marker_navigation_services = null;
-    }
-
-    fn createCodeAction(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.code_action != null) return;
-        const services = self.code_action_services orelse return error.CodeActionServicesUnavailable;
-        self.code_action = try CodeActionController.getOrCreate(self.editor, self.view, services);
-    }
-
-    pub fn detachCodeActionServices(self: *Controllers) void {
-        if (self.hover) |hover| {
-            hover.hideContentHover();
-            self.marker_hover_participant.code_actions = null;
-        }
-        self.editor.unregisterContributionFactory(CodeActionController, self);
-        if (self.code_action) |controller| controller.unbind();
-        self.code_action = null;
-        self.code_action_services = null;
-    }
-
-    pub fn attachCodeLensServices(self: *Controllers, services: CodeLensServices) !void {
-        if (self.code_lens_services != null) return;
-        self.code_lens_services = services;
-        errdefer self.code_lens_services = null;
-        if (self.editor.getInstantiatedContribution(CodeLensContribution) != null) {
-            try createCodeLens(self);
-        } else try CodeLensContribution.registerFactory(self.editor, self, createCodeLens);
-    }
-
-    fn createCodeLens(context: *anyopaque) !void {
-        const self: *Controllers = @ptrCast(@alignCast(context));
-        if (self.code_lens != null) return;
-        const services = self.code_lens_services orelse return error.CodeLensServicesUnavailable;
-        const view = self.view;
-        const lens = try CodeLensContribution.getOrCreate(self.editor, view.terminal_view_host, view.viewZones(), services.features.interface(), services.cache, services.commands, services.window);
-        lens.setColors(Tab.codeLensColors(if (view.themeColors()) |theme| theme_colors_mod.ThemeColors.fromInterface(theme) else null));
-        self.code_lens = lens;
-    }
-
-    pub fn detachCodeLensServices(self: *Controllers) void {
-        self.editor.unregisterContributionFactory(CodeLensContribution, self);
-        if (self.code_lens) |lens| lens.unbindView();
-        self.code_lens = null;
-        self.code_lens_services = null;
-    }
-
-    pub fn attachWidgets(self: *Controllers) !void {
-        const find = self.find.widget().interface();
-        if (self.sticky) |controller| try self.view.addOverlayWidget(controller.widget.interface());
-        errdefer if (self.sticky) |controller| {
-            const widget = controller.widget.interface();
-            self.view.removeOverlayWidget(widget.get_id(widget.context)) catch {};
-        };
-        try self.view.addOverlayWidget(find);
-        errdefer self.view.removeOverlayWidget(find.get_id(find.context)) catch {};
-        if (self.hover) |controller| try self.view.addContentWidget(controller.widget().contentWidget());
-        errdefer if (self.hover) |controller| {
-            const widget = controller.widget().contentWidget();
-            self.view.removeContentWidget(widget.get_id(widget.context)) catch {};
-        };
-        if (self.suggest) |controller| try self.view.addContentWidget(controller.widgetInterface());
-        self.widgets_attached = true;
-    }
-
-    pub fn attachLanguageRegistry(self: *Controllers, features: *LanguageFeaturesService) void {
-        self.language_features = features;
-        if (self.parameter_hints) |hints| hints.bindRegistry(&features.signature_help_provider) catch {};
-        if (self.hover != null) {
-            self.hover_participant.registry = &features.hover_provider;
-            self.marker_hover_participant.marker_decorations = self.view.editor.marker_decorations;
-            if (self.hover_registration == null) {
-                self.hover_registration = features.hover_provider.register(.{ .language = "*" }, self.hover_provider.interface()) catch null;
-            }
-        }
-        if (self.suggest) |suggest| suggest.model.registry = &features.completion_provider;
-    }
-
     fn attachWindow(self: *Controllers, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
-        self.window = window;
-        self.find.attachWindow(window);
-        self.word_highlighter.attachWindow(window);
-        if (self.parameter_hints) |hints| hints.attachWindow(window);
-        if (self.hover) |hover| hover.attachWindow(window);
-        if (self.glyph_hover) |glyph| glyph.attachWindow(window);
-        if (self.sticky) |sticky| sticky.attachWindow(window);
-        if (self.suggest) |suggest| suggest.attachWindow(window);
         self.editor.attachContributionWindow(window);
     }
 
-    fn detachDeferredContributions(self: *Controllers) void {
-        if (self.parameter_hints) |hints| hints.unbind();
-        self.parameter_hints = null;
-        self.editor.unregisterContributionFactory(StickyScrollController, self);
-        self.editor.unregisterContributionFactory(ContentHoverController, self);
-        self.editor.unregisterContributionFactory(@import("../../../../editor/contrib/hover/browser/glyphHoverController.zig").GlyphHoverController, self);
-        if (self.glyph_hover) |glyph| glyph.unbindHost();
-        self.glyph_hover = null;
-        self.editor.unregisterContributionFactory(SuggestController, self);
-        if (self.sticky) |sticky| {
-            if (self.widgets_attached) {
-                const widget = sticky.widget.interface();
-                self.view.removeOverlayWidget(widget.get_id(widget.context)) catch {};
-            }
-            sticky.unbindHost();
-            self.sticky = null;
-        }
-        if (self.hover) |hover| {
-            if (self.widgets_attached) {
-                const widget = hover.widget().contentWidget();
-                self.view.removeContentWidget(widget.get_id(widget.context)) catch {};
-            }
-            hover.unbindModel();
-            if (self.hover_registration) |registration| registration.dispose();
-            self.hover_registration = null;
-            self.marker_hover_participant.deinit();
-            self.inlay_hover_participant.deinit();
-            self.hover_participant.deinit();
-            self.hover_provider.deinit();
-            self.hover = null;
-        }
-        if (self.suggest) |suggest| {
-            if (self.widgets_attached) {
-                const widget = suggest.widgetInterface();
-                self.view.removeContentWidget(widget.get_id(widget.context)) catch {};
-            }
-            suggest.unbindHost();
-            self.suggest = null;
-        }
-    }
-
     pub fn deinit(self: *Controllers) void {
-        if (self.inlay_hints) |controller| controller.unbind();
-        self.inlay_hints = null;
-        if (self.viewport_semantic_tokens) |contribution| contribution.unbind();
-        self.viewport_semantic_tokens = null;
-        if (self.rename) |rename| rename.unbind();
-        self.rename = null;
-        self.detachCodeActionServices();
-        self.detachMarkerNavigationServices();
-        self.detachCodeLensServices();
-        self.find.widget().detachViewZones();
-        if (self.widgets_attached) {
-            const find = self.find.widget().interface();
-            self.view.removeOverlayWidget(find.get_id(find.context)) catch {};
-        }
-        self.editor.setFindController(null, null);
-        self.find.widget().layout_context = null;
-        self.find.widget().on_layout = null;
-        self.detachDeferredContributions();
-        self.word_highlighter.unbindHost();
+        ViewBinding.setView(self.editor, null) catch {};
         // The sink context points at this controller; detach before it dies.
         self.editor.setSearchHighlightSink(null);
-        self.view.removeConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
         self.allocator.destroy(self);
     }
 };
@@ -2019,11 +1260,9 @@ pub const MultiDiffBindingServices = struct {
         errdefer allocator.destroy(self);
         const original = try Controllers.init(allocator, widget.original_editor, widget.original_view);
         errdefer original.deinit();
-        try original.attachWidgets();
         original.attachWindow(window);
         const modified = try Controllers.init(allocator, widget.modified_editor, widget.modified_view);
         errdefer modified.deinit();
-        try modified.attachWidgets();
         modified.attachWindow(window);
         self.* = .{ .allocator = allocator, .widget = widget, .original = original, .modified = modified };
         return self.interface();
@@ -2033,15 +1272,13 @@ pub const MultiDiffBindingServices = struct {
             .context = self,
             .handle_key = handleKey,
             .mouse_target = .{ .context = self, .dispatch = handleMouse, .leave = leaveMouse },
-            .set_theme = setTheme,
-            .attach_language = attachLanguage,
             .dispose = dispose,
         };
     }
     fn handleKey(context: *anyopaque, event: *ui.KeyEvent) !bool {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
         const controllers = if (self.widget.focused == .original) self.original else self.modified;
-        _ = try editor_input_actions.handleKeyEvent(controllers.view.interface(), controllers.hover, controllers.word_highlighter, controllers.suggest, controllers.editor, event, &self.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
+        _ = try editor_input_dispatch.handleViewKey(controllers.editor, controllers.view, event, &self.widget.is_pasting, time_compat.milliTimestamp(controllers.editor.clockIo()), null);
         return true;
     }
     fn handleMouse(context: *anyopaque, side: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, view: *View, event: *ui.MouseEvent) !bool {
@@ -2049,57 +1286,12 @@ pub const MultiDiffBindingServices = struct {
         const controllers = if (side == .original) self.original else self.modified;
         const other = if (side == .original) self.modified else self.original;
         if (event.kind == .move) other.hideHovers();
-        return editor_input_actions.handleMouseEvent(view, controllers.hover, controllers.suggest, controllers.editor, event);
+        return editor_input_dispatch.handleViewMouse(controllers.editor, view, event);
     }
     fn leaveMouse(context: *anyopaque) void {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
         self.original.hideHovers();
         self.modified.hideHovers();
-    }
-    fn setTheme(context: *anyopaque, theme: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
-        const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
-        const palette = if (theme) |value| theme_colors_mod.ThemeColors.fromInterface(value) else null;
-        self.original.setThemeColors(palette);
-        self.modified.setThemeColors(palette);
-    }
-    fn attachLanguage(context: *anyopaque, host_ptr: *const anyopaque) void {
-        const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
-        const host: *const @import("../../../../editor/contrib/editorLanguageServices.zig").LanguageServices = @ptrCast(@alignCast(host_ptr));
-        self.original.attachLanguageRegistry(host.features);
-        self.modified.attachLanguageRegistry(host.features);
-        if (host.commands) |commands| {
-            self.original.setCommands(commands);
-            self.modified.setCommands(commands);
-        }
-        if (host.opener) |opener| if (host.hover_menus) |menus| {
-            self.original.attachHoverServices(opener, menus, host.clipboard, host.keybinding_label, host.keybinding_context);
-            self.modified.attachHoverServices(opener, menus, host.clipboard, host.keybinding_label, host.keybinding_context);
-        };
-        if (host.marker_navigation) |services| {
-            self.original.attachMarkerNavigationServices(services) catch {};
-            self.modified.attachMarkerNavigationServices(services) catch {};
-        }
-        if (host.inlay_hints) |services| {
-            self.original.attachInlayHintsServices(services) catch {};
-            self.modified.attachInlayHintsServices(services) catch {};
-        }
-        if (host.semantic_tokens) |services| {
-            self.original.attachSemanticTokensServices(services) catch {};
-            self.modified.attachSemanticTokensServices(services) catch {};
-        }
-        if (host.rename) |services| {
-            self.original.attachRenameServices(services) catch {};
-            self.modified.attachRenameServices(services) catch {};
-        }
-        if (host.code_actions) |services| {
-            self.original.attachCodeActionServices(services) catch {};
-            self.modified.attachCodeActionServices(services) catch {};
-        }
-        const cache = host.cache orelse return;
-        const commands = host.commands orelse return;
-        const services: CodeLensServices = .{ .features = host.features, .cache = cache, .commands = commands, .window = host.window };
-        self.original.attachCodeLensServices(services) catch {};
-        self.modified.attachCodeLensServices(services) catch {};
     }
     fn dispose(context: *anyopaque) void {
         const self: *MultiDiffBindingServices = @ptrCast(@alignCast(context));
@@ -2108,95 +1300,3 @@ pub const MultiDiffBindingServices = struct {
         self.allocator.destroy(self);
     }
 };
-
-fn onConfigurationChanged(context: *anyopaque, event: @import("../../../../editor/common/config/editorOptions.zig").ConfigurationChangedEvent) void {
-    const self: *Controllers = @ptrCast(@alignCast(context));
-    if (event.hasChanged(.inlayHints) or event.hasChanged(.multiCursorModifier)) if (self.inlay_hints) |controller| {
-        const opts = &self.view.terminal_view_host.options;
-        controller.configure(opts.get(.inlayHints), opts.get(.multiCursorModifier) != .alt_key);
-    };
-    if (event.hasChanged(.parameterHints)) if (self.parameter_hints) |hints| {
-        const settings = self.view.terminal_view_host.options.get(.parameterHints);
-        hints.model.configure(settings.enabled, settings.cycle);
-    };
-    if (event.hasChanged(.find)) self.find.applyConfiguration(self.view.terminal_view_host.options.get(.find));
-    if (event.hasChanged(.occurrencesHighlight) or event.hasChanged(.occurrencesHighlightDelay) or event.hasChanged(.occurrencesHighlightFromAllProviders)) self.word_highlighter.applyConfiguration(wordHighlightSettings(self.view));
-    if (event.hasChanged(.hover) or event.hasChanged(.multiCursorModifier)) {
-        const settings = hoverSettings(self.view);
-        if (self.hover) |hover| {
-            self.hover_participant.show_long_line_warning = settings.show_long_line_warning;
-            hover.updateSettings(settings);
-        }
-        if (self.glyph_hover) |glyph| glyph.applySettings(settings);
-    }
-    if (event.hasChanged(.lightbulb)) if (self.code_action) |controller| controller.updateSettings();
-    if (self.sticky) |sticky| sticky.onConfigurationChanged();
-}
-
-fn hoverSettings(view: *View) @import("../../../../editor/contrib/hover/browser/contentHoverController.zig").HoverSettings {
-    const options = &view.terminal_view_host.options;
-    const hover = options.get(.hover);
-    return .{
-        .enabled = hover.enabled,
-        .sticky = hover.sticky,
-        .delay = @intCast(hover.delay),
-        .hiding_delay = @intCast(hover.hiding_delay),
-        .multi_cursor_modifier = switch (options.get(.multiCursorModifier)) {
-            .alt_key => .alt,
-            .ctrl_key => .ctrl,
-            .meta_key => .meta,
-        },
-        .above = hover.above,
-        .show_long_line_warning = hover.show_long_line_warning,
-    };
-}
-
-fn wordHighlightSettings(view: *View) @import("../../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSettings {
-    const options = &view.terminal_view_host.options;
-    return .{ .occurrences_highlight = options.get(.occurrencesHighlight), .delay_ms = @intCast(options.get(.occurrencesHighlightDelay)), .merge_providers = options.get(.occurrencesHighlightFromAllProviders) };
-}
-
-fn viewTextHeight(context: *anyopaque) usize {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.editor.textHeight();
-}
-
-fn viewVisibleRowOf(context: *anyopaque, position: Position) ?usize {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.visibleRowOf(position);
-}
-
-fn viewRequestFrame(_: *anyopaque) void {}
-
-fn viewFocusEditor(context: *anyopaque) void {
-    const view: *View = @ptrCast(@alignCast(context));
-    view.focusEditor();
-}
-
-fn viewHasWordTextFocus(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.isFocused() and view.hasEditorFocus();
-}
-
-fn viewHasEditorFocus(context: *anyopaque) bool {
-    const view: *View = @ptrCast(@alignCast(context));
-    return view.hasEditorFocus();
-}
-
-fn setHoverModelDecoration(context: *anyopaque, range: ?Range) void {
-    if (range) |value| {
-        const decorations = [_]editorBrowser.Decoration{
-            .{ .range = value, .kind = .hover_highlight },
-        };
-        ModelDecorationSink.set(context, &decorations);
-    } else {
-        ModelDecorationSink.set(context, &.{});
-    }
-}
-
-fn viewModelColumnAtViewLineStart(context: *anyopaque, position: Position) usize {
-    const view: *View = @ptrCast(@alignCast(context));
-    const view_position = view.editor.viewPositionOfModelPosition(position);
-    const data = view.editor.viewLineData(view_position.lineNumber) catch return 1;
-    return view.editor.modelColumnOfViewPosition(view_position.lineNumber, data.minColumn);
-}

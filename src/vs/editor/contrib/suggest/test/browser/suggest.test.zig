@@ -3,6 +3,7 @@
 
 // The test root injects the real terminal View; the tests keep their
 // upstream contribution path and all existing rendering assertions.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 pub fn Tests(comptime ViewType: type) type {
     return struct {
@@ -204,7 +205,6 @@ pub fn Tests(comptime ViewType: type) type {
         const Range = @import("../../../../common/core/range.zig").Range;
         const Selection = @import("../../../../common/core/selection.zig").Selection;
         const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
-        const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 
         const StaticProvider = struct {
             items: []const completion.CompletionItem,
@@ -218,12 +218,12 @@ pub fn Tests(comptime ViewType: type) type {
                 };
             }
 
-            fn provide(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+            fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
                 const self: *StaticProvider = @ptrCast(@alignCast(context));
                 return .{ .items = self.items };
             }
 
-            fn resolve(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, item: completion.CompletionItem) anyerror!completion.CompletionItem {
+            fn resolve(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, item: completion.CompletionItem) anyerror!completion.CompletionItem {
                 const self: *StaticProvider = @ptrCast(@alignCast(context));
                 var result = item;
                 result.documentation = self.documentation;
@@ -293,10 +293,10 @@ pub fn Tests(comptime ViewType: type) type {
                 fn interface(self: *@This()) completion.CompletionItemProvider {
                     return .{ .context = self, .provide_completion_items = provide, .provide_completion_items_deferred = deferred };
                 }
-                fn provide(_: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                fn provide(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
                     return .{ .items = &immediate };
                 }
-                fn deferred(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!?completion.CompletionRequest {
+                fn deferred(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!?completion.CompletionRequest {
                     return .{
                         .context = context,
                         .on_complete = onComplete,
@@ -515,11 +515,11 @@ pub fn Tests(comptime ViewType: type) type {
                     };
                 }
 
-                fn provide(_: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                fn provide(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
                     return .{};
                 }
 
-                fn deferred(context: *anyopaque, session_allocator: std.mem.Allocator, _: *TextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!?completion.CompletionRequest {
+                fn deferred(context: *anyopaque, session_allocator: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!?completion.CompletionRequest {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     const state = try session_allocator.create(DeferredState);
                     state.* = .{ .ready_at = self.ready_at, .items = self.items, .task = .{ .queue = self.queue, .context = state, .run = DeferredState.run } };
@@ -771,7 +771,7 @@ pub fn Tests(comptime ViewType: type) type {
 
             const Capture = struct {
                 seen: ?u8 = null,
-                fn provide(context: *anyopaque, _: std.mem.Allocator, _: *@import("../../../../common/model/textModel.zig").TextModel, _: Position, trigger: completion_mod.CompletionContext, _: @import("../../../../../base/common/cancellation.zig").CancellationToken) anyerror!completion_mod.CompletionList {
+                fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, trigger: completion_mod.CompletionContext, _: @import("../../../../../base/common/cancellation.zig").CancellationToken) anyerror!completion_mod.CompletionList {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     if (trigger.trigger_character) |text| {
                         if (text.len == 1) self.seen = text[0];

@@ -23,15 +23,15 @@ pub const MoveCaretRightAction = struct {
     }
 };
 
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = editor_extensions.EditorCommand;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const ICommand = @import("../../../common/editorCommon.zig").ICommand;
 const MoveCaretCommand = @import("moveCaretCommand.zig").MoveCaretCommand;
 
-fn move(comptime left: bool) fn (*Editor) anyerror!void {
+fn move(comptime left: bool) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             const selections = try editor.getSelections();
             defer editor.allocator.free(selections);
             const commands = try editor.allocator.alloc(MoveCaretCommand, selections.len);

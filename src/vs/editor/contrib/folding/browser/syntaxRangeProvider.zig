@@ -122,12 +122,12 @@ pub const SyntaxRangeProvider = struct {
         for (providers, self.pending, 0..) |provider, *pending, rank| {
             pending.* = .{ .owner = self, .rank = rank };
             if (provider.request_folding_ranges) |request| {
-                pending.disposable = request(provider.context, a, self.model, .{ .context = pending, .complete = Pending.ready }) catch {
+                pending.disposable = request(provider.context, a, self.model.interface(), .{ .context = pending, .complete = Pending.ready }) catch {
                     self.remaining -= 1;
                     continue;
                 };
             } else {
-                const result = provider.provide_folding_ranges(provider.context, a, self.model, .None) catch null;
+                const result = provider.provide_folding_ranges(provider.context, a, self.model.interface(), .None) catch null;
                 if (result) |ranges| self.collect(ranges, rank) catch {};
                 self.remaining -= 1;
             }

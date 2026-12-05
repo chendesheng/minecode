@@ -90,7 +90,7 @@ pub const InlayHintsFragments = struct {
     }
     pub fn start(self: *InlayHintsFragments) void {
         for (self.slots) |*slot| {
-            const request = slot.provider.request_inlay_hints(slot.provider.context, self.arena.allocator(), self.model, self.range, .{ .context = slot, .complete = Slot.ready }) catch |err| {
+            const request = slot.provider.request_inlay_hints(slot.provider.context, self.arena.allocator(), self.model.interface(), self.range, .{ .context = slot, .complete = Slot.ready }) catch |err| {
                 Slot.ready(slot, err);
                 continue;
             };

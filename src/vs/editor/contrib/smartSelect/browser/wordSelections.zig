@@ -3,13 +3,13 @@
 // The provider allocates its result with the caller's allocator; the
 // `provideSelectionRanges` helper in `smartSelect.zig` gives it a temporary
 // arena.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
-const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const languages = @import("../../../common/languages.zig");
 const SelectionRange = languages.SelectionRange;
 const SelectionRangeProvider = languages.SelectionRangeProvider;
@@ -32,7 +32,7 @@ pub const WordSelectionRangeProvider = struct {
     fn provide(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         token: CancellationToken,
     ) anyerror![]const []const SelectionRange {
@@ -43,7 +43,7 @@ pub const WordSelectionRangeProvider = struct {
     pub fn provideSelectionRanges(
         self: *WordSelectionRangeProvider,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         positions: []const Position,
         token: CancellationToken,
     ) anyerror![]const []const SelectionRange {
@@ -75,7 +75,7 @@ pub const WordSelectionRangeProvider = struct {
     fn addInWordRanges(
         self: *WordSelectionRangeProvider,
         bucket: *ArrayList(SelectionRange),
-        model: *TextModel,
+        model: ITextModel,
         pos: Position,
     ) !void {
         _ = self;
@@ -134,7 +134,7 @@ pub const WordSelectionRangeProvider = struct {
     fn addWordRanges(
         self: *WordSelectionRangeProvider,
         bucket: *ArrayList(SelectionRange),
-        model: *TextModel,
+        model: ITextModel,
         pos: Position,
     ) !void {
         _ = self;
@@ -153,7 +153,7 @@ pub const WordSelectionRangeProvider = struct {
     fn addWhitespaceLine(
         self: *WordSelectionRangeProvider,
         bucket: *ArrayList(SelectionRange),
-        model: *TextModel,
+        model: ITextModel,
         pos: Position,
     ) !void {
         _ = self;
@@ -181,7 +181,7 @@ test "WordSelectionRangeProvider: in-word camelCase ranges" {
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const positions = [_]Position{Position.init(1, 2)};
-    const buckets = try provider.provideSelectionRanges(arena_state.allocator(), ctx.model, &positions, CancellationToken.None);
+    const buckets = try provider.provideSelectionRanges(arena_state.allocator(), ctx.model.interface(), &positions, CancellationToken.None);
     const ranges = buckets[0];
 
     try std.testing.expectEqual(@as(usize, 3), ranges.len);

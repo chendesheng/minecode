@@ -6,9 +6,9 @@
 // core still knows only the generic built-in extension and key-input contracts.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const IDisposable = @import("../../../api/common/extensionApi.zig").IDisposable;
-const BuiltinExtensionHost = @import("../../../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
-const helix_extension = @import("./helixExtension.zig");
+const IDisposable = @import("../../../vs/workbench/api/common/extensionApi.zig").IDisposable;
+const BuiltinExtensionHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+const helix_extension = @import("helixExtension.zig");
 
 pub const EnableListener = struct {
     context: *anyopaque,

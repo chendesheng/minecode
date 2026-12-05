@@ -16,7 +16,7 @@
 
 const ui = @import("ui");
 const std = @import("std");
-const diff_model = @import("widget/diffEditor/diffEditorViewModel.zig");
+const legacy_diff = @import("../common/diff/legacyLinesDiffComputer.zig");
 const LegacyLineChange = @import("../common/diff/legacyLinesDiffComputer.zig").LineChange;
 const Position = @import("../common/core/position.zig").Position;
 const Range = @import("../common/core/range.zig").Range;
@@ -25,11 +25,11 @@ pub const DiffComputationResult = struct {
     identical: bool,
     quit_early: bool,
     /// Borrowed real detailed mappings; valid until the next diff update.
-    changes2: []const diff_model.DiffMapping,
+    changes2: []const legacy_diff.DiffMapping,
 
     /// The legacy shape is owned by the caller, including charChanges.
     pub fn getLineChanges(self: DiffComputationResult, allocator: std.mem.Allocator) ![]LegacyLineChange {
-        return diff_model.DiffEditorViewModel.toLegacyLineChanges(allocator, self.changes2);
+        return legacy_diff.toLegacyLineChanges(allocator, self.changes2);
     }
 };
 
@@ -43,9 +43,306 @@ pub const EditorOverlayHost = struct {
     invalidate: *const fn (*anyopaque) void,
 };
 
+pub const TextEdit = struct {
+    range: Range,
+    text: []const u8,
+};
+
+pub const AppliedTextEdit = struct {
+    start: Position,
+    end: Position,
+};
+
+pub const ScrollDirection = enum { up, down };
+
+pub const ScrollUnit = enum {
+    line,
+    wrapped_line,
+    page,
+    half_page,
+    editor,
+};
+
+/// Code editor contract shared by editor commands, services and diff controls.
+pub const ICodeEditor = struct {
+    allocator: std.mem.Allocator,
+    context: *anyopaque,
+    vtable: *const VTable,
+    const TextModel = @import("../common/model/textModel.zig").TextModel;
+    const Selection = @import("../common/core/selection.zig").Selection;
+
+    pub const VTable = struct {
+        get_contribution: *const fn (*anyopaque, []const u8, bool) ?*anyopaque,
+        get_context_key: *const fn (*anyopaque, []const u8) ?@import("../../platform/contextkey/common/contextkey.zig").ContextKeyValue,
+        is_read_only: *const fn (*anyopaque) bool,
+        model_cursor_position: *const fn (*anyopaque) Position,
+        get_document: *const fn (*anyopaque) ?*@import("../common/services/editorDocument.zig").EditorDocument,
+        get_wrapping_info: *const fn (*anyopaque) @import("../common/config/editorOptions.zig").EditorWrappingInfo,
+        get_tab_focus_mode: *const fn (*anyopaque) bool,
+        reload_language_catalog: *const fn (*anyopaque) anyerror!void,
+        on_did_change_model: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(@import("../common/editorCommon.zig").IModelChangedEvent),
+        on_did_change_configuration: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(@import("../common/config/editorOptions.zig").ConfigurationChangedEvent),
+        on_will_dispose: *const fn (*anyopaque) *@import("../../base/common/event.zig").Emitter(void),
+        undo: *const fn (*anyopaque) anyerror!void,
+        redo: *const fn (*anyopaque) anyerror!void,
+        select_all: *const fn (*anyopaque) anyerror!void,
+        cancel_selection: *const fn (*anyopaque) anyerror!void,
+        remove_secondary_cursors: *const fn (*anyopaque) anyerror!void,
+        insert_line_before: *const fn (*anyopaque) anyerror!void,
+        insert_line_after: *const fn (*anyopaque) anyerror!void,
+        indent_lines: *const fn (*anyopaque) anyerror!void,
+        outdent_lines: *const fn (*anyopaque) anyerror!void,
+        move_line_start: *const fn (*anyopaque, bool) anyerror!void,
+        move_line_end: *const fn (*anyopaque, bool) anyerror!void,
+        get_selections: *const fn (*anyopaque) anyerror![]Selection,
+        execute_editor_commands: *const fn (*anyopaque, []const ?@import("../common/editorCommon.zig").ICommand) anyerror!void,
+        execute_command: *const fn (*anyopaque, @import("../common/editorCommon.zig").ICommand) anyerror!void,
+        set_selections: *const fn (*anyopaque, []const Selection) anyerror!void,
+        apply_text_edits: *const fn (*anyopaque, []const TextEdit, []const Position) anyerror!void,
+        apply_text_edits_with_positions: *const fn (*anyopaque, []const TextEdit) anyerror![]AppliedTextEdit,
+        push_undo_stop: *const fn (*anyopaque) void,
+        close_typing_group: *const fn (*anyopaque) void,
+        apply_command_result: *const fn (*anyopaque, ?[]Selection) anyerror!void,
+        cursor_model: *const fn (*anyopaque) @import("../common/cursorCommon.zig").ICursorSimpleModel,
+        cursor_view_model: *const fn (*anyopaque) @import("../common/cursorCommon.zig").ICursorSimpleModel,
+        cursor_configuration: *const fn (*anyopaque) *const @import("../common/cursorCommon.zig").CursorConfiguration,
+        word_separators: *const fn (*anyopaque) *@import("../common/core/wordCharacterClassifier.zig").WordCharacterClassifier,
+        spread_multicursor_paste: *const fn (*anyopaque) bool,
+        get_cursor_column_select_data: *const fn (*anyopaque) @import("../common/cursorCommon.zig").IColumnSelectData,
+        apply_column_selection: *const fn (*anyopaque, @import("../common/cursor/cursorColumnSelection.zig").IColumnSelectResult) anyerror!void,
+        scroll_editor: *const fn (*anyopaque, ScrollDirection, ScrollUnit, usize, bool, bool) bool,
+        reveal_line: *const fn (*anyopaque, usize, @import("../common/viewEvents.zig").VerticalRevealType) bool,
+        cursor_move: *const fn (*anyopaque, @import("../common/cursor/cursorMoveCommands.zig").CursorMoveCommands.ParsedArguments) anyerror!bool,
+        format_document: *const fn (*anyopaque) anyerror!void,
+        format_selection: *const fn (*anyopaque) anyerror!void,
+        kill_secondary_cursors: *const fn (*anyopaque) anyerror!void,
+        ensure_cursor_visible: *const fn (*anyopaque) void,
+        refresh_cursor_options: *const fn (*anyopaque) void,
+        comment_rule: *const fn (*anyopaque) ?@import("../common/languages/languageConfiguration.zig").CommentRule,
+        get_cursor_states: *const fn (*anyopaque, std.mem.Allocator) anyerror![]@import("../common/cursorCommon.zig").CursorState,
+        apply_cursor_states: *const fn (*anyopaque, []@import("../common/cursorCommon.zig").PartialCursorState) anyerror!void,
+        set_mouse_cursor_states: *const fn (*anyopaque, []const @import("../common/cursorCommon.zig").PartialCursorState, bool, bool) anyerror!void,
+        update_selections_with_reason: *const fn (*anyopaque, []const Selection, @import("../common/cursorEvents.zig").CursorChangeReason) anyerror!void,
+        emit_cursor_state_changed: *const fn (*anyopaque, @import("../common/cursorEvents.zig").CursorChangeReason) void,
+        apply_edit_operations: *const fn (*anyopaque, []const @import("../common/core/editOperation.zig").ISingleEditOperation) anyerror!void,
+        execute_replace_commands: *const fn (*anyopaque, []const ?@import("../common/cursorCommon.zig").ReplaceCommand) anyerror!void,
+        expand_line_selection: *const fn (*anyopaque) anyerror!void,
+        clock_io: *const fn (*anyopaque) std.Io,
+        get_model: *const fn (*anyopaque) ?*TextModel,
+        set_position: *const fn (*anyopaque, Position) anyerror!void,
+        get_selection: *const fn (*anyopaque) Selection,
+        set_message: *const fn (*anyopaque, []const u8) void,
+        is_simple_widget: *const fn (*anyopaque) bool,
+        in_diff_editor: *const fn (*anyopaque) bool,
+    };
+    pub fn getContribution(self: ICodeEditor, comptime T: type) ?*T {
+        return @ptrCast(@alignCast(self.vtable.get_contribution(self.context, T.ID, true)));
+    }
+    pub fn getInstantiatedContribution(self: ICodeEditor, comptime T: type) ?*T {
+        return @ptrCast(@alignCast(self.vtable.get_contribution(self.context, T.ID, false)));
+    }
+    pub fn isReadOnly(self: ICodeEditor) bool {
+        return self.vtable.is_read_only(self.context);
+    }
+    pub fn getContextKeyValue(self: ICodeEditor, key: []const u8) ?@import("../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
+        return self.vtable.get_context_key(self.context, key);
+    }
+    pub fn modelCursorPosition(self: ICodeEditor) Position {
+        return self.vtable.model_cursor_position(self.context);
+    }
+    pub fn getDocument(self: ICodeEditor) ?*@import("../common/services/editorDocument.zig").EditorDocument {
+        return self.vtable.get_document(self.context);
+    }
+    pub fn getWrappingInfo(self: ICodeEditor) @import("../common/config/editorOptions.zig").EditorWrappingInfo {
+        return self.vtable.get_wrapping_info(self.context);
+    }
+    pub fn getTabFocusMode(self: ICodeEditor) bool {
+        return self.vtable.get_tab_focus_mode(self.context);
+    }
+    pub fn reloadLanguageCatalog(self: ICodeEditor) !void {
+        return self.vtable.reload_language_catalog(self.context);
+    }
+    pub fn onDidChangeModel(self: ICodeEditor) *@import("../../base/common/event.zig").Emitter(@import("../common/editorCommon.zig").IModelChangedEvent) {
+        return self.vtable.on_did_change_model(self.context);
+    }
+    pub fn onDidChangeConfiguration(self: ICodeEditor) *@import("../../base/common/event.zig").Emitter(@import("../common/config/editorOptions.zig").ConfigurationChangedEvent) {
+        return self.vtable.on_did_change_configuration(self.context);
+    }
+    pub fn onWillDispose(self: ICodeEditor) *@import("../../base/common/event.zig").Emitter(void) {
+        return self.vtable.on_will_dispose(self.context);
+    }
+    pub fn undo(self: ICodeEditor) !void {
+        return self.vtable.undo(self.context);
+    }
+    pub fn redo(self: ICodeEditor) !void {
+        return self.vtable.redo(self.context);
+    }
+    pub fn selectAll(self: ICodeEditor) !void {
+        return self.vtable.select_all(self.context);
+    }
+    pub fn cancelSelection(self: ICodeEditor) !void {
+        return self.vtable.cancel_selection(self.context);
+    }
+    pub fn removeSecondaryCursors(self: ICodeEditor) !void {
+        return self.vtable.remove_secondary_cursors(self.context);
+    }
+    pub fn insertLineBefore(self: ICodeEditor) !void {
+        return self.vtable.insert_line_before(self.context);
+    }
+    pub fn insertLineAfter(self: ICodeEditor) !void {
+        return self.vtable.insert_line_after(self.context);
+    }
+    pub fn indentLines(self: ICodeEditor) !void {
+        return self.vtable.indent_lines(self.context);
+    }
+    pub fn outdentLines(self: ICodeEditor) !void {
+        return self.vtable.outdent_lines(self.context);
+    }
+    pub fn moveLineStart(self: ICodeEditor, select: bool) !void {
+        return self.vtable.move_line_start(self.context, select);
+    }
+    pub fn moveLineEnd(self: ICodeEditor, select: bool) !void {
+        return self.vtable.move_line_end(self.context, select);
+    }
+    pub fn getSelections(self: ICodeEditor) ![]Selection {
+        return self.vtable.get_selections(self.context);
+    }
+    pub fn executeEditorCommands(self: ICodeEditor, commands: []const ?@import("../common/editorCommon.zig").ICommand) !void {
+        return self.vtable.execute_editor_commands(self.context, commands);
+    }
+    pub fn executeCommand(self: ICodeEditor, command: @import("../common/editorCommon.zig").ICommand) !void {
+        return self.vtable.execute_command(self.context, command);
+    }
+    pub fn setSelections(self: ICodeEditor, selections: []const Selection) !void {
+        return self.vtable.set_selections(self.context, selections);
+    }
+    pub fn applyTextEdits(self: ICodeEditor, edits: []const TextEdit, cursors: []const Position) !void {
+        return self.vtable.apply_text_edits(self.context, edits, cursors);
+    }
+    pub fn applyTextEditsWithPositions(self: ICodeEditor, edits: []const TextEdit) ![]AppliedTextEdit {
+        return self.vtable.apply_text_edits_with_positions(self.context, edits);
+    }
+    pub fn pushUndoStop(self: ICodeEditor) void {
+        return self.vtable.push_undo_stop(self.context);
+    }
+    pub fn closeTypingGroup(self: ICodeEditor) void {
+        return self.vtable.close_typing_group(self.context);
+    }
+    pub fn applyCommandResult(self: ICodeEditor, after: ?[]Selection) !void {
+        return self.vtable.apply_command_result(self.context, after);
+    }
+    pub fn cursorModel(self: ICodeEditor) @import("../common/cursorCommon.zig").ICursorSimpleModel {
+        return self.vtable.cursor_model(self.context);
+    }
+    pub fn cursorViewModel(self: ICodeEditor) @import("../common/cursorCommon.zig").ICursorSimpleModel {
+        return self.vtable.cursor_view_model(self.context);
+    }
+    pub fn cursorConfiguration(self: ICodeEditor) *const @import("../common/cursorCommon.zig").CursorConfiguration {
+        return self.vtable.cursor_configuration(self.context);
+    }
+    pub fn wordSeparators(self: ICodeEditor) *@import("../common/core/wordCharacterClassifier.zig").WordCharacterClassifier {
+        return self.vtable.word_separators(self.context);
+    }
+    pub fn spreadMulticursorPaste(self: ICodeEditor) bool {
+        return self.vtable.spread_multicursor_paste(self.context);
+    }
+    pub fn getCursorColumnSelectData(self: ICodeEditor) @import("../common/cursorCommon.zig").IColumnSelectData {
+        return self.vtable.get_cursor_column_select_data(self.context);
+    }
+    pub fn applyColumnSelection(self: ICodeEditor, result: @import("../common/cursor/cursorColumnSelection.zig").IColumnSelectResult) !void {
+        return self.vtable.apply_column_selection(self.context, result);
+    }
+    pub fn scrollEditor(self: ICodeEditor, direction: ScrollDirection, unit: ScrollUnit, value: usize, reveal_cursor: bool, select: bool) bool {
+        return self.vtable.scroll_editor(self.context, direction, unit, value, reveal_cursor, select);
+    }
+    pub fn revealLine(self: ICodeEditor, line: usize, vertical_type: @import("../common/viewEvents.zig").VerticalRevealType) bool {
+        return self.vtable.reveal_line(self.context, line, vertical_type);
+    }
+    pub fn cursorMove(self: ICodeEditor, parsed: @import("../common/cursor/cursorMoveCommands.zig").CursorMoveCommands.ParsedArguments) !bool {
+        return self.vtable.cursor_move(self.context, parsed);
+    }
+    pub fn formatDocument(self: ICodeEditor) !void {
+        return self.vtable.format_document(self.context);
+    }
+    pub fn formatSelection(self: ICodeEditor) !void {
+        return self.vtable.format_selection(self.context);
+    }
+    pub fn killSecondaryCursors(self: ICodeEditor) !void {
+        return self.vtable.kill_secondary_cursors(self.context);
+    }
+    pub fn ensureCursorVisible(self: ICodeEditor) void {
+        return self.vtable.ensure_cursor_visible(self.context);
+    }
+    pub fn refreshCursorOptions(self: ICodeEditor) void {
+        return self.vtable.refresh_cursor_options(self.context);
+    }
+    pub fn commentRule(self: ICodeEditor) ?@import("../common/languages/languageConfiguration.zig").CommentRule {
+        return self.vtable.comment_rule(self.context);
+    }
+    pub fn getCursorStates(self: ICodeEditor, a: std.mem.Allocator) ![]@import("../common/cursorCommon.zig").CursorState {
+        return self.vtable.get_cursor_states(self.context, a);
+    }
+    pub fn applyCursorStates(self: ICodeEditor, states: []@import("../common/cursorCommon.zig").PartialCursorState) !void {
+        return self.vtable.apply_cursor_states(self.context, states);
+    }
+    pub fn setMouseCursorStates(self: ICodeEditor, states: []const @import("../common/cursorCommon.zig").PartialCursorState, reveal: bool, horizontal: bool) !void {
+        return self.vtable.set_mouse_cursor_states(self.context, states, reveal, horizontal);
+    }
+    pub fn updateSelectionsWithReason(self: ICodeEditor, selections: []const Selection, reason: @import("../common/cursorEvents.zig").CursorChangeReason) !void {
+        return self.vtable.update_selections_with_reason(self.context, selections, reason);
+    }
+    pub fn emitCursorStateChanged(self: ICodeEditor, reason: @import("../common/cursorEvents.zig").CursorChangeReason) void {
+        return self.vtable.emit_cursor_state_changed(self.context, reason);
+    }
+    pub fn applyEditOperations(self: ICodeEditor, operations: []const @import("../common/core/editOperation.zig").ISingleEditOperation) !void {
+        return self.vtable.apply_edit_operations(self.context, operations);
+    }
+    pub fn executeReplaceCommands(self: ICodeEditor, commands: []const ?@import("../common/cursorCommon.zig").ReplaceCommand) !void {
+        return self.vtable.execute_replace_commands(self.context, commands);
+    }
+    pub fn expandLineSelection(self: ICodeEditor) !void {
+        return self.vtable.expand_line_selection(self.context);
+    }
+    pub fn clockIo(self: ICodeEditor) std.Io {
+        return self.vtable.clock_io(self.context);
+    }
+    pub fn getModel(self: ICodeEditor) ?*TextModel {
+        return self.vtable.get_model(self.context);
+    }
+    pub fn setPosition(self: ICodeEditor, position: Position) !void {
+        try self.vtable.set_position(self.context, position);
+    }
+    pub fn getSelection(self: ICodeEditor) Selection {
+        return self.vtable.get_selection(self.context);
+    }
+    pub fn setMessage(self: ICodeEditor, message: []const u8) void {
+        self.vtable.set_message(self.context, message);
+    }
+    pub fn isSimpleWidget(self: ICodeEditor) bool {
+        return self.vtable.is_simple_widget(self.context);
+    }
+    pub fn inDiffEditor(self: ICodeEditor) bool {
+        return self.vtable.in_diff_editor(self.context);
+    }
+    pub fn same(a: ?ICodeEditor, b: ICodeEditor) bool {
+        const other = a orelse return false;
+        return other.context == b.context and other.vtable == b.vtable;
+    }
+};
+
 pub const ModifiedDiffControl = struct {
-    editor: *@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor,
+    editor: ICodeEditor,
     overlays: EditorOverlayHost,
+};
+
+/// Composite editors forward text and selection operations to their target.
+pub const DelegatingEditor = struct {
+    context: *anyopaque,
+    get_target_editor: *const fn (*anyopaque) ?ICodeEditor,
+
+    pub fn targetEditor(self: DelegatingEditor) ?ICodeEditor {
+        return self.get_target_editor(self.context);
+    }
 };
 
 /// Portable commands on the upstream IDiffEditor. Concrete terminal
@@ -58,8 +355,8 @@ pub const IDiffEditor = struct {
     exit_compare_move: *const fn (*anyopaque) anyerror!void,
     revert_focused: *const fn (*anyopaque) anyerror!void,
     revert_ranges: ?*const fn (*anyopaque, []const @import("../common/diff/rangeMapping.zig").RangeMapping) anyerror!void = null,
-    get_original_editor: ?*const fn (*anyopaque) ?*@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor = null,
-    delegated_editor: ?@import("widget/diffEditor/delegatingEditorImpl.zig").DelegatingEditor = null,
+    get_original_editor: ?*const fn (*anyopaque) ?ICodeEditor = null,
+    delegated_editor: ?DelegatingEditor = null,
     collapse_all: *const fn (*anyopaque) anyerror!void,
     show_all: *const fn (*anyopaque) anyerror!void,
     accessible_next: *const fn (*anyopaque) anyerror!void,
@@ -76,10 +373,10 @@ pub const IDiffEditor = struct {
     set_accessibility_help_keybinding: ?*const fn (*anyopaque, ?[]const u8) anyerror!void = null,
     is_embedded: bool = false,
 
-    pub fn getOriginalEditor(self: IDiffEditor) ?*@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor {
+    pub fn getOriginalEditor(self: IDiffEditor) ?ICodeEditor {
         return if (self.get_original_editor) |get| get(self.context) else null;
     }
-    pub fn getModifiedEditor(self: IDiffEditor) ?*@import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor {
+    pub fn getModifiedEditor(self: IDiffEditor) ?ICodeEditor {
         return if (self.delegated_editor) |delegate| delegate.targetEditor() else null;
     }
     pub fn renderSideBySide(self: IDiffEditor) bool {

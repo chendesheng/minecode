@@ -156,7 +156,7 @@ pub const IEditorView = struct {
         addConfigurationListener: *const fn (*anyopaque, ConfigurationListener) anyerror!void,
         removeConfigurationListener: *const fn (*anyopaque, ConfigurationListener) void,
         visibleRowOf: *const fn (*anyopaque, Position) ?usize,
-        stickyScrollHost: *const fn (*anyopaque) *const anyopaque,
+        stickyScrollHost: *const fn (*anyopaque) *anyopaque,
         interface: *const fn (*anyopaque) editorBrowser.IEditorKeyTarget,
         themeColors: *const fn (*anyopaque) ?theme_service.IColorTheme,
         lineStyleFunction: *const fn (*anyopaque) ViewLine.PartStyleFn,
@@ -349,7 +349,7 @@ pub const IEditorView = struct {
     /// Opaque `StickyScrollHost` value owned by the concrete view; the
     /// workbench casts it at the composition root without the browser view
     /// importing the contribution.
-    pub fn stickyScrollHost(self: *IEditorView) *const anyopaque {
+    pub fn stickyScrollHost(self: *IEditorView) *anyopaque {
         return self.vtable.stickyScrollHost(self.context);
     }
 
@@ -556,7 +556,7 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.visibleRowOf(position);
             }
-            fn stickyScrollHost(context: *anyopaque) *const anyopaque {
+            fn stickyScrollHost(context: *anyopaque) *anyopaque {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.stickyScrollHostPtr();
             }
@@ -634,5 +634,125 @@ pub const IEditorView = struct {
             .ghost_text = native.ghost_text.interface(),
             .vtable = &Adapter.vtable,
         };
+    }
+};
+
+/// Terminal-only mount state for a stable code editor. Native contributions
+/// listen for a view independently of model and window-service attachment.
+pub const ViewBinding = struct {
+    pub const ID = "terminal.editorView";
+    editor: *Editor,
+    view: ?*IEditorView = null,
+    changed: @import("../../../../base/common/event.zig").Emitter(?*IEditorView),
+    contribution_input: ?*const ContributionInput = null,
+    focused_embedded: ?EmbeddedEditorFocus = null,
+    dispose_listener: usize,
+    model_listener: usize,
+
+    pub fn get(editor: *const Editor) ?*ViewBinding {
+        return editor.getInstantiatedContribution(ViewBinding);
+    }
+
+    pub fn currentView(editor: *const Editor) ?*IEditorView {
+        return if (get(editor)) |binding| binding.view else null;
+    }
+
+    pub fn ensure(editor: *Editor) !*ViewBinding {
+        if (get(editor)) |existing| return existing;
+        const self = try editor.allocator.create(ViewBinding);
+        errdefer editor.allocator.destroy(self);
+        self.* = .{ .editor = editor, .changed = .init(editor.allocator), .dispose_listener = undefined, .model_listener = undefined };
+        self.dispose_listener = try editor.on_will_dispose.listen(self, willDispose);
+        errdefer editor.on_will_dispose.unlisten(self.dispose_listener);
+        self.model_listener = try editor.on_will_change_model.listen(self, willChangeModel);
+        errdefer editor.on_will_change_model.unlisten(self.model_listener);
+        try editor.registerOwnedContribution(ViewBinding, self, dispose);
+        return self;
+    }
+    fn willDispose(_: void, self: *ViewBinding) !void {
+        try setView(self.editor, null);
+    }
+    fn willChangeModel(_: @import("../../../common/editorCommon.zig").IModelChangedEvent, self: *ViewBinding) !void {
+        self.focused_embedded = null;
+    }
+
+    fn dispose(self: *ViewBinding) void {
+        self.editor.on_will_dispose.unlisten(self.dispose_listener);
+        self.editor.on_will_change_model.unlisten(self.model_listener);
+        self.changed.deinit();
+        self.editor.allocator.destroy(self);
+    }
+
+    pub fn setView(editor: *Editor, view: ?*IEditorView) !void {
+        const self = if (view != null) try ensure(editor) else get(editor) orelse return;
+        if (self.view == view) return;
+        self.view = view;
+        try self.changed.fire(view);
+    }
+
+    pub fn input(editor: *const Editor) ?*const ContributionInput {
+        return if (get(editor)) |binding| binding.contribution_input else null;
+    }
+
+    pub fn embeddedFocus(editor: *const Editor) ?EmbeddedEditorFocus {
+        return if (get(editor)) |binding| binding.focused_embedded else null;
+    }
+    pub const EmbeddedEditorFocus = struct {
+        view: *IEditorView,
+        diff: editorBrowser.IDiffEditor,
+    };
+
+    pub fn setEmbeddedFocus(self: *ViewBinding, focus: ?EmbeddedEditorFocus) void {
+        if (self.focused_embedded) |old| _ = old.view.setFocused(false);
+        self.focused_embedded = focus;
+        if (focus) |child| _ = child.view.setFocused(true);
+    }
+
+    /// Terminal event boundary. The editor composition installs contribution
+    /// routing and the widget retains its ordinary key and pointer defaults.
+    pub const ContributionInput = struct {
+        key: *const fn (*IEditorView, *@import("ui").KeyEvent, *bool, i64, ?@import("ui").KeyEvent) anyerror!bool,
+        mouse: *const fn (*IEditorView, *@import("ui").MouseEvent) anyerror!bool,
+        hide_hovers: *const fn (*Editor) void,
+        cancel_suggestions: *const fn (*Editor) void,
+    };
+
+    pub fn registerViewContribution(self: *ViewBinding, comptime T: type, comptime phase: @import("../../editorExtensions.zig").EditorContributionInstantiation) !void {
+        const Binding = struct {
+            fn reconcile(editor: *Editor) !void {
+                if (currentView(editor) == null or !T.canMount(editor)) {
+                    editor.unregisterContributionFactory(T, editor);
+                    if (editor.getInstantiatedContribution(T)) |value| value.unmountView();
+                    return;
+                }
+                if (editor.getInstantiatedContribution(T) != null) return T.mountView(editor, currentView(editor).?);
+                if (!editor.contributions.pending.contains(T.ID)) try editor.registerContributionFactory(.{ .id = T.ID, .instantiation = phase, .context = editor, .instantiate = instantiate });
+            }
+            fn instantiate(context: *anyopaque) !void {
+                const editor: *Editor = @ptrCast(@alignCast(context));
+                try T.mountView(editor, currentView(editor).?);
+            }
+            fn onView(_: ?*IEditorView, editor: *Editor) !void {
+                try reconcile(editor);
+            }
+            fn onServices(_: void, editor: *Editor) !void {
+                try reconcile(editor);
+            }
+            fn onFeatures(_: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService, editor: *Editor) !void {
+                try reconcile(editor);
+            }
+            fn onWindow(_: *@import("../../../../base/common/windowDispatch.zig").Queue, editor: *Editor) !void {
+                try reconcile(editor);
+            }
+        };
+        const view = try self.changed.listen(self.editor, Binding.onView);
+        errdefer self.changed.unlisten(view);
+        const services = try self.editor.on_did_change_contribution_services.listen(self.editor, Binding.onServices);
+        errdefer self.editor.on_did_change_contribution_services.unlisten(services);
+        const features = try self.editor.on_did_change_language_features.listen(self.editor, Binding.onFeatures);
+        errdefer self.editor.on_did_change_language_features.unlisten(features);
+        const window = try self.editor.on_did_change_window.listen(self.editor, Binding.onWindow);
+        errdefer self.editor.on_did_change_window.unlisten(window);
+        try Binding.reconcile(self.editor);
     }
 };

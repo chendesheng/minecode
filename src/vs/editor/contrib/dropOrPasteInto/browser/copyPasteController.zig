@@ -363,7 +363,7 @@ const PasteEditsRequest = struct {
                 const handle = provide(
                     slot.provider.context,
                     allocator,
-                    operation.model,
+                    operation.model.interface(),
                     ranges,
                     &operation.data_transfer,
                     self.context,
@@ -1225,7 +1225,7 @@ pub const CopyPasteController = struct {
                 const pending = prepare(
                     provider.context,
                     self.allocator,
-                    model,
+                    model.interface(),
                     current.ranges,
                     &current.base_transfer,
                     CancellationToken.None,

@@ -43,7 +43,7 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 const ui = @import("ui");
 const theme_colors_mod = @import("../../themeColors.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
-const editor_group_view = @import("./editorGroupView.zig");
+const group_contract = @import("editor.zig");
 const title_control = @import("editorTitleControl.zig");
 
 const PaintStyle = ui.cell.PaintStyle;
@@ -74,10 +74,7 @@ pub const TitleAction = struct {
     hovered: bool = false,
 };
 
-pub const TitleActionHit = struct {
-    start: usize,
-    end: usize,
-};
+pub const TitleActionHit = group_contract.TitleActionHit;
 
 pub const TabSizing = enum { fit, shrink, fixed };
 
@@ -100,7 +97,7 @@ pub const DrawOptions = struct {
 };
 
 /// The terminal tab strip's hit rectangle; the group view keeps this cache.
-pub const Hit = editor_group_view.TabHit;
+pub const Hit = group_contract.TabHit;
 
 const base_strip_background = PaintStyle{
     .fg = ui.cell.packColor(.{ .r = 190, .g = 190, .b = 190 }),
@@ -216,7 +213,7 @@ fn truncateLabel(label: []const u8, max_cells: usize) []const u8 {
 const Tab = @import("editorPane.zig").Tab;
 const Workspace = @import("../../../../platform/workspace/common/workspace.zig").Workspace;
 const resource_input = @import("../../../common/editor/resourceEditorInput.zig");
-const GroupView = editor_group_view.EditorGroupView(*Tab);
+const TabStrip = group_contract.TabStrip(*Tab);
 const editor = @import("../../../common/editor.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const ThemeService = @import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService;
@@ -910,18 +907,18 @@ fn textPaint(paint: PaintStyle) ui.Style {
 
 /// Drops the strip's retained subtree and hit caches, for a group whose title
 /// row is hidden or has no editors.
-pub fn clearDom(pane: *GroupView, doc: *ui.Document) void {
-    pane.title_action_hit = null;
+pub fn clearDom(pane: TabStrip, doc: *ui.Document) void {
+    pane.title_action_hit.* = null;
     pane.toolbar_hits.clearRetainingCapacity();
     pane.hits.clearRetainingCapacity();
-    if (pane.tab_dom_root) |root| {
+    if (pane.tab_dom_root.*) |root| {
         doc.destroy(root);
-        pane.tab_dom_root = null;
+        pane.tab_dom_root.* = null;
     }
 }
 
-pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void {
-    if (pane.titleHeight() == 0) {
+pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
+    if (!pane.visible) {
         clearDom(pane, doc);
         return;
     }
@@ -929,7 +926,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     const y = ui.cell.snap(pane.rect.y);
     const width = ui.cell.snap(pane.rect.w);
     if (y >= doc.rows or x >= doc.cols or width == 0) {
-        pane.title_action_hit = null;
+        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
@@ -938,7 +935,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     defer arena.deinit();
     const scratch = arena.allocator();
     var ordered: std.ArrayList(*Tab) = .empty;
-    try pane.orderedTabs(scratch, &ordered);
+    try pane.ordered_tabs(pane.context, scratch, &ordered);
     const close_button = stringSetting(options.configuration, "workbench.editor.tabCloseButton", "right");
     const infos = try computeTabLabels(scratch, pane, ordered.items, options, tabCloseButtonVisible(close_button));
     var hovered_index: ?usize = null;
@@ -950,7 +947,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
             }
         }
     }
-    const active_tab = pane.activeTab();
+    const active_tab = pane.active;
     const title_action: ?TitleAction = if (active_tab) |tab| blk: {
         if (tab.terminal_control != null) {
             const add = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
@@ -977,24 +974,23 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
 
     // The group's title node owns the tab row; the retained strip root sits at
     // its top-left corner. `pane.dom` is created by the group's layout pass.
-    const group_dom = pane.dom orelse {
-        pane.title_action_hit = null;
+    const title = pane.title orelse {
+        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
     };
-    const title = group_dom.title;
-    if (pane.tab_dom_root == null or pane.tab_dom_root.?.parent != title or pane.tab_dom_root.?.document != doc) {
-        if (pane.tab_dom_root) |old| old.document.destroy(old);
-        pane.tab_dom_root = try doc.createElement(.div);
-        _ = try title.appendChild(pane.tab_dom_root.?);
+    if (pane.tab_dom_root.* == null or pane.tab_dom_root.*.?.parent != title or pane.tab_dom_root.*.?.document != doc) {
+        if (pane.tab_dom_root.*) |old| old.document.destroy(old);
+        pane.tab_dom_root.* = try doc.createElement(.div);
+        _ = try title.appendChild(pane.tab_dom_root.*.?);
     }
-    const root = pane.tab_dom_root.?;
+    const root = pane.tab_dom_root.*.?;
     doc.destroyChildren(root);
 
     var tab_dom = TabDom.init(doc, root, x, y, width, 1);
     if (tab_dom.width == 0) {
-        pane.title_action_hit = null;
+        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
@@ -1012,18 +1008,18 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     };
     if (!std.meta.eql(root.asElement().style, root_style)) root.setStyle(root_style);
 
-    pane.title_action_hit = try tab_dom.drawDom(
+    pane.title_action_hit.* = try tab_dom.drawDom(
         infos,
-        pane.activeIndex(ordered.items),
-        &pane.hits,
+        if (active_tab) |active| std.mem.indexOfScalar(*Tab, ordered.items, active) orelse 0 else 0,
+        pane.hits,
         .{
             .group_active = options.group_active,
             .hovered = hovered_index,
             .close_button_left = std.mem.eql(u8, close_button, "left"),
             .tab_sizing = tabSizing(options.configuration),
             .title_action = title_action,
-            .title_toolbar = &pane.title_control,
-            .toolbar_hits = &pane.toolbar_hits,
+            .title_toolbar = pane.title_control,
+            .toolbar_hits = pane.toolbar_hits,
             .toolbar_hovered = options.toolbar_hovered,
             .drop_index = options.drop_index,
             .cell_borders = options.cell_borders,
@@ -1032,7 +1028,7 @@ pub fn redraw(pane: *GroupView, doc: *ui.Document, options: RedrawOptions) !void
     );
 }
 
-fn computeTabLabels(scratch: std.mem.Allocator, pane: *GroupView, ordered: []const *Tab, options: RedrawOptions, close_visible: bool) ![]TabInfo {
+fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const *Tab, options: RedrawOptions, close_visible: bool) ![]TabInfo {
     const format = stringSetting(options.configuration, "workbench.editor.labelFormat", "default");
     const verbosity: editor.Verbosity = if (std.mem.eql(u8, format, "short")) .SHORT else if (std.mem.eql(u8, format, "long")) .LONG else .MEDIUM;
     const shorten_duplicates = verbosity == .MEDIUM and !std.mem.eql(u8, format, "medium");

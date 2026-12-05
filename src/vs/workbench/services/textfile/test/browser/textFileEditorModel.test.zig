@@ -461,8 +461,8 @@ test "TextFileEditorModel: working copy reference survives closing one of its sh
         second.deinit();
         allocator.destroy(second);
     }
-    const first_copy = text_file_model.workingCopyForEditor(first);
-    const second_copy = text_file_model.workingCopyForEditor(second);
+    const first_copy = text_file_model.workingCopyInterface(first.document);
+    const second_copy = text_file_model.workingCopyInterface(second.document);
     try testing.expectEqual(first_copy.context, second_copy.context);
     try service.acquireWorkingCopy(first_copy);
     try service.acquireWorkingCopy(second_copy);

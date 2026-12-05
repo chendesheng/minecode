@@ -49,7 +49,7 @@ pub const FullRequest = struct {
     pub fn start(self: *FullRequest, model: *TextModel, previous_provider: ?*anyopaque, previous_id: ?u32) void {
         for (self.slots) |*slot| {
             const prior = if (slot.provider.context == previous_provider) previous_id else null;
-            const request = slot.provider.request_document_semantic_tokens(slot.provider.context, self.arena.allocator(), model, prior, .{ .context = slot, .complete = Slot.ready }) catch |err| {
+            const request = slot.provider.request_document_semantic_tokens(slot.provider.context, self.arena.allocator(), model.interface(), prior, .{ .context = slot, .complete = Slot.ready }) catch |err| {
                 Slot.ready(slot, err);
                 continue;
             };
@@ -134,7 +134,7 @@ pub const RangeRequest = struct {
 
     pub fn start(self: *RangeRequest, model: *TextModel, range: @import("../../../common/core/range.zig").Range) void {
         for (self.slots) |*slot| {
-            const request = slot.provider.request_document_range_semantic_tokens(slot.provider.context, self.arena.allocator(), model, range, .{ .context = slot, .complete = Slot.ready }) catch |err| {
+            const request = slot.provider.request_document_range_semantic_tokens(slot.provider.context, self.arena.allocator(), model.interface(), range, .{ .context = slot, .complete = Slot.ready }) catch |err| {
                 Slot.ready(slot, err);
                 continue;
             };

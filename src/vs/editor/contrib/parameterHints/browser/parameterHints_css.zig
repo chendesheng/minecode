@@ -16,6 +16,14 @@ pub const Class = enum(u16) {
     parameter_active,
     documentation_parameter,
 };
+const editor_theme = @import("../../../common/editorTheme.zig");
+const IColorTheme = @import("../../../../platform/theme/common/themeService.zig").IColorTheme;
+
+pub fn resolveTheme(theme: ?IColorTheme) Colors {
+    if (theme == null) return .{};
+    return .{ .background = editor_theme.resolveColor(theme, "editorHoverWidget.background", .{ 37, 37, 38 }), .foreground = editor_theme.resolveColor(theme, "editorHoverWidget.foreground", .{ 204, 204, 204 }), .border = editor_theme.resolveColor(theme, "editorHoverWidget.border", .{ 69, 69, 69 }), .highlight = editor_theme.resolveColor(theme, "editorHoverWidget.highlightForeground", .{ 75, 160, 230 }) };
+}
+
 pub const Colors = struct {
     background: ui.Color = .{ .r = 37, .g = 37, .b = 38 },
     foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },

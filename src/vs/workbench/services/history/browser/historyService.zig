@@ -156,13 +156,9 @@ pub const ClosedEditor = struct {
     batch_id: u64,
 };
 
-const Tab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
-const GroupPane = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
-const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(GroupPane);
+const navigation = @import("../../editor/common/editorService.zig");
+const NavigationPane = navigation.NavigationPane;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
-const editor_widget = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
-const text_editor_selection_mod = @import("../../../browser/parts/editor/textEditor.zig");
-const Selection = @import("../../../../editor/common/core/selection.zig").Selection;
 const text_files = @import("../../textfile/common/textFileService.zig");
 
 pub const HistoryService = struct {
@@ -195,9 +191,7 @@ pub const HistoryService = struct {
     active_listener: ?usize = null,
     close_listener: ?usize = null,
     visible_listener: ?usize = null,
-    history_tab: ?*Tab = null,
-    history_selection_listener: ?Tab.SelectionListener = null,
-    history_content_listener: ?editor_widget.ChangeListener = null,
+    history_pane: ?NavigationPane = null,
     history_navigating: bool = false,
     can_navigate_back: ?keys.IContextKey = null,
     can_navigate_forward: ?keys.IContextKey = null,
@@ -205,7 +199,7 @@ pub const HistoryService = struct {
 
     pub const EditorHost = struct {
         context: *anyopaque,
-        part: *EditorPart,
+        navigation: navigation.IEditorNavigationHost,
         io: std.Io,
         open_path: *const fn (*anyopaque, []const u8) anyerror!void,
         focus_editor: *const fn (*anyopaque) void,
@@ -222,18 +216,18 @@ pub const HistoryService = struct {
             self.can_navigate_back = try context.createKey("canNavigateBack", .{ .boolean = false });
             self.can_navigate_forward = try context.createKey("canNavigateForward", .{ .boolean = false });
         }
-        self.active_listener = try host.part.service.on_did_active_editor_change.listen(self, onActiveHistoryEditor);
-        self.visible_listener = try host.part.service.on_did_visible_editors_change.listen(self, onHistoryVisibleEditorsChanged);
-        self.close_listener = try host.part.on_did_close_editor.listen(self, onDidCloseEditor);
+        self.active_listener = try host.navigation.active_changed.listen(self, onActiveHistoryEditor);
+        self.visible_listener = try host.navigation.visible_changed.listen(self, onHistoryVisibleEditorsChanged);
+        self.close_listener = try host.navigation.closed.listen(self, onDidCloseEditor);
         try onHistoryVisibleEditorsChanged({}, self);
     }
 
     fn disposeEditorListeners(self: *HistoryService) void {
         const host = self.editor_host orelse return;
-        if (self.active_listener) |id| host.part.service.on_did_active_editor_change.unlisten(id);
-        if (self.visible_listener) |id| host.part.service.on_did_visible_editors_change.unlisten(id);
-        if (self.close_listener) |id| host.part.on_did_close_editor.unlisten(id);
-        if (self.history_tab) |tab| self.detachHistoryTab(tab);
+        if (self.active_listener) |id| host.navigation.active_changed.unlisten(id);
+        if (self.visible_listener) |id| host.navigation.visible_changed.unlisten(id);
+        if (self.close_listener) |id| host.navigation.closed.unlisten(id);
+        if (self.history_pane) |pane| self.detachHistoryTab(pane.context);
         self.active_listener = null;
         self.visible_listener = null;
         self.close_listener = null;
@@ -244,14 +238,9 @@ pub const HistoryService = struct {
         self.editor_host = null;
     }
 
-    fn activePane(self: *HistoryService) ?*GroupPane {
-        const host = self.editor_host orelse return null;
-        return host.part.activeView();
-    }
-
-    fn activeTab(self: *HistoryService) ?*Tab {
-        const pane = self.activePane() orelse return null;
-        return pane.activeTab();
+    fn activeTab(self: *HistoryService) ?NavigationPane {
+        const host = (self.editor_host orelse return null).navigation;
+        return host.active_pane(host.context, .model);
     }
 
     /// Upstream handleEditorCloseEventInReopen ignores move/replacement
@@ -278,42 +267,34 @@ pub const HistoryService = struct {
     }
 
     fn onHistoryVisibleEditorsChanged(_: void, self: *HistoryService) !void {
-        const pane = self.editor_host.?.part.activeView();
-        const previous = self.history_tab;
-        self.syncHistorySelectionTab(if (pane) |group| group.panes.activePane() else null);
-        if (previous != self.history_tab and self.history_tab != null) self.recordActiveNavigation(.PROGRAMMATIC);
+        const host = self.editor_host.?.navigation;
+        const next = host.active_pane(host.context, .mounted);
+        if (self.history_pane) |previous| {
+            if (next == null or next.?.context != previous.context) self.detachHistoryTab(previous.context);
+        }
+        if (self.history_pane == null) {
+            if (next) |pane| {
+                try pane.subscribe(pane.context, self.selectionListener(), self.contentListener());
+                self.history_pane = pane;
+                self.recordActiveNavigation(.PROGRAMMATIC);
+            }
+        }
         self.updateNavigationContext();
     }
 
-    fn syncHistorySelectionTab(self: *HistoryService, active_tab: ?*Tab) void {
-        const tab = if (active_tab != null and active_tab.?.terminal_control != null) null else active_tab;
-        if (self.history_tab == tab) return;
-        if (self.history_tab) |old_tab| {
-            if (self.history_selection_listener) |listener| old_tab.removeSelectionListener(listener);
-            if (self.history_content_listener) |listener| old_tab.editor.removeWorkingCopyContentListener(listener);
-        }
-        self.history_tab = tab;
-        self.history_selection_listener = null;
-        self.history_content_listener = null;
-        const next = tab orelse return;
-        const listener = Tab.SelectionListener{
-            .context = self,
-            .callback = onHistorySelectionChanged,
-        };
-        next.addSelectionListener(listener) catch return;
-        self.history_selection_listener = listener;
-        const content_listener = editor_widget.ChangeListener{ .context = self, .callback = onHistoryContentChanged };
-        next.editor.addWorkingCopyContentListener(content_listener);
-        self.history_content_listener = content_listener;
+    fn selectionListener(self: *HistoryService) NavigationPane.SelectionListener {
+        return .{ .context = self, .callback = onHistorySelectionChanged };
     }
 
-    pub fn detachHistoryTab(self: *HistoryService, tab: *Tab) void {
-        if (self.history_tab != tab) return;
-        if (self.history_selection_listener) |listener| tab.removeSelectionListener(listener);
-        if (self.history_content_listener) |listener| tab.editor.removeWorkingCopyContentListener(listener);
-        self.history_tab = null;
-        self.history_selection_listener = null;
-        self.history_content_listener = null;
+    fn contentListener(self: *HistoryService) NavigationPane.ContentListener {
+        return .{ .context = self, .callback = onHistoryContentChanged };
+    }
+
+    pub fn detachHistoryTab(self: *HistoryService, identity: *anyopaque) void {
+        const pane = self.history_pane orelse return;
+        if (pane.context != identity) return;
+        pane.unsubscribe(pane.context, self.selectionListener(), self.contentListener());
+        self.history_pane = null;
     }
 
     fn onHistoryContentChanged(context: *anyopaque) void {
@@ -332,26 +313,41 @@ pub const HistoryService = struct {
     pub fn recordActiveNavigation(self: *HistoryService, reason: editor_common.EditorPaneSelectionChangeReason) void {
         if (self.history_navigating) return;
         const tab = self.activeTab() orelse return;
-        const selections = tab.editor.getSelections() catch return;
-        defer self.allocator.free(selections);
-        if (selections.len == 0) return;
-        const group_id = self.editor_host.?.part.service.activeGroup().id;
-        const selection = text_editor_selection_mod.TextEditorPaneSelection.create(self.allocator, selections[0]) catch return;
-        var iface = selection.interface();
-        self.recordNavigation(group_id, tab.editor.path, iface, tab.editor.topViewLine(), reason) catch {
+        const host = self.editor_host.?.navigation;
+        const iface = (tab.selection(tab.context, self.allocator, true) catch return) orelse return;
+        self.recordNavigation(host.active_group(host.context), tab.path, iface, tab.top_line, reason) catch {
             iface.dispose();
         };
     }
 
-    pub const NavigationDirection = enum { back, forward, previous, last };
+    pub const NavigationDirection = @import("../common/history.zig").NavigationDirection;
+
+    pub fn interface(self: *HistoryService) @import("../common/history.zig").IHistoryService {
+        return .{ .context = self, .add_fn = addResource, .navigate_fn = navigateHistory, .reopen_fn = reopen };
+    }
+
+    fn addResource(context: *anyopaque, path: []const u8) !void {
+        const self: *HistoryService = @ptrCast(@alignCast(context));
+        try self.add(path);
+    }
+
+    fn navigateHistory(context: *anyopaque, direction: NavigationDirection, filter: GoFilter) bool {
+        const self: *HistoryService = @ptrCast(@alignCast(context));
+        return self.navigate(direction, filter);
+    }
+
+    fn reopen(context: *anyopaque) bool {
+        const self: *HistoryService = @ptrCast(@alignCast(context));
+        return self.reopenLastClosedEditor();
+    }
 
     fn activeStacks(self: *HistoryService) ?*EditorNavigationStacks {
         const host = self.editor_host orelse return null;
         const tab = self.activeTab();
         return switch (self.navigation_scope) {
             .DEFAULT => &self.default_stacks,
-            .EDITOR_GROUP => self.group_stacks.get(host.part.service.activeGroup().id),
-            .EDITOR => if (tab) |active| self.editor_stacks.get(active.editor.path) else null,
+            .EDITOR_GROUP => self.group_stacks.get(host.navigation.active_group(host.navigation.context)),
+            .EDITOR => if (tab) |active| self.editor_stacks.get(active.path) else null,
         };
     }
 
@@ -364,9 +360,9 @@ pub const HistoryService = struct {
     fn isCurrentSelectionActive(self: *HistoryService, entry: *EditorNavigationStackEntry) bool {
         const tab = self.activeTab() orelse return false;
         const host = self.editor_host orelse return false;
-        if (entry.group_id != host.part.service.activeGroup().id or !text_files.samePath(self.allocator, host.io, tab.editor.path, entry.path)) return false;
+        if (entry.group_id != host.navigation.active_group(host.navigation.context) or !text_files.samePath(self.allocator, host.io, tab.path, entry.path)) return false;
         const recorded = entry.selection orelse return false;
-        const current = (tab.getSelection(self.allocator) catch return false) orelse return false;
+        const current = (tab.selection(tab.context, self.allocator, false) catch return false) orelse return false;
         defer current.dispose();
         return current.compare(&recorded) == .IDENTICAL;
     }
@@ -416,38 +412,20 @@ pub const HistoryService = struct {
         self.history_navigating = true;
         defer self.history_navigating = false;
 
-        var pane: ?*GroupPane = null;
-        for (self.editor_host.?.part.group_views.items) |candidate| {
-            if (candidate.group.id == entry.group_id) {
-                pane = candidate;
-                break;
-            }
-        }
-        if (pane) |target_pane| self.editor_host.?.part.service.activateGroup(target_pane.group);
-
-        if (self.activeTab() == null or !text_files.samePath(self.allocator, self.editor_host.?.io, self.activeTab().?.editor.path, entry.path)) {
-            self.editor_host.?.open_path(self.editor_host.?.context, entry.path) catch |err| {
-                if (self.activeTab()) |tab| tab.editor.setMessage("navigation restore failed: {s}", .{@errorName(err)});
+        const host = self.editor_host.?;
+        const target = host.navigation.activate_group(host.navigation.context, entry.group_id);
+        const active = self.activeTab();
+        if (active == null or !text_files.samePath(self.allocator, host.io, active.?.path, entry.path)) {
+            host.open_path(host.context, entry.path) catch |err| {
+                if (self.activeTab()) |tab| tab.report_error(tab.context, err);
                 return;
             };
-        } else if (pane) |target_pane| {
-            if (target_pane.activeTab()) |target| {
-                target_pane.activateTab(target) catch {};
-                target.focusEditor();
-            }
-        }
+        } else if (target) host.navigation.reveal_active(host.navigation.context);
 
         const tab = self.activeTab() orelse return;
-        if (entry.selection) |selection| {
-            const options = selection.restore(.{});
-            if (options.selection) |restored| {
-                tab.editor.setTextEditorSelectionSource(.PROGRAMMATIC);
-                tab.editor.setSelections(&[_]Selection{restored}) catch {};
-            }
-        }
-        _ = tab.editor.setTopViewLine(entry.top_view_line);
-        self.editor_host.?.focus_editor(self.editor_host.?.context);
-        tab.focusEditor();
+        tab.restore(tab.context, if (entry.selection) |selection| selection.restore(.{}) else null, entry.top_view_line);
+        host.focus_editor(host.context);
+        tab.focus(tab.context);
     }
 
     pub fn beginClosedBatch(self: *HistoryService) void {
@@ -470,14 +448,8 @@ pub const HistoryService = struct {
             const closed = self.closed_editors.pop().?;
             defer self.allocator.free(closed.path);
             self.editor_host.?.open_path(self.editor_host.?.context, closed.path) catch continue;
-            if (self.activePane()) |pane| {
-                if (pane.activeTab()) |tab| {
-                    if (closed.index < pane.tabs.items.len) {
-                        _ = pane.group.model.moveEditor(tab.input, @intCast(closed.index)) catch {};
-                    }
-                    if (closed.pinned) _ = pane.group.model.pin(tab.input) catch {};
-                }
-            }
+            const host = self.editor_host.?.navigation;
+            host.restore_closed(host.context, closed.index, closed.pinned);
             reopened = true;
         }
         return reopened;
@@ -635,12 +607,12 @@ pub const HistoryService = struct {
 
     fn seedOpenedEditors(self: *HistoryService) void {
         const host = self.editor_host orelse return;
-        for (host.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                if (tab.terminal_control != null) continue;
-                self.appendHistory(tab.editor.path) catch continue;
-            }
-        }
+        host.navigation.visit_paths(host.navigation.context, self, seedPath);
+    }
+
+    fn seedPath(context: *anyopaque, path: []const u8) void {
+        const self: *HistoryService = @ptrCast(@alignCast(context));
+        self.appendHistory(path) catch {};
     }
 
     fn appendHistory(self: *HistoryService, path: []const u8) !void {

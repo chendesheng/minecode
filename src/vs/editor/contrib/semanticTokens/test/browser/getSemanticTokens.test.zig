@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/contrib/semanticTokens/test/browser/getSemanticTokens.test.ts`.
 // Additional regressions cover binary delta validation and async range groups.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const tokens = @import("../../common/getSemanticTokens.zig");
 test "Semantic tokens: delta edits address the original data and reject invalid spans" {
@@ -13,7 +14,6 @@ test "Semantic tokens: delta edits address the original data and reject invalid 
 }
 
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Range = @import("../../../../common/core/range.zig").Range;
 const languages = @import("../../../../common/languages.zig");
 const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
@@ -23,7 +23,7 @@ const RangeProvider = struct {
     cancelled: bool = false,
     allocator: ?std.mem.Allocator = null,
 
-    fn request(context: *anyopaque, a: std.mem.Allocator, _: *TextModel, _: Range, callback: languages.SemanticTokensCallback) !Disposable {
+    fn request(context: *anyopaque, a: std.mem.Allocator, _: ITextModel, _: Range, callback: languages.SemanticTokensCallback) !Disposable {
         const self: *RangeProvider = @ptrCast(@alignCast(context));
         self.callback = callback;
         self.allocator = a;
@@ -100,7 +100,7 @@ test "getSemanticTokens: issue #136540: semantic highlighting flickers" {
     const a = std.testing.allocator;
     const Registry = @import("../../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(languages.DocumentSemanticTokensProvider);
     const Provider = struct {
-        fn request(_: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: ?u32, _: languages.SemanticTokensCallback) !Disposable {
+        fn request(_: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: ?u32, _: languages.SemanticTokensCallback) !Disposable {
             return error.Canceled;
         }
         fn release(_: *anyopaque, _: u32) void {}

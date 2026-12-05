@@ -7,13 +7,13 @@
 //
 // Ownership: the returned slice belongs to the caller and is allocated with
 // `allocator`. `kind` is always `Text`, like upstream.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
-const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const languages = @import("../../../common/languages.zig");
 const DocumentHighlight = languages.DocumentHighlight;
 const DocumentHighlightKind = languages.DocumentHighlightKind;
@@ -25,7 +25,7 @@ const features_mod = @import("../../../common/services/languageFeatures.zig");
 pub const TextualDocumentHighlightProvider = struct {
     pub fn provideDocumentHighlights(
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
     ) ![]DocumentHighlight {
         var word = model.getWordAtPosition(position) orelse return allocator.alloc(DocumentHighlight, 0);
@@ -33,7 +33,7 @@ pub const TextualDocumentHighlightProvider = struct {
         return highlightsForWord(allocator, model, word.word.items);
     }
 
-    fn highlightsForWord(allocator: Allocator, model: *TextModel, word: []const u8) ![]DocumentHighlight {
+    fn highlightsForWord(allocator: Allocator, model: ITextModel, word: []const u8) ![]DocumentHighlight {
         var result = ArrayList(DocumentHighlight).init(allocator);
         errdefer result.deinit();
 
@@ -57,7 +57,7 @@ pub const TextualDocumentHighlightProvider = struct {
         return try result.toOwnedSlice();
     }
 
-    pub fn provideMultiDocumentHighlights(allocator: Allocator, primary: *TextModel, position: Position, other_models: []const *TextModel) ![]languages.MultiDocumentHighlight {
+    pub fn provideMultiDocumentHighlights(allocator: Allocator, primary: ITextModel, position: Position, other_models: []const ITextModel) ![]languages.MultiDocumentHighlight {
         var word = primary.getWordAtPosition(position) orelse return allocator.alloc(languages.MultiDocumentHighlight, 0);
         defer word.deinit();
         var result: std.ArrayList(languages.MultiDocumentHighlight) = .empty;
@@ -92,7 +92,7 @@ pub const TextualDocumentHighlightProvider = struct {
     fn provideAdapter(
         _: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         token: CancellationToken,
     ) anyerror!?[]const DocumentHighlight {
@@ -106,7 +106,7 @@ const MultiDocumentProvider = struct {
         return .{ .context = self, .provide_multi_document_highlights = provide };
     }
 
-    fn provide(_: *anyopaque, allocator: Allocator, primary: *TextModel, position: Position, others: []const *TextModel, token: CancellationToken) !?[]const languages.MultiDocumentHighlight {
+    fn provide(_: *anyopaque, allocator: Allocator, primary: ITextModel, position: Position, others: []const ITextModel, token: CancellationToken) !?[]const languages.MultiDocumentHighlight {
         try token.throwIfCancellationRequested();
         return try TextualDocumentHighlightProvider.provideMultiDocumentHighlights(allocator, primary, position, others);
     }
@@ -147,7 +147,7 @@ test "textual provider: all whole-word occurrences, case-sensitive" {
     defer request.deinit();
     const highlights = try TextualDocumentHighlightProvider.provideDocumentHighlights(
         request.allocator(),
-        ctx.model,
+        ctx.model.interface(),
         Position.init(1, 2),
     );
 
@@ -168,7 +168,7 @@ test "textual provider: no word at the position" {
 
     const highlights = try TextualDocumentHighlightProvider.provideDocumentHighlights(
         testing.allocator,
-        ctx.model,
+        ctx.model.interface(),
         Position.init(1, 3),
     );
     defer testing.allocator.free(highlights);

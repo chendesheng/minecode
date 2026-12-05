@@ -3,7 +3,7 @@
 // Resolved inputs retain the ITextModelService reference; mounted code
 // editors retain the same document independently.
 const std = @import("std");
-const EditorDocument = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
+const EditorDocument = @import("../../../editor/common/services/editorDocument.zig").EditorDocument;
 const EditorInput = @import("editorInput.zig").EditorInput;
 const ModelReference = @import("../../../editor/common/services/resolverService.zig").ModelReference;
 const GroupIdentifier = @import("editorInput.zig").GroupIdentifier;

@@ -25,9 +25,6 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(gridview.sheet);
     _ = try doc.registerSheet(splitview.sheet);
     _ = try doc.registerSheet(editor_group.sheet);
-    // Contribution sheets are registered by the workbench stylesheet owner,
-    // not by the shell; editor/browser must not import editor/contrib.
-    try @import("../../editor/contrib/editorContribCss.zig").register(doc);
 }
 
 test "workbench css: registers the part and search sheets" {
@@ -50,7 +47,6 @@ test "workbench css: editor and split layout rules register together" {
     var doc = try ui.Document.init(std.testing.allocator, .{ .cols = 20, .rows = 8 });
     defer doc.deinit();
     try editor_css.register(&doc);
-    try @import("../../editor/contrib/editorContribCss.zig").register(&doc);
     try register(&doc);
 
     const root = doc.classStyle(@backingInt(workbench.Class.monaco_workbench)).?;

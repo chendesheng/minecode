@@ -12,7 +12,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
+const editor_mod = @import("../../../../editor/common/services/editorDocument.zig");
 const EditorDocument = editor_mod.EditorDocument;
 const text_file = @import("./textFileService.zig");
 const encoding_mod = @import("./encoding.zig");
@@ -197,7 +197,7 @@ pub const TextFileEditorModel = struct {
             // and callbacks that close the final editor.
             defer document.release();
             if (result) |_| {} else |err| {
-                for (document.editors.items) |editor| editor.setMessage("Unable to save: {s}", .{@errorName(err)});
+                document.notifyViews(.{ .save_failed = err });
             }
             const queued = model.queued_save;
             model.queued_save = null;
@@ -376,16 +376,10 @@ pub fn workingCopyInterface(document: *EditorDocument) IWorkingCopy {
     };
 }
 
-/// Convenience for the host that registers a mounted editor as a working
-/// copy.
-pub fn workingCopyForEditor(editor: *editor_mod.Editor) IWorkingCopy {
-    return workingCopyInterface(editor.document);
-}
-
 /// Bridges the workbench save completion used by editor inputs onto the
 /// editor-owned save completion of the document's file lifecycle.
-pub fn requestEditorSave(editor: *editor_mod.Editor, completion: ?working_copy.SaveCompletion) !void {
-    return wcRequestSave(editor.document, completion);
+pub fn requestDocumentSave(document: *EditorDocument, completion: ?working_copy.SaveCompletion) !void {
+    return wcRequestSave(document, completion);
 }
 
 fn documentOf(context: *anyopaque) *EditorDocument {

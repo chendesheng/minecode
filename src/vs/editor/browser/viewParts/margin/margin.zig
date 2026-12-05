@@ -25,7 +25,19 @@ const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
 const RetainedViewPartHost = editorBrowser.RetainedViewPartHost;
-const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+/// Borrowed terminal gutter geometry and line projection for the current render.
+pub const MarginContext = struct {
+    layout: *@import("../../../common/viewLayout/viewLayout.zig").ViewLayout,
+    lines: *@import("../../../common/viewModel/viewModelLines.zig").ProjectedViewModelLines,
+    line_number_map: ?[]const ?usize,
+    gutter_width: usize,
+    marker_width: usize,
+    fold_width: usize,
+    number_width: usize,
+    glyph_width: usize,
+    fold_owner: *anyopaque,
+    fold_state: *const fn (*anyopaque, usize) @import("foldingDecorations.zig").FoldIcon,
+};
 const line_numbers_mod = @import("../lineNumbers/lineNumbers.zig");
 const LineNumbersOverlay = line_numbers_mod.LineNumbersOverlay;
 const lines_decorations_mod = @import("../linesDecorations/linesDecorations.zig");
@@ -212,7 +224,7 @@ pub const TerminalMargin = struct {
         self: *TerminalMargin,
         doc: *ui.Document,
         root: *ui.Node,
-        editor: *Editor,
+        context: MarginContext,
         line_numbers: *const LineNumbersOverlay,
         line_decorations: *const LinesDecorationsOverlay,
         glyph_margin_overlay: ?*const GlyphMarginWidgets,
@@ -223,15 +235,15 @@ pub const TerminalMargin = struct {
         text_height: usize,
         host: ?*RetainedViewPartHost,
     ) !void {
-        const total = editor.viewLineCount();
-        const top = editor.topViewLine();
+        const total = context.lines.getViewLineCount();
+        const top = context.layout.getLineNumberAtVerticalOffset(context.layout.getCurrentScrollTop());
         // The decorations column is anchored in the full editor layout, not
         // moved into the last visible line-number cell when the margin is clipped.
-        const marker_width = if (gutter >= editor.gutterWidth()) editor.lineDecorationsWidth() else 0;
-        const fold_column = editor.foldCellColumn();
-        const fold_width = editor.gutterFoldWidth();
-        const number_width = editor.gutterNumberWidth();
-        const glyph_width = editor.gutterGlyphWidth();
+        const marker_width = if (gutter >= context.gutter_width) context.marker_width else 0;
+        const fold_column = context.glyph_width + context.number_width;
+        const fold_width = context.fold_width;
+        const number_width = context.number_width;
+        const glyph_width = context.glyph_width;
 
         if (self.theme_dirty) {
             try self.resetRows(doc, host);
@@ -262,10 +274,10 @@ pub const TerminalMargin = struct {
         var old_index: usize = 0;
         var screen_row: usize = 0;
         while (screen_row < text_height) : (screen_row += 1) {
-            const view_line = editor.viewLineAtViewportRow(screen_row) orelse blk: {
+            const view_line = context.layout.viewLineAtViewportRow(screen_row) orelse blk: {
                 // A zone is not a model line, so it has no number, fold
                 // control or line decoration. Leave the margin background.
-                if ((try editor.viewLayout().getWhitespaceAtVerticalOffset(@floatFromInt(editor.scrollTop() + screen_row))) != null) continue;
+                if ((try context.layout.getWhitespaceAtVerticalOffset(context.layout.getCurrentScrollTop() + @as(f64, @floatFromInt(screen_row)))) != null) continue;
                 break :blk @max(total + 1, top + screen_row);
             };
             while (old_index < self.rows.items.len and
@@ -275,7 +287,7 @@ pub const TerminalMargin = struct {
             }
 
             const paint = self.computePaint(
-                editor,
+                context,
                 line_numbers,
                 line_decorations,
                 glyph_margin_overlay,
@@ -332,7 +344,7 @@ pub const TerminalMargin = struct {
 
     fn computePaint(
         self: *const TerminalMargin,
-        editor: *Editor,
+        context: MarginContext,
         line_numbers: *const LineNumbersOverlay,
         line_decorations: *const LinesDecorationsOverlay,
         glyph_margin_overlay: ?*const GlyphMarginWidgets,
@@ -352,7 +364,7 @@ pub const TerminalMargin = struct {
         }
 
         var paint = RowPaint{ .filler = false, .filler_visible = false };
-        const output_index = editor.outputLineIndex(view_line);
+        const output_index = context.lines.getOutputLineIndex(view_line);
         if (output_index == 0) {
             if (glyph_width > 0) {
                 if (glyph_margin_overlay) |overlay| {
@@ -362,13 +374,14 @@ pub const TerminalMargin = struct {
                     }
                 }
             }
-            if (editor.line_number_map != null) {
+            const model_line = context.lines.getModelLineNumber(view_line);
+            if (context.line_number_map) |map| {
                 // A diff snapshot's line-number map wins; `null` entries are
                 // filler rows with a blank number.
-                if (editor.displayLineNumber(view_line)) |display_line| {
+                if (model_line > 0 and model_line <= map.len) if (map[model_line - 1]) |display_line| {
                     const number = std.fmt.bufPrint(&paint.number_buf, "{d}", .{display_line}) catch "";
                     paint.number_len = number.len;
-                }
+                };
             } else if (line_numbers.renderedLine(view_line)) |rendered| {
                 paint.number_borrowed = rendered.text;
                 paint.number_active = rendered.active;
@@ -382,8 +395,7 @@ pub const TerminalMargin = struct {
             }
 
             if (fold_width > 0) {
-                const model_line = editor.modelLineNumber(view_line);
-                const state = editor.foldStateAtModelLine(model_line);
+                const state = context.fold_state(context.fold_owner, model_line);
                 if (state != .none) {
                     const option = folding.getDecorationOption(state == .collapsed, false, false);
                     paint.fold = switch (option.fold_icon) {
@@ -843,7 +855,6 @@ fn parseQuickDiffClass(classes: []const u8) ?ParsedQuickDiffClass {
 const testing = std.testing;
 const model_mod = @import("../../../common/model.zig");
 const Range = @import("../../../common/core/range.zig").Range;
-const TerminalViewHost = @import("../../widget/codeEditor/terminalViewHost.zig").TerminalViewHost;
 
 fn lineWith(allocator: std.mem.Allocator, classes: []const u8) !glyph_margin.VisibleLineDecorationsToRender {
     var rendered = glyph_margin.VisibleLineDecorationsToRender.init(allocator);
@@ -903,7 +914,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 allocator.destroy(editor);
             }
 
-            const host = try TerminalViewHost.init(allocator, editor);
+            const host = try @import("../../widget/codeEditor/terminalViewHost.zig").TerminalViewHost.init(allocator, editor);
             defer host.deinit();
             try host.renderRange(1, 2);
 
@@ -924,7 +935,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try margin.render(
                 &doc,
                 root,
-                editor,
+                host.marginContext(),
                 &host.line_numbers,
                 &host.line_decorations,
                 host.glyphMargin(),
@@ -958,7 +969,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             }
             editor.refreshFoldingIfDirty();
 
-            const host = try TerminalViewHost.init(allocator, editor);
+            const host = try @import("../../widget/codeEditor/terminalViewHost.zig").TerminalViewHost.init(allocator, editor);
             defer host.deinit();
             try host.renderRange(1, editor.viewLineCount());
 
@@ -974,7 +985,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try margin.render(
                 &doc,
                 root,
-                editor,
+                host.marginContext(),
                 &host.line_numbers,
                 &host.line_decorations,
                 host.glyphMargin(),
@@ -1004,7 +1015,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try margin.render(
                 &doc,
                 root,
-                editor,
+                host.marginContext(),
                 &host.line_numbers,
                 &host.line_decorations,
                 host.glyphMargin(),
@@ -1027,7 +1038,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try margin.render(
                 &doc,
                 root,
-                editor,
+                host.marginContext(),
                 &host.line_numbers,
                 &host.line_decorations,
                 host.glyphMargin(),
@@ -1059,7 +1070,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             editor.setLineNumberMap(&map);
             defer editor.clearLineNumberMap();
 
-            const host = try TerminalViewHost.init(allocator, editor);
+            const host = try @import("../../widget/codeEditor/terminalViewHost.zig").TerminalViewHost.init(allocator, editor);
             defer host.deinit();
 
             var options = model_mod.ModelDecorationOptions.init("test", .AlwaysGrowsWhenTypingAtEdges);
@@ -1085,7 +1096,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try margin.render(
                 &doc,
                 root,
-                editor,
+                host.marginContext(),
                 &host.line_numbers,
                 &host.line_decorations,
                 host.glyphMargin(),

@@ -73,7 +73,7 @@ test "Editor: setModel keeps the widget and its lifecycle listeners across null 
     try editor.setModel(null);
     try std.testing.expectEqual(@as(usize, 0), changes.order);
     try editor.setModel(one);
-    try std.testing.expectEqual(@as(usize, 1), one.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 1), one.views.items.len);
     try std.testing.expectEqual(@as(usize, 2), changes.order);
     try editor.setModel(one);
     try std.testing.expectEqual(@as(usize, 2), changes.order);
@@ -86,7 +86,7 @@ test "Editor: setModel keeps the widget and its lifecycle listeners across null 
     try editor.setModel(null);
     try std.testing.expectEqual(@as(usize, 4), changes.order);
     try std.testing.expect(!editor.hasModel());
-    try std.testing.expectEqual(@as(usize, 0), one.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 0), one.views.items.len);
     editor.setViewport(32, 7);
     editor.setStatusRow(false);
     editor.setGutterOptions(false, 3, false);
@@ -97,7 +97,7 @@ test "Editor: setModel keeps the widget and its lifecycle listeners across null 
     try std.testing.expect(changes.correct);
     try std.testing.expectEqual(@as(usize, 6), changes.order);
     try std.testing.expectEqual(two.model, editor.getModel().?);
-    try std.testing.expectEqual(@as(usize, 1), two.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 1), two.views.items.len);
     try std.testing.expectEqual(@as(usize, 7), editor.textHeight());
     try std.testing.expectEqual(@as(usize, 32), editor.textAreaWidth());
     try std.testing.expectEqual(.off, editor.wrap_mode);
@@ -138,14 +138,14 @@ test "Editor: setModel detaches shared cursor tracking and reattaches model upda
     try second.setSelections(&.{Selection.init(2, 2, 2, 2)});
     try second.setModel(next);
     try std.testing.expect(!first.cursor_tracking and !second.cursor_tracking);
-    try std.testing.expectEqual(@as(usize, 1), shared.editors.items.len);
-    try std.testing.expectEqual(@as(usize, 1), next.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 1), shared.views.items.len);
+    try std.testing.expectEqual(@as(usize, 1), next.views.items.len);
     _ = try shared.replaceGeneratedContents("this is still the first pane\nsecond\nthird");
     try std.testing.expectEqual(@as(usize, 3), first.viewLineCount());
     try std.testing.expectEqual(@as(usize, 1), second.viewLineCount());
     try second.setModel(shared);
     try std.testing.expect(first.cursor_tracking and second.cursor_tracking);
-    try std.testing.expectEqual(@as(usize, 0), next.editors.items.len);
+    try std.testing.expectEqual(@as(usize, 0), next.views.items.len);
     try std.testing.expectEqual(@as(usize, 3), second.viewLineCount());
 }
 

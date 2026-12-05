@@ -398,7 +398,7 @@ pub const SuggestModel = struct {
         var resolved = try resolve(
             provider.context,
             self.arena.allocator(),
-            self.editor.model,
+            self.editor.model.interface(),
             item.*,
         );
         resolved.provider_index = item.provider_index;
@@ -635,7 +635,7 @@ pub const SuggestModel = struct {
                 const request = deferred(
                     provider.context,
                     arena_allocator,
-                    self.editor.model,
+                    self.editor.model.interface(),
                     position,
                     context,
                     CancellationToken.None,
@@ -651,7 +651,7 @@ pub const SuggestModel = struct {
             const list = provider.provide_completion_items(
                 provider.context,
                 arena_allocator,
-                self.editor.model,
+                self.editor.model.interface(),
                 position,
                 context,
                 CancellationToken.None,

@@ -74,7 +74,7 @@ test "Editor: expand line selection and insert final newline" {
     try std.testing.expectEqual(@as(usize, 2), selection.endLineNumber);
     try std.testing.expectEqual(@as(usize, 1), selection.endColumn);
 
-    try @import("../../browser/insertFinalNewLine.zig").insertFinalNewLine(editor);
+    try @import("../../browser/insertFinalNewLine.zig").insertFinalNewLine(editor.interface());
     const value = try editor.model.getValue(.TextDefined, false);
     defer value.deinit();
     try std.testing.expectEqualStrings("a\nb\n", value.items);

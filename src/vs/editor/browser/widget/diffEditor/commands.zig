@@ -1,5 +1,6 @@
 // Port of the diff editor actions in
 // src/vs/editor/browser/widget/diffEditor/commands.ts.
+const ICodeEditor = @import("../../editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
@@ -15,12 +16,12 @@ const Range = @import("../../../common/core/range.zig").Range;
 
 /// Port of `findDiffEditorContainingCodeEditor` in
 /// `src/vs/editor/browser/widget/diffEditor/commands.ts`.
-pub fn findDiffEditorContainingCodeEditor(service: code_editors.ICodeEditorService, editor: *const Editor) ?IDiffEditor {
-    if (!editor.in_diff_editor) return null;
+pub fn findDiffEditorContainingCodeEditor(service: code_editors.ICodeEditorService, editor: ICodeEditor) ?IDiffEditor {
+    if (!editor.inDiffEditor()) return null;
     for (service.listDiffEditors()) |diff_editor| {
         const original_editor = diff_editor.getOriginalEditor();
         const modified_editor = diff_editor.getModifiedEditor();
-        if (original_editor == editor or modified_editor == editor) return diff_editor;
+        if (ICodeEditor.same(original_editor, editor) or ICodeEditor.same(modified_editor, editor)) return diff_editor;
     }
     return null;
 }

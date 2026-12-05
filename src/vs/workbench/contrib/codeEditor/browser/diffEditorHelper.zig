@@ -79,11 +79,21 @@ pub const DiffEditorHelperContribution = struct {
     }
     fn showWhitespace(context: *anyopaque) void {
         const self: *DiffEditorHelperContribution = @ptrCast(@alignCast(context));
-        if (self.diff.getModifiedControl()) |control| self.configuration.updateValue(control.editor.model, "diffEditor.ignoreTrimWhitespace", .{ .bool = false }, null) catch |err| control.editor.setMessage("Configuration update failed: {s}", .{@errorName(err)});
+        const control = self.diff.getModifiedControl() orelse return;
+        const model = control.editor.getModel() orelse return;
+        self.configuration.updateValue(model, "diffEditor.ignoreTrimWhitespace", .{ .bool = false }, null) catch |err| {
+            var buffer: [160]u8 = undefined;
+            control.editor.setMessage(std.fmt.bufPrint(&buffer, "Configuration update failed: {s}", .{@errorName(err)}) catch "Configuration update failed");
+        };
     }
     fn removeLimit(context: *anyopaque) void {
         const self: *DiffEditorHelperContribution = @ptrCast(@alignCast(context));
-        if (self.diff.getModifiedControl()) |control| self.configuration.updateValue(control.editor.model, "diffEditor.maxComputationTime", .{ .integer = 0 }, null) catch |err| control.editor.setMessage("Configuration update failed: {s}", .{@errorName(err)});
+        const control = self.diff.getModifiedControl() orelse return;
+        const model = control.editor.getModel() orelse return;
+        self.configuration.updateValue(model, "diffEditor.maxComputationTime", .{ .integer = 0 }, null) catch |err| {
+            var buffer: [160]u8 = undefined;
+            control.editor.setMessage(std.fmt.bufPrint(&buffer, "Configuration update failed: {s}", .{@errorName(err)}) catch "Configuration update failed");
+        };
     }
 };
 

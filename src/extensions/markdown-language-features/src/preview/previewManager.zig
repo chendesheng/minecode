@@ -27,6 +27,7 @@ pub const MarkdownPreviewManager = struct {
     layout: *const fn (*anyopaque) void,
     focus_editor: *const fn (*anyopaque) void,
     active_editor_listener: ?usize = null,
+    visible_editor_listener: ?usize = null,
     configuration_listener: ?struct { service: *ConfigurationService, id: usize } = null,
 
     pub fn attachConfiguration(self: *MarkdownPreviewManager, service: *ConfigurationService) !void {
@@ -47,10 +48,17 @@ pub const MarkdownPreviewManager = struct {
 
     pub fn registerListeners(self: *MarkdownPreviewManager) !void {
         self.active_editor_listener = try self.part.service.on_did_active_editor_change.listen(self, onDidChangeActiveTextEditor);
+        errdefer {
+            self.part.service.on_did_active_editor_change.unlisten(self.active_editor_listener.?);
+            self.active_editor_listener = null;
+        }
+        self.visible_editor_listener = try self.part.service.on_did_visible_editors_change.listen(self, onDidMountTextEditor);
     }
 
     pub fn deinit(self: *MarkdownPreviewManager) void {
         self.detachConfiguration();
+        if (self.visible_editor_listener) |id| self.part.service.on_did_visible_editors_change.unlisten(id);
+        self.visible_editor_listener = null;
         if (self.active_editor_listener) |listener| self.part.service.on_did_active_editor_change.unlisten(listener);
         self.active_editor_listener = null;
     }
@@ -115,14 +123,21 @@ pub const MarkdownPreviewManager = struct {
         self.focus_editor(self.copy_host.context);
     }
 
+    fn onDidMountTextEditor(_: void, self: *MarkdownPreviewManager) anyerror!void {
+        const pane = self.part.activeView() orelse return;
+        try onDidChangeActiveTextEditor(pane.activeEditor(), self);
+    }
+
     fn onDidChangeActiveTextEditor(active_input: ?*EditorInput, self: *MarkdownPreviewManager) anyerror!void {
         const input = active_input orelse return;
         if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return;
         const source: *FileEditorInput = @ptrCast(@alignCast(input.impl orelse return));
-        if (!Tab.isMarkdownLanguage(source.editor.languageId())) return;
+        if (!Tab.isMarkdownLanguage(source.document.model.getLanguageId())) return;
+        const active_pane = self.part.activeView() orelse return;
+        const source_tab = active_pane.tabForInput(input) orelse return;
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.markdown_panel != null) try terminal_markdown_preview.updateMarkdownPanel(tab, source);
+                if (tab.markdown_panel != null) try terminal_markdown_preview.updateMarkdownPanel(tab, source, source_tab.editor);
             }
         }
     }
@@ -144,12 +159,12 @@ pub const MarkdownPreviewManager = struct {
         // opens reveal the same panel even when the Markdown resource changes.
         for (target.tabs.items) |existing| {
             if (existing.markdown_panel == null) continue;
-            try terminal_markdown_preview.updateMarkdownPanel(existing, source);
+            try terminal_markdown_preview.updateMarkdownPanel(existing, source, tab.editor);
             try target.activateTab(existing);
             try focusPane(target);
             return;
         }
-        const preview = try terminal_markdown_preview.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
+        const preview = try terminal_markdown_preview.initMarkdownPanel(self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
         {
             errdefer preview.deinit();
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);
@@ -175,9 +190,15 @@ pub const MarkdownPreviewManager = struct {
             // showTextDocument may reopen a source whose tab was closed.
             // Reuse the live document, including its unsaved text and undo.
             const input = try panel.source.copyInput();
-            const source = Tab.initFromInput(self.copy_host.view_factory, self.allocator, input) catch |err| {
-                input.deinit();
-                return err;
+            const source = blk: {
+                errdefer input.deinit();
+                const size = target.contentDimensions();
+                const editor = try @TypeOf(active.editor.*).createViewFromDocument(input.document, size.width, size.height, .{ .reserve_scrollbar = true });
+                errdefer {
+                    editor.deinit();
+                    self.allocator.destroy(editor);
+                }
+                break :blk try Tab.initFromInput(self.copy_host.view_factory, self.allocator, input, editor);
             };
             errdefer source.deinit();
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);

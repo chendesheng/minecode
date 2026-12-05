@@ -38,8 +38,7 @@ const indent_rules = @import("./supports/indentRules.zig");
 const IndentRulesSupport = indent_rules.IndentRulesSupport;
 const IndentMetadata = indent_rules.IndentMetadata;
 
-const text_model = @import("../model/textModel.zig");
-const TextModel = text_model.TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 
 pub const IIndentConverter = struct {
     context: *anyopaque,
@@ -397,7 +396,7 @@ pub fn getGoodIndentForLine(
 pub fn getIndentForEnter(
     allocator: Allocator,
     auto_indent: EditorAutoIndentStrategy,
-    model: *TextModel,
+    model: ITextModel,
     range: Range,
     indent_converter: IIndentConverter,
     language_configuration_service: ILanguageConfigurationService,
@@ -409,7 +408,7 @@ pub fn getIndentForEnter(
     var configuration = language_configuration_service.getLanguageConfiguration(language_id);
     const indent_rules_support = if (configuration.indentRulesSupport) |*support| support else return null;
 
-    model.tokenization().forceTokenization(range.startLineNumber);
+    model.forceTokenization(range.startLineNumber);
     var indentation_context_processor = IndentationContextProcessor.init(allocator, model, language_configuration_service);
     var processed_context_tokens = try indentation_context_processor.getProcessedTokenContextAroundRange(range);
     defer processed_context_tokens.deinit();
@@ -480,7 +479,7 @@ pub const IndentActionTypeConfig = struct {
 pub fn getIndentActionForType(
     allocator: Allocator,
     config: IndentActionTypeConfig,
-    model: *TextModel,
+    model: ITextModel,
     range: Range,
     ch: []const u8,
     indent_converter: IIndentConverter,
@@ -583,7 +582,7 @@ pub fn getIndentActionForType(
 }
 
 pub fn getIndentMetadata(
-    model: *TextModel,
+    model: ITextModel,
     line_number: usize,
     language_configuration_service: ILanguageConfigurationService,
 ) ?IndentMetadata {
@@ -600,12 +599,12 @@ pub fn getIndentMetadata(
 /// Virtual model that returns the processed tokens for one modified line.
 const ModifiedTokensVirtualModel = struct {
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     modified_line_number: usize,
     modified_tokens: *const LineTokens,
 
     fn virtualModel(self: *ModifiedTokensVirtualModel) IVirtualModel {
-        return .{
+        return .{ .modified = .{
             .context = self,
             .getLineTokensFn = struct {
                 fn get(context: *anyopaque, allocator: Allocator, line_number: usize) anyerror!LineTokens {
@@ -613,7 +612,7 @@ const ModifiedTokensVirtualModel = struct {
                     if (line_number == self_.modified_line_number) {
                         return self_.modified_tokens.clone(allocator);
                     }
-                    return self_.model.tokenization().getLineTokens(line_number);
+                    return self_.model.getLineTokens(line_number);
                 }
             }.get,
             .getLanguageIdFn = struct {
@@ -631,7 +630,7 @@ const ModifiedTokensVirtualModel = struct {
             .forceTokenizationFn = struct {
                 fn force(context: *anyopaque, line_number: usize) void {
                     const self_: *ModifiedTokensVirtualModel = @ptrCast(@alignCast(context));
-                    self_.model.tokenization().forceTokenization(line_number);
+                    self_.model.forceTokenization(line_number);
                 }
             }.force,
             .getLineContentFn = struct {
@@ -645,13 +644,13 @@ const ModifiedTokensVirtualModel = struct {
                     return allocator.dupe(u8, content.items);
                 }
             }.get,
-        };
+        } };
     }
 };
 
 fn createVirtualModelWithModifiedTokensAtLine(
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     modified_line_number: usize,
     modified_tokens: *const LineTokens,
 ) ModifiedTokensVirtualModel {
@@ -727,14 +726,14 @@ fn testGetLanguageIdAtPosition(_: *anyopaque, _: usize, _: usize) []const u8 {
 }
 
 fn testVirtualModel() IVirtualModel {
-    return .{
+    return .{ .modified = .{
         .context = @ptrFromInt(@alignOf(usize)),
         .getLineTokensFn = testLineTokens,
         .getLanguageIdFn = testGetLanguageId,
         .getLanguageIdAtPositionFn = testGetLanguageIdAtPosition,
         .forceTokenizationFn = testForceTokenization,
         .getLineContentFn = testLineContent,
-    };
+    } };
 }
 
 const SpacesConverter = struct {

@@ -4,6 +4,7 @@
 // harness uses `Editor`/`TestModel`; the wrap case is expressed through the
 // coordinates host, which is the same `startColumnBoundary` value the editor's
 // view model supplies in the browser.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 
 const Position = @import("../../../../common/core/position.zig").Position;
@@ -99,7 +100,7 @@ test "markdown participant: provider hover uses the provider range" {
         contents: [1]@import("../../../../common/languages.zig").IMarkdownString = undefined,
         range: Range,
 
-        fn provide(context: *anyopaque, _: *@import("../../../../common/model/textModel.zig").TextModel, _: Position, _: @import("../../../../../base/common/cancellation.zig").CancellationToken, _: ?*const @import("../../../../common/languages.zig").HoverContext) anyerror!?@import("../../../../common/languages.zig").Hover {
+        fn provide(context: *anyopaque, _: ITextModel, _: Position, _: @import("../../../../../base/common/cancellation.zig").CancellationToken, _: ?*const @import("../../../../common/languages.zig").HoverContext) anyerror!?@import("../../../../common/languages.zig").Hover {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.contents[0] = .{ .value = "provider" };
             return .{ .contents = &self.contents, .range = self.range };

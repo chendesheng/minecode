@@ -1,6 +1,7 @@
 // Focused tests for the portable drop controller, covering the upstream
 // `DocumentDropEditProvider` contract for text and resource/uri-list drops,
 // yield-to ordering, configured default selection and async cancellation.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -9,7 +10,6 @@ const HierarchicalKind = @import("../../../../../base/common/hierarchicalKind.zi
 const cancellation = @import("../../../../../base/common/cancellation.zig");
 const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
 const languages = @import("../../../../common/languages.zig");
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../../common/core/position.zig").Position;
 const features = @import("../../../../common/services/languageFeaturesService.zig");
 const controller_mod = @import("../../browser/dropIntoEditorController.zig");
@@ -36,7 +36,7 @@ const Provider = struct {
     fn provide(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         transfer: *const data_transfer.VSDataTransfer,
         token: cancellation.CancellationToken,

@@ -63,6 +63,44 @@ pub const CodeActionController = struct {
         break :blk options;
     },
 
+    pub fn canMount(editor: *Editor) bool {
+        return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
+    }
+
+    fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *Editor) !Services {
+        const features = try accessor.get(@import("../../../common/services/languageFeatures.zig").language_features_service_id);
+        const labels = try accessor.get(@import("../../../../platform/keybinding/common/keybinding.zig").command_labels_id);
+        const configuration = accessor.get(resource_config.text_resource_configuration_service_id) catch |err| switch (err) {
+            error.UnknownService => null,
+            else => return err,
+        };
+        return .{
+            .registry = features.code_action_provider,
+            .markers = editor.marker_service,
+            .window = editor.window_queue.?,
+            .action_widget = (try accessor.get(action_widget.action_widget_service_id)).*,
+            .bulk_edit = (try accessor.get(bulk.bulk_edit_service_id)).*,
+            .commands = (try accessor.get(language.provider_command_host_id)).*,
+            .configuration = if (configuration) |service| service.* else null,
+            .keybinding_label = labels.lookup,
+            .keybinding_context = labels.context,
+        };
+    }
+
+    pub fn mountView(editor: *Editor, view: *View) !void {
+        const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor}) catch |err| switch (err) {
+            error.UnknownService => return,
+            else => return err,
+        };
+        _ = try getOrCreate(editor, view, services);
+    }
+    pub const unmountView = unbind;
+
+    fn onConfiguration(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *CodeActionController = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.lightbulb)) self.updateSettings();
+    }
+
     pub fn getOrCreate(editor: *Editor, view: *View, services: Services) !*CodeActionController {
         if (editor.getInstantiatedContribution(CodeActionController)) |existing| {
             try existing.bind(view, services);
@@ -91,10 +129,12 @@ pub const CodeActionController = struct {
         try self.lightbulb.?.bind();
         self.model_will_listener = try self.editor.on_will_change_model.listen(self, onWillChangeModel);
         self.model = try model_mod.CodeActionModel.create(self.allocator, self.editor, services.registry, services.markers, services.configuration, services.window, self, onState);
+        try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
         self.updateSettings();
     }
 
     pub fn unbind(self: *CodeActionController) void {
+        if (self.view) |view| view.removeConfigurationListener(.{ .context = self, .notify = onConfiguration });
         self.bound = false;
         if (self.model_will_listener) |id| self.editor.on_will_change_model.unlisten(id);
         self.model_will_listener = null;

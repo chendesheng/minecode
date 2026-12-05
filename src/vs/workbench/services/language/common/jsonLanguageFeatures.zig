@@ -20,6 +20,7 @@
 // open on JSON-like language, incremental delta when the version advances by
 // one, full replacement on flush/EOL change/version gap, close on language
 // change away from JSON or document disposal.
+const ITextModel = @import("../../../../editor/common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -28,7 +29,6 @@ const editor_mod = @import("../../../../editor/browser/widget/codeEditor/codeEdi
 const EditorDocument = editor_mod.EditorDocument;
 const Position = @import("../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../editor/common/core/range.zig").Range;
-const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 const languages = @import("../../../../editor/common/languages.zig");
 const completion = @import("../../../../editor/common/languages/completion.zig");
 const selector_mod = @import("../../../../editor/common/languageSelector.zig");
@@ -203,7 +203,7 @@ fn convertTextEdits(allocator: Allocator, edits: []const json_language.TextEdit)
     return result;
 }
 
-fn convertHover(allocator: Allocator, model: *TextModel, position: Position, result: *const json_language.Hover) !?languages.Hover {
+fn convertHover(allocator: Allocator, model: ITextModel, position: Position, result: *const json_language.Hover) !?languages.Hover {
     if (result.contents.len == 0) return null;
     var text_buf: std.ArrayList(u8) = .empty;
     errdefer text_buf.deinit(allocator);
@@ -230,7 +230,7 @@ fn convertHover(allocator: Allocator, model: *TextModel, position: Position, res
 
 const HoverRequest = struct {
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     position: Position,
     client: *json_language.Client,
     id: u32 = 0,
@@ -396,15 +396,11 @@ const Document = struct {
             }
         }
         self.publishDiagnostics(diagnostics);
-        for (self.shared.editors.items) |editor| {
-            if (first_message) |message_text| {
-                editor.setMessage("JSON {d} error(s), {d} warning(s): {s}", .{
-                    self.error_count, self.warning_count, message_text,
-                });
-            } else if (std.mem.startsWith(u8, editor.message(), "JSON ")) {
-                editor.clearMessage();
-            }
-        }
+        if (first_message) |message_text| {
+            var buf: [512]u8 = undefined;
+            const text = std.fmt.bufPrint(&buf, "JSON {d} error(s), {d} warning(s): {s}", .{ self.error_count, self.warning_count, message_text }) catch "";
+            self.shared.notifyViews(.{ .message = text });
+        } else self.clearMessages();
     }
 
     fn publishDiagnostics(self: *Document, diagnostics: []const json_language.Diagnostic) void {
@@ -440,9 +436,7 @@ const Document = struct {
     }
 
     fn clearMessages(self: *Document) void {
-        for (self.shared.editors.items) |editor| {
-            if (std.mem.startsWith(u8, editor.message(), "JSON ")) editor.clearMessage();
-        }
+        self.shared.notifyViews(.{ .clear_message_prefix = "JSON " });
     }
 
     fn deinit(self: *Document) void {
@@ -635,9 +629,9 @@ pub const JsonLanguageFeatures = struct {
         return 0;
     }
 
-    fn documentForModel(self: *JsonLanguageFeatures, model: *TextModel) ?*Document {
+    fn documentForModel(self: *JsonLanguageFeatures, model: ITextModel) ?*Document {
         for (self.documents.items) |doc| {
-            if (doc.shared.model == model) return doc;
+            if (doc.shared.model.interface().eql(model)) return doc;
         }
         return null;
     }
@@ -695,14 +689,14 @@ pub const JsonLanguageFeatures = struct {
         }
     }
 
-    fn openDocumentFor(self: *JsonLanguageFeatures, model: *TextModel) ?struct { doc: *Document, client: *json_language.Client } {
+    fn openDocumentFor(self: *JsonLanguageFeatures, model: ITextModel) ?struct { doc: *Document, client: *json_language.Client } {
         const doc = self.documentForModel(model) orelse return null;
         if (doc.uri == null) return null;
         const client = self.client orelse return null;
         return .{ .doc = doc, .client = client };
     }
 
-    fn provideHover(context: *anyopaque, model: *TextModel, position: Position, _: CancellationToken, _: ?*const languages.HoverContext) anyerror!?languages.Hover {
+    fn provideHover(context: *anyopaque, model: ITextModel, position: Position, _: CancellationToken, _: ?*const languages.HoverContext) anyerror!?languages.Hover {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return null;
         if (found.doc.version != model.getVersionId()) {
@@ -719,7 +713,7 @@ pub const JsonLanguageFeatures = struct {
         return convertHover(self.scratch.allocator(), model, position, &hover);
     }
 
-    fn requestHover(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, token: CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) anyerror!?IDisposable {
+    fn requestHover(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, token: CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) anyerror!?IDisposable {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         try token.throwIfCancellationRequested();
         const found = self.openDocumentFor(model) orelse {
@@ -747,7 +741,7 @@ pub const JsonLanguageFeatures = struct {
         return .{ .context = request, .disposeFn = HoverRequest.cancel };
     }
 
-    fn provideCompletion(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, _: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
+    fn provideCompletion(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, _: completion.CompletionContext, token: CancellationToken) anyerror!completion.CompletionList {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return .{};
         try token.throwIfCancellationRequested();
@@ -760,7 +754,7 @@ pub const JsonLanguageFeatures = struct {
         return convertCompletion(allocator, &list);
     }
 
-    fn provideCompletionDeferred(context: *anyopaque, allocator: Allocator, model: *TextModel, position: Position, _: completion.CompletionContext, token: CancellationToken) anyerror!?completion.CompletionRequest {
+    fn provideCompletionDeferred(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, _: completion.CompletionContext, token: CancellationToken) anyerror!?completion.CompletionRequest {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return null;
         try token.throwIfCancellationRequested();
@@ -779,7 +773,7 @@ pub const JsonLanguageFeatures = struct {
         return .{ .context = request, .on_complete = CompletionRequest.subscribe, .cancel = CompletionRequest.cancel };
     }
 
-    fn provideDocumentSymbols(context: *anyopaque, allocator: Allocator, model: *TextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
+    fn provideDocumentSymbols(context: *anyopaque, allocator: Allocator, model: ITextModel, _: CancellationToken) anyerror![]languages.DocumentSymbol {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return &.{};
         if (found.doc.version != model.getVersionId()) {
@@ -794,7 +788,7 @@ pub const JsonLanguageFeatures = struct {
         return convertDocumentSymbols(allocator, symbols);
     }
 
-    fn requestDocumentSymbols(context: *anyopaque, arena: Allocator, model: *TextModel, callback: languages.DocumentSymbolCallback) anyerror!?IDisposable {
+    fn requestDocumentSymbols(context: *anyopaque, arena: Allocator, model: ITextModel, callback: languages.DocumentSymbolCallback) anyerror!?IDisposable {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return null;
         if (found.doc.version != model.getVersionId()) {
@@ -816,7 +810,7 @@ pub const JsonLanguageFeatures = struct {
         return .{ .context = request, .disposeFn = SymbolRequest.cancel };
     }
 
-    fn provideFormattingEdits(context: *anyopaque, allocator: Allocator, model: *TextModel, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideFormattingEdits(context: *anyopaque, allocator: Allocator, model: ITextModel, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return &.{};
         try token.throwIfCancellationRequested();
@@ -832,7 +826,7 @@ pub const JsonLanguageFeatures = struct {
         return convertTextEdits(allocator, edits);
     }
 
-    fn provideRangeFormattingEdits(context: *anyopaque, allocator: Allocator, model: *TextModel, range: Range, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
+    fn provideRangeFormattingEdits(context: *anyopaque, allocator: Allocator, model: ITextModel, range: Range, options: languages.FormattingOptions, token: CancellationToken) anyerror![]languages.TextEdit {
         const self: *JsonLanguageFeatures = @ptrCast(@alignCast(context));
         const found = self.openDocumentFor(model) orelse return &.{};
         try token.throwIfCancellationRequested();

@@ -6,6 +6,8 @@
 // additionally supports Alt-N / Alt-Shift-N (see README.md). The upstream
 // ARIA live-region announcement has no terminal screen-reader channel. The
 // navigation and centered reveal are retained; no status message is invented.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
+const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -14,6 +16,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const range_mod = @import("../../../common/core/range.zig");
 const Range = range_mod.Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const editorBrowser = @import("../../../browser/editorBrowser.zig");
 const editor_languages = @import("../../../common/languages.zig");
@@ -103,7 +106,7 @@ pub const OccurrenceRequest = struct {
             provider: editor_languages.MultiDocumentHighlightProvider,
             registry: *registry_mod.LanguageFeatureRegistry(editor_languages.MultiDocumentHighlightProvider),
             registration_time: u64,
-            models: []const *TextModel,
+            models: []const ITextModel,
         },
     };
 
@@ -199,7 +202,7 @@ pub const OccurrenceRequest = struct {
                 if (!entry.registry.hasRegistration(entry.registration_time)) return slot.ready(null);
                 const provider = entry.provider;
                 if (provider.request_document_highlights) |request| {
-                    const pending = request(provider.context, a, self.primary, self.position, self.token, .{ .context = slot, .complete = Slot.documentReady }) catch |err| {
+                    const pending = request(provider.context, a, self.primary.interface(), self.position, self.token, .{ .context = slot, .complete = Slot.documentReady }) catch |err| {
                         Slot.documentReady(slot, err);
                         return;
                     };
@@ -207,13 +210,13 @@ pub const OccurrenceRequest = struct {
                         slot.pending = pending;
                         if (pending == null) Slot.documentReady(slot, null);
                     }
-                } else Slot.documentReady(slot, provider.provide_document_highlights(provider.context, a, self.primary, self.position, self.token));
+                } else Slot.documentReady(slot, provider.provide_document_highlights(provider.context, a, self.primary.interface(), self.position, self.token));
             },
             .multi => |entry| {
                 if (!entry.registry.hasRegistration(entry.registration_time)) return slot.ready(null);
                 const provider = entry.provider;
                 if (provider.request_multi_document_highlights) |request| {
-                    const pending = request(provider.context, a, self.primary, self.position, entry.models, self.token, .{ .context = slot, .complete = Slot.multiReady }) catch |err| {
+                    const pending = request(provider.context, a, self.primary.interface(), self.position, entry.models, self.token, .{ .context = slot, .complete = Slot.multiReady }) catch |err| {
                         Slot.multiReady(slot, err);
                         return;
                     };
@@ -221,7 +224,7 @@ pub const OccurrenceRequest = struct {
                         slot.pending = pending;
                         if (pending == null) Slot.multiReady(slot, null);
                     }
-                } else Slot.multiReady(slot, provider.provide_multi_document_highlights(provider.context, a, self.primary, self.position, entry.models, self.token));
+                } else Slot.multiReady(slot, provider.provide_multi_document_highlights(provider.context, a, self.primary.interface(), self.position, entry.models, self.token));
             },
         }
     }
@@ -328,11 +331,11 @@ pub fn getOccurrencesAcrossMultipleModels(allocator: Allocator, registry: *regis
     const request = try OccurrenceRequest.create(result, model, position, token, false, providers.len, listener);
     errdefer request.source.deinit();
     for (providers, request.slots) |entry, *slot| {
-        var filtered: std.ArrayList(*TextModel) = .empty;
+        var filtered: std.ArrayList(ITextModel) = .empty;
         for (others) |other| {
             if (!other.shouldSynchronizeModel()) continue;
             const candidate = try selector_mod.candidateFromUri(a, other.uri(), other.getLanguageId(), true);
-            if (selector_mod.scoreCompiled(entry.selector, candidate) > 0) try filtered.append(a, other);
+            if (selector_mod.scoreCompiled(entry.selector, candidate) > 0) try filtered.append(a, other.interface());
         }
         slot.* = .{ .owner = request, .provider = .{ .multi = .{ .provider = entry.provider, .registry = registry, .registration_time = entry.registration_time, .models = filtered.items } } };
     }
@@ -368,12 +371,11 @@ pub const session_service_id = @import("../../../../platform/instantiation/commo
 
 fn sharedSession(editor: *Editor) ?*WordHighlighterSession {
     const services = editor.contribution_services orelse return null;
-    const entry = services.get(session_service_id) orelse return null;
-    if (!std.mem.eql(u8, entry.value_type, @typeName(session_service_id.Value))) return null;
-    return switch (entry.value) {
-        .instance => |instance| @ptrCast(@alignCast(instance)),
-        .descriptor => null,
-    };
+    return services.invokeFunction(struct {
+        fn get(accessor: ServicesAccessor) !*WordHighlighterSession {
+            return accessor.get(session_service_id);
+        }
+    }.get, .{}) catch null;
 }
 
 /// Window-scoped counterpart of WordHighlighter.query and storedDecorationIDs.
@@ -391,11 +393,11 @@ pub const WordHighlighterSession = struct {
         self.query = null;
     }
 
-    fn list(self: *const WordHighlighterSession) []const *Editor {
+    fn list(self: *const WordHighlighterSession) []const ICodeEditor {
         return if (self.editors) |service| service.listCodeEditors() else &.{};
     }
 
-    fn get(editor: *Editor) ?*WordHighlighter {
+    fn get(editor: ICodeEditor) ?*WordHighlighter {
         const contribution = editor.getInstantiatedContribution(WordHighlighterContribution) orelse return null;
         return contribution.word_highlighter;
     }
@@ -716,12 +718,13 @@ pub const WordHighlighter = struct {
                 for (session.list()) |editor| {
                     const model = editor.getModel() orelse continue;
                     if (std.mem.indexOfScalar(*TextModel, others, model) == null) continue;
-                    if (std.mem.indexOfScalar(@TypeOf(editor.document), self.pending_documents.items, editor.document) != null) continue;
-                    self.pending_documents.append(self.allocator, editor.document) catch {
+                    const document = editor.getDocument() orelse continue;
+                    if (std.mem.indexOfScalar(@TypeOf(document), self.pending_documents.items, document) != null) continue;
+                    self.pending_documents.append(self.allocator, document) catch {
                         self.releasePendingDocuments();
                         return false;
                     };
-                    editor.document.retain();
+                    document.retain();
                 }
             }
             defer if (self.pending_request == null) self.releasePendingDocuments();
@@ -735,7 +738,12 @@ pub const WordHighlighter = struct {
             // workspace language-feature service.
             const result = OccurrenceResult.create(self.allocator) catch return false;
             const a = result.arena.allocator();
-            const entries = TextualDocumentHighlightProvider.provideMultiDocumentHighlights(a, self.model, position, others) catch {
+            const model_views = a.alloc(ITextModel, others.len) catch {
+                result.dispose();
+                return false;
+            };
+            for (others, model_views) |model, *item| item.* = model.interface();
+            const entries = TextualDocumentHighlightProvider.provideMultiDocumentHighlights(a, self.model.interface(), position, model_views) catch {
                 result.dispose();
                 return false;
             };
@@ -863,6 +871,8 @@ pub const WordHighlighter = struct {
     }
 };
 
+const ContributionView = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+
 /// Port of `WordHighlighterContribution`: widget lifetime, model-bound controller.
 pub const WordHighlighterContribution = struct {
     pub const ID = "editor.contrib.wordHighlighter";
@@ -872,6 +882,9 @@ pub const WordHighlighterContribution = struct {
     host: ?WordHighlighterHost,
     settings: WordHighlighterSettings,
     native_model_sink: bool = false,
+    mounted_view: ?*ContributionView = null,
+    view_listener: ?usize = null,
+    window_listener: ?usize = null,
     window: ?*WindowQueue = null,
     will_change_listener: usize = undefined,
     did_change_listener: usize = undefined,
@@ -880,7 +893,7 @@ pub const WordHighlighterContribution = struct {
     pub fn init(
         allocator: Allocator,
         editor: *Editor,
-        host: WordHighlighterHost,
+        host: ?WordHighlighterHost,
         settings: WordHighlighterSettings,
     ) !*WordHighlighterContribution {
         const self = try allocator.create(WordHighlighterContribution);
@@ -895,6 +908,52 @@ pub const WordHighlighterContribution = struct {
         try self.createWordHighlighterIfPossible();
         return self;
     }
+
+    pub fn create(editor: *Editor) !*WordHighlighterContribution {
+        const self = try init(editor.allocator, editor, null, .{});
+        errdefer self.deinit();
+        self.native_model_sink = true;
+        self.view_listener = try (try ViewBinding.ensure(editor)).changed.listen(self, onView);
+        self.window_listener = try editor.on_did_change_window.listen(self, onWindow);
+        if (editor.window_queue) |window| self.attachWindow(window);
+        try onView(ViewBinding.currentView(editor), self);
+        return self;
+    }
+    fn onView(target: ?*ContributionView, self: *WordHighlighterContribution) !void {
+        if (self.mounted_view) |old| {
+            old.removeConfigurationListener(.{ .context = self, .notify = onConfiguration });
+            self.unbindHost();
+            self.mounted_view = null;
+        }
+        const view = target orelse return;
+        try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
+        self.mounted_view = view;
+        self.configureView(view);
+        if (self.word_highlighter) |highlighter| {
+            highlighter.text_focused = hasTextFocus(self);
+            if (highlighter.text_focused) highlighter.run(highlighter.timeNow());
+        }
+    }
+
+    fn configureView(self: *WordHighlighterContribution, view: *ContributionView) void {
+        const options = &view.terminal_view_host.options;
+        self.applyConfiguration(.{
+            .occurrences_highlight = options.get(.occurrencesHighlight),
+            .delay_ms = @intCast(options.get(.occurrencesHighlightDelay)),
+            .merge_providers = options.get(.occurrencesHighlightFromAllProviders),
+        });
+    }
+
+    fn onConfiguration(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *WordHighlighterContribution = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.occurrencesHighlight) or event.hasChanged(.occurrencesHighlightDelay) or event.hasChanged(.occurrencesHighlightFromAllProviders)) self.configureView(self.mounted_view.?);
+    }
+
+    fn onWindow(window: *WindowQueue, self: *WordHighlighterContribution) !void {
+        self.attachWindow(window);
+    }
+
+    pub const dispose = deinit;
 
     pub fn getOrCreate(editor: *Editor, host: WordHighlighterHost, settings: WordHighlighterSettings) !*WordHighlighterContribution {
         if (editor.getContribution(WordHighlighterContribution)) |self| {
@@ -924,8 +983,9 @@ pub const WordHighlighterContribution = struct {
 
     fn hasTextFocus(context: *anyopaque) bool {
         const self: *WordHighlighterContribution = @ptrCast(@alignCast(context));
-        const host = self.host orelse return false;
-        return host.has_text_focus(host.context);
+        if (self.host) |host| return host.has_text_focus(host.context);
+        const view = self.mounted_view orelse return false;
+        return view.isFocused() and view.hasEditorFocus();
     }
 
     fn setDecorations(context: *anyopaque, decorations: []const editorBrowser.Decoration) void {
@@ -1018,6 +1078,9 @@ pub const WordHighlighterContribution = struct {
     }
 
     pub fn deinit(self: *WordHighlighterContribution) void {
+        if (self.view_listener) |id| if (ViewBinding.get(self.editor)) |binding| binding.changed.unlisten(id);
+        if (self.window_listener) |id| self.editor.on_did_change_window.unlisten(id);
+        if (self.mounted_view) |view| view.removeConfigurationListener(.{ .context = self, .notify = onConfiguration });
         self.editor.on_did_change_contribution_services.unlisten(self.services_listener);
         self.editor.on_will_change_model.unlisten(self.will_change_listener);
         self.editor.on_did_change_model.unlisten(self.did_change_listener);
@@ -1108,20 +1171,20 @@ pub const navigation_actions = [_]platform_actions.Action2{
     navigationAction("editor.action.wordHighlight.prev", "Go to Previous Symbol Highlight", key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F7), previousAction),
 };
 
-fn navigationAction(comptime id: []const u8, comptime title: []const u8, comptime key: u32, comptime run: fn (*Editor) anyerror!void) platform_actions.Action2 {
+fn navigationAction(comptime id: []const u8, comptime title: []const u8, comptime key: u32, comptime run: fn (ICodeEditor) anyerror!void) platform_actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = &has_word_highlights }, false, run);
     action.keybindings = &.{.{ .id = id, .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib), .when = &editor_text_focus, .bindings = .{ .primary = key } }};
     return action;
 }
 
-fn triggerAction(editor: *Editor) !void {
+fn triggerAction(editor: ICodeEditor) !void {
     if (editor.getContribution(WordHighlighterContribution)) |controller| controller.restoreViewState(true);
 }
 
-fn nextAction(editor: *Editor) !void {
+fn nextAction(editor: ICodeEditor) !void {
     if (editor.getContribution(WordHighlighterContribution)) |controller| controller.moveNext();
 }
 
-fn previousAction(editor: *Editor) !void {
+fn previousAction(editor: ICodeEditor) !void {
     if (editor.getContribution(WordHighlighterContribution)) |controller| controller.moveBack();
 }

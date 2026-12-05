@@ -1,6 +1,7 @@
 // Port of `src/vs/workbench/contrib/scm/browser/quickDiffWidget.ts`.
 // The retained peek view mounts an embedded editor over the live modified
 // resource and the provider's original resource. Cell rows replace pixels.
+const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const ui = @import("ui");
 const browser = @import("../../../../editor/browser/editorBrowser.zig");
@@ -102,7 +103,7 @@ pub const QuickDiffWidget = struct {
     }
 
     fn disposeEmbedded(self: *QuickDiffWidget) void {
-        if (self.child_focused) self.controller.view.editor.setEmbeddedFocus(null);
+        if (self.child_focused) if (ViewBinding.get(self.controller.view.editor)) |binding| binding.setEmbeddedFocus(null);
         if (self.embedded) |embedded| {
             if (self.listener) |id| embedded.widget.on_did_update_diff.unlisten(id);
             embedded.widget.modified_editor.removeViewEventHandler(&self.child_handler);
@@ -435,7 +436,7 @@ pub const QuickDiffWidget = struct {
     fn setChildFocus(self: *QuickDiffWidget, focused: bool) void {
         const embedded = self.embedded orelse return;
         self.child_focused = focused;
-        self.controller.view.editor.setEmbeddedFocus(if (focused) .{ .view = embedded.widget.modified_view, .diff = embedded.widget.interface() } else null);
+        (ViewBinding.get(self.controller.view.editor) orelse return).setEmbeddedFocus(if (focused) .{ .view = embedded.widget.modified_view, .diff = embedded.widget.interface() } else null);
         embedded.widget.setEditorFocused(focused);
         if (focused) {
             embedded.widget.modified_view.focusEditor();

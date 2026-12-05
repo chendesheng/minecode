@@ -1,10 +1,8 @@
 // Port of the replacement pattern in
 // `src/vs/workbench/services/search/common/replace.ts`.
 //
-// The parser and case-preserving helpers already exist in the editor find
-// port. This wrapper keeps the search query regex so capture groups can be
-// resolved against a matched preview line, then delegates the replacement
-// pieces to `replacePattern.zig`.
+// Resolve capture groups against the matched preview line and apply the
+// replacement pieces shared with editor Find.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -12,19 +10,19 @@ const search_types = @import("search.zig");
 const PatternInfo = search_types.PatternInfo;
 const strings = @import("../../../../base/common/strings.zig");
 const RegExp = @import("../../../../../support/regexp.zig").RegExp;
-const find_replace = @import("../../../../editor/contrib/find/browser/replacePattern.zig");
+const search = @import("../../../../base/common/search.zig");
 
 pub const ReplacePattern = struct {
     allocator: Allocator,
     raw: []u8,
     regex: RegExp,
-    pieces: find_replace.ReplacePattern,
+    pieces: search.ReplacePattern,
 
     pub fn init(allocator: Allocator, replace_string: []const u8, info: PatternInfo) !ReplacePattern {
         const raw = try allocator.dupe(u8, replace_string);
         errdefer allocator.free(raw);
 
-        const pieces = try find_replace.parseReplaceString(allocator, replace_string);
+        const pieces = try search.parseReplaceString(allocator, replace_string);
         errdefer {
             var value = pieces;
             value.deinit();
@@ -80,9 +78,6 @@ pub const ReplacePattern = struct {
             matches[index] = found.groupNOrNull(index) orelse "";
         }
 
-        if (self.hasParameters()) {
-            return try self.pieces.buildReplaceString(allocator, matches, preserve_case);
-        }
         return try self.pieces.buildReplaceString(allocator, matches, preserve_case);
     }
 };

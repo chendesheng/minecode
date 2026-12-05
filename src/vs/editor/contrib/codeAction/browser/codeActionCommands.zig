@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/codeAction/browser/codeActionCommands.ts`.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
@@ -47,7 +48,7 @@ pub const editor_actions = [_]actions.Action2{
 
 fn make(comptime mode: Mode, comptime id: []const u8, comptime title: []const u8, comptime precondition: *const context.Expr, comptime key: ?u32, comptime mac_key: ?u32, comptime menus: []const actions.MenuRegistration, comptime f1: bool, comptime description: ?[]const u8) actions.Action2 {
     var action = EditorCommand.action(.{ .id = id, .title = title, .precondition = precondition, .tooltip = description orelse "" }, true, struct {
-        fn run(editor: *Editor) !void {
+        fn run(editor: ICodeEditor) !void {
             try trigger(editor, mode, null);
         }
     }.run);
@@ -67,7 +68,7 @@ fn make(comptime mode: Mode, comptime id: []const u8, comptime title: []const u8
     return action;
 }
 
-fn trigger(editor: *Editor, mode: Mode, user_args: ?std.json.Value) !void {
+fn trigger(editor: ICodeEditor, mode: Mode, user_args: ?std.json.Value) !void {
     const controller = editor.getContribution(Controller) orelse return;
     switch (mode) {
         .quickfix => controller.manualTriggerAtCurrentPosition("No code actions available", .QuickFix, .{}, null),
@@ -90,8 +91,8 @@ fn trigger(editor: *Editor, mode: Mode, user_args: ?std.json.Value) !void {
                 else => unreachable,
             };
             const named = if (user_args) |value| value == .object and (if (value.object.get("kind")) |field| field == .string else false) else false;
-            const message = if (named) try std.fmt.allocPrint(editor.allocator, "No {s}{s} for '{s}' available", .{ if (args.preferred) "preferred " else "", noun, args.kind.value }) else try std.fmt.allocPrint(editor.allocator, "No {s}{s} available", .{ if (args.preferred) "preferred " else "", noun });
-            defer editor.allocator.free(message);
+            const message = if (named) try std.fmt.allocPrint(controller.allocator, "No {s}{s} for '{s}' available", .{ if (args.preferred) "preferred " else "", noun, args.kind.value }) else try std.fmt.allocPrint(controller.allocator, "No {s}{s} available", .{ if (args.preferred) "preferred " else "", noun });
+            defer controller.allocator.free(message);
             controller.manualTriggerAtCurrentPosition(message, switch (mode) {
                 .generic => .Default,
                 .refactor => .Refactor,

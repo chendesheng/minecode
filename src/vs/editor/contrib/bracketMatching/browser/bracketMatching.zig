@@ -4,6 +4,7 @@
 // is not portable here. This module keeps the controller logic: jump, select
 // and remove bracket actions, plus the cached bracket-match data used by the
 // visual contribution.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -264,7 +265,7 @@ fn orderBrackets(pair: Brackets) Brackets {
 const ActionEditor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const ActionCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const action_registry = @import("../../../../platform/actions/common/actions.zig");
-fn selectToBracketDefault(editor: *ActionEditor) !void {
+fn selectToBracketDefault(editor: ICodeEditor) !void {
     try selectToBracket(editor, true);
 }
 
@@ -311,7 +312,7 @@ pub const BracketMatchingContribution = struct {
         self.attach();
     }
 
-    pub fn get(editor: *ActionEditor) ?*BracketMatchingController {
+    pub fn get(editor: anytype) ?*BracketMatchingController {
         const self = editor.getContribution(BracketMatchingContribution) orelse return null;
         return if (self.controller) |*controller| controller else null;
     }
@@ -331,17 +332,17 @@ pub fn updateBracketMatches(self: *ActionEditor, has_focus: bool) ![]const Brack
     return controller.updateBrackets(selections);
 }
 
-pub fn jumpToBracket(self: *ActionEditor) !void {
+pub fn jumpToBracket(self: ICodeEditor) !void {
     const controller = BracketMatchingContribution.get(self) orelse return;
-    const selection = self.modelSelection();
+    const selection = self.getSelection();
     const target = controller.jumpToBracket(selection) orelse return;
     try self.updateSelectionsWithReason(&[_]Selection{target}, .Explicit);
     self.ensureCursorVisible();
 }
 
-pub fn selectToBracket(self: *ActionEditor, select_brackets: bool) !void {
+pub fn selectToBracket(self: ICodeEditor, select_brackets: bool) !void {
     const controller = BracketMatchingContribution.get(self) orelse return;
-    const selections = try self.getModelSelections();
+    const selections = try self.getSelections();
     defer self.allocator.free(selections);
 
     const selected = try controller.selectToBracket(selections, select_brackets) orelse return;
@@ -351,9 +352,9 @@ pub fn selectToBracket(self: *ActionEditor, select_brackets: bool) !void {
     self.ensureCursorVisible();
 }
 
-pub fn removeBrackets(self: *ActionEditor) !void {
+pub fn removeBrackets(self: ICodeEditor) !void {
     const controller = BracketMatchingContribution.get(self) orelse return;
-    const selection = self.modelSelection();
+    const selection = self.getSelection();
     const pair = controller.removeBracketsForSelection(selection) orelse return;
 
     self.closeTypingGroup();

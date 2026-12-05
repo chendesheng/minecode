@@ -16,7 +16,7 @@ const ui = @import("ui");
 const editorBrowser = @import("../../editorBrowser.zig");
 const IContentWidget = editorBrowser.IContentWidget;
 const ContentWidgetPositionPreference = editorBrowser.ContentWidgetPositionPreference;
-const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const IViewModel = @import("../../../common/viewModel.zig").IViewModel;
 const ViewLines = @import("../viewLines/viewLines.zig").ViewLines;
 const Position = @import("../../../common/core/position.zig").Position;
 const PositionAffinity = @import("../../../common/model.zig").PositionAffinity;
@@ -103,7 +103,7 @@ pub const ViewContentWidgets = struct {
         root: *ui.Node,
         overflowing_root: ?*ui.Node,
         allow_overflow: bool,
-        editor: *Editor,
+        view_model: IViewModel,
         view_lines: *ViewLines,
         cols: usize,
         text_right: usize,
@@ -128,7 +128,7 @@ pub const ViewContentWidgets = struct {
                 self.paintHidden(widget, old_index, used);
                 continue;
             }
-            const placement = try self.place(widget, position.?, editor, view_lines, cols, text_right, text_height, gutter, scroll_left, allow_overflow);
+            const placement = try self.place(widget, position.?, view_model, view_lines, cols, text_right, text_height, gutter, scroll_left, allow_overflow);
             if (placement == null) {
                 self.paintHidden(widget, old_index, used);
                 continue;
@@ -253,15 +253,21 @@ pub const ViewContentWidgets = struct {
 
     fn anchorCoordinates(
         position: editorBrowser.IContentWidgetPosition,
-        editor: *Editor,
+        view_model: IViewModel,
         view_lines: *ViewLines,
         gutter: usize,
         scroll_left: usize,
         include_secondary: bool,
     ) ?Anchors {
-        const primary_view = editor.viewPositionOfModelPositionWithAffinity(position.position, position.position_affinity);
+        const converter = view_model.coordinates_converter;
+        const primary_view = converter.convertModelPositionToViewPosition(converter.context, position.position, position.position_affinity, false, false);
         const primary = view_lines.visibleRangeForPosition(primary_view) orelse return null;
-        const row = editor.visibleRowOfViewLine(primary_view.lineNumber) orelse return null;
+        if (primary_view.lineNumber == 0 or primary_view.lineNumber > view_model.lineCount()) return null;
+        const layout = view_model.view_layout;
+        const viewport = layout.getCurrentViewport();
+        const y = layout.getVerticalOffsetForLineNumber(primary_view.lineNumber, false) - @as(f64, @floatFromInt(viewport.top));
+        if (y < 0 or y >= @as(f64, @floatFromInt(viewport.height))) return null;
+        const row: usize = @intFromFloat(y);
         const primary_left = anchorLeft(primary_view.column, position.position_affinity, primary.left);
         var result = Anchors{
             .row = row,
@@ -269,7 +275,7 @@ pub const ViewContentWidgets = struct {
         };
         if (include_secondary) {
             if (position.secondary_position) |secondary_position| {
-                const secondary_view = editor.viewPositionOfModelPositionWithAffinity(secondary_position, position.position_affinity);
+                const secondary_view = converter.convertModelPositionToViewPosition(converter.context, secondary_position, position.position_affinity, false, false);
                 if (secondary_view.lineNumber == primary_view.lineNumber) {
                     if (view_lines.visibleRangeForPosition(secondary_view)) |secondary| {
                         const secondary_left = anchorLeft(secondary_view.column, position.position_affinity, secondary.left);
@@ -301,7 +307,7 @@ pub const ViewContentWidgets = struct {
         self: *ViewContentWidgets,
         widget: IContentWidget,
         position: editorBrowser.IContentWidgetPosition,
-        editor: *Editor,
+        view_model: IViewModel,
         view_lines: *ViewLines,
         cols: usize,
         text_right: usize,
@@ -312,7 +318,7 @@ pub const ViewContentWidgets = struct {
     ) !?Placement {
         _ = self;
         if (position.preference.len == 0) return null;
-        const anchors = anchorCoordinates(position, editor, view_lines, gutter, scroll_left, true) orelse return null;
+        const anchors = anchorCoordinates(position, view_model, view_lines, gutter, scroll_left, true) orelse return null;
         const width = @min(widget.width(widget.context, cols), cols);
         const height = @min(widget.height(widget.context), text_height);
         if (width == 0 or height == 0) return null;

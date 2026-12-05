@@ -10,6 +10,7 @@
 // dedicated retained chrome surface (`diffEditorChromeSurface.zig`); only the
 // two editor line grids and the accessible viewer remain cell content.
 // True-inline text uses shared injected-text projection.
+const ICodeEditor = @import("../../editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
@@ -239,9 +240,6 @@ pub const DiffEditorWidget = struct {
         context: *anyopaque,
         handle_key: *const fn (*anyopaque, *ui.KeyEvent) anyerror!bool,
         mouse_target: MouseTarget,
-        set_theme: *const fn (*anyopaque, ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void,
-        /// Opaque `editor/contrib/editorLanguageServices.LanguageServices`.
-        attach_language: *const fn (*anyopaque, *const anyopaque) void,
         dispose: *const fn (*anyopaque) void,
     };
 
@@ -254,7 +252,7 @@ pub const DiffEditorWidget = struct {
             .revert_focused = CommandAdapter.call(revertFocusedRangeMappings),
             .revert_ranges = revertToolbarRanges,
             .get_original_editor = getOriginalEditor,
-            .delegated_editor = .{ .context = self, .get_target_editor = getModifiedEditor },
+            .delegated_editor = @import("delegatingEditorImpl.zig").forTarget(self, getModifiedEditor),
             .collapse_all = CommandAdapter.call(collapseAllUnchangedRegions),
             .show_all = CommandAdapter.call(showAllUnchangedRegions),
             .accessible_next = CommandAdapter.call(accessibleDiffViewerNext),
@@ -273,13 +271,13 @@ pub const DiffEditorWidget = struct {
         };
     }
 
-    fn getOriginalEditor(context: *anyopaque) ?*Editor {
+    fn getOriginalEditor(context: *anyopaque) ?ICodeEditor {
         const self: *Self = @ptrCast(@alignCast(context));
-        return self.original_editor;
+        return self.original_editor.interface();
     }
-    fn getModifiedEditor(context: *anyopaque) ?*Editor {
+    fn getModifiedEditor(context: *anyopaque) ?ICodeEditor {
         const self: *Self = @ptrCast(@alignCast(context));
-        return self.modified_editor;
+        return self.modified_editor.interface();
     }
     fn isRenderSideBySide(context: *anyopaque) bool {
         const self: *Self = @ptrCast(@alignCast(context));
@@ -365,7 +363,7 @@ pub const DiffEditorWidget = struct {
                 view.invalidate();
             }
         };
-        return .{ .editor = self.modified_editor, .overlays = .{ .context = self.modified_view, .add = Adapter.add, .remove = Adapter.remove, .color = Adapter.color, .invalidate = Adapter.invalidate } };
+        return .{ .editor = self.modified_editor.interface(), .overlays = .{ .context = self.modified_view, .add = Adapter.add, .remove = Adapter.remove, .color = Adapter.color, .invalidate = Adapter.invalidate } };
     }
 
     pub fn attachContributions(self: *Self, registrations: []const @import("../../editorExtensions.zig").DiffEditorContributionRegistration, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
@@ -404,7 +402,7 @@ pub const DiffEditorWidget = struct {
     };
 
     pub fn create(
-        install: Editor.InstallContributions,
+        install: ?Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -422,7 +420,7 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn createWithDiff(
-        install: Editor.InstallContributions,
+        install: ?Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -451,7 +449,7 @@ pub const DiffEditorWidget = struct {
     };
 
     pub fn createWithModelSources(
-        install: Editor.InstallContributions,
+        install: ?Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -493,7 +491,7 @@ pub const DiffEditorWidget = struct {
     /// the currently attached diff model. The native View/feature
     /// registrations have the shorter model attachment lifetime.
     pub fn createDetached(
-        install: Editor.InstallContributions,
+        install: ?Editor.InstallContributions,
         factory: *const fn (Allocator, *Editor) anyerror!*View,
         allocator: Allocator,
         io: Io,
@@ -503,9 +501,9 @@ pub const DiffEditorWidget = struct {
     ) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
-        const original = try Editor.createDetached(install, allocator, io, width, height, .{});
+        const original = try Editor.createDetached(allocator, io, width, height, .{ .contributions = if (install) |callback| .{ .custom = callback } else .registered });
         errdefer destroyEditor(original);
-        const modified = try Editor.createDetached(install, allocator, io, width, height, .{});
+        const modified = try Editor.createDetached(allocator, io, width, height, .{ .contributions = if (install) |callback| .{ .custom = callback } else .registered });
         original.in_diff_editor = true;
         modified.in_diff_editor = true;
         errdefer destroyEditor(modified);
@@ -1448,19 +1446,11 @@ pub const DiffEditorWidget = struct {
     pub fn attachNativeInputServices(self: *Self, services: NativeInputServices) void {
         if (self.native_input_services) |old| old.dispose(old.context);
         self.native_input_services = services;
-        services.set_theme(services.context, self.modified_view.themeColors());
-    }
-
-    /// `host` points at `editorLanguageServices.LanguageServices`; the
-    /// composition callback owns the concrete type.
-    pub fn attachNativeLanguageServices(self: *Self, host: *const anyopaque) void {
-        if (self.native_input_services) |services| services.attach_language(services.context, host);
     }
 
     pub fn setThemeColors(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
         self.overview.setBackground(if (palette) |colors| @import("../../../common/editorTheme.zig").resolveColorOr(colors, "editorOverviewRuler.background", @import("../../../common/editorTheme.zig").resolveBackground(colors)) else null);
         if (!self.hasModel()) return;
-        if (self.native_input_services) |services| services.set_theme(services.context, palette);
         self.original_view.setThemeColors(palette);
         self.modified_view.setThemeColors(palette);
         self.applyZoneTheme(palette);

@@ -15,7 +15,6 @@ pub const Workbench = TerminalWorkbench;
 const TabKeyResult = shell.TabKeyResult;
 const GroupPane = shell.GroupPane;
 const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
-const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_panel = @import("../vs/workbench/contrib/terminal/browser/terminalTabbedView.zig");
 const view_pane_container_mod = @import("../vs/workbench/browser/parts/views/viewPaneContainer.zig");
@@ -628,12 +627,12 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     // protocol; the surface must paint borders the same way the frame grid did.
     self.editor_surface.setCellBorders(self.part.cell_borders);
     if (pane.isEmpty()) {
-        tab_bar.clearDom(pane, self.editor_surface.document());
+        tab_bar.clearDom(pane.tabStrip(), self.editor_surface.document());
         return;
     }
 
     const active_group = pane.group == self.service.activeGroup();
-    try tab_bar.redraw(pane, self.editor_surface.document(), .{
+    try tab_bar.redraw(pane.tabStrip(), self.editor_surface.document(), .{
         .configuration = self.configuration,
         .workspace = self.workspace.getWorkspace(),
         .theme_service = self.theme_service,

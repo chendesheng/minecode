@@ -37,26 +37,47 @@ pub const ViewportSemanticTokensContribution = struct {
     pending: ?*RangeRequest = null,
     range: Range = Range.init(1, 1, 1, 1),
     request_version: u32 = 0,
+
+    contribution_listener: ?usize = null,
+    features_listener: ?usize = null,
+
     const ProviderListener = struct { emitter: *Emitter(void), id: usize };
 
-    pub fn getOrCreate(editor: *Editor, services: Services) !*ViewportSemanticTokensContribution {
-        if (editor.getInstantiatedContribution(ViewportSemanticTokensContribution)) |self| {
-            try self.bind(services);
-            return self;
-        }
+    pub fn create(editor: *Editor) !*ViewportSemanticTokensContribution {
         const self = try editor.allocator.create(ViewportSemanticTokensContribution);
         self.* = .{ .editor = editor };
         errdefer self.dispose();
-        try self.bind(services);
-        try editor.registerOwnedContribution(ViewportSemanticTokensContribution, self, dispose);
+        self.contribution_listener = try editor.on_did_change_contribution_services.listen(self, onServices);
+        self.features_listener = try editor.on_did_change_language_features.listen(self, onFeatures);
+        try self.updateServices();
         return self;
+    }
+    fn onServices(_: void, self: *ViewportSemanticTokensContribution) !void {
+        try self.updateServices();
+    }
+    fn onFeatures(_: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService, self: *ViewportSemanticTokensContribution) !void {
+        try self.updateServices();
+    }
+    fn updateServices(self: *ViewportSemanticTokensContribution) !void {
+        const instantiation = self.editor.contribution_services orelse return self.unbind();
+        if (self.editor.language_features == null) return self.unbind();
+        const services = instantiation.invokeFunction(resolveServices, .{}) catch |err| switch (err) {
+            error.UnknownService => return self.unbind(),
+            else => return err,
+        };
+        if (self.services) |current| if (current.registry == services.registry and current.document == services.document and current.window == services.window) return;
+        try self.bind(services);
+    }
+    fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !Services {
+        const features = try accessor.get(@import("../../../common/services/languageFeatures.zig").language_features_service_id);
+        const document = try accessor.get(@import("documentSemanticTokens.zig").document_semantic_tokens_id);
+        return .{ .registry = features.document_range_semantic_tokens_provider, .document = document, .window = document.window };
     }
     fn bind(self: *ViewportSemanticTokensContribution, services: Services) !void {
         self.unbind();
         self.services = services;
         errdefer self.unbind();
         self.timer = .{ .queue = services.window, .context = self, .run = onDeadline };
-        self.scroll_listener = try self.editor.view_layout.onDidScroll().listen(self, onScroll);
         self.registry_listener = try services.registry.on_did_change.listen(self, onRegistry);
         self.theme_listener = try services.document.on_changed.listen(self, onTheme);
         self.will_change_listener = try self.editor.on_will_change_model.listen(self, onWillChange);
@@ -65,12 +86,10 @@ pub const ViewportSemanticTokensContribution = struct {
     }
     pub fn unbind(self: *ViewportSemanticTokensContribution) void {
         self.detachModel();
-        if (self.scroll_listener) |id| self.editor.view_layout.onDidScroll().unlisten(id);
         if (self.registry_listener) |id| self.services.?.registry.on_did_change.unlisten(id);
         if (self.theme_listener) |id| self.services.?.document.on_changed.unlisten(id);
         if (self.will_change_listener) |id| self.editor.on_will_change_model.unlisten(id);
         if (self.did_change_listener) |id| self.editor.on_did_change_model.unlisten(id);
-        self.scroll_listener = null;
         self.registry_listener = null;
         self.theme_listener = null;
         self.will_change_listener = null;
@@ -78,13 +97,16 @@ pub const ViewportSemanticTokensContribution = struct {
         self.timer.queue = null;
         self.services = null;
     }
-    fn dispose(self: *ViewportSemanticTokensContribution) void {
+    pub fn dispose(self: *ViewportSemanticTokensContribution) void {
+        if (self.contribution_listener) |id| self.editor.on_did_change_contribution_services.unlisten(id);
+        if (self.features_listener) |id| self.editor.on_did_change_language_features.unlisten(id);
         self.unbind();
         self.editor.allocator.destroy(self);
     }
     fn attachModel(self: *ViewportSemanticTokensContribution) !void {
         if (!self.editor.hasModel()) return;
         self.model = self.editor.model;
+        self.scroll_listener = try self.editor.view_layout.onDidScroll().listen(self, onScroll);
         self.content_listener = try self.model.?.onDidChangeContentWithContextId(self, onContent);
         self.language_listener = try self.model.?.listenDidChangeLanguage(self, onLanguage);
         try self.rebindProviders();
@@ -92,6 +114,8 @@ pub const ViewportSemanticTokensContribution = struct {
     fn detachModel(self: *ViewportSemanticTokensContribution) void {
         self.cancel();
         self.unbindProviders();
+        if (self.scroll_listener) |id| self.editor.view_layout.onDidScroll().unlisten(id);
+        self.scroll_listener = null;
         if (self.model) |model| {
             if (self.content_listener) |id| model.removeDidChangeContentListener(id);
             if (self.language_listener) |id| model.removeDidChangeLanguageListener(id);

@@ -10,7 +10,6 @@ const indentation_actions = @import("../../../../editor/contrib/indentation/brow
 // editor. DOM listeners, the editor service, notifications and language
 // detection are replaced by explicit `update()` calls from the workbench.
 
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const StatusbarService = @import("../statusbar/statusbarPart.zig").StatusbarService;
@@ -876,23 +875,23 @@ fn statusGotoLine(context: *anyopaque, line: usize, column: usize) !void {
 fn statusChangeIndentation(context: *anyopaque, tab_size: usize, insert_spaces: bool, display_only: bool) void {
     const editor: *Editor = @ptrCast(@alignCast(context));
     if (editor.read_only) return;
-    indentation_actions.changeIndentationInEditor(editor, tab_size, insert_spaces, display_only);
+    indentation_actions.changeIndentationInEditor(editor.interface(), tab_size, insert_spaces, display_only);
 }
 
 fn statusDetectIndentation(context: *anyopaque) void {
     const editor: *Editor = @ptrCast(@alignCast(context));
     if (editor.read_only) return;
-    indentation_actions.detectIndentationInEditor(editor);
+    indentation_actions.detectIndentationInEditor(editor.interface());
 }
 
 fn statusIndentationToSpaces(context: *anyopaque) !void {
     const editor: *Editor = @ptrCast(@alignCast(context));
-    try indentation_actions.indentationToSpaces(editor);
+    try indentation_actions.indentationToSpaces(editor.interface());
 }
 
 fn statusIndentationToTabs(context: *anyopaque) !void {
     const editor: *Editor = @ptrCast(@alignCast(context));
-    try indentation_actions.indentationToTabs(editor);
+    try indentation_actions.indentationToTabs(editor.interface());
 }
 
 fn statusSetEOL(context: *anyopaque, eol: EOL) !void {
@@ -915,7 +914,7 @@ fn statusSetLanguage(context: *anyopaque, language_id: []const u8) !void {
 }
 
 test "EditorStatus: active target reports the snapshot display line" {
-    const editor = try editor_all.createFromText(std.testing.allocator, std.testing.io, "one\ntwo", "snapshot.txt", 40, 6);
+    const editor = try Editor.createFromText(std.testing.allocator, std.testing.io, "one\ntwo", "snapshot.txt", 40, 6);
     defer {
         editor.deinit();
         std.testing.allocator.destroy(editor);

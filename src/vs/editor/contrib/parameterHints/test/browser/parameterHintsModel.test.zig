@@ -1,9 +1,9 @@
 // Port of trigger, retrigger, cancellation and coalescing cases in
 // `src/vs/editor/contrib/parameterHints/test/browser/parameterHintsModel.test.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const languages = @import("../../../../common/languages.zig");
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Position = @import("../../../../common/core/position.zig").Position;
 const Registry = @import("../../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(languages.SignatureHelpProvider);
 const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
@@ -21,7 +21,7 @@ const Probe = struct {
     previous_signature: ?usize = null,
     const signatures = [_]languages.SignatureInformation{ .{ .label = "one", .parameters = &.{} }, .{ .label = "two", .parameters = &.{} } };
 
-    fn provide(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, trigger: languages.SignatureHelpContext, _: CancellationToken) !?languages.SignatureHelpResult {
+    fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, trigger: languages.SignatureHelpContext, _: CancellationToken) !?languages.SignatureHelpResult {
         const self: *Probe = @ptrCast(@alignCast(context));
         self.calls += 1;
         self.last_kind = trigger.trigger_kind;

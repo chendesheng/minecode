@@ -1,5 +1,6 @@
 // Port of the cursor undo/redo state machine from
 // `src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts`.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -187,9 +188,9 @@ pub const CursorUndoRedoController = struct {
     }
 };
 
-fn run(comptime redo: bool) fn (*Editor) anyerror!void {
+fn run(comptime redo: bool) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn action(editor: *Editor) !void {
+        fn action(editor: ICodeEditor) !void {
             if (editor.getContribution(CursorUndoRedoController)) |controller| try controller.apply(redo);
         }
     }.action;

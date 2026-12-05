@@ -50,7 +50,7 @@ pub const MarkerNavigationWidget = struct {
         self.actions[0].glyph = self.iconText(icon_presentation.codicon(codicons.Codicon.close, "×"));
         try self.peek.init(allocator, view, &self.actions, .{ .context = self, .layout = layoutBody, .remove = removeBody });
         errdefer self.peek.deinit();
-        var scoped = @import("../../../browser/editorExtensions.zig").EditorScopedContext{ .editor = view.editor, .parent = host.context_keys };
+        var scoped = @import("../../../browser/editorExtensions.zig").EditorScopedContext{ .editor = view.editor.interface(), .parent = host.context_keys };
         self.menu_actions = try host.menus.getMenuActions(allocator, title_menu, scoped.interface());
         errdefer self.menu_actions.?.deinit();
         var entries: std.ArrayList(PeekViewWidget.Action) = .empty;

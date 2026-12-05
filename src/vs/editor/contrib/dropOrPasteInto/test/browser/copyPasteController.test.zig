@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/dropOrPasteInto/test/browser/copyPasteController.test.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -7,7 +8,6 @@ const HierarchicalKind = @import("../../../../../base/common/hierarchicalKind.zi
 const cancellation = @import("../../../../../base/common/cancellation.zig");
 const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
 const languages = @import("../../../../common/languages.zig");
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Selection = @import("../../../../common/core/selection.zig").Selection;
 const Range = @import("../../../../common/core/range.zig").Range;
 const features = @import("../../../../common/services/languageFeaturesService.zig");
@@ -43,7 +43,7 @@ const Provider = struct {
     fn provide(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         ranges: []const Range,
         transfer: *const data_transfer.VSDataTransfer,
         paste_context: languages.DocumentPasteContext,
@@ -105,7 +105,7 @@ const Provider = struct {
     fn prepare(
         context: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         ranges: []const Range,
         transfer: *const data_transfer.VSDataTransfer,
         token: cancellation.CancellationToken,

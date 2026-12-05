@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/codelens/browser/codeLensCache.ts`.
 // Copies only inert labels/ranges, never provider cache IDs or executable
 // commands. Session storage retains only line numbers and line counts.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const model_mod = @import("./codelens.zig");
@@ -99,7 +100,7 @@ pub const CodeLensCache = struct {
     fn inertProvider(self: *CodeLensCache) languages.CodeLensProvider {
         return .{ .context = self, .provide_code_lenses = noProvide };
     }
-    fn noProvide(_: *anyopaque, _: Allocator, _: *TextModel, _: CancellationToken) !?languages.CodeLensList {
+    fn noProvide(_: *anyopaque, _: Allocator, _: ITextModel, _: CancellationToken) !?languages.CodeLensList {
         return null;
     }
 

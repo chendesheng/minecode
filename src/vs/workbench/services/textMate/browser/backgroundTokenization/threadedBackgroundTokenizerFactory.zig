@@ -13,7 +13,7 @@ const ui = @import("ui");
 const IBackgroundTokenizer = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizer;
 const IBackgroundTokenizerFactory = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizerFactory;
 const IBackgroundTokenizationStore = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizationStore;
-const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
 const textMateTokenizer = @import("../textMateTokenizationFeature.zig");
 const dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const protocol = @import("./worker/workerProtocol.zig");
@@ -148,7 +148,7 @@ pub const Factory = struct {
         }
     }
 
-    fn create(context: *anyopaque, model: *TextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {
+    fn create(context: *anyopaque, model: ITextModel, store: IBackgroundTokenizationStore) ?IBackgroundTokenizer {
         const self: *Factory = @ptrCast(@alignCast(context));
         if (self.disabled or model.isTooLargeForSyncing() or model.isTooLargeForTokenization()) return null;
         if (!textMateTokenizer.hasGrammar(model.clockIo(), model.getLanguageId())) return null;

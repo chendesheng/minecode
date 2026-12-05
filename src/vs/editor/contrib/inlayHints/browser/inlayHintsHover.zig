@@ -101,7 +101,7 @@ pub const InlayHintsHover = struct {
         self.listener = try controller.on_will_change_hints.listen(self, onChange);
         if (!part.item.resolved) if (part.item.provider.resolve_inlay_hint) |resolve| {
             self.starting = true;
-            const request = resolve(part.item.provider.context, controller.active.?.arena.allocator(), controller.model.?, part.item.hint, .{ .context = self, .complete = resolveReady }) catch {
+            const request = resolve(part.item.provider.context, controller.active.?.arena.allocator(), controller.model.?.interface(), part.item.hint, .{ .context = self, .complete = resolveReady }) catch {
                 self.starting = false;
                 self.emit();
                 return null;

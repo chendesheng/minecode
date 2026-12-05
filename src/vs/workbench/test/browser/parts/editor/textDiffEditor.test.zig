@@ -31,7 +31,11 @@ pub fn Tests(comptime View: type) type {
             const FileInput = @import("../../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
             const allocator = testing.allocator;
             const source = try editor_all.createFromText(allocator, testing.io, "modified\nend", "/repo/a.zig", 80, 8);
-            const file = try FileInput.init(allocator, source);
+            defer {
+                source.deinit();
+                allocator.destroy(source);
+            }
+            const file = try FileInput.init(allocator, source.document);
             defer file.deinit();
             const view = try DiffView.createWithSources(View.createHandle, allocator, testing.io, .{ .original_path = "/repo/a.zig", .modified_path = "/repo/a.zig", .original_label = "HEAD", .modified_label = "Working Tree" }, "original\nend", "modified\nend", 80, 8, .{}, .{ .modified = .{ .file = file } }, null);
             defer view.destroy();

@@ -142,11 +142,21 @@ const ContentHoverControllerHost = struct {
 };
 
 pub const ContentHoverController = struct {
+    const binding = @import("hoverContribution.zig");
+    pub fn canMount(editor: *Editor) bool {
+        return editor.getModel() != null;
+    }
+    pub const mountView = binding.MountedHover.mount;
+    pub fn unmountView(self: *ContentHoverController) void {
+        if (self.mounted) |mounted| mounted.destroy();
+    }
+
     pub const ID = "editor.contrib.contentHover";
     allocator: Allocator,
     model: *TextModel,
     settings: HoverSettings,
     host: ContentHoverControllerHost,
+    mounted: ?*binding.MountedHover = null,
     wrapper: *ContentHoverWidgetWrapper,
     editor: ?*Editor = null,
     will_change_listener: ?usize = null,
@@ -318,6 +328,7 @@ pub const ContentHoverController = struct {
 
     pub fn deinit(self: *ContentHoverController) void {
         if (self.will_change_listener) |id| self.editor.?.on_will_change_model.unlisten(id);
+        self.unmountView();
         self.unbindModel();
         self.wrapper.deinit();
         self.react_timer.cancel();

@@ -2,6 +2,7 @@
 // Concurrent provider requests emit valid results in resolution order, with
 // a detachable continuation replacing the browser async iterable. The older
 // synchronous entry point remains available to immediate native providers.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -84,7 +85,7 @@ const HoverRequest = struct {
             };
             const provider = slot.provider;
             if (provider.request_hover) |request| {
-                const pending = request(provider.context, a, self.model, self.position, self.token, hover_context, .{ .context = slot, .complete = Slot.ready }) catch |err| blk: {
+                const pending = request(provider.context, a, self.model.interface(), self.position, self.token, hover_context, .{ .context = slot, .complete = Slot.ready }) catch |err| blk: {
                     Slot.ready(slot, err);
                     break :blk null;
                 };
@@ -96,7 +97,7 @@ const HoverRequest = struct {
                         if (pending == null) Slot.ready(slot, null);
                     }
                 }
-            } else Slot.ready(slot, provider.provide_hover(provider.context, self.model, self.position, self.token, hover_context));
+            } else Slot.ready(slot, provider.provide_hover(provider.context, self.model.interface(), self.position, self.token, hover_context));
         }
         self.starting = false;
         if (self.canceled) {
@@ -165,7 +166,7 @@ fn executeProvider(
     token: CancellationToken,
     hover_context: ?*const languages.HoverContext,
 ) ?HoverProviderResult {
-    const result = provider.provide_hover(provider.context, model, position, token, hover_context) catch return null;
+    const result = provider.provide_hover(provider.context, model.interface(), position, token, hover_context) catch return null;
     const hover = result orelse return null;
     if (!isValid(hover)) return null;
     return .{ .provider = provider, .hover = hover, .ordinal = ordinal };
@@ -253,7 +254,7 @@ test "getHover: aggregates valid provider results" {
         fail: bool = false,
         contents: [1]languages.IMarkdownString = undefined,
 
-        fn provide(context: *anyopaque, model: *TextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext) anyerror!?Hover {
+        fn provide(context: *anyopaque, model: ITextModel, position: Position, token: CancellationToken, hover_context: ?*const languages.HoverContext) anyerror!?Hover {
             _ = model;
             _ = position;
             _ = token;
@@ -296,10 +297,10 @@ test "getHover: concurrent provider results stream in resolution order and cance
         fn interface(self: *@This()) HoverProvider {
             return .{ .context = self, .provide_hover = sync, .request_hover = request };
         }
-        fn sync(_: *anyopaque, _: *TextModel, _: Position, _: CancellationToken, _: ?*const languages.HoverContext) !?Hover {
+        fn sync(_: *anyopaque, _: ITextModel, _: Position, _: CancellationToken, _: ?*const languages.HoverContext) !?Hover {
             return error.MustUseAsyncRequest;
         }
-        fn request(context: *anyopaque, _: Allocator, _: *TextModel, _: Position, token: CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) !?Disposable {
+        fn request(context: *anyopaque, _: Allocator, _: ITextModel, _: Position, token: CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) !?Disposable {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.callback = callback;
             self.token = token;

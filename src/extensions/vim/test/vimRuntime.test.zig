@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const VimRuntime = @import("../../browser/vimRuntime.zig").VimRuntime;
-const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const VimRuntime = @import("../src/vimRuntime.zig").VimRuntime;
+const time_compat = @import("../../../vs/base/common/timeCompat.zig");
 
 fn finishSettings(workbench: anytype) !void {
     const service = workbench.configuration orelse return error.ConfigurationUnavailable;
@@ -17,7 +17,7 @@ fn finishSettings(workbench: anytype) !void {
 
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
-        const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
         test "Vim runtime: enable/disable persist and control the key handler" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

@@ -2,6 +2,7 @@
 // The code editor owns the session independently of Suggest. The terminal
 // Suggest widget consumes the active-choice event instead of constructing a
 // separate browser completion popup.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const session_mod = @import("snippetSession.zig");
@@ -205,7 +206,7 @@ const choice_focus = context.Expr{ .And = @constCast(&[_]*const context.Expr{ &i
 pub const editor_actions = [_]actions.Action2{
     blk: {
         var action = EditorCommand.action(.{ .id = "jumpToNextSnippetPlaceholder", .title = "Go to Next Snippet Placeholder", .precondition = &next_precondition }, false, struct {
-            fn run(editor: *Editor) !void {
+            fn run(editor: ICodeEditor) !void {
                 if (editor.getInstantiatedContribution(SnippetController2)) |controller| _ = try controller.next();
             }
         }.run);
@@ -215,7 +216,7 @@ pub const editor_actions = [_]actions.Action2{
     },
     blk: {
         var action = EditorCommand.action(.{ .id = "jumpToPrevSnippetPlaceholder", .title = "Go to Previous Snippet Placeholder", .precondition = &prev_precondition }, false, struct {
-            fn run(editor: *Editor) !void {
+            fn run(editor: ICodeEditor) !void {
                 if (editor.getInstantiatedContribution(SnippetController2)) |controller| _ = try controller.previous();
             }
         }.run);
@@ -228,7 +229,7 @@ pub const editor_actions = [_]actions.Action2{
     },
     blk: {
         var action = EditorCommand.action(.{ .id = "leaveSnippet", .title = "Leave Snippet", .precondition = &in_snippet }, false, struct {
-            fn run(editor: *Editor) !void {
+            fn run(editor: ICodeEditor) !void {
                 if (editor.getInstantiatedContribution(SnippetController2)) |controller| controller.cancel(true);
             }
         }.run);
@@ -238,7 +239,7 @@ pub const editor_actions = [_]actions.Action2{
     },
     blk: {
         var action = EditorCommand.action(.{ .id = "acceptSnippet", .title = "Accept Snippet", .precondition = &in_snippet }, false, struct {
-            fn run(editor: *Editor) !void {
+            fn run(editor: ICodeEditor) !void {
                 if (editor.getInstantiatedContribution(SnippetController2)) |controller| try controller.finish();
             }
         }.run);

@@ -126,8 +126,8 @@ pub fn settingKeyAtLine(line: []const u8, column: usize) ?[]const u8 {
 fn openSettingsFromJson(_: *anyopaque, accessor: ServicesAccessor) !void {
     const editors = try accessor.get(code_editor_service.code_editor_service_id);
     const editor = editors.getActiveCodeEditor() orelse return;
-    if (!std.mem.endsWith(u8, editor.path, "settings.json")) return;
     const model = editor.getModel() orelse return;
+    if (!std.mem.endsWith(u8, (editor.getDocument() orelse return).path, "settings.json")) return;
     const selection = editor.getSelection();
     const line = model.getLineContent(selection.positionLineNumber) catch return;
     defer line.deinit();

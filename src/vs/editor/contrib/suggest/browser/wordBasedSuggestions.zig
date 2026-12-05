@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const completion = @import("../../../common/languages/completion.zig");
@@ -33,7 +33,7 @@ pub const WordBasedCompletionProvider = struct {
     fn provide(
         _: *anyopaque,
         allocator: Allocator,
-        model: *TextModel,
+        model: ITextModel,
         position: Position,
         _: completion.CompletionContext,
         token: CancellationToken,

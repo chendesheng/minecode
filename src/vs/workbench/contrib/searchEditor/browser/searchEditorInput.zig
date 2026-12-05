@@ -2,7 +2,6 @@
 // `src/vs/workbench/contrib/searchEditor/browser/searchEditorInput.ts`.
 // Owns a query pane and its generated, in-memory results model.
 
-const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const editor_input = @import("../../../common/editor/editorInput.zig");
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -87,7 +86,7 @@ pub const SearchEditorInput = struct {
         errdefer allocator.destroy(self);
         const name = try createName(allocator, query);
         errdefer allocator.free(name);
-        const editor = try editor_all.createFromTextWithOptions(allocator, io, text, "search-results.code-search", width, height, .{ .reserve_scrollbar = true });
+        const editor = try Editor.createFromTextWithOptions(allocator, io, text, "search-results.code-search", width, height, .{ .reserve_scrollbar = true });
         editor.setReadOnly(true);
         self.* = .{
             .base = editor_input.EditorInput.init(allocator, ID),

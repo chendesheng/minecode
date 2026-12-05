@@ -560,6 +560,23 @@ pub const MenuRegistry = struct {
 const InstantiationService = @import("../../instantiation/common/instantiationService.zig").InstantiationService;
 const ServicesAccessor = @import("../../instantiation/common/instantiation.zig").ServicesAccessor;
 
+/// Registers editor actions with the host's command and menu registries.
+pub const ActionRegistrar = struct {
+    context: *anyopaque,
+    instantiation: *InstantiationService,
+    menus: *MenuRegistry,
+    platform: *commands.CommandRegistry,
+    register: *const fn (*anyopaque, *InstantiationService, Action2, bool) anyerror!void,
+
+    pub fn registerAction(self: ActionRegistrar, action_desc: Action2) !void {
+        try self.register(self.context, self.instantiation, action_desc, false);
+    }
+
+    pub fn registerEditorAction(self: ActionRegistrar, action_desc: Action2) !void {
+        try self.register(self.context, self.instantiation, action_desc, true);
+    }
+};
+
 pub const ActionRegistries = struct {
     instantiation: *InstantiationService,
     commands: *commands.CommandRegistry,

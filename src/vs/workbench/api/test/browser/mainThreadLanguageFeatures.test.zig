@@ -125,7 +125,7 @@ test "mainThreadLanguageFeatures: hover registration and provider call" {
 
     const providers = try features.hover_provider.ordered(arena.allocator(), model.model, false);
     try std.testing.expectEqual(@as(usize, 1), providers.len);
-    const hover = try providers[0].provide_hover(providers[0].context, model.model, @import("../../../../editor/common/core/position.zig").Position.init(1, 1), @import("../../../../base/common/cancellation.zig").CancellationToken.None, null);
+    const hover = try providers[0].provide_hover(providers[0].context, model.model.interface(), @import("../../../../editor/common/core/position.zig").Position.init(1, 1), @import("../../../../base/common/cancellation.zig").CancellationToken.None, null);
     try std.testing.expect(hover != null);
     try std.testing.expectEqualStrings("fake hover", hover.?.contents[0].value);
 
@@ -163,7 +163,7 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
     const list = try providers[0].provide_completion_items(
         providers[0].context,
         arena.allocator(),
-        model.model,
+        model.model.interface(),
         @import("../../../../editor/common/core/position.zig").Position.init(1, 1),
         .{},
         @import("../../../../base/common/cancellation.zig").CancellationToken.None,
@@ -202,7 +202,7 @@ test "mainThreadLanguageFeatures: declaration, implementation and type definitio
     const declaration_links = try declaration_providers[0].provide_declaration(
         declaration_providers[0].context,
         arena.allocator(),
-        model.model,
+        model.model.interface(),
         Position.init(1, 1),
         CancellationToken.None,
     );
@@ -254,7 +254,7 @@ test "mainThreadLanguageFeatures: reference registration and result conversion" 
     const locations = try providers[0].provide_references(
         providers[0].context,
         arena.allocator(),
-        model.model,
+        model.model.interface(),
         @import("../../../../editor/common/core/position.zig").Position.init(1, 1),
         .{ .include_declaration = true },
         @import("../../../../base/common/cancellation.zig").CancellationToken.None,
@@ -339,14 +339,14 @@ test "mainThreadLanguageFeatures: CodeLens async provide resolve change and rele
     _ = try actor.invoke("$emitCodeLensEvent", &.{.{ .json = .{ .integer = 32 } }}, null, scratch);
     try std.testing.expectEqual(1, receiver.changes);
     provider.on_did_change.?.unlisten(change_listener);
-    _ = try provider.request_code_lenses.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.provide });
+    _ = try provider.request_code_lenses.?(provider.context, scratch, model.model.interface(), .{ .context = &receiver, .complete = Receiver.provide });
     try std.testing.expectEqualStrings("$provideCodeLenses", proxy.last_method);
     try std.testing.expect(receiver.list == null);
     proxy.complete(try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"cacheId\":42,\"lenses\":[{\"cacheId\":[42,0],\"range\":{\"startLineNumber\":1,\"startColumn\":3,\"endLineNumber\":1,\"endColumn\":4}}]}", .{}));
     const list = receiver.list.?;
     try std.testing.expectEqual(1, list.lenses.len);
     try std.testing.expectEqual(5, list.lenses[0].range.startColumn);
-    _ = try provider.request_resolve_code_lens.?(provider.context, scratch, model.model, list.lenses[0], .{ .context = &receiver, .complete = Receiver.resolve });
+    _ = try provider.request_resolve_code_lens.?(provider.context, scratch, model.model.interface(), list.lenses[0], .{ .context = &receiver, .complete = Receiver.resolve });
     try std.testing.expectEqualStrings("$resolveCodeLens", proxy.last_method);
     try std.testing.expectEqual(42, proxy.resolved_cache);
     proxy.complete(try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"cacheId\":[42,0],\"range\":{\"startLineNumber\":1,\"startColumn\":3,\"endLineNumber\":1,\"endColumn\":4},\"command\":{\"id\":\"internal.run\",\"title\":\"Run\",\"arguments\":[7]}}", .{}));
@@ -354,7 +354,7 @@ test "mainThreadLanguageFeatures: CodeLens async provide resolve change and rele
     try std.testing.expectEqual(7, receiver.resolved.?.command.?.arguments.?.array.items[0].integer);
     list.disposable.?.dispose();
     try std.testing.expectEqual(1, proxy.releases);
-    const pending = (try provider.request_code_lenses.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.provide })).?;
+    const pending = (try provider.request_code_lenses.?(provider.context, scratch, model.model.interface(), .{ .context = &receiver, .complete = Receiver.provide })).?;
     pending.dispose();
     try std.testing.expectEqual(1, proxy.cancels);
     _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 31 } }}, null, scratch);
@@ -429,14 +429,14 @@ test "mainThreadLanguageFeatures: document highlight actors preserve UTF-16 rang
     const multi = (try features.multi_document_highlight_provider.ordered(scratch, primary.model, false))[0];
     var receiver: Receiver = .{};
     const position = Position.init(1, 5);
-    _ = try single.request_document_highlights.?(single.context, scratch, primary.model, position, .None, .{ .context = &receiver, .complete = Receiver.documentReady });
+    _ = try single.request_document_highlights.?(single.context, scratch, primary.model.interface(), position, .None, .{ .context = &receiver, .complete = Receiver.documentReady });
     try std.testing.expectEqualStrings("$provideDocumentHighlights", proxy.method);
     try std.testing.expectEqual(3, proxy.position_column);
     const primary_highlights = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "[{\"range\":{\"startLineNumber\":1,\"startColumn\":3,\"endLineNumber\":1,\"endColumn\":8},\"kind\":1}]", .{});
     proxy.complete(primary_highlights);
     try std.testing.expectEqual(Range.init(1, 5, 1, 10), receiver.document.?[0].range);
     try std.testing.expectEqual(languages.DocumentHighlightKind.Read, receiver.document.?[0].kind.?);
-    _ = try multi.request_multi_document_highlights.?(multi.context, scratch, primary.model, position, &.{other.model}, .None, .{ .context = &receiver, .complete = Receiver.multiReady });
+    _ = try multi.request_multi_document_highlights.?(multi.context, scratch, primary.model.interface(), position, &.{other.model.interface()}, .None, .{ .context = &receiver, .complete = Receiver.multiReady });
     try std.testing.expectEqualStrings("$provideMultiDocumentHighlights", proxy.method);
     try std.testing.expectEqual(1, proxy.other_count);
     const other_highlights = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "[{\"range\":{\"startLineNumber\":1,\"startColumn\":2,\"endLineNumber\":1,\"endColumn\":7},\"kind\":2}]", .{});
@@ -452,7 +452,7 @@ test "mainThreadLanguageFeatures: document highlight actors preserve UTF-16 rang
     try std.testing.expectEqual(2, receiver.multi.?[1].highlights.len);
     try std.testing.expectEqual(Range.init(1, 3, 1, 8), receiver.multi.?[1].highlights[0].range);
     try std.testing.expectEqual(languages.DocumentHighlightKind.Write, receiver.multi.?[1].highlights[0].kind.?);
-    const pending = (try single.request_document_highlights.?(single.context, scratch, primary.model, position, .None, .{ .context = &receiver, .complete = Receiver.documentReady })).?;
+    const pending = (try single.request_document_highlights.?(single.context, scratch, primary.model.interface(), position, .None, .{ .context = &receiver, .complete = Receiver.documentReady })).?;
     pending.dispose();
     try std.testing.expect(proxy.canceled and proxy.callback == null);
     _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 70 } }}, null, scratch);
@@ -602,7 +602,7 @@ test "mainThreadLanguageFeatures: document links provide, async request, resolve
 
     // Synchronous provider path: DTO ranges are UTF-16 columns, so the
     // surrogate pair shifts the editor range by two byte columns.
-    const sync_list = (try provider.provide_links(provider.context, scratch, model.model, CancellationToken.None)).?;
+    const sync_list = (try provider.provide_links(provider.context, scratch, model.model.interface(), CancellationToken.None)).?;
     try std.testing.expectEqualStrings("$provideDocumentLinks", proxy.method);
     try std.testing.expectEqual(@as(i64, 80), proxy.provide_handle);
     try std.testing.expectEqual(@as(usize, 1), sync_list.links.len);
@@ -617,7 +617,7 @@ test "mainThreadLanguageFeatures: document links provide, async request, resolve
 
     // Asynchronous request path mirrors hover's cancellable continuation.
     var receiver = Receiver{};
-    const request_disposable = try provider.request_links.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.ready });
+    const request_disposable = try provider.request_links.?(provider.context, scratch, model.model.interface(), .{ .context = &receiver, .complete = Receiver.ready });
     try std.testing.expect(request_disposable != null);
     try std.testing.expectEqualStrings("$provideDocumentLinks", proxy.method);
     try std.testing.expect(proxy.pending != null);
@@ -649,7 +649,7 @@ test "mainThreadLanguageFeatures: document links provide, async request, resolve
 
     // Disposing the pending request cancels it; a later reply is never
     // delivered.
-    const canceled = (try provider.request_links.?(provider.context, scratch, model.model, .{ .context = &receiver, .complete = Receiver.ready })).?;
+    const canceled = (try provider.request_links.?(provider.context, scratch, model.model.interface(), .{ .context = &receiver, .complete = Receiver.ready })).?;
     canceled.dispose();
     try std.testing.expectEqual(@as(usize, 1), proxy.cancels);
     try std.testing.expect(proxy.pending == null);

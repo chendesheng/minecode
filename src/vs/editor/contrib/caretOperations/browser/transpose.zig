@@ -1,6 +1,6 @@
 // Port of src/vs/editor/contrib/caretOperations/browser/transpose.ts.
 const std = @import("std");
-const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const ReplaceCommand = @import("../../../common/commands/replaceCommand.zig").ReplaceCommand;
 const ICommand = @import("../../../common/editorCommon.zig").ICommand;
@@ -22,7 +22,7 @@ pub const action = blk: {
     break :blk value;
 };
 
-fn run(editor: *Editor) !void {
+fn run(editor: ICodeEditor) !void {
     const model = editor.getModel() orelse return;
     const allocator = editor.allocator;
     const selections = try editor.getSelections();
@@ -34,7 +34,7 @@ fn run(editor: *Editor) !void {
     @memset(interfaces, null);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const cursor_model = editor.model_adapter.interface();
+    const cursor_model = editor.cursorModel();
     for (selections, commands, interfaces) |sel, *command, *iface| {
         if (!sel.isEmpty()) continue;
         const line = sel.startLineNumber;

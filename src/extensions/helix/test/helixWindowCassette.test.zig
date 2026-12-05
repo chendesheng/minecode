@@ -2,15 +2,15 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const BuiltinExtensionHost = @import("../../../../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
-const helix_extension = @import("../../browser/helixExtension.zig");
-const oracle = @import("../../../../../editor/test/common/oracleCassette.zig");
-const cassettes = @import("../../../../../editor/contrib/helix/test/browser/helixCassettes.generated.zig");
-const Position = @import("../../../../../editor/common/core/position.zig").Position;
+const BuiltinExtensionHost = @import("../../../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost;
+const helix_extension = @import("../src/helixExtension.zig");
+const oracle = @import("../../../vs/editor/test/common/oracleCassette.zig");
+const cassettes = @import("../../../vs/editor/contrib/helix/test/browser/helixCassettes.generated.zig");
+const Position = @import("../../../vs/editor/common/core/position.zig").Position;
 
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
-        const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
 
         test "Helix window cassettes: splits and buffer switches" {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -133,7 +133,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         }
 
         const GroupInfo = struct {
-            pane: *@import("../../../../../workbench/browser/parts/editor/editorGroupView.zig").EditorGroupView(*@import("../../../../../workbench/browser/parts/editor/editorPane.zig").Tab),
+            pane: *@import("../../../vs/workbench/browser/parts/editor/editorGroupView.zig").EditorGroupView(*@import("../../../vs/workbench/browser/parts/editor/editorPane.zig").Tab),
             x: i32,
             y: i32,
         };

@@ -1,5 +1,6 @@
 // Port of the shared contribution registrations in `src/vs/workbench/workbench.common.main.ts`.
 // Each Zig window owns its registries and delayed singleton instances.
+const editor_all = @import("../editor/editor.all.zig");
 const std = @import("std");
 const ServiceCollection = @import("../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
@@ -7,17 +8,15 @@ const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegis
 pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     var services = ServiceCollection.init(allocator);
     errdefer services.deinit();
-    try @import("../editor/contrib/documentSymbols/browser/outlineModel.zig").registerSingleton(&services);
-    try @import("../editor/contrib/codelens/browser/codeLensCache.zig").registerSingleton(&services);
-    try @import("../editor/common/services/textResourceConfigurationService.zig").registerSingleton(&services);
+    editor_all.registerBuiltInContributions();
+    try editor_all.registerServices(&services);
     return services;
 }
 
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {
     try registry.register(@import("contrib/codeEditor/browser/diffEditorAccessibilityHelp.zig").DiffEditorAccessibilityHelp.registration);
     try registry.register(@import("contrib/multiDiffEditor/browser/multiDiffEditorAccessibilityHelp.zig").MultiDiffEditorFileListAccessibilityHelp.registration);
-    try registry.register(@import("../editor/contrib/hover/browser/hoverAccessibleViews.zig").HoverAccessibleView.registration);
-    try registry.register(@import("../editor/contrib/hover/browser/hoverAccessibleViews.zig").HoverAccessibilityHelp.registration);
+    try editor_all.registerAccessibleViews(registry);
 }
 
 pub fn registerExtensionFeatures(registry: *@import("services/extensionManagement/common/extensionFeatures.zig").ExtensionFeaturesRegistry) !void {
@@ -42,9 +41,7 @@ pub fn registerExtensionFeatures(registry: *@import("services/extensionManagemen
 
 pub fn registerConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
     try registry.registerConfiguration("multiDiffEditor", &@import("contrib/multiDiffEditor/common/multiDiffEditor.zig").properties);
-    try registry.registerConfiguration("editor", &@import("../editor/contrib/codeAction/browser/codeActionContributions.zig").properties);
-    try registry.registerConfiguration("editor", &@import("../editor/common/config/editorConfigurationSchema.zig").editor_model_properties);
-    try registry.registerConfiguration("diffEditor", &@import("../editor/common/config/editorConfigurationSchema.zig").diff_editor_properties);
+    try editor_all.registerConfigurations(registry);
     try registry.registerConfiguration("files", &@import("contrib/bulkEdit/browser/bulkEditService.zig").properties);
     try registry.registerConfiguration("extensions", &@import("contrib/extensions/browser/extensions.contribution.zig").properties);
     try registry.registerConfiguration("problems", &@import("contrib/markers/browser/markers.contribution.zig").properties);
@@ -74,6 +71,7 @@ const diff_editor_contributions = [_]@import("../editor/browser/editorExtensions
 
 pub fn attachCodeEditorContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *@import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor) !void {
     const code_editors = (try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*;
+    _ = try @import("contrib/codeEditor/browser/toggleColumnSelection.zig").ModeChange.attach(editor);
     _ = try @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController.attach(editor.allocator, editor, code_editors);
 }
 
@@ -84,6 +82,7 @@ pub fn attachDiffEditorContributions(accessor: @import("../platform/instantiatio
 pub fn attachDiffWidgetContributions(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, widget: *@import("browser/parts/editor/editorPane.zig").DiffWidget) !void {
     try widget.attachCodeEditorService((try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*);
     try widget.attachContributions(&diff_editor_contributions, accessor);
+    try editor_all.attachDiffBreadcrumbs(accessor, widget);
 }
 
 pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
@@ -126,8 +125,6 @@ const markers_contribution = @import("contrib/markers/browser/markers.contributi
 const zen_mode_contribution = @import("browser/workbench.zenMode.contribution.zig");
 const activity_bar_mod = @import("browser/parts/activitybar/activitybarPart.zig");
 const media_actions = @import("contrib/mediaPreview/browser/mediaPreviewActions.zig");
-const sticky_actions = @import("../editor/contrib/stickyScroll/browser/stickyScrollActions.zig");
-const hover_actions = @import("../editor/contrib/hover/browser/hoverActions.zig");
 
 /// Explicit Zig registration replaces the side-effect imports of the
 /// upstream common main and editor.all.ts. The native window supplies the
@@ -225,11 +222,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try @import("contrib/multiDiffEditor/browser/multiDiffEditor.contribution.zig").registerActions(commands, instantiation);
     for (@import("contrib/bulkEdit/browser/preview/bulkEdit.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("browser/parts/editor/diffEditorCommands.zig").diff_actions) |action| try commands.registerAction(instantiation, action);
-    const diff_contribution = @import("../editor/browser/widget/diffEditor/diffEditor.contribution.zig");
-    for (diff_contribution.editor_actions) |action| try commands.registerAction(instantiation, action);
-    try diff_contribution.registerMenus(&commands.menus);
-    try diff_contribution.registerAliases(&commands.platform);
-    try commands.registerAction(instantiation, @import("../editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.zig").ToggleTabFocusModeAction.action);
+    try editor_all.registerDiffEditorActions(commands.actionRegistrar(instantiation));
     try commands.registerEditorAction(instantiation, @import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapAction.action);
     const whitespace = @import("contrib/codeEditor/browser/toggleRenderWhitespace.zig");
     for (whitespace.render_actions) |action| try commands.registerAction(instantiation, action);
@@ -255,59 +248,17 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (search_contribution.search_actions) |action| try commands.registerAction(instantiation, action);
     for (contributions.search_editor.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (search_contribution.result_actions) |action| try commands.registerAction(instantiation, action);
-    for (@import("../editor/browser/coreCommands.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/cursorUndo/browser/cursorUndo.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/clipboard/browser/clipboard.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/caretOperations/browser/caretOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/caretOperations/browser/transpose.zig").action);
-    for (@import("../editor/contrib/wordOperations/browser/wordOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/wordPartOperations/browser/wordPartOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/find/browser/findController.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/suggest/browser/suggestController.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/comment/browser/comment.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/linesOperations/browser/linesOperations.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/linesOperations/browser/linesOperations.zig").indent_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/insertFinalNewLine/browser/insertFinalNewLine.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/lineSelection/browser/lineSelection.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/multicursor/browser/multicursor.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/tokenization/browser/tokenization.zig").force_retokenize_action);
-    for (@import("../editor/contrib/bracketMatching/browser/bracketMatching.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/smartSelect/browser/smartSelect.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/format/browser/formatActions.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/indentation/browser/indentation.zig").detect_action);
-    for (@import("../editor/contrib/indentation/browser/indentation.zig").size_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/indentation/browser/indentation.zig").conversion_actions) |action| try commands.registerEditorAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").trigger_action);
-    for (@import("../editor/contrib/inPlaceReplace/browser/inPlaceReplace.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/indentation/browser/indentation.zig").reindent_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/folding/browser/folding.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (sticky_actions.editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/anchorSelect/browser/anchorSelect.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/codelens/browser/codelensController.zig").show_lenses_action);
-    try commands.registerAction(instantiation, @import("../editor/contrib/codelens/browser/codelens.zig").execute_provider_action);
-    try commands.registerAction(instantiation, @import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").execute_provider_action);
-    for (@import("../editor/contrib/hover/browser/getHover.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
-    for (@import("../editor/contrib/gotoSymbol/browser/goToSymbol.zig").execute_provider_actions) |action| try commands.registerAction(instantiation, action);
-    try commands.registerAction(instantiation, @import("../editor/contrib/codeAction/browser/codeAction.zig").execute_provider_action);
-    for (@import("../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").navigation_actions) |action| try commands.registerEditorAction(instantiation, action);
+    try editor_all.registerActions(commands.actionRegistrar(instantiation));
 }
 
 /// The editor navigation actions come after the built-in extensions have
 /// registered their own commands, preserving the terminal palette order.
-pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *@import("../editor/contrib/gotoSymbol/browser/goToCommands.zig").SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
-    for (navigation.actionDescriptors()) |action| try commands.registerEditorAction(instantiation, action);
-    for (navigation.genericActions()) |action| try commands.registerAction(instantiation, action);
-    for (navigation.referenceActions()) |action| try commands.registerEditorAction(instantiation, action);
+pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *editor_all.SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
+    try editor_all.registerSymbolNavigationActions(commands.actionRegistrar(instantiation), navigation);
     try commands.registerEditorAction(instantiation, quick_access.actionDescriptor());
-    try commands.registerEditorAction(instantiation, hover_actions.show_or_focus_hover_action);
-    try commands.registerEditorAction(instantiation, hover_actions.hide_hover_action);
-    for (hover_actions.scroll_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (hover_actions.verbosity_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/gotoError/browser/gotoError.zig").marker_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/snippet/browser/snippetController2.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/codeAction/browser/codeActionContributions.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../platform/actionWidget/browser/actionWidget.zig").widget_actions) |action| try commands.registerAction(instantiation, action);
-    try commands.registerEditorAction(instantiation, @import("../editor/contrib/message/browser/messageController.zig").leave_message_action);
-    for (@import("../editor/contrib/parameterHints/browser/parameterHints.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
-    for (@import("../editor/contrib/rename/browser/rename.zig").editor_actions) |action| try commands.registerEditorAction(instantiation, action);
+    try editor_all.registerPostExtensionEditorActions(commands.actionRegistrar(instantiation));
+}
+
+pub fn registerPortActions(commands: *CommandRegistry, instantiation: *InstantiationService, view: *@import("contrib/remote/browser/tunnelView.zig").TunnelView) !void {
+    for (view.actions()) |action| try commands.registerAction(instantiation, action);
 }

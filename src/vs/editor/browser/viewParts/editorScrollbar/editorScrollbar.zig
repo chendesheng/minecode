@@ -23,7 +23,7 @@ const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
 const RetainedViewPartHost = editorBrowser.RetainedViewPartHost;
-const Editor = @import("../../widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const ViewLayout = @import("../../../common/viewLayout/viewLayout.zig").ViewLayout;
 const decorationsOverviewRuler = @import("../overviewRuler/decorationsOverviewRuler.zig");
 const HorizontalScrollbar = @import("../../../../base/browser/ui/scrollbar/horizontalScrollbar.zig").HorizontalScrollbar;
 const scrollbar_state = @import("../../../../base/browser/ui/scrollbar/scrollbarState.zig");
@@ -129,26 +129,26 @@ pub const TerminalScrollbar = struct {
         return true;
     }
 
-    pub fn horizontalState(editor: *const Editor) scrollbar_state.ScrollbarState {
-        const width = editor.textAreaWidth();
-        return HorizontalScrollbar.state(width, width + editor.maxScrollLeft(), editor.scrollLeft());
+    pub fn horizontalState(layout: *const ViewLayout) scrollbar_state.ScrollbarState {
+        const width: usize = @intCast(layout.getCurrentViewport().width);
+        return HorizontalScrollbar.state(width, @intFromFloat(layout.getScrollWidth()), @intFromFloat(layout.getCurrentScrollLeft()));
     }
 
-    pub fn beginHorizontalDrag(self: *TerminalScrollbar, editor: *Editor, column: usize, scroll_by_page: bool) void {
+    pub fn beginHorizontalDrag(self: *TerminalScrollbar, layout: *ViewLayout, column: usize, scroll_by_page: bool) void {
         self.endDrag();
-        if (self.horizontal.beginDrag(horizontalState(editor), column, scroll_by_page)) |desired| {
-            applyHorizontalScrollPosition(editor, desired);
+        if (self.horizontal.beginDrag(horizontalState(layout), column, scroll_by_page)) |desired| {
+            applyHorizontalScrollPosition(layout, desired);
         }
     }
 
-    pub fn dragHorizontalTo(self: *TerminalScrollbar, editor: *Editor, column: usize) void {
-        if (self.horizontal.dragTo(column)) |desired| applyHorizontalScrollPosition(editor, desired);
+    pub fn dragHorizontalTo(self: *TerminalScrollbar, layout: *ViewLayout, column: usize) void {
+        if (self.horizontal.dragTo(column)) |desired| applyHorizontalScrollPosition(layout, desired);
     }
 
-    fn applyHorizontalScrollPosition(editor: *Editor, desired: f64) void {
-        const max = editor.maxScrollLeft();
-        const clamped = @min(@as(f64, @floatFromInt(max)), @max(0, desired));
-        _ = editor.setScrollLeft(@intFromFloat(@round(clamped)));
+    fn applyHorizontalScrollPosition(layout: *ViewLayout, desired: f64) void {
+        const max = layout.getScrollWidth() - layout.viewport_width;
+        const clamped = @min(max, @max(0, desired));
+        layout.setScrollPositionNow(.{ .scrollLeft = @round(clamped) });
     }
 
     /// The horizontal track is a sibling of the overview ruler, anchored
@@ -157,12 +157,12 @@ pub const TerminalScrollbar = struct {
         self: *TerminalScrollbar,
         doc: *ui.Document,
         root: *ui.Node,
-        editor: *Editor,
+        layout: *ViewLayout,
         gutter: usize,
         host: ?*RetainedViewPartHost,
     ) !void {
-        const state_x = horizontalState(editor);
-        if (editor.horizontalScrollbarHeight() == 0 or !state_x.isNeeded()) {
+        const state_x = horizontalState(layout);
+        if (layout.horizontal_scrollbar_height == 0 or !state_x.isNeeded()) {
             if (self.horizontal_track) |track| {
                 if (host) |retained| retained.removeSubtree(track);
                 doc.destroy(track);
@@ -175,7 +175,7 @@ pub const TerminalScrollbar = struct {
         const track_style: ui.Style = .{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(gutter) },
-            .top = .{ .cells = @floatFromInt(editor.textHeight()) },
+            .top = .{ .cells = @floatFromInt(layout.getCurrentViewport().height) },
             .width = .{ .cells = state_x.getRectangleLargeSize() },
             .height = .{ .cells = 1 },
             .background = self.theme.track,
@@ -214,7 +214,7 @@ pub const TerminalScrollbar = struct {
     /// thumb.
     pub fn beginDrag(
         self: *TerminalScrollbar,
-        editor: *Editor,
+        layout: *ViewLayout,
         x: usize,
         y: usize,
         cols: usize,
@@ -222,7 +222,7 @@ pub const TerminalScrollbar = struct {
         height: usize,
     ) void {
         if (height == 0) return;
-        var scroll_state = self.state(editor);
+        var scroll_state = self.state(layout);
         if (!scroll_state.isNeeded()) return;
 
         const geometry = thumbGeometry(scroll_state, height);
@@ -232,7 +232,7 @@ pub const TerminalScrollbar = struct {
             row < geometry.top + geometry.size;
         if (!in_thumb) {
             const desired = scroll_state.getDesiredScrollPositionFromOffset(@floatFromInt(row));
-            const applied = applyScrollPosition(editor, desired);
+            const applied = applyScrollPosition(layout, desired);
             _ = scroll_state.setScrollPosition(@floatFromInt(applied));
         }
         self.drag = .{ .start_row = row, .initial_state = scroll_state };
@@ -244,7 +244,7 @@ pub const TerminalScrollbar = struct {
     /// maps Shift+wheel to horizontal notches and reports cell distances.
     pub fn delegateScrollFromMouseWheelEvent(
         self: *TerminalScrollbar,
-        editor: *Editor,
+        layout: *ViewLayout,
         delta_x: i32,
         delta_y: i32,
         mods: ui.Modifiers,
@@ -265,7 +265,6 @@ pub const TerminalScrollbar = struct {
         const dy = wholeWheelDelta(&self.wheel_remainder_lines, y);
         if (dx == 0 and dy == 0) return false;
 
-        const layout = editor.viewLayout();
         const old_left = layout.getCurrentScrollLeft();
         const old_top = layout.getCurrentScrollTop();
         const desired = layout.validateScrollPosition(.{
@@ -285,26 +284,26 @@ pub const TerminalScrollbar = struct {
         return std.math.clamp(whole, -1_000_000, 1_000_000);
     }
 
-    pub fn dragTo(self: *TerminalScrollbar, editor: *Editor, y: usize, height: usize) bool {
+    pub fn dragTo(self: *TerminalScrollbar, layout: *ViewLayout, y: usize, height: usize) bool {
         const drag = self.drag orelse return false;
         if (height == 0) return false;
         const row = @min(y, height - 1);
         const delta = @as(f64, @floatFromInt(row)) - @as(f64, @floatFromInt(drag.start_row));
         const desired = drag.initial_state.getDesiredScrollPositionFromDelta(delta);
-        _ = applyScrollPosition(editor, desired);
+        _ = applyScrollPosition(layout, desired);
         return true;
     }
 
     /// Port of `EditorScrollbar`'s scroll-state ownership for the terminal.
-    pub fn state(self: *const TerminalScrollbar, editor: *Editor) scrollbar_state.ScrollbarState {
+    pub fn state(self: *const TerminalScrollbar, layout: *ViewLayout) scrollbar_state.ScrollbarState {
         _ = self;
         return scrollbar_state.ScrollbarState.initWithMinimumSliderSize(
             0,
             1,
             0,
-            @floatFromInt(editor.textHeight()),
-            @floatFromInt(editor.scrollHeight()),
-            @floatFromInt(editor.scrollTop()),
+            @floatFromInt(layout.getCurrentViewport().height),
+            layout.getScrollHeight(),
+            layout.getCurrentScrollTop(),
             1,
         );
     }
@@ -314,7 +313,7 @@ pub const TerminalScrollbar = struct {
         self: *TerminalScrollbar,
         doc: *ui.Document,
         root: *ui.Node,
-        editor: *Editor,
+        layout: *ViewLayout,
         text_height: usize,
         cols: usize,
         column_width: usize,
@@ -328,7 +327,7 @@ pub const TerminalScrollbar = struct {
         if (left >= cols) return;
 
         const row_markers = self.overview.rows;
-        const scroll_state = self.state(editor);
+        const scroll_state = self.state(layout);
         const halves = if (scroll_state.isNeeded())
             thumbHalfGeometry(scroll_state, text_height)
         else
@@ -578,15 +577,15 @@ fn thumbGeometry(state: scrollbar_state.ScrollbarState, track_height: usize) Thu
     return .{ .top = top, .size = last - top + 1 };
 }
 
-fn applyScrollPosition(editor: *Editor, desired: f64) usize {
-    const max_scroll = editor.scrollHeight() -| editor.textHeight();
+fn applyScrollPosition(layout: *ViewLayout, desired: f64) usize {
+    const max_scroll: usize = @intFromFloat(@max(0, layout.getScrollHeight() - @as(f64, @floatFromInt(layout.getCurrentViewport().height))));
     const clamped: usize = if (!(desired > 0))
         0
     else if (desired >= @as(f64, @floatFromInt(max_scroll)))
         max_scroll
     else
         @min(@as(usize, @intFromFloat(@round(desired))), max_scroll);
-    _ = editor.setScrollTop(clamped);
+    layout.setScrollPositionNow(.{ .scrollTop = @floatFromInt(clamped) });
     return clamped;
 }
 
@@ -642,18 +641,18 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer scrollbar.deinit();
 
             // A quarter sensitivity leaves a sub-line remainder.
-            try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
+            try testing.expect(!scrollbar.delegateScrollFromMouseWheelEvent(editor.viewLayout(), 0, 3, .{}, 0.25, 1.0, true));
             try testing.expectEqual(@as(usize, 1), editor.topViewLine());
-            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 0.25, 1.0, true));
+            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor.viewLayout(), 0, 3, .{}, 0.25, 1.0, true));
             try testing.expectEqual(@as(usize, 2), editor.topViewLine());
 
             // Default sensitivity moves one input line per reported line.
-            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 3, .{}, 1.0, 1.0, true));
+            try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(editor.viewLayout(), 0, 3, .{}, 1.0, 1.0, true));
             try testing.expectEqual(@as(usize, 5), editor.topViewLine());
 
             // Alt applies fastScrollSensitivity.
             try testing.expect(scrollbar.delegateScrollFromMouseWheelEvent(
-                editor,
+                editor.viewLayout(),
                 0,
                 2,
                 .{ .alt = true },
@@ -665,7 +664,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
 
             // Clamps at the end of the scroll-beyond range: the last line can reach
             // the top of the viewport.
-            _ = scrollbar.delegateScrollFromMouseWheelEvent(editor, 0, 1000, .{}, 1.0, 1.0, true);
+            _ = scrollbar.delegateScrollFromMouseWheelEvent(editor.viewLayout(), 0, 1000, .{}, 1.0, 1.0, true);
             try testing.expectEqual(editor.viewLineCount(), editor.topViewLine());
         }
 
@@ -687,16 +686,16 @@ pub fn EditorTests(comptime editor_factory: type) type {
             defer scrollbar.deinit();
             const height = editor.textHeight();
             const cols = editor.screen_width;
-            const state = scrollbar.state(editor);
+            const state = scrollbar.state(editor.viewLayout());
             try testing.expect(state.isNeeded());
             const geometry = thumbGeometry(state, height);
 
             // A press below the thumb jumps toward the end of the document.
-            scrollbar.beginDrag(editor, cols - 1, height - 1, cols, 1, height);
+            scrollbar.beginDrag(editor.viewLayout(), cols - 1, height - 1, cols, 1, height);
             try testing.expect(scrollbar.isDragging());
             const track_top = editor.topViewLine();
             try testing.expect(track_top > 1);
-            if (height > 1) try testing.expect(scrollbar.dragTo(editor, height - 2, height));
+            if (height > 1) try testing.expect(scrollbar.dragTo(editor.viewLayout(), height - 2, height));
             scrollbar.endDrag();
             try testing.expect(!scrollbar.isDragging());
 
@@ -705,11 +704,11 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try testing.expect(scrollbar.setHovered(false));
 
             // Grabbing the thumb and dragging two rows down advances the viewport.
-            scrollbar.beginDrag(editor, cols - 1, geometry.top, cols, 1, height);
+            scrollbar.beginDrag(editor.viewLayout(), cols - 1, geometry.top, cols, 1, height);
             try testing.expect(scrollbar.isDragging());
             const before = editor.topViewLine();
             const target = @min(height - 1, geometry.top + 2);
-            _ = scrollbar.dragTo(editor, target, height);
+            _ = scrollbar.dragTo(editor.viewLayout(), target, height);
             scrollbar.endDrag();
             try testing.expect(editor.topViewLine() >= before);
         }
@@ -732,7 +731,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
 
             for ([_]usize{ 12, 32 }) |height| {
                 editor.setViewport(40, height);
-                try scrollbar.render(&doc, root, editor, editor.textHeight(), 40, 2, null);
+                try scrollbar.render(&doc, root, editor.viewLayout(), editor.textHeight(), 40, 2, null);
                 for (scrollbar.cells.items[0..2]) |cell| {
                     try std.testing.expectEqualStrings("▐█", cell.node.first_child.?.asText().data);
                 }

@@ -4,6 +4,7 @@
 // The controller owns syntax providers, range computation, collapse actions
 // and hidden-area projection. The registered widget contribution binds
 // each attached model and updates the terminal margin and projected lines.
+const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -416,16 +417,16 @@ const bindings = @import("../../../../platform/keybinding/common/keybindingsRegi
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 
-fn foldOperation(comptime operation: anytype, comptime argument: anytype) fn (*ActionEditor) anyerror!void {
+fn foldOperation(comptime operation: anytype, comptime argument: anytype) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             const controller = FoldingController.get(editor) orelse return;
             try operation(controller, argument);
         }
     }.run;
 }
 
-fn foldAction(comptime id: []const u8, comptime title: []const u8, comptime operation: fn (*ActionEditor) anyerror!void, comptime key: ?codes.KeyCode, comptime shift: bool) action_registry.Action2 {
+fn foldAction(comptime id: []const u8, comptime title: []const u8, comptime operation: anytype, comptime key: ?codes.KeyCode, comptime shift: bool) action_registry.Action2 {
     var action = ActionCommand.action(.{ .id = id, .title = title, .category = "Editor" }, false, operation);
     action.keybindings = if (key) |value| &.{.{
         .id = id,
@@ -461,7 +462,7 @@ pub const FoldingController = struct {
     content_listener: usize = undefined,
     language_listener: usize = undefined,
 
-    pub fn get(editor: *const ActionEditor) ?*FoldingController {
+    pub fn get(editor: anytype) ?*FoldingController {
         const contribution = editor.getInstantiatedContribution(FoldingController) orelse return null;
         return if (contribution.state != null) contribution else null;
     }
@@ -975,9 +976,9 @@ pub const FoldingController = struct {
     }
 };
 
-fn editorAction(comptime name: []const u8) fn (*ActionEditor) anyerror!void {
+fn editorAction(comptime name: []const u8) fn (ICodeEditor) anyerror!void {
     return struct {
-        fn run(editor: *ActionEditor) !void {
+        fn run(editor: ICodeEditor) !void {
             const controller = FoldingController.get(editor) orelse return;
             try @field(FoldingController, name)(controller);
         }

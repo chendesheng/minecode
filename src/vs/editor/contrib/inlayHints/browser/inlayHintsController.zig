@@ -2,6 +2,7 @@
 // Provider fragments become tracked injected-text decorations and retain their
 // label-part metadata through view projection and mouse hit testing. Window
 // deadlines replace browser timers. Fixed terminal cells replace pixel fonts.
+const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorMouseEvent = @import("../../../browser/editorBrowser.zig").EditorMouseEvent;
@@ -26,6 +27,12 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const Options = @import("../../../common/config/editorOptions.zig").EditorInlayHintsOptions;
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
+const View = @import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
+pub const LabelMenu = struct {
+    context: *anyopaque,
+    show: *const fn (*anyopaque, *Editor, *const Part, usize, usize) void,
+};
+pub const label_menu_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(LabelMenu, "inlayHintLabelMenu");
 pub const Services = struct {
     registry: *Registry,
     window: *dispatch.Queue,
@@ -40,6 +47,7 @@ pub const InlayHintsController = struct {
     editor: *Editor,
     services: ?Services = null,
     model: ?*TextModel = null,
+    mounted_view: ?*View = null,
     options: Options = .{},
     alt_link: bool = false,
     /// Mouse-driven press state for `on/offUnlessPressed`; the terminal has
@@ -80,6 +88,45 @@ pub const InlayHintsController = struct {
     fixed_widths: std.ArrayListUnmanaged(usize) = .empty,
     const ProviderListener = struct { emitter: *Emitter(void), id: usize };
 
+    pub fn canMount(editor: *Editor) bool {
+        return editor.window_queue != null and editor.contribution_services != null and editor.language_features != null;
+    }
+
+    fn resolveServices(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, window: *dispatch.Queue) !Services {
+        const features = try accessor.get(@import("../../../common/services/languageFeatures.zig").language_features_service_id);
+        const menu = try accessor.get(label_menu_id);
+        return .{ .registry = features.inlay_hints_provider, .window = window, .opener = (try accessor.get(opener_mod.opener_service_id)).*, .commands = (try accessor.get(languages.provider_command_host_id)).*, .show_context_menu = menu.show, .menu_context = menu.context };
+    }
+
+    pub fn mountView(editor: *Editor, view: *View) !void {
+        const services = editor.contribution_services.?.invokeFunction(resolveServices, .{editor.window_queue.?}) catch |err| switch (err) {
+            error.UnknownService => return,
+            else => return err,
+        };
+        if (editor.getInstantiatedContribution(InlayHintsController)) |existing| {
+            if (existing.mounted_view == view and existing.services != null and existing.services.?.registry == services.registry and existing.services.?.window == services.window) return;
+            existing.unmountView();
+        }
+        const options = &view.terminal_view_host.options;
+        const self = try getOrCreate(editor, services, options.get(.inlayHints));
+        errdefer self.unbind();
+        try view.addConfigurationListener(.{ .context = self, .notify = onConfiguration });
+        self.mounted_view = view;
+        self.configure(options.get(.inlayHints), options.get(.multiCursorModifier) != .alt_key);
+    }
+    fn onConfiguration(context: *anyopaque, event: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) void {
+        const self: *InlayHintsController = @ptrCast(@alignCast(context));
+        if (event.hasChanged(.inlayHints) or event.hasChanged(.multiCursorModifier)) {
+            const options = &self.mounted_view.?.terminal_view_host.options;
+            self.configure(options.get(.inlayHints), options.get(.multiCursorModifier) != .alt_key);
+        }
+    }
+    pub fn unmountView(self: *InlayHintsController) void {
+        if (self.mounted_view) |view| view.removeConfigurationListener(.{ .context = self, .notify = onConfiguration });
+        self.mounted_view = null;
+        self.unbind();
+    }
+
     pub fn getOrCreate(editor: *Editor, services: Services, options: Options) !*InlayHintsController {
         if (editor.getInstantiatedContribution(InlayHintsController)) |self| {
             try self.bind(services, options);
@@ -99,7 +146,6 @@ pub const InlayHintsController = struct {
         self.timer = .{ .queue = services.window, .context = self, .run = onDeadline };
         errdefer self.unbind();
         self.registry_listener = try services.registry.on_did_change.listen(self, onRegistry);
-        self.scroll_listener = try self.editor.view_layout.onDidScroll().listen(self, onScroll);
         self.mouse_listener = try self.editor.on_did_mouse_event.listen(self, onMouse);
         self.will_change_listener = try self.editor.on_will_change_model.listen(self, onWillChange);
         self.did_change_listener = try self.editor.on_did_change_model.listen(self, onDidChange);
@@ -108,12 +154,10 @@ pub const InlayHintsController = struct {
     pub fn unbind(self: *InlayHintsController) void {
         self.detachModel();
         if (self.registry_listener) |id| self.services.?.registry.on_did_change.unlisten(id);
-        if (self.scroll_listener) |id| self.editor.view_layout.onDidScroll().unlisten(id);
         if (self.mouse_listener) |id| self.editor.on_did_mouse_event.unlisten(id);
         if (self.will_change_listener) |id| self.editor.on_will_change_model.unlisten(id);
         if (self.did_change_listener) |id| self.editor.on_did_change_model.unlisten(id);
         self.registry_listener = null;
-        self.scroll_listener = null;
         self.mouse_listener = null;
         self.will_change_listener = null;
         self.did_change_listener = null;
@@ -121,7 +165,7 @@ pub const InlayHintsController = struct {
         self.services = null;
     }
     fn dispose(self: *InlayHintsController) void {
-        self.unbind();
+        self.unmountView();
         self.fixed_widths.deinit(self.editor.allocator);
         self.on_will_change_hints.deinit();
         self.editor.allocator.destroy(self);
@@ -129,11 +173,14 @@ pub const InlayHintsController = struct {
     fn attachModel(self: *InlayHintsController) !void {
         if (!self.editor.hasModel()) return;
         self.model = self.editor.model;
+        self.scroll_listener = try self.editor.view_layout.onDidScroll().listen(self, onScroll);
         self.content_listener = try self.model.?.onDidChangeContentWithContextId(self, onContent);
         self.language_listener = try self.model.?.listenDidChangeLanguage(self, onLanguage);
         try self.rebind();
     }
     fn detachModel(self: *InlayHintsController) void {
+        if (self.scroll_listener) |id| self.editor.view_layout.onDidScroll().unlisten(id);
+        self.scroll_listener = null;
         self.cancelPending();
         self.clearActive();
         self.unbindProviders();
@@ -460,7 +507,7 @@ pub const InlayHintsController = struct {
         self.click_insert = insert;
         if (!part.item.resolved) if (part.item.provider.resolve_inlay_hint) |resolve| {
             self.click_starting = true;
-            const request = resolve(part.item.provider.context, self.active.?.arena.allocator(), self.model.?, part.item.hint, .{ .context = self, .complete = clickReady }) catch {
+            const request = resolve(part.item.provider.context, self.active.?.arena.allocator(), self.model.?.interface(), part.item.hint, .{ .context = self, .complete = clickReady }) catch {
                 self.click_starting = false;
                 return self.cancelClick();
             };
@@ -510,7 +557,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             }
 
             const Provider = struct {
-                fn request(_: *anyopaque, a: std.mem.Allocator, _: *TextModel, _: Range, callback: languages.InlayHintsCallback) anyerror!IDisposable {
+                fn request(_: *anyopaque, a: std.mem.Allocator, _: ITextModel, _: Range, callback: languages.InlayHintsCallback) anyerror!IDisposable {
                     const labels = try a.alloc(languages.InlayHintLabelPart, 1);
                     labels[0] = .{ .label = ": number" };
                     const hints = try a.alloc(languages.InlayHint, 1);

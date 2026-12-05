@@ -4,6 +4,7 @@
 // first-answer/merged requests; the contribution tests use the actual native
 // editor and its window deadlines. Undefined and null share Zig's optional
 // absent result representation.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const ArrayList = std.array_list.Managed;
@@ -39,14 +40,14 @@ const HighlightProvider = struct {
         return .{ .context = self, .provide_document_highlights = provide, .request_document_highlights = if (async_) request else null };
     }
 
-    fn provide(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, _: CancellationToken) !?[]const languages.DocumentHighlight {
+    fn provide(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, _: CancellationToken) !?[]const languages.DocumentHighlight {
         const self: *HighlightProvider = @ptrCast(@alignCast(context));
         try self.calls.append(std.testing.allocator, self.name);
         if (self.failure) |failure| return failure;
         return self.answer;
     }
 
-    fn request(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, _: Position, token: CancellationToken, callback: languages.DocumentHighlightCallback) !?Disposable {
+    fn request(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, _: Position, token: CancellationToken, callback: languages.DocumentHighlightCallback) !?Disposable {
         const self: *HighlightProvider = @ptrCast(@alignCast(context));
         try self.calls.append(std.testing.allocator, self.name);
         self.callback = callback;
@@ -288,7 +289,7 @@ test "DocumentHighlightProviders: multi-document search filters each provider's 
     defer textual.dispose();
     const Provider = struct {
         other_count: usize = 0,
-        fn provide(context: *anyopaque, allocator: std.mem.Allocator, model: *TextModel, position: Position, others: []const *TextModel, _: CancellationToken) !?[]const languages.MultiDocumentHighlight {
+        fn provide(context: *anyopaque, allocator: std.mem.Allocator, model: ITextModel, position: Position, others: []const ITextModel, _: CancellationToken) !?[]const languages.MultiDocumentHighlight {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.other_count = others.len;
             return try @import("../../browser/textualHighlightProvider.zig").TextualDocumentHighlightProvider.provideMultiDocumentHighlights(allocator, model, position, others);
@@ -536,48 +537,57 @@ const EditorService = @import("../../../../browser/services/codeEditorService.zi
 const Features = @import("../../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const EditorDocument = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDocument;
 
+const ICodeEditor = @import("../../../../browser/editorBrowser.zig").ICodeEditor;
 const EditorRegistry = struct {
-    editors: std.ArrayList(*Editor) = .empty,
+    editors: std.ArrayList(ICodeEditor) = .empty,
     focused: ?*Editor = null,
     services: @import("../../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection = .init(std.testing.allocator),
+    instantiation: ?@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService = null,
     session: highlighter.WordHighlighterSession = .init(std.testing.allocator),
 
     fn interface(self: *EditorRegistry) EditorService {
         return .{ .context = self, .focused = getFocused, .active = getFocused, .list_code_editors = list, .add_code_editor = add, .remove_code_editor = remove };
     }
 
-    fn getFocused(context: *anyopaque) ?*Editor {
+    fn getFocused(context: *anyopaque) ?ICodeEditor {
         const self: *EditorRegistry = @ptrCast(@alignCast(context));
-        return self.focused;
+        return if (self.focused) |ed| ed.interface() else null;
     }
 
-    fn list(context: *anyopaque) []const *Editor {
+    fn list(context: *anyopaque) []const ICodeEditor {
         const self: *EditorRegistry = @ptrCast(@alignCast(context));
         return self.editors.items;
     }
 
-    fn add(context: *anyopaque, editor: *Editor) !void {
+    fn add(context: *anyopaque, editor: ICodeEditor) !void {
         const self: *EditorRegistry = @ptrCast(@alignCast(context));
         try self.editors.append(std.testing.allocator, editor);
     }
 
-    fn remove(context: *anyopaque, editor: *Editor) void {
+    fn remove(context: *anyopaque, editor: ICodeEditor) void {
         const self: *EditorRegistry = @ptrCast(@alignCast(context));
-        if (self.focused == editor) self.focused = null;
-        const index = std.mem.indexOfScalar(*Editor, self.editors.items, editor) orelse return;
-        _ = self.editors.orderedRemove(index);
+        if (ICodeEditor.same(getFocused(context), editor)) self.focused = null;
+        for (self.editors.items, 0..) |other, index| if (ICodeEditor.same(other, editor)) {
+            _ = self.editors.orderedRemove(index);
+            break;
+        };
     }
 
     fn attach(self: *EditorRegistry, editor: *Editor) !void {
         self.session.editors = self.interface();
         _ = try self.services.set(highlighter.session_service_id, &self.session);
-        try editor.attachCodeEditorService(self.interface(), &self.services);
+        if (self.instantiation == null) {
+            self.instantiation = @as(@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService, undefined);
+            try self.instantiation.?.init(std.testing.allocator, &self.services);
+        }
+        try editor.attachCodeEditorService(self.interface(), &self.instantiation.?);
     }
 
     fn deinit(self: *EditorRegistry) void {
         std.debug.assert(self.editors.items.len == 0);
         self.editors.deinit(std.testing.allocator);
         self.session.deinit();
+        if (self.instantiation) |*service| service.deinit();
         self.services.deinit();
     }
 };
@@ -615,7 +625,7 @@ test "WordHighlighterContribution: retains model decorations only while another 
         const document = editor.document;
         document.retain();
         defer document.release();
-        const shared = try Editor.createViewFromEditor(editor, 80, 6);
+        const shared = try Editor.createViewFromEditorWithOptions(editor, 80, 6, .{ .contributions = if (second_has_highlighter) .registered else .none });
         defer {
             shared.deinit();
             a.destroy(shared);

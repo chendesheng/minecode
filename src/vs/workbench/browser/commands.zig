@@ -69,6 +69,16 @@ pub const CommandRegistry = struct {
         self.is_editor_available = callback;
     }
 
+    pub fn actionRegistrar(self: *CommandRegistry, instantiation: *InstantiationService) actions.ActionRegistrar {
+        return .{ .context = self, .instantiation = instantiation, .menus = &self.menus, .platform = &self.platform, .register = registerFromRegistrar };
+    }
+
+    fn registerFromRegistrar(context: *anyopaque, instantiation: *InstantiationService, desc: actions.Action2, requires_editor: bool) !void {
+        const self: *CommandRegistry = @ptrCast(@alignCast(context));
+        if (requires_editor) return self.registerEditorAction(instantiation, desc);
+        try self.registerAction(instantiation, desc);
+    }
+
     pub fn registerAction(self: *CommandRegistry, instantiation: *InstantiationService, desc: actions.Action2) !void {
         try self.registrations.ensureUnusedCapacity(self.allocator, 1);
         const registration = try actions.registerAction2(.{

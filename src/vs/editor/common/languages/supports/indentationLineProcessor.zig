@@ -27,8 +27,7 @@ const range_module = @import("../../core/range.zig");
 const Range = range_module.Range;
 const Position = @import("../../core/position.zig").Position;
 
-const text_model = @import("../../model/textModel.zig");
-const TextModel = text_model.TextModel;
+const ITextModel = @import("../../model.zig").ITextModel;
 const LanguageIdCodec = @import("../../languages.zig").LanguageIdCodec;
 
 const indent_rules = @import("./indentRules.zig");
@@ -40,7 +39,7 @@ const ILanguageConfigurationService = registry.ILanguageConfigurationService;
 /// The minimal text model interface required for indentation computations.
 /// Implementations return owned values; callers must free them with the
 /// allocator they passed in.
-pub const IVirtualModel = struct {
+const VirtualLines = struct {
     context: *anyopaque,
     getLineTokensFn: *const fn (context: *anyopaque, allocator: Allocator, lineNumber: usize) anyerror!LineTokens,
     getLanguageIdFn: *const fn (context: *anyopaque) []const u8,
@@ -48,68 +47,65 @@ pub const IVirtualModel = struct {
     forceTokenizationFn: ?*const fn (context: *anyopaque, lineNumber: usize) void = null,
     getLineContentFn: *const fn (context: *anyopaque, allocator: Allocator, lineNumber: usize) anyerror![]u8,
 
-    pub fn getLineTokens(self: IVirtualModel, allocator: Allocator, line_number: usize) !LineTokens {
+    pub fn getLineTokens(self: VirtualLines, allocator: Allocator, line_number: usize) !LineTokens {
         return self.getLineTokensFn(self.context, allocator, line_number);
     }
 
-    pub fn getLanguageId(self: IVirtualModel) []const u8 {
+    pub fn getLanguageId(self: VirtualLines) []const u8 {
         return self.getLanguageIdFn(self.context);
     }
 
-    pub fn getLanguageIdAtPosition(self: IVirtualModel, line_number: usize, column: usize) []const u8 {
+    pub fn getLanguageIdAtPosition(self: VirtualLines, line_number: usize, column: usize) []const u8 {
         return self.getLanguageIdAtPositionFn(self.context, line_number, column);
     }
 
-    pub fn forceTokenization(self: IVirtualModel, line_number: usize) void {
+    pub fn forceTokenization(self: VirtualLines, line_number: usize) void {
         if (self.forceTokenizationFn) |function| {
             function(self.context, line_number);
         }
     }
 
     /// Returns an owned copy of the line content.
-    pub fn getLineContent(self: IVirtualModel, allocator: Allocator, line_number: usize) ![]u8 {
+    pub fn getLineContent(self: VirtualLines, allocator: Allocator, line_number: usize) ![]u8 {
         return self.getLineContentFn(self.context, allocator, line_number);
     }
 };
 
-/// Adapts a `TextModel` to `IVirtualModel`.
-pub fn fromTextModel(model: *TextModel) IVirtualModel {
-    return .{
-        .context = model,
-        .getLineTokensFn = struct {
-            fn get(context: *anyopaque, allocator: Allocator, line_number: usize) anyerror!LineTokens {
-                _ = allocator;
-                const model_: *TextModel = @ptrCast(@alignCast(context));
-                return model_.tokenization().getLineTokens(line_number);
-            }
-        }.get,
-        .getLanguageIdFn = struct {
-            fn get(context: *anyopaque) []const u8 {
-                const model_: *TextModel = @ptrCast(@alignCast(context));
-                return model_.getLanguageId();
-            }
-        }.get,
-        .getLanguageIdAtPositionFn = struct {
-            fn get(context: *anyopaque, line_number: usize, column: usize) []const u8 {
-                const model_: *TextModel = @ptrCast(@alignCast(context));
-                return model_.getLanguageIdAtPosition(line_number, column);
-            }
-        }.get,
-        .forceTokenizationFn = struct {
-            fn force(context: *anyopaque, line_number: usize) void {
-                const model_: *TextModel = @ptrCast(@alignCast(context));
-                model_.tokenization().forceTokenization(line_number);
-            }
-        }.force,
-        .getLineContentFn = struct {
-            fn get(context: *anyopaque, allocator: Allocator, line_number: usize) anyerror![]u8 {
-                const model_: *TextModel = @ptrCast(@alignCast(context));
-                const content = try model_.getLineContent(line_number);
-                defer content.deinit();
-                return allocator.dupe(u8, content.items);
-            }
-        }.get,
-    };
+pub const IVirtualModel = union(enum) {
+    text: ITextModel,
+    modified: VirtualLines,
+
+    pub fn getLineTokens(self: IVirtualModel, allocator: Allocator, line: usize) !LineTokens {
+        return switch (self) {
+            .text => |m| m.getLineTokens(line),
+            .modified => |m| m.getLineTokens(allocator, line),
+        };
+    }
+    pub fn getLanguageId(self: IVirtualModel) []const u8 {
+        return switch (self) {
+            inline else => |m| m.getLanguageId(),
+        };
+    }
+    pub fn getLanguageIdAtPosition(self: IVirtualModel, line: usize, column: usize) []const u8 {
+        return switch (self) {
+            inline else => |m| m.getLanguageIdAtPosition(line, column),
+        };
+    }
+    pub fn forceTokenization(self: IVirtualModel, line: usize) void {
+        switch (self) {
+            inline else => |m| m.forceTokenization(line),
+        }
+    }
+    pub fn getLineContent(self: IVirtualModel, allocator: Allocator, line: usize) ![]u8 {
+        return switch (self) {
+            .text => |m| m.getLineContentAlloc(allocator, line),
+            .modified => |m| m.getLineContent(allocator, line),
+        };
+    }
+};
+
+pub fn fromTextModel(model: ITextModel) IVirtualModel {
+    return .{ .text = model };
 }
 
 /// Replaces every match of `regex` with `replacement`.
@@ -239,10 +235,10 @@ pub const ProcessedTokenContextAroundRange = struct {
 /// evaluation.
 pub const IndentationContextProcessor = struct {
     allocator: Allocator,
-    model: *TextModel,
+    model: ITextModel,
     indentationLineProcessor: IndentationLineProcessor,
 
-    pub fn init(allocator: Allocator, model: *TextModel, language_configuration_service: ILanguageConfigurationService) IndentationContextProcessor {
+    pub fn init(allocator: Allocator, model: ITextModel, language_configuration_service: ILanguageConfigurationService) IndentationContextProcessor {
         return .{
             .allocator = allocator,
             .model = model,
@@ -262,8 +258,8 @@ pub const IndentationContextProcessor = struct {
     }
 
     fn getProcessedTokensBeforeRange(self: *IndentationContextProcessor, range: Range) !LineTokens {
-        self.model.tokenization().forceTokenization(range.startLineNumber);
-        var tokens_of_line = try self.model.tokenization().getLineTokens(range.startLineNumber);
+        self.model.forceTokenization(range.startLineNumber);
+        var tokens_of_line = try self.model.getLineTokens(range.startLineNumber);
         defer tokens_of_line.deinit();
 
         const scoped_line_tokens = createScopedLineTokens(&tokens_of_line, range.startColumn - 1);
@@ -282,8 +278,8 @@ pub const IndentationContextProcessor = struct {
 
     fn getProcessedTokensAfterRange(self: *IndentationContextProcessor, range: Range) !LineTokens {
         const position: Position = if (range.isEmpty()) range.startPosition() else range.endPosition();
-        self.model.tokenization().forceTokenization(position.lineNumber);
-        var tokens_of_line = try self.model.tokenization().getLineTokens(position.lineNumber);
+        self.model.forceTokenization(position.lineNumber);
+        var tokens_of_line = try self.model.getLineTokens(position.lineNumber);
         defer tokens_of_line.deinit();
 
         const scoped_line_tokens = createScopedLineTokens(&tokens_of_line, position.column - 1);
@@ -299,8 +295,8 @@ pub const IndentationContextProcessor = struct {
     }
 
     fn getProcessedPreviousLineTokens(self: *IndentationContextProcessor, range: Range) !LineTokens {
-        self.model.tokenization().forceTokenization(range.startLineNumber);
-        var tokens_of_line = try self.model.tokenization().getLineTokens(range.startLineNumber);
+        self.model.forceTokenization(range.startLineNumber);
+        var tokens_of_line = try self.model.getLineTokens(range.startLineNumber);
         defer tokens_of_line.deinit();
 
         const scoped_line_tokens = createScopedLineTokens(&tokens_of_line, range.startColumn - 1);
@@ -316,7 +312,7 @@ pub const IndentationContextProcessor = struct {
             return self.createEmptyLineTokens(decoder);
         }
 
-        var previous_line_tokens = try self.model.tokenization().getLineTokens(previous_line_number);
+        var previous_line_tokens = try self.model.getLineTokens(previous_line_number);
         defer previous_line_tokens.deinit();
         const end_column_of_line = self.model.getLineMaxColumn(previous_line_number) - 1;
         const scoped_previous = createScopedLineTokens(&previous_line_tokens, end_column_of_line);
@@ -331,9 +327,9 @@ pub const IndentationContextProcessor = struct {
     }
 };
 
-pub fn isLanguageDifferentFromLineStart(model: *TextModel, position: Position) !bool {
-    model.tokenization().forceTokenization(position.lineNumber);
-    var tokens_of_line = try model.tokenization().getLineTokens(position.lineNumber);
+pub fn isLanguageDifferentFromLineStart(model: ITextModel, position: Position) !bool {
+    model.forceTokenization(position.lineNumber);
+    var tokens_of_line = try model.getLineTokens(position.lineNumber);
     defer tokens_of_line.deinit();
 
     const scoped_line_tokens = createScopedLineTokens(&tokens_of_line, position.column - 1);

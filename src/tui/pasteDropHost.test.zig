@@ -5,6 +5,7 @@
 // clipboard metadata round trip that `updatePastedLinks` needs, the media/file
 // workspace copies (through the shared bulk file-edit path), the
 // update-pasted-links workspace adapter and the quick-pick variant picker.
+const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const editor_all = @import("../vs/editor/editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
@@ -31,7 +32,6 @@ const cancellation = @import("../vs/base/common/cancellation.zig");
 const IDisposable = @import("../vs/base/common/lifecycle.zig").IDisposable;
 const HierarchicalKind = @import("../vs/base/common/hierarchicalKind.zig").HierarchicalKind;
 
-const files_mod = @import("../vs/platform/files/common/files.zig");
 const file_service_mod = @import("../vs/platform/files/common/fileService.zig");
 const memory_provider_mod = @import("../vs/platform/files/common/inMemoryFilesystemProvider.zig");
 const working_copy_file_service = @import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig");
@@ -67,7 +67,7 @@ const CustomPasteProvider = struct {
     fn provide(
         context: *anyopaque,
         alloc: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         _: []const Range,
         _: *const data_transfer.VSDataTransfer,
         _: languages.DocumentPasteContext,
@@ -102,7 +102,7 @@ const CustomDropProvider = struct {
     fn provide(
         context: *anyopaque,
         alloc: Allocator,
-        _: *TextModel,
+        _: ITextModel,
         _: Position,
         _: *const data_transfer.VSDataTransfer,
         _: cancellation.CancellationToken,
@@ -648,7 +648,7 @@ test "paste/drop host: closing the tab disposes the pending controller request" 
         fn provide(
             context: *anyopaque,
             _: Allocator,
-            _: *TextModel,
+            _: ITextModel,
             _: []const Range,
             _: *const data_transfer.VSDataTransfer,
             _: languages.DocumentPasteContext,

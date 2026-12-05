@@ -13,6 +13,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const event = @import("../../../../base/common/event.zig");
+const ICodeEditor = @import("../../../../editor/browser/editorBrowser.zig").ICodeEditor;
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const IDiffEditor = @import("../../../../editor/browser/editorBrowser.zig").IDiffEditor;
 const extensions = @import("../../../../editor/browser/editorExtensions.zig");
@@ -67,9 +68,9 @@ pub fn readTransientState(model: *const TextModel, code_editor_service: ICodeEdi
     };
 }
 
-pub fn canToggleWordWrap(code_editor_service: ICodeEditorService, editor: ?*Editor) bool {
+pub fn canToggleWordWrap(code_editor_service: ICodeEditorService, editor: ?ICodeEditor) bool {
     const active = editor orelse return false;
-    if (active.is_simple_widget) {
+    if (active.isSimpleWidget()) {
         // in a simple widget...
         return false;
     }
@@ -77,10 +78,10 @@ pub fn canToggleWordWrap(code_editor_service: ICodeEditorService, editor: ?*Edit
     if (active.getModel() == null) {
         return false;
     }
-    if (active.in_diff_editor) {
+    if (active.inDiffEditor()) {
         // this editor belongs to a diff editor
         for (code_editor_service.listDiffEditors()) |diff_editor| {
-            if (diff_editor.getOriginalEditor() == active and !diff_editor.renderSideBySide()) {
+            if (ICodeEditor.same(diff_editor.getOriginalEditor(), active) and !diff_editor.renderSideBySide()) {
                 // this editor is the left side of an inline diff editor
                 return false;
             }
@@ -112,7 +113,7 @@ pub const ToggleWordWrapAction = struct {
         try runForEditor(code_editor_service, editor);
     }
 
-    pub fn runForEditor(code_editor_service: ICodeEditorService, editor: *Editor) !void {
+    pub fn runForEditor(code_editor_service: ICodeEditorService, editor: ICodeEditor) !void {
         if (!canToggleWordWrap(code_editor_service, editor)) {
             return;
         }
@@ -139,7 +140,7 @@ pub const ToggleWordWrapAction = struct {
         if (diff_commands.findDiffEditorContainingCodeEditor(code_editor_service, editor)) |diff_editor| {
             const original_editor = diff_editor.getOriginalEditor();
             const modified_editor = diff_editor.getModifiedEditor();
-            const other_editor = if (original_editor == editor) modified_editor else original_editor;
+            const other_editor = if (ICodeEditor.same(original_editor, editor)) modified_editor else original_editor;
             if (canToggleWordWrap(code_editor_service, other_editor)) {
                 try writeTransientState(other_editor.?.getModel().?, new_state, code_editor_service);
                 try diff_editor.refreshWordWrapLayout();
@@ -227,7 +228,7 @@ pub const ToggleWordWrapController = struct {
     }
 
     fn ensureWordWrapSettings(self: *ToggleWordWrapController) void {
-        if (!canToggleWordWrap(self.code_editor_service, self.editor)) {
+        if (!canToggleWordWrap(self.code_editor_service, self.editor.interface())) {
             return;
         }
 
@@ -320,7 +321,7 @@ pub const EditorWordWrapContextKeyTracker = struct {
     editor_word_wrap: ?contextkey.IContextKey = null,
     is_word_wrap_minified: ?contextkey.IContextKey = null,
     is_dominated_by_long_lines: ?contextkey.IContextKey = null,
-    active_editor: ?*Editor = null,
+    active_editor: ?ICodeEditor = null,
     active_editor_change_listener: ?event.SignalSubscription = null,
     editor_model_listener: ?event.SignalSubscription = null,
     editor_config_listener: ?event.SignalSubscription = null,
@@ -376,16 +377,16 @@ pub const EditorWordWrapContextKeyTracker = struct {
     pub fn update(self: *EditorWordWrapContextKeyTracker) void {
         if (!self.started) return;
         const active_editor = self.code_editor_service.getFocusedCodeEditor() orelse self.code_editor_service.getActiveCodeEditor();
-        if (self.active_editor == active_editor) {
+        if (if (active_editor) |active| ICodeEditor.same(self.active_editor, active) else self.active_editor == null) {
             return;
         }
         self.detachActiveEditor();
         self.active_editor = active_editor;
 
         if (active_editor) |editor| {
-            self.editor_model_listener = editor.on_did_change_model.listenSignal(self, onEditorModelChanged) catch null;
-            self.editor_config_listener = editor.on_did_change_configuration.listenDisposable(self, onEditorConfigChanged) catch null;
-            self.editor_dispose_listener = editor.on_will_dispose.listenSignal(self, onEditorDisposed) catch null;
+            self.editor_model_listener = editor.onDidChangeModel().listenSignal(self, onEditorModelChanged) catch null;
+            self.editor_config_listener = editor.onDidChangeConfiguration().listenDisposable(self, onEditorConfigChanged) catch null;
+            self.editor_dispose_listener = editor.onWillDispose().listenSignal(self, onEditorDisposed) catch null;
             self.updateFromCodeEditor();
         } else {
             self.setValues(false, false, false, false);

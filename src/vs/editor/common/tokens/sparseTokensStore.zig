@@ -10,7 +10,7 @@ const Range = @import("../core/range.zig").Range;
 const LineTokens = @import("./lineTokens.zig").LineTokens;
 const SparseMultilineTokens = @import("./sparseMultilineTokens.zig").SparseMultilineTokens;
 const LanguageIdCodec = @import("../languages.zig").LanguageIdCodec;
-const TextModel = @import("../model/textModel.zig").TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
 const SemanticMetadata = @import("../encodedTokenAttributes.zig").SemanticMetadata;
 const SparseMultilineTokensStorage = @import("./sparseMultilineTokens.zig").SparseMultilineTokensStorage;
@@ -53,7 +53,7 @@ pub const SparseTokensStore = struct {
     }
 
     /// Takes ownership of the provided pieces.
-    pub fn set(self: *SparseTokensStore, pieces: ?[]SparseMultilineTokens, isComplete_: bool, textModel: ?*const TextModel) !void {
+    pub fn set(self: *SparseTokensStore, pieces: ?[]SparseMultilineTokens, isComplete_: bool, textModel: ?ITextModel) !void {
         for (self._pieces.items) |*piece| piece.deinit();
         self._pieces.clearRetainingCapacity();
         if (pieces) |newPieces| {

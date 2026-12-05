@@ -13,7 +13,7 @@ const LineTokens = @import("./lineTokens.zig").LineTokens;
 const LanguageIdCodec = @import("../languages.zig").LanguageIdCodec;
 const LanguageId = @import("../encodedTokenAttributes.zig").LanguageId;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
-const TextModel = @import("../model/textModel.zig").TextModel;
+const ITextModel = @import("../model.zig").ITextModel;
 const ContiguousMultilineTokens = @import("./contiguousMultilineTokens.zig").ContiguousMultilineTokens;
 const TokenPacked = @import("./lineTokens.zig").TokenPacked;
 const ModelTokensChangedRange = @import("../textModelEvents.zig").ModelTokensChangedRange;
@@ -226,7 +226,7 @@ pub const ContiguousTokensStore = struct {
         try self._insertLines(position.lineNumber, eolCount);
     }
 
-    pub fn setMultilineTokens(self: *ContiguousTokensStore, tokens: []ContiguousMultilineTokens, textModel: *TextModel, changes: *ArrayList(ModelTokensChangedRange)) !void {
+    pub fn setMultilineTokens(self: *ContiguousTokensStore, tokens: []ContiguousMultilineTokens, textModel: ITextModel, changes: *ArrayList(ModelTokensChangedRange)) !void {
         if (tokens.len == 0) return;
 
         for (tokens) |*element| {

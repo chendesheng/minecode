@@ -41,7 +41,7 @@ pub fn getReindentEditOperations(
 
     var processed = ProcessedIndentRulesSupport.init(
         arena,
-        fromTextModel(model),
+        fromTextModel(model.interface()),
         indent_rules_support,
         language_configuration_service,
     );

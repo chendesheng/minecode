@@ -37,7 +37,6 @@ const decorations_overlay_mod = @import("../../viewParts/decorations/decorations
 const block_decorations_mod = @import("../../viewParts/blockDecorations/blockDecorations.zig");
 const glyph_margin_mod = @import("../../viewParts/glyphMargin/glyphMargin.zig");
 const margin_decorations_mod = @import("../../viewParts/marginDecorations/marginDecorations.zig");
-const rendering_context = @import("../../view/renderingContext.zig");
 const ModelDecoration = @import("../../../common/model.zig").ModelDecoration;
 const editor_configuration = @import("../../../common/config/editorConfiguration.zig");
 const browser_config = @import("../../config/editorConfiguration.zig");
@@ -314,7 +313,7 @@ pub const TerminalViewHost = struct {
         self.context = ViewContext.init(&self.configuration, self.theme_interface, self.modelInterface());
         self.glyph_lanes = try GlyphMarginLanesModel.init(allocator, 0);
         self.view.init(allocator, &self.context);
-        self.view.view_zones.attach(editor, &self.context);
+        self.view.view_zones.attach(&self.context);
         try self.view.addViewPart(&self.view.view_zones.base);
         self.view.scrollbar.overview.attach(allocator, &self.context);
         try self.view.addViewPart(&self.view.scrollbar.overview.base);
@@ -1251,11 +1250,33 @@ pub const TerminalViewHost = struct {
         return @import("../../../common/viewModel/viewModelImpl.zig").getAllOverviewRulerDecorations(self.editor.model, self.editor.converter.interface(), allocator);
     }
 
+    pub fn marginContext(self: *TerminalViewHost) @import("../../viewParts/margin/margin.zig").MarginContext {
+        const editor = self.editor;
+        return .{
+            .layout = editor.viewLayout(),
+            .lines = &editor.view_lines,
+            .line_number_map = editor.line_number_map,
+            .gutter_width = editor.gutterWidth(),
+            .marker_width = editor.lineDecorationsWidth(),
+            .fold_width = editor.gutterFoldWidth(),
+            .number_width = editor.gutterNumberWidth(),
+            .glyph_width = editor.gutterGlyphWidth(),
+            .fold_owner = self,
+            .fold_state = struct {
+                fn get(context: *anyopaque, line: usize) @import("../../viewParts/margin/foldingDecorations.zig").FoldIcon {
+                    return host(context).editor.foldStateAtModelLine(line);
+                }
+            }.get,
+        };
+    }
+
     fn modelInterface(self: *TerminalViewHost) IViewModel {
         return .{
             .context = self,
             .view_layout = self.layoutInterface(),
             .coordinates_converter = self.editor.converter.interface(),
+            .get_model = getTextModel,
+            .change_whitespace = changeWhitespace,
             .get_all_overview_ruler_decorations = overviewDecorations,
             .add_view_event_handler = addViewEventHandler,
             .remove_view_event_handler = removeViewEventHandler,
@@ -1278,6 +1299,7 @@ pub const TerminalViewHost = struct {
     fn layoutInterface(self: *TerminalViewHost) IViewLayout {
         return .{
             .context = self,
+            .get_whitespaces = getWhitespaces,
             .get_scroll_width = getScrollWidth,
             .get_scroll_height = getScrollHeight,
             .get_current_viewport = getCurrentViewport,
@@ -1295,6 +1317,22 @@ pub const TerminalViewHost = struct {
         return @ptrCast(@alignCast(context));
     }
 
+    fn getTextModel(context: *anyopaque) @import("../../../common/model.zig").ITextModel {
+        return host(context).editor.model.interface();
+    }
+    fn changeWhitespace(context: *anyopaque, user: *anyopaque, callback: IViewModel.WhitespaceCallback) !void {
+        const Transaction = struct {
+            user: *anyopaque,
+            callback: IViewModel.WhitespaceCallback,
+            fn apply(tx: @This(), accessor: view_model.IWhitespaceChangeAccessor) !void {
+                try tx.callback(tx.user, accessor);
+            }
+        };
+        try host(context).editor.changeWhitespace(Transaction{ .user = user, .callback = callback }, Transaction.apply);
+    }
+    fn getWhitespaces(context: *anyopaque, allocator: Allocator) ![]view_model.IEditorWhitespace {
+        return host(context).editor.viewLayout().getWhitespaces(allocator);
+    }
     fn getScrollWidth(context: *anyopaque) f64 {
         return host(context).editor.viewLayout().getScrollWidth();
     }

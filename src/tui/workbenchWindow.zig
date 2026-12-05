@@ -32,7 +32,10 @@
 //! to the window thread. Startup and session restore can open files synchronously.
 //! Explorer and Markdown workers still have separate completion paths.
 
+const ViewBinding = @import("../vs/editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
+const editor_contrib_css = @import("../vs/editor/contrib/editorContribCss.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
 const builtin = @import("builtin");
@@ -41,7 +44,6 @@ const Io = std.Io;
 
 const ui = @import("ui");
 const list_service = @import("../vs/platform/list/browser/listService.zig");
-const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const grid_mod = @import("../vs/base/browser/ui/grid/grid.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
 const editor_drop_target = @import("../vs/workbench/browser/parts/editor/editorDropTarget.zig");
@@ -55,7 +57,6 @@ const markdown_drop_resource = @import("../extensions/markdown-language-features
 const markdown_uri = @import("../extensions/markdown-language-features/src/util/uri.zig");
 const markdown_service_config = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/config.zig");
 const markdown_service_workspace = @import("../vs/workbench/services/language/common/markdownLanguageService/vscode-markdown-languageservice/src/workspace.zig");
-const editor_tabs_control = @import("../vs/workbench/browser/parts/editor/editorTabsControl.zig");
 const editor_group_view = @import("../vs/workbench/browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
 const editor_part = @import("../vs/workbench/browser/parts/editor/editorPart.zig");
@@ -65,7 +66,6 @@ const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/edit
 const editor_factory = @import("../vs/workbench/common/editor/editorFactory.zig");
 const tui_editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
-const tab_bar = @import("../vs/workbench/browser/parts/editor/multiEditorTabsControl.zig");
 const file_icon = @import("../vs/workbench/services/themes/browser/fileIconThemeData.zig");
 const Sidebar = @import("../vs/workbench/contrib/files/browser/views/explorerView.zig").Sidebar;
 const activity_bar_mod = @import("../vs/workbench/browser/parts/activitybar/activitybarPart.zig");
@@ -151,7 +151,6 @@ const dialogs = @import("../vs/platform/dialogs/common/dialogs.zig");
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
 const markers_contribution = @import("../vs/workbench/contrib/markers/browser/markers.contribution.zig");
 const MarkersStatusBar = @import("../vs/workbench/contrib/markers/browser/markersStatusBar.zig").MarkersStatusBar;
-const pane_composite_mod = @import("../vs/workbench/browser/parts/paneCompositePart.zig");
 
 /// Upstream `Markers.MARKERS_CONTAINER_ID` and `TERMINAL_VIEW_ID`.
 const PROBLEMS_CONTAINER_ID = markers_common.Markers.MARKERS_CONTAINER_ID;
@@ -169,7 +168,6 @@ const RangeHighlightDecorations = range_highlight_mod.RangeHighlightDecorations;
 
 const search_view_mod = @import("../vs/workbench/contrib/search/browser/searchViewTerminal.zig");
 const SearchView = search_view_mod.SearchView;
-const search_widget_mod = @import("../vs/workbench/contrib/search/browser/searchWidget.zig");
 const glob = @import("../vs/base/common/glob.zig");
 const search_types = @import("../vs/workbench/services/search/common/search.zig");
 const FileContentProvider = search_types.FileContentProvider;
@@ -180,7 +178,6 @@ const editor_service_mod = @import("../vs/workbench/services/editor/browser/edit
 const editor_pane_registry = @import("../vs/workbench/browser/parts/editor/editorPaneRegistry.zig");
 const editor_groups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
-const time_compat = @import("../vs/base/common/timeCompat.zig");
 const json_language = @import("../vs/workbench/services/language/common/jsonLanguageClient.zig");
 const configuration_extension_point = @import("../vs/workbench/api/common/configurationExtensionPoint.zig");
 const editor_input = @import("../vs/workbench/common/editor/editorInput.zig");
@@ -207,16 +204,12 @@ const WordBasedCompletionProvider = @import("../vs/editor/contrib/suggest/browse
 const Position = @import("../vs/editor/common/core/position.zig").Position;
 const Selection = @import("../vs/editor/common/core/selection.zig").Selection;
 const EOL = @import("../vs/editor/common/core/misc/eolCounter.zig").EOL;
-const encoding_mod = @import("../vs/workbench/services/textfile/common/encoding.zig");
-const SearchOption = @import("../vs/workbench/contrib/search/browser/searchWidget.zig").Option;
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_configuration = @import("../vs/workbench/contrib/terminal/common/terminalConfiguration.zig");
 const terminal_actions = @import("../vs/workbench/contrib/terminal/browser/terminalActions.zig");
 const terminal_common = @import("../vs/workbench/contrib/terminal/common/terminal.zig");
 const terminal_panel = @import("../vs/workbench/contrib/terminal/browser/terminalTabbedView.zig");
-const terminal_tabs = @import("../vs/workbench/contrib/terminal/browser/terminalTabsList.zig");
 const terminal_input_mod = @import("../vs/workbench/contrib/terminal/browser/terminalInput.zig");
-const diff_widget_mod = @import("../vs/editor/browser/widget/diffEditor/diffEditorWidget.zig");
 const git_model_mod = @import("../extensions/git/src/model.zig");
 const git_mod = @import("../extensions/git/src/git.zig");
 const scm_contribution = @import("../vs/workbench/contrib/scm/browser/scm.contribution.zig");
@@ -357,6 +350,10 @@ pub const TerminalWorkbench = struct {
     text_model_resolver: @import("../vs/workbench/services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     text_model_api: @import("../vs/editor/common/services/resolverService.zig").ITextModelService,
     bulk_edit_service: @import("../vs/workbench/contrib/bulkEdit/browser/bulkEditService.zig").BulkEditService,
+    opener_api: @import("../vs/platform/opener/common/opener.zig").IOpenerService = undefined,
+    keybinding_labels: @import("../vs/platform/keybinding/common/keybinding.zig").CommandKeybindingLabels = undefined,
+    inlay_menu: @import("../vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").LabelMenu = undefined,
+    provider_command_api: @import("../vs/editor/common/languages.zig").CommandHost = undefined,
     bulk_edit_api: @import("../vs/editor/browser/services/bulkEditService.zig").IBulkEditService,
     model_service_api: @import("../vs/editor/common/services/modelService.zig").IModelService,
     /// Registered non-resource editor panes (the Settings editor is the first
@@ -515,6 +512,7 @@ pub const TerminalWorkbench = struct {
     home_path: ?[]u8 = null,
     symbol_navigation: go_to_commands.SymbolNavigationActionHost,
     symbol_quick_access: goto_symbol_quick_access.GotoSymbolQuickAccessProvider,
+    tunnel_view: ?@import("../vs/workbench/contrib/remote/browser/tunnelView.zig").TunnelView = null,
     builtin_host: *@import("../vs/workbench/api/browser/builtinExtensionHost.zig").BuiltinExtensionHost,
     references_view_registered: bool,
     references_view: @import("../extensions/references-view/referencesView.zig").SymbolsTree,
@@ -555,6 +553,7 @@ pub const TerminalWorkbench = struct {
     markdown_workspace_symbols_registration: ?IDisposable = null,
     markdown_open_link: ?*PendingOpenLink = null,
     language_features: ?*LanguageFeaturesService = null,
+    language_features_api: @import("../vs/editor/common/services/languageFeatures.zig").ILanguageFeaturesService = undefined,
     sticky_definition_position: ?@import("../vs/editor/common/core/position.zig").Position = null,
     sticky_definition_version: u64 = std.math.maxInt(u64),
     sticky_definition_present: bool = false,
@@ -675,6 +674,7 @@ pub const TerminalWorkbench = struct {
         self.history_initialized = false;
         self.editor_status = null;
         self.status_hint_accessor = null;
+        self.tunnel_view = null;
         self.markers_status = null;
         self.problems_view = null;
         self.bulk_edit_preview = null;
@@ -1073,7 +1073,7 @@ pub const TerminalWorkbench = struct {
                     fn get(context: *anyopaque, allocator_: Allocator, path: []const u8) !?[]u8 {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         const input = host.findOpenInput(path) orelse return null;
-                        var value = try input.editor.model.getValue(.TextDefined, true);
+                        var value = try input.document.model.getValue(.TextDefined, true);
                         defer value.deinit();
                         return try allocator_.dupe(u8, value.items);
                     }
@@ -1148,7 +1148,7 @@ pub const TerminalWorkbench = struct {
                         // by the workbench text model resolver when this editor's
                         // document is registered.
                         editor.document.label_service = host.label_api;
-                        editor.attachCodeEditorService(host.code_editor_api, &host.services) catch {};
+                        editor.attachCodeEditorService(host.code_editor_api, host.instantiation) catch {};
                         host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachCodeEditorContributions, .{editor}) catch {};
                         editor.attachKeybindingDispatch(.{ .context = host, .dispatch = dispatchEditorKeybinding, .lookup = lookupEditorKeybinding });
                         if (host.paste_drop) |paste_drop| paste_drop.attach(editor) catch {};
@@ -1170,7 +1170,6 @@ pub const TerminalWorkbench = struct {
                         host.editor_configuration.applyToTab(tab);
                         if (host.json_features) |json| json.attachDocument(tab.editor.document);
                         if (host.markdown_features) |markdown| markdown.attachDocument(tab.editor.document);
-                        if (host.language_features) |features| tab.attachLanguageRegistry(features);
                         host.attachLanguageContributionServices(tab);
                         if (tab.settings_json_renderer == null) {
                             if (host.configuration) |service| {
@@ -1184,7 +1183,6 @@ pub const TerminalWorkbench = struct {
                         tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
                         if (tab.diff != null) {
                             tab.attachDiffGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
-                            if (host.language_features) |features| if (host.outline_creator) |creator| tab.attachDiffBreadcrumbs(features, creator.models);
                         }
                     }
                 }.configure,
@@ -1199,10 +1197,6 @@ pub const TerminalWorkbench = struct {
                         try host.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffWidgetContributions, .{widget});
                         widget.attachActionServices(host.clipboard_api, host.context_menu_api);
                         try widget.attachGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
-                        if (host.language_features) |features| if (host.outline_creator) |creator| {
-                            const factory = try @import("../vs/editor/contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(host.allocator, features.interface(), creator.models);
-                            try widget.attachBreadcrumbs(factory);
-                        };
                     }
                 }.configure,
                 .dispose_diff_widget = struct {
@@ -1229,9 +1223,9 @@ pub const TerminalWorkbench = struct {
                     }
                 }.register,
                 .change_working_copy = struct {
-                    fn change(context: *anyopaque, editor: *Editor, add: bool) void {
+                    fn change(context: *anyopaque, document: *@import("../vs/editor/common/services/editorDocument.zig").EditorDocument, add: bool) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (add) host.acquireWorkingEditor(editor) else host.releaseWorkingEditor(editor);
+                        if (add) host.acquireWorkingDocument(document) else host.releaseWorkingDocument(document);
                     }
                 }.change,
                 .discard_tab = discardTransferPane,
@@ -1336,7 +1330,7 @@ pub const TerminalWorkbench = struct {
                 .find_open_editor = struct {
                     fn find(context: *anyopaque, path: []const u8) ?*Editor {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return if (host.findOpenInput(path)) |input| input.editor else null;
+                        return if ((editor_service_mod.EditorService{ .part = host.part }).findOpenFileTab(host.io, path)) |tab| tab.editor else null;
                     }
                 }.find,
                 .open_link = struct {
@@ -1494,7 +1488,7 @@ pub const TerminalWorkbench = struct {
         try self.history.registerListeners(.{
             .context = self,
             .context_keys = self.core.context_keys,
-            .part = self.part,
+            .navigation = self.part.navigationHost(),
             .io = self.io,
             .open_path = struct {
                 fn run(context: *anyopaque, path: []const u8) !void {
@@ -1627,6 +1621,16 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/platform/files/common/files.zig").file_service_id, &self.file_service_api);
         _ = try self.services.set(@import("../vs/workbench/services/workingCopy/common/workingCopyFileService.zig").working_copy_file_service_id, &self.working_copy_file_api);
         _ = try self.services.set(@import("../vs/editor/common/services/resolverService.zig").text_model_service_id, &self.text_model_api);
+        self.opener_api = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface();
+        self.keybinding_labels = .{ .context = self, .lookup = lookupCommandLabel };
+        self.inlay_menu = .{ .context = self, .show = inlayHintMenu };
+        _ = try self.services.set(@import("../vs/platform/opener/common/opener.zig").opener_service_id, &self.opener_api);
+        _ = try self.services.set(@import("../vs/platform/actions/common/menuService.zig").menu_service_id, &self.menu_service);
+        _ = try self.services.set(context_key_mod.context_key_service_id, &self.core.context_keys);
+        _ = try self.services.set(@import("../vs/platform/keybinding/common/keybinding.zig").command_labels_id, &self.keybinding_labels);
+        _ = try self.services.set(@import("../vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").label_menu_id, &self.inlay_menu);
+        self.provider_command_api = self.providerCommandHost();
+        _ = try self.services.set(@import("../vs/editor/common/languages.zig").provider_command_host_id, &self.provider_command_api);
         _ = try self.services.set(@import("../vs/editor/browser/services/bulkEditService.zig").bulk_edit_service_id, &self.bulk_edit_api);
         _ = try self.services.set(@import("../vs/editor/common/services/modelService.zig").model_service_id, &self.model_service_api);
         _ = try self.services.set(@import("../vs/workbench/contrib/scm/common/quickDiff.zig").quick_diff_service_id, self.scm.quick_diff_api.?);
@@ -1691,13 +1695,13 @@ pub const TerminalWorkbench = struct {
             break :blk data.editor_view_states;
         } else &.{} else &.{};
         self.previous_state = null;
-        const panes = @import("../vs/workbench/browser/parts/editor/editorPane.zig").RestoredEditorPanes{
+        const panes = @import("../vs/workbench/browser/parts/editor/editorRestoration.zig").RestoredEditorPanes{
             .view_factory = self.view_factory,
             .io = self.io,
             .width = self.cols,
             .height = @max(self.rows -| 2, 1),
             .images = &self.images,
-            .history = &self.history,
+            .history = self.history.interface(),
             .working_copies = &self.working_copy_service,
             .diff_options = @import("../vs/workbench/browser/parts/editor/textDiffEditor.zig").computeConfiguration(self.configuration_api),
             .editor_view_states = states,
@@ -1735,6 +1739,7 @@ pub const TerminalWorkbench = struct {
         self.marker_listener = null;
         self.markers_status = null;
         self.range_highlights = null;
+        try @import("../vs/editor/editor.all.zig").registerStylesheets(parent.document);
         self.core = workbench_core.Workbench.init(self.allocator, parent, options, has_previous_state);
         self.layout = &self.core.layout;
         self.instantiation = &self.core.instantiation;
@@ -2126,7 +2131,15 @@ pub const TerminalWorkbench = struct {
             .markdown = &self.markdown_previews.actionDescriptors(),
         });
         try self.commands.registerAction(self.instantiation, @import("../vs/workbench/electron-browser/desktop.contribution.zig").quit_action);
-        try self.builtin_host.registerPortActions();
+        self.tunnel_view = .{
+            .commands = &self.commands.platform,
+            .message_context = self,
+            .set_message = reportPortMessage,
+            .quick_input = self.quick_access.inputService(),
+            .tunnels = &self.builtin_host.tunnel_service,
+            .arena = .init(self.allocator),
+        };
+        try main.registerPortActions(&self.commands, self.instantiation, &self.tunnel_view.?);
         try self.references_view.init(&self.builtin_host.context, self.quick_access.inputService());
         self.references_view_registered = true;
         try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access);
@@ -2277,7 +2290,8 @@ pub const TerminalWorkbench = struct {
         for (self.part.group_views.items) |pane| for (pane.tabs.items) |tab| {
             tab.detachMultiDiffControls();
             tab.detachDiffBreadcrumbs();
-            tab.detachCodeLensServices();
+            if (tab.controllers) |controls| ViewBinding.setView(controls.editor, null) catch {};
+            if (tab.original_controllers) |controls| ViewBinding.setView(controls.editor, null) catch {};
             if (tab.diff) |diff| diff.widget.detachContributions();
         };
         if (self.context_keys != null) {
@@ -2306,6 +2320,7 @@ pub const TerminalWorkbench = struct {
             self.home_path = null;
         }
         if (self.references_view_registered) self.references_view.deinit();
+        if (self.tunnel_view) |*view| view.deinit();
         self.builtin_host.deinit();
         if (self.outline_view) |view| {
             view.deinit();
@@ -2816,29 +2831,29 @@ pub const TerminalWorkbench = struct {
         return &self.working_copy_service;
     }
 
-    fn acquireWorkingEditor(self: *TerminalWorkbench, editor: *Editor) void {
-        editor.undo_redo.setNotificationService(self.notification_api);
-        if (!self.working_copy_service.hasResource(editor.path)) {
-            if (self.search_window.view) |view| view.model.result.onModelAdded(editor.path, editor.model) catch {};
+    fn acquireWorkingDocument(self: *TerminalWorkbench, document: *@import("../vs/editor/common/services/editorDocument.zig").EditorDocument) void {
+        document.undo_redo.setNotificationService(self.notification_api);
+        if (!self.working_copy_service.hasResource(document.path)) {
+            if (self.search_window.view) |view| view.model.result.onModelAdded(document.path, document.model) catch {};
         }
-        self.working_copy_service.acquireWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyForEditor(editor)) catch {};
+        self.working_copy_service.acquireWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyInterface(document)) catch {};
     }
 
-    fn releaseWorkingEditor(self: *TerminalWorkbench, editor: *Editor) void {
-        _ = self.working_copy_service.releaseWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyForEditor(editor));
+    fn releaseWorkingDocument(self: *TerminalWorkbench, document: *@import("../vs/editor/common/services/editorDocument.zig").EditorDocument) void {
+        _ = self.working_copy_service.releaseWorkingCopy(@import("../vs/workbench/services/textfile/common/textFileEditorModel.zig").workingCopyInterface(document));
     }
 
     fn registerWorkingCopy(self: *TerminalWorkbench, tab: *Tab) void {
         for (0..tab.workingCopyCount()) |index| {
-            const editor = tab.workingCopyAt(index) orelse continue;
-            self.acquireWorkingEditor(editor);
+            const document = tab.workingCopyAt(index) orelse continue;
+            self.acquireWorkingDocument(document);
         }
     }
 
     fn unregisterWorkingCopy(self: *TerminalWorkbench, tab: *Tab) void {
         for (0..tab.workingCopyCount()) |index| {
-            const editor = tab.workingCopyAt(index) orelse continue;
-            self.releaseWorkingEditor(editor);
+            const document = tab.workingCopyAt(index) orelse continue;
+            self.releaseWorkingDocument(document);
         }
     }
 
@@ -3630,6 +3645,9 @@ pub const TerminalWorkbench = struct {
         self.code_lens_cache = try self.instantiation.invokeFunction(@import("../vs/editor/contrib/codelens/browser/codeLensCache.zig").getCodeLensCache, .{});
         const DocumentSemanticTokensFeature = @import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").DocumentSemanticTokensFeature;
         self.document_semantic_tokens = try DocumentSemanticTokensFeature.create(self.allocator, self.model_service_api, &features.document_semantic_tokens_provider, &self.window_events, self.textResourceConfiguration(), self.configuration_api.on_did_change_configuration, if (self.theme_service) |service| service.getActiveTheme().interface() else null);
+        self.language_features_api = features.interface();
+        _ = try self.services.set(@import("../vs/editor/common/services/languageFeatures.zig").language_features_service_id, &self.language_features_api);
+        _ = try self.services.set(@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
         self.language_features = features;
         self.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
@@ -3671,10 +3689,7 @@ pub const TerminalWorkbench = struct {
                 if (multi_diff_editor_mod.fromTab(tab)) |multi| {
                     for (multi.widget.impl.manager.items) |managed| if (managed.binding()) |binding| if (binding.editor) |widget| {
                         self.attachMultiDiffLanguageServices(widget);
-                        if (widget.breadcrumbs_factory == null) {
-                            const factory = @import("../vs/editor/contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(self.allocator, features.interface(), self.outline_creator.?.models) catch continue;
-                            widget.attachBreadcrumbs(factory) catch {};
-                        }
+                        self.instantiation.invokeFunction(@import("../vs/editor/editor.all.zig").attachDiffBreadcrumbs, .{widget}) catch {};
                     };
                     continue;
                 }
@@ -3687,9 +3702,8 @@ pub const TerminalWorkbench = struct {
                     diff.widget.modified_editor.attachLanguageServices(features, marker_service, marker_decorations);
                     paste_drop.attach(diff.widget.original_editor) catch {};
                     paste_drop.attach(diff.widget.modified_editor) catch {};
-                    tab.attachDiffBreadcrumbs(features, self.outline_creator.?.models);
+                    self.instantiation.invokeFunction(@import("../vs/editor/editor.all.zig").attachDiffBreadcrumbs, .{diff.widget}) catch {};
                 }
-                tab.attachLanguageRegistry(features);
                 self.attachLanguageContributionServices(tab);
             }
         }
@@ -3719,17 +3733,6 @@ pub const TerminalWorkbench = struct {
                 } else try registered.execute();
             }
         }.execute };
-    }
-
-    fn inlayHintsServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) @import("../vs/editor/contrib/inlayHints/browser/inlayHintsController.zig").Services {
-        return .{
-            .registry = &features.inlay_hints_provider,
-            .window = &self.window_events,
-            .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
-            .commands = self.providerCommandHost(),
-            .show_context_menu = inlayHintMenu,
-            .menu_context = self,
-        };
     }
 
     fn inlayHintMenu(
@@ -3825,14 +3828,6 @@ pub const TerminalWorkbench = struct {
         }
         const surface = tab.view.surfaceContext();
         self.context_menu_api.showContextMenu(menu, .{ .x = surface.x + x, .y = surface.y + y, .opening_press = true }) catch menu.deinit();
-    }
-
-    fn semanticTokensServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) ?@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").Services {
-        return .{ .registry = &features.document_range_semantic_tokens_provider, .document = self.document_semantic_tokens orelse return null, .window = &self.window_events };
-    }
-
-    fn renameServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) @import("../vs/editor/contrib/rename/browser/rename.zig").Services {
-        return .{ .registry = &features.rename_provider, .bulk_edit = self.bulk_edit_api, .configuration = self.textResourceConfiguration() };
     }
 
     fn syncMarkdownWorkspaceFolders(self: *TerminalWorkbench) void {
@@ -3989,7 +3984,7 @@ pub const TerminalWorkbench = struct {
     fn collectMarkdownCodeActionDiagnostics(
         context: *anyopaque,
         allocator: std.mem.Allocator,
-        model: *@import("../vs/editor/common/model/textModel.zig").TextModel,
+        model: ITextModel,
         range: Range,
     ) anyerror![]const @import("../vs/workbench/services/language/common/markdownLanguageClient.zig").CodeActionDiagnostic {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -4209,58 +4204,21 @@ pub const TerminalWorkbench = struct {
         self.navigateToLink(link, .{}) catch {};
     }
 
-    fn keybindingLabelForCommand(context: ?*anyopaque, command_id: []const u8) ?[]const u8 {
-        const service: *keybinding_service.KeybindingService = @ptrCast(@alignCast(context orelse return null));
-        return service.labelForCommand(command_id);
-    }
-
-    fn codeActionServices(self: *TerminalWorkbench, features: *LanguageFeaturesService) @import("../vs/editor/contrib/codeAction/browser/codeActionController.zig").Services {
-        const configuration = self.textResourceConfiguration();
-        return .{
-            .registry = &features.code_action_provider,
-            .markers = self.marker_service,
-            .window = &self.window_events,
-            .action_widget = self.action_widget_api,
-            .bulk_edit = self.bulk_edit_api,
-            .commands = self.providerCommandHost(),
-            .configuration = configuration,
-            .keybinding_label = keybindingLabelForCommand,
-            .keybinding_context = if (self.global_service) |service| @ptrCast(service) else null,
-        };
+    fn lookupCommandLabel(context: ?*anyopaque, id: []const u8) ?[]const u8 {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return null));
+        const service = self.global_service orelse return null;
+        return service.labelForCommand(id);
     }
 
     fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
-        tab.attachCommandHost(self.providerCommandHost());
         tab.attachStickyMenuServices(.{ .menu = self.context_menu_api, .commands = self.providerCommandHost() });
         tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
-        tab.attachHoverServices(
-            (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(),
-            .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() },
-            self.clipboard_api,
-            keybindingLabelForCommand,
-            if (self.global_service) |service| @ptrCast(service) else null,
-        );
-        const features = self.language_features orelse return;
-        tab.attachCodeActionServices(self.codeActionServices(features));
-        tab.attachRenameServices(self.renameServices(features));
-        if (self.semanticTokensServices(features)) |services| tab.attachSemanticTokensServices(services);
-        tab.attachInlayHintsServices(self.inlayHintsServices(features));
-        if (self.markerNavigationServices()) |services| tab.attachMarkerNavigationServices(services);
-        const cache = self.code_lens_cache orelse return;
-        tab.attachCodeLensServices(features, cache, self.providerCommandHost(), &self.window_events);
     }
 
     fn attachMultiDiffLanguageServices(self: *TerminalWorkbench, widget: *@import("../vs/workbench/browser/parts/editor/editorPane.zig").DiffWidget) void {
         const features = self.language_features orelse return;
         widget.original_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
         widget.modified_editor.attachLanguageServices(features, self.marker_service, self.marker_decorations);
-        const language_services: @import("../vs/editor/contrib/editorLanguageServices.zig").LanguageServices = .{ .features = features, .cache = self.code_lens_cache, .commands = self.providerCommandHost(), .code_actions = self.codeActionServices(features), .rename = self.renameServices(features), .semantic_tokens = self.semanticTokensServices(features), .inlay_hints = self.inlayHintsServices(features), .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .hover_menus = .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() }, .clipboard = self.clipboard_api, .keybinding_label = keybindingLabelForCommand, .keybinding_context = if (self.global_service) |service| @ptrCast(service) else null, .marker_navigation = self.markerNavigationServices(), .window = &self.window_events };
-        widget.attachNativeLanguageServices(&language_services);
-    }
-
-    fn markerNavigationServices(self: *TerminalWorkbench) ?@import("../vs/editor/contrib/gotoError/browser/gotoError.zig").Services {
-        const navigation = self.marker_navigation_api orelse return null;
-        return .{ .marker_navigation = navigation, .editors = self.code_editor_api, .opener = (editor_service_mod.EditorOpening.OpenerAdapter{ .opening = &self.editor_opening }).interface(), .window = &self.window_events, .menus = &self.menu_service, .context_keys = self.core.context_keys.getContext() };
     }
 
     fn onMarkersChanged(_: MarkerChangeEvent, self: *TerminalWorkbench) !void {
@@ -5083,7 +5041,7 @@ pub const TerminalWorkbench = struct {
                     self.request = request(
                         provider.context,
                         self.arena.allocator(),
-                        self.editor.model,
+                        self.editor.model.interface(),
                         .{ .context = self, .complete = ready },
                     ) catch continue;
                     if (self.request == null) continue;
@@ -5092,7 +5050,7 @@ pub const TerminalWorkbench = struct {
                 const result = provider.provide_links(
                     provider.context,
                     self.arena.allocator(),
-                    self.editor.model,
+                    self.editor.model.interface(),
                     .None,
                 ) catch continue;
                 if (result) |links| {
@@ -5263,7 +5221,7 @@ pub const TerminalWorkbench = struct {
         tab.ensureControllers() catch return false;
         const controllers = tab.controllers orelse return false;
         controllers.editor.onBeforeInteractionEvent();
-        if (controllers.hover) |hover| {
+        if (controllers.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController)) |hover| {
             _ = self.ensureContextKeys() catch return false;
             const service = self.ensureGlobalService() catch return false;
             _ = hover.onKeyDownWithResolution(event, service.softDispatch(event.*));
@@ -5277,7 +5235,7 @@ pub const TerminalWorkbench = struct {
         const tab = self.activeTab() orelse return false;
         try tab.ensureControllers();
         const controllers = tab.focusedControllers() orelse return false;
-        return hover_actions.showOrFocusHover(controllers.editor, .FocusIfVisible);
+        return hover_actions.showOrFocusHover(controllers.editor.interface(), .FocusIfVisible);
     }
 
     pub fn activateIndex(self: *TerminalWorkbench, index: usize) !void {
@@ -5495,7 +5453,6 @@ pub const TerminalWorkbench = struct {
         }
         self.instantiation.invokeFunction(@import("../vs/workbench/workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
-        if (self.language_features) |features| tab.attachLanguageRegistry(features);
     }
 
     fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {
@@ -5649,7 +5606,7 @@ pub const TerminalWorkbench = struct {
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
-        const target = self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor();
+        const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         const text_editor = target != null;
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
         const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
@@ -5836,11 +5793,11 @@ pub const TerminalWorkbench = struct {
     }
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
-        @import("../vs/editor/contrib/editorContribCss.zig").hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
-        @import("../vs/editor/contrib/editorContribCss.zig").parameter_hints.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.parameterHintsTheme(palette)) catch {};
-        @import("../vs/editor/contrib/editorContribCss.zig").rename.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.renameTheme(palette)) catch {};
-        @import("../vs/editor/contrib/editorContribCss.zig").light_bulb.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.lightBulbTheme(palette)) catch {};
-        @import("../vs/editor/contrib/editorContribCss.zig").message.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.messageTheme(palette)) catch {};
+        editor_contrib_css.hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
+        editor_contrib_css.parameter_hints.registerTheme(self.editor_surface.document(), editor_contrib_css.parameter_hints.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.rename.registerTheme(self.editor_surface.document(), editor_contrib_css.rename.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.light_bulb.registerTheme(self.editor_surface.document(), editor_contrib_css.light_bulb.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
+        editor_contrib_css.message.registerTheme(self.editor_surface.document(), editor_contrib_css.message.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         self.applyContextMenuTheme(palette);
         if (self.sidebar) |sidebar| sidebar.setThemeColors(palette);
         self.search_window.setThemeColors(palette);
@@ -5861,7 +5818,6 @@ pub const TerminalWorkbench = struct {
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 tab.setThemeColors(palette);
-                if (tab.controllers) |controllers| controllers.setThemeColors(palette);
                 if (terminal_markdown_preview.fromTab(tab)) |preview| preview.setThemeColors(palette);
                 if (tab.image_preview) |image_pane| image_pane.theme(image_pane.context, palette);
             }
@@ -6443,7 +6399,7 @@ fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
     try self.openPath(path);
     if (self.activeTab()) |tab| {
         if (item.object.get("range")) |range| {
-            if (@import("../vs/workbench/api/browser/mainThreadLanguageFeatures.zig").rangeFromJson(tab.editor.model, range)) |selection| try tab.editor.setSelection(selection);
+            if (@import("../vs/workbench/api/browser/mainThreadLanguageFeatures.zig").rangeFromJson(tab.editor.model.interface(), range)) |selection| try tab.editor.setSelection(selection);
         }
     }
     self.focusEditor();
@@ -6603,6 +6559,14 @@ fn problemsFocusEditor(context: *anyopaque) void {
 fn focusWindowEditor(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.focusEditor();
+}
+
+fn reportPortMessage(context: *anyopaque, message: []const u8) void {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    if (self.activeTab()) |tab| {
+        if (tab.codeEditorControl()) |editor| return editor.setMessage("{s}", .{message});
+    }
+    self.setStatusHint("{s}", .{message});
 }
 
 fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
@@ -6804,7 +6768,7 @@ fn executeTabCommand(context: *anyopaque, command_id: []const u8) anyerror!void 
 
 fn executeEditorCommand(context: *anyopaque, command_id: []const u8) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const editor = self.editor_keybinding_target orelse self.code_editor_api.getFocusedCodeEditor() orelse return;
+    const editor = self.editor_keybinding_target orelse Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor()) orelse return;
     const paste_drop = self.paste_drop orelse {
         _ = try editor.executeShortcutCommand(command_id);
         return;
@@ -6841,7 +6805,7 @@ fn paletteEditor(host: *TerminalWorkbench) ?*Editor {
             return tab.editor;
         }
     }
-    return host.code_editor_api.getFocusedCodeEditor();
+    return Editor.fromInterface(host.code_editor_api.getFocusedCodeEditor());
 }
 
 fn runCopyAction(context: *anyopaque) anyerror!void {

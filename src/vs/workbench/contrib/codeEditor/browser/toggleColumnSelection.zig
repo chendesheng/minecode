@@ -28,7 +28,9 @@ fn configEnabled(service: configuration.IConfigurationService) bool {
     return value.* == .bool and value.bool;
 }
 
-fn activeEditor(service: editor_service.ICodeEditorService) ?*Editor {
+const ICodeEditor = @import("../../../../editor/browser/editorBrowser.zig").ICodeEditor;
+
+fn activeEditor(service: editor_service.ICodeEditorService) ?ICodeEditor {
     return service.getFocusedCodeEditor() orelse service.getActiveCodeEditor();
 }
 
@@ -40,7 +42,7 @@ fn toggle(_: *anyopaque, accessor: Accessor) !void {
         try config.requestUpdateValue(setting, .{ .bool = !old }, .USER);
         return;
     };
-    const controller = try ModeChange.getOrCreate(editor);
+    const controller = editor.getContribution(ModeChange) orelse return;
     if (controller.pending) |pending| pending.dispose();
     controller.pending = null;
     controller.old = old;
@@ -50,7 +52,7 @@ fn toggle(_: *anyopaque, accessor: Accessor) !void {
     controller.pending = try config.requestUpdateResourceValue(setting, .{ .bool = !old }, .{}, .USER, .{ .context = controller, .complete = ModeChange.complete });
 }
 
-const ModeChange = struct {
+pub const ModeChange = struct {
     pub const ID = "workbench.contrib.toggleColumnSelection";
     editor: *Editor,
     model: ?*@import("../../../../editor/common/model/textModel.zig").TextModel = null,
@@ -59,7 +61,7 @@ const ModeChange = struct {
     service: editor_service.ICodeEditorService = undefined,
     pending: ?Disposable = null,
 
-    fn getOrCreate(editor: *Editor) !*ModeChange {
+    pub fn attach(editor: *Editor) !*ModeChange {
         if (editor.getContribution(ModeChange)) |controller| return controller;
         const controller = try editor.allocator.create(ModeChange);
         errdefer editor.allocator.destroy(controller);
@@ -77,7 +79,7 @@ const ModeChange = struct {
         const self: *ModeChange = @ptrCast(@alignCast(context));
         self.pending = null;
         result catch return;
-        if (activeEditor(self.service) != self.editor or self.editor.getModel() != self.model or self.model == null) return;
+        if (!ICodeEditor.same(activeEditor(self.service), self.editor.interface()) or self.editor.getModel() != self.model or self.model == null) return;
         const enabled = configEnabled(self.config);
         if (enabled == self.old) return;
         self.convert(enabled) catch |err| self.editor.setMessage("Column selection: {s}", .{@errorName(err)});

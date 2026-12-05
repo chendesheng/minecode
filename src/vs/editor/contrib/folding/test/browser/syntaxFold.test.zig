@@ -1,4 +1,5 @@
 // Port of `src/vs/editor/contrib/folding/test/browser/syntaxFold.test.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const std = @import("std");
 const TestModel = @import("../../../../test/common/port/testSupport.zig").TestModel;
 const syntax = @import("../../browser/syntaxRangeProvider.zig");
@@ -11,9 +12,9 @@ const Provider = struct {
     model: *TextModel,
     ranges: []const languages.FoldingRange,
 
-    fn provide(context: *anyopaque, _: std.mem.Allocator, model: *TextModel, _: CancellationToken) !?[]const languages.FoldingRange {
+    fn provide(context: *anyopaque, _: std.mem.Allocator, model: ITextModel, _: CancellationToken) !?[]const languages.FoldingRange {
         const self: *Provider = @ptrCast(@alignCast(context));
-        return if (model == self.model) self.ranges else null;
+        return if (model.eql(self.model.interface())) self.ranges else null;
     }
 
     fn interface(self: *Provider) languages.FoldingRangeProvider {

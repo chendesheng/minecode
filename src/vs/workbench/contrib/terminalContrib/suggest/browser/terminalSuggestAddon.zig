@@ -7,7 +7,7 @@ const api = @import("terminalCompletionService.zig");
 const TerminalInstance = @import("../../../terminal/browser/terminalInstance.zig").TerminalInstance;
 const CommandRegistry = @import("../../../../browser/commands.zig").CommandRegistry;
 const QuickAccessService = @import("../../../../contrib/quickaccess/browser/quickAccess.zig").QuickAccessService;
-const positions = @import("../../../../api/common/positionConverter.zig");
+const positions = @import("../../../../../base/common/utf16Position.zig");
 const QuickPick = @import("../../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const Item = @import("../../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 

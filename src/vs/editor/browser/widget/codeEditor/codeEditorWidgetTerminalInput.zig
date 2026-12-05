@@ -7,6 +7,7 @@
 //! bracketed paste and the legacy navigation fallbacks are adaptations to input
 //! with no browser keyboard/composition event source.
 
+const ViewBinding = @import("terminalEditorView.zig").ViewBinding;
 const std = @import("std");
 const Editor = @import("codeEditorWidgetTerminal.zig").Editor;
 const input = @import("ui").input;
@@ -145,4 +146,16 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
         .insert => {},
     }
     return false;
+}
+
+const ContributionView = @import("terminalEditorView.zig").IEditorView;
+pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, pasting: *bool, now_ms: i64, fallback: ?@import("ui").KeyEvent) !bool {
+    if (ViewBinding.input(editor)) |handler| return handler.key(view, event, pasting, now_ms, fallback);
+    if (view.interface().dispatchKey(event)) return false;
+    return dispatch(editor, fallback orelse event.*, pasting);
+}
+
+pub fn handleViewMouse(editor: *Editor, view: *ContributionView, event: *@import("ui").MouseEvent) !bool {
+    if (ViewBinding.input(editor)) |handler| return handler.mouse(view, event);
+    return view.dispatchMouse(event);
 }

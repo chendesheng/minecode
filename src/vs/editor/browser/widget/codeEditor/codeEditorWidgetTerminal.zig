@@ -67,9 +67,6 @@ const EditOperationType = cursorCommon.EditOperationType;
 const CursorCollection = @import("../../../common/cursor/cursorCollection.zig").CursorCollection;
 const TextModelCursorSimpleModel = @import("../../../common/cursor/textModelCursorSimpleModel.zig").TextModelCursorSimpleModel;
 const CursorMoveCommands = @import("../../../common/cursor/cursorMoveCommands.zig").CursorMoveCommands;
-const CursorMoveDirection = @import("../../../common/cursor/cursorMoveCommands.zig").Direction;
-const CursorMoveUnit = @import("../../../common/cursor/cursorMoveCommands.zig").Unit;
-const CursorWordDirection = @import("../../../common/cursor/cursorMoveCommands.zig").WordDirection;
 const DeleteOperations = @import("../../../common/cursor/cursorDeleteOperations.zig").DeleteOperations;
 const TypeWithoutInterceptorsOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").TypeWithoutInterceptorsOperation;
 const EnterOperation = @import("../../../common/cursor/cursorTypeEditOperations.zig").EnterOperation;
@@ -94,7 +91,6 @@ const LanguageConfigurationService = language_configuration_registry.LanguageCon
 const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
 const CancellationTokenSource = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
 const AttachedView = @import("../../../common/model/tokens/abstractSyntaxTokenBackend.zig").AttachedView;
-const time_compat = @import("../../../../base/common/timeCompat.zig");
 const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
 const languagesAssociations = @import("../../../common/services/languagesAssociations.zig");
 const input = @import("ui").input;
@@ -111,7 +107,6 @@ const CharacterPairSupport = @import("../../../common/languages/supports/charact
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
 const MarkerDecorationsService = @import("../../../common/services/markerDecorationsService.zig").MarkerDecorationsService;
-const std_uri = @import("../../../../base/common/stdUri.zig");
 
 const MAX_STATUS: usize = 512;
 
@@ -178,10 +173,7 @@ pub const TextEditApplyOptions = struct {
     undo_group: ?*@import("../../../../platform/undoRedo/common/undoRedo.zig").UndoRedoGroup = null,
 };
 
-pub const TextEdit = struct {
-    range: Range,
-    text: []const u8,
-};
+pub const TextEdit = editorBrowser.TextEdit;
 
 /// The most recent model change, used by the extension-host bridge to mirror
 /// the *actual* edit (including auto-indent and auto-closing text) instead of
@@ -192,483 +184,15 @@ pub const LastContentChange = struct {
 };
 
 /// The position of an applied edit after all edits in the batch were applied.
-pub const AppliedTextEdit = struct {
-    start: Position,
-    end: Position,
-};
+pub const AppliedTextEdit = editorBrowser.AppliedTextEdit;
 
-pub const ChangeListener = struct {
-    context: *anyopaque,
-    callback: *const fn (context: *anyopaque) void,
-};
-
+const document_mod = @import("../../../common/services/editorDocument.zig");
 const language_catalog = @import("../../../common/services/languageCatalog.zig");
-
-/// Decoded file contents resolved by the workbench for a file-backed
-/// document. The editor consumes text only; byte decoding, BOM detection and
-/// writing belong to the workbench text-file service.
-pub const LoadedText = struct {
-    text: []const u8,
-    /// Workbench encoding identity (`IResourceEncoding` name, e.g. `utf8`).
-    encoding_name: []const u8 = "utf8",
-    /// Canonical filesystem path used as the model resource.
-    absolute_path: []const u8,
-};
-
-/// Save result delivered to a workbench working copy or editor input.
-pub const SaveCompletion = struct {
-    context: *anyopaque,
-    complete: *const fn (*anyopaque, anyerror!bool) void,
-};
-
-/// Workbench-supplied file lifecycle for a file-backed document. Upstream the
-/// `TextFileEditorModel` owns these operations; the terminal workbench
-/// implements this editor-owned contract so the editor stays independent of
-/// the text-file and working-copy services.
-pub const FileLifecycle = struct {
-    context: *anyopaque,
-    request_save: *const fn (*anyopaque, ?SaveCompletion) anyerror!void,
-    save: *const fn (*anyopaque) anyerror!void,
-    cancel_pending_save: *const fn (*anyopaque) void,
-    has_pending_save: *const fn (*anyopaque) bool,
-};
-
-/// The shared document behind one or more editor views.
-///
-/// Upstream splits `TextModel`, the working copy and the editor pane: a split
-/// editor opens the same `EditorInput` in two groups and each group creates
-/// its own `CodeEditorWidget`/`ViewModel`, while both share the model, undo
-/// stack and language services. This port used to fold all of those into
-/// `Editor`, so splitting could only move the single editor. `EditorDocument`
-/// is the shared half: it owns the model and everything the model references,
-/// and each `Editor` is a view over it.
-///
-/// The document is reference counted by its editors. A tab-close destroys only
-/// that tab's `Editor`; the model, undo history and dirty/saved state survive
-/// until the last view closes.
-pub const EditorDocument = struct {
-    allocator: Allocator,
-    io: Io,
-    path: []u8,
-    model: *TextModel,
-    undo_redo: *UndoRedoService,
-    undo_store: ?*ModelUndoRedoStore = null,
-    codec: *LanguageIdCodec,
-    language_service: *LanguageService,
-    language_config_service: *LanguageConfigurationService,
-    /// Owns the strings of the configured `files.associations` patterns; the
-    /// language service stores slices into this arena.
-    associations_arena: std.heap.ArenaAllocator,
-    /// Owns language IDs and the language-configuration strings the workbench
-    /// catalog loads for this document.
-    language_arena: std.heap.ArenaAllocator,
-    /// Non-path URI components borrowed by TextModel for virtual resources.
-    resource_arena: std.heap.ArenaAllocator,
-    /// Workbench-owned bundled and contributed language catalog. Editor-only
-    /// documents leave it null and use the model's plaintext defaults.
-    catalog: ?*const language_catalog.LanguageCatalog = null,
-    /// Encoding identity of the loaded text. The workbench file lifecycle
-    /// detects it while resolving the file and applies it when saving; the
-    /// document only exposes it to the editor and workbench status adapter.
-    encoding_name: []const u8 = "utf8",
-    on_did_change_encoding: Emitter(void),
-    on_will_dispose: Emitter(void),
-    /// Document-level change notifications. They belong to the shared
-    /// document, not any particular editor view that happens to be mounted;
-    /// the workbench working copy forwards them to its service. The editor
-    /// owns the lists so it never references the workbench working-copy types.
-    dirty_listeners: std.ArrayList(ChangeListener),
-    content_listeners: std.ArrayList(ChangeListener),
-    save_listeners: std.ArrayList(ChangeListener),
-    /// Save/reload owner for a file-backed document, supplied by the
-    /// workbench. Null for editor-only and generated documents.
-    file_lifecycle: ?FileLifecycle = null,
-    /// Platform label service used by snippet variable resolution. It is a
-    /// platform contract, not a workbench dependency.
-    label_service: ?@import("../../../../platform/label/common/label.zig").ILabelService = null,
-    dirty_state: bool = false,
-    /// Terminal bridge for TextFileEditorModel.doUpdateTextModel: a model
-    /// update during resolution must not publish an intermediate dirty state.
-    ignore_dirty_on_model_content_change: bool = false,
-    /// Alternative version id at the last successful save. Shared by every
-    /// view so both split panes flip clean together.
-    saved_version: u32,
-    /// True when the file changed on disk while it had unsaved edits.
-    conflict: bool = false,
-    refs: usize,
-    editors: std.array_list.Managed(*Editor),
-
-    fn init(
-        allocator: Allocator,
-        io: Io,
-        path: []const u8,
-        text: ?[]const u8,
-        catalog: ?*const language_catalog.LanguageCatalog,
-        loaded: ?*const LoadedText,
-        resource: ?std.Uri,
-        undo_store: ?*ModelUndoRedoStore,
-    ) !*EditorDocument {
-        const path_copy = try allocator.dupe(u8, path);
-        errdefer allocator.free(path_copy);
-
-        const codec = try allocator.create(LanguageIdCodec);
-        errdefer allocator.destroy(codec);
-        codec.* = try LanguageIdCodec.init(allocator);
-        errdefer codec.deinit();
-
-        const language_service = try allocator.create(LanguageService);
-        errdefer allocator.destroy(language_service);
-        language_service.* = LanguageService.init(allocator, codec);
-        errdefer language_service.deinit();
-        if (catalog) |value| try value.register_languages(value.context, language_service);
-
-        // Path matching goes through the ported language associations, which the
-        // service derives from the registered language contributions.
-        const path_language = language_service.guessLanguageIdByFilepathOrFirstLine(path, null);
-        const language_id = path_language orelse "plaintext";
-        try codec.register(language_id);
-
-        var language_arena = std.heap.ArenaAllocator.init(allocator);
-        errdefer language_arena.deinit();
-
-        const language_config_service = try allocator.create(LanguageConfigurationService);
-        errdefer allocator.destroy(language_config_service);
-        language_config_service.* = try LanguageConfigurationService.init(allocator, language_service);
-        errdefer language_config_service.deinit();
-
-        const undo_redo = if (undo_store) |store| &store.service else blk: {
-            const service = try allocator.create(UndoRedoService);
-            service.* = UndoRedoService.init(allocator);
-            break :blk service;
-        };
-        errdefer if (undo_store == null) {
-            undo_redo.deinit();
-            allocator.destroy(undo_redo);
-        };
-
-        var resource_arena = std.heap.ArenaAllocator.init(allocator);
-        errdefer resource_arena.deinit();
-        var encoding_name: []const u8 = "utf8";
-        const model = try createModel(allocator, io, path, language_id, undo_redo, language_service, language_config_service, text, loaded, &encoding_name, resource, resource_arena.allocator());
-        errdefer {
-            model.deinit();
-            allocator.destroy(model);
-        }
-        const detected = path_language orelse (try guessFromFirstLine(language_service, model)) orelse "plaintext";
-        try registerLanguageConfigurationFromCatalog(catalog, language_arena.allocator(), language_service, detected);
-        if (!std.mem.eql(u8, language_id, detected)) {
-            try codec.register(detected);
-            model.setLanguage(detected);
-        }
-        const self = try allocator.create(EditorDocument);
-        errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .io = io,
-            .path = path_copy,
-            .model = model,
-            .undo_redo = undo_redo,
-            .undo_store = undo_store,
-            .codec = codec,
-            .language_service = language_service,
-            .language_config_service = language_config_service,
-            .associations_arena = std.heap.ArenaAllocator.init(allocator),
-            .language_arena = language_arena,
-            .resource_arena = resource_arena,
-            .catalog = catalog,
-            .encoding_name = encoding_name,
-            .on_did_change_encoding = Emitter(void).init(allocator),
-            .on_will_dispose = .init(allocator),
-            .dirty_listeners = .empty,
-            .content_listeners = .empty,
-            .save_listeners = .empty,
-            .saved_version = model.getAlternativeVersionId(),
-            .refs = 1,
-            .editors = std.array_list.Managed(*Editor).init(allocator),
-        };
-        try model.onDidChangeLanguage(self, languageChanged);
-        try model.onDidChangeContentWithContext(self, contentChanged);
-        if (undo_store) |store| {
-            store.retain();
-            store.onModelCreated(model) catch {};
-            self.saved_version = model.getAlternativeVersionId();
-        }
-        return self;
-    }
-
-    fn languageChanged(_: @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent, self: *EditorDocument) anyerror!void {
-        for (self.editors.items) |editor| editor.updateCodeActionProviderContext();
-    }
-
-    fn contentChanged(_: InternalModelContentChangeEvent, self: *EditorDocument) anyerror!void {
-        self.publishDirtyState();
-        for (self.content_listeners.items) |listener| listener.callback(listener.context);
-    }
-
-    /// Resolve a virtual text resource independently of any mounted editor.
-    pub fn createFromText(allocator: Allocator, io: Io, path: []const u8, text: []const u8, resource: ?std.Uri) !*EditorDocument {
-        return init(allocator, io, path, text, null, null, resource, null);
-    }
-
-    pub fn createFromTextWithUndoStore(allocator: Allocator, io: Io, path: []const u8, text: []const u8, resource: ?std.Uri, store: *ModelUndoRedoStore) !*EditorDocument {
-        return init(allocator, io, path, text, null, null, resource, store);
-    }
-
-    pub fn setEncoding(self: *EditorDocument, name: []const u8) void {
-        if (std.mem.eql(u8, self.encoding_name, name)) return;
-        self.encoding_name = name;
-        self.on_did_change_encoding.fire({}) catch {};
-    }
-
-    pub fn encodingName(self: *const EditorDocument) []const u8 {
-        return self.encoding_name;
-    }
-
-    pub fn retain(self: *EditorDocument) void {
-        self.refs += 1;
-    }
-
-    pub fn release(self: *EditorDocument) void {
-        std.debug.assert(self.refs > 0);
-        self.refs -= 1;
-        if (self.refs == 0) self.deinit();
-    }
-
-    fn deinit(self: *EditorDocument) void {
-        std.debug.assert(self.editors.items.len == 0);
-        // A pending save retains the document, so no file lifecycle job can
-        // still reference it here. The workbench file model detaches from
-        // `on_will_dispose`.
-        self.on_will_dispose.fire({}) catch {};
-        self.on_will_dispose.deinit();
-        self.editors.deinit();
-        self.on_did_change_encoding.deinit();
-        self.dirty_listeners.deinit(self.allocator);
-        self.content_listeners.deinit(self.allocator);
-        self.save_listeners.deinit(self.allocator);
-        // Mirror the old single-owner teardown order: registry/arena data
-        // before the model, then undo, then the language service and codec.
-        self.language_config_service.deinit();
-        self.allocator.destroy(self.language_config_service);
-        self.language_arena.deinit();
-        if (self.undo_store) |store| store.onWillDisposeModel(self.model);
-        self.model.deinit();
-        self.allocator.destroy(self.model);
-        if (self.undo_store) |store| store.release() else {
-            self.undo_redo.deinit();
-            self.allocator.destroy(self.undo_redo);
-        }
-        self.resource_arena.deinit();
-        self.associations_arena.deinit();
-        self.language_service.deinit();
-        self.allocator.destroy(self.language_service);
-        self.codec.deinit();
-        self.allocator.destroy(self.codec);
-        self.allocator.free(self.path);
-        self.allocator.destroy(self);
-    }
-
-    /// Language belongs to the shared document, including unmounted virtual
-    /// models. Mounted code editors consume the same model language change.
-    pub fn setLanguage(self: *EditorDocument, language_id: []const u8) !void {
-        if (std.mem.eql(u8, language_id, self.model.getLanguageId())) return;
-        // The model tokenization part and language codec borrow language IDs.
-        // Extension RPC arguments may be released before an untitled model is
-        // mounted, so keep the ID in the shared document's lifetime arena.
-        const owned = try self.language_arena.allocator().dupe(u8, language_id);
-        try registerLanguageConfigurationFromCatalog(self.catalog, self.language_arena.allocator(), self.language_service, owned);
-        try self.codec.register(owned);
-        self.model.setLanguage(owned);
-        for (self.editors.items) |editor| try editor.applyLanguageState(owned);
-    }
-
-    /// Applies the catalog configuration for `language_id` to the shared
-    /// document language service.
-    pub fn applyLanguageConfiguration(self: *EditorDocument, language_id: []const u8) !void {
-        try registerLanguageConfigurationFromCatalog(self.catalog, self.language_arena.allocator(), self.language_service, language_id);
-    }
-
-    pub fn isDirty(self: *const EditorDocument) bool {
-        if (self.ignore_dirty_on_model_content_change) return self.dirty_state;
-        return self.model.getAlternativeVersionId() != self.saved_version;
-    }
-
-    pub fn save(self: *EditorDocument) !void {
-        const lifecycle = self.file_lifecycle orelse return error.SaveUnsupported;
-        return lifecycle.save(lifecycle.context);
-    }
-
-    /// Save/listener ordering stays with the workbench `TextFileEditorModel`;
-    /// the document only forwards to its attached file lifecycle.
-    pub fn requestSave(self: *EditorDocument, listener: ?SaveCompletion) !void {
-        const lifecycle = self.file_lifecycle orelse {
-            if (listener) |callback| callback.complete(callback.context, !self.isDirty());
-            return;
-        };
-        return lifecycle.request_save(lifecycle.context, listener);
-    }
-
-    pub fn cancelPendingSave(self: *EditorDocument) void {
-        const lifecycle = self.file_lifecycle orelse return;
-        lifecycle.cancel_pending_save(lifecycle.context);
-    }
-
-    pub fn hasPendingSave(self: *const EditorDocument) bool {
-        const lifecycle = self.file_lifecycle orelse return false;
-        return lifecycle.has_pending_save(lifecycle.context);
-    }
-
-    /// Records the alternative version id a completed save wrote and publishes
-    /// the clean state to every view and working-copy listener.
-    pub fn markSaved(self: *EditorDocument, version: u32) void {
-        self.saved_version = version;
-        self.clearConflict();
-        self.refreshDirtyState();
-    }
-
-    /// Notifies save participants that the workbench finished writing this
-    /// document, matching `TextFileEditorModel`'s save events.
-    pub fn didSave(self: *EditorDocument) void {
-        for (self.save_listeners.items) |listener| listener.callback(listener.context);
-        for (self.editors.items) |editor| {
-            for (editor.working_copy_save_listeners.items) |listener| listener.callback(listener.context);
-            editor.setMessage("Saved {s}", .{self.path});
-        }
-    }
-
-    /// The working-copy owner sets dirty independently of updating the model.
-    /// As in TextFileEditorModel.doSetDirty, always record the saved version
-    /// and clear conflict flags when setting a clean state.
-    pub fn setFileDirty(self: *EditorDocument, dirty: bool) void {
-        if (!dirty) {
-            self.markSaved(self.model.getAlternativeVersionId());
-            return;
-        }
-        if (!self.isDirty()) self.saved_version = 0;
-        self.refreshDirtyState();
-    }
-
-    /// Upstream TextFileEditorModel.doUpdateTextModel suppresses dirty tracking
-    /// during resolve, then independently sets dirty after updateModel. This
-    /// bridge lives here because the terminal document owns that tracking.
-    pub fn updateTextEditorModel(self: *EditorDocument, text: []const u8) !void {
-        const previous = self.ignore_dirty_on_model_content_change;
-        self.ignore_dirty_on_model_content_change = true;
-        defer self.ignore_dirty_on_model_content_change = previous;
-        @import("../../../common/services/modelService.zig").updateModel(self.model, text) catch |err| {
-            self.ignore_dirty_on_model_content_change = previous;
-            self.refreshDirtyState();
-            return err;
-        };
-    }
-
-    /// A working-copy file-operation result replaces the resolved contents
-    /// without clearing the workspace file undo element that caused it.
-    pub fn applyFileOperationContents(self: *EditorDocument, text: []const u8, dirty: bool) !void {
-        var current = try self.model.getValue(.TextDefined, true);
-        defer current.deinit();
-        if (!std.mem.eql(u8, current.items, text)) {
-            var operations = [_]IdentifiedSingleEditOperation{.init(self.model.getFullModelRange(), if (text.len == 0) null else String.initBorrowed(text))};
-            _ = try self.model.applyEdits(&operations, false);
-        }
-        self.setFileDirty(dirty);
-        self.clearConflict();
-        self.refreshDirtyState();
-    }
-
-    /// Update a generated or virtual resource without replacing the shared
-    /// document. All retained editor views observe the model's content event.
-    pub fn replaceGeneratedContents(self: *EditorDocument, text: []const u8) !bool {
-        var current = try self.model.getValue(.TextDefined, true);
-        defer current.deinit();
-        if (std.mem.eql(u8, current.items, text)) return false;
-        var operations = [_]IdentifiedSingleEditOperation{.init(self.model.getFullModelRange(), if (text.len == 0) null else String.initBorrowed(text))};
-        _ = try self.model.applyEdits(&operations, false);
-        self.model.clearUndoRedo();
-        self.saved_version = self.model.getAlternativeVersionId();
-        self.clearConflict();
-        self.refreshDirtyState();
-        return true;
-    }
-
-    /// Apply the worker's minimal changes to the live generated model so
-    /// retained decorations and selections outside the edited ranges survive.
-    pub fn applyGeneratedEdits(self: *EditorDocument, result: @import("../../../common/services/editorWebWorker.zig").MinimalEdits) !bool {
-        if (result.changes.len == 0) return false;
-        const operations = try self.allocator.alloc(IdentifiedSingleEditOperation, result.changes.len);
-        defer self.allocator.free(operations);
-        for (result.changes, operations) |change, *operation| {
-            const start_offset: usize = @intCast(change.originalStart);
-            const end_offset: usize = @intCast(change.getOriginalEnd());
-            const start = self.model.getPositionAt(start_offset);
-            const end = self.model.getPositionAt(end_offset);
-            if (self.model.getOffsetAt(start) != start_offset or self.model.getOffsetAt(end) != end_offset) return self.replaceGeneratedContents(result.text);
-            const text = result.text[@intCast(change.modifiedStart)..@intCast(change.getModifiedEnd())];
-            operation.* = .init(Range.init(start.lineNumber, start.column, end.lineNumber, end.column), if (text.len == 0) null else String.initBorrowed(text));
-        }
-        _ = try self.model.applyEdits(operations, false);
-        self.model.clearUndoRedo();
-        self.saved_version = self.model.getAlternativeVersionId();
-        self.clearConflict();
-        self.refreshDirtyState();
-        return true;
-    }
-
-    /// Append to a generated read-only document using the normal content
-    /// change event, without replacing previous lines or their selections.
-    pub fn appendGeneratedContents(self: *EditorDocument, text: []const u8) !void {
-        if (text.len == 0) return;
-        const end = self.model.getPositionAt(self.model.getValueLength(.TextDefined, false));
-        var operations = [_]IdentifiedSingleEditOperation{.init(Range.init(end.lineNumber, end.column, end.lineNumber, end.column), String.initBorrowed(text))};
-        _ = try self.model.applyEdits(&operations, false);
-        self.model.clearUndoRedo();
-        self.saved_version = self.model.getAlternativeVersionId();
-        self.clearConflict();
-        self.refreshDirtyState();
-    }
-
-    fn clearConflict(self: *EditorDocument) void {
-        self.conflict = false;
-        for (self.editors.items) |editor| {
-            if (std.mem.startsWith(u8, editor.message(), "Conflict:")) editor.clearMessage();
-        }
-    }
-
-    fn addEditor(self: *EditorDocument, editor: *Editor) !void {
-        try self.editors.append(editor);
-        // Once a document has two views, every pane must track its selections
-        // in the model so remote edits can move the other panes' cursors.
-        if (self.editors.items.len >= 2) {
-            for (self.editors.items) |view| view.startTrackingCursorSelections();
-        }
-    }
-
-    fn removeEditor(self: *EditorDocument, editor: *Editor) void {
-        for (self.editors.items, 0..) |candidate, index| {
-            if (candidate != editor) continue;
-            _ = self.editors.orderedRemove(index);
-            break;
-        }
-        if (self.editors.items.len == 1) {
-            self.editors.items[0].stopTrackingCursorSelections();
-        }
-    }
-
-    /// Notifies every view of a shared dirty/save/conflict transition. The
-    /// per-editor emitter stays view-local, matching `IWorkingCopy` listeners
-    /// that observe the same document through different editor panes.
-    fn publishDirtyState(self: *EditorDocument) void {
-        const dirty = self.isDirty();
-        if (dirty == self.dirty_state) return;
-        self.dirty_state = dirty;
-        for (self.dirty_listeners.items) |listener| listener.callback(listener.context);
-    }
-
-    fn refreshDirtyState(self: *EditorDocument) void {
-        self.publishDirtyState();
-        for (self.editors.items) |editor| editor.refreshDirtyState();
-    }
-};
+pub const ChangeListener = document_mod.ChangeListener;
+pub const SaveCompletion = document_mod.SaveCompletion;
+pub const FileLifecycle = document_mod.FileLifecycle;
+pub const EditorDocument = document_mod.EditorDocument;
+pub const LoadedText = document_mod.LoadedText;
 
 /// The serializable CodeEditorWidget view state. The contribution map is
 /// typed for the currently implemented stateful editor contributions.
@@ -759,6 +283,7 @@ pub const Editor = struct {
     model_adapter: TextModelCursorSimpleModel,
     word_separators: WordCharacterClassifier,
     folding_controls: ?FoldingControls = null,
+    on_did_change_color_theme: Emitter(?@import("../../../../platform/theme/common/themeService.zig").IColorTheme),
     window_queue: ?*window_dispatch.Queue = null,
     on_did_change_window: Emitter(*window_dispatch.Queue),
     pending_format: ?*FormatRequest = null,
@@ -796,8 +321,6 @@ pub const Editor = struct {
     dirty_diff_visible: bool = false,
     /// An embedded editor owns the text focus inside this editor's surface.
     /// Its containing contribution clears this borrowed handle on disposal.
-    focused_embedded: ?EmbeddedEditorFocus = null,
-
     has_code_lens_provider: bool = false,
     has_code_action_provider: bool = false,
     supported_code_actions: []const u8 = "",
@@ -935,8 +458,9 @@ pub const Editor = struct {
     search_highlight_sink: ?editorBrowser.DecorationSink = null,
     language_features: ?*LanguageFeaturesService = null,
     code_action_registry_listener: ?usize = null,
+    rename_registry_listener: ?usize = null,
     code_editor_service: ?@import("../../services/codeEditorService.zig").ICodeEditorService = null,
-    contribution_services: ?*const @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection = null,
+    contribution_services: ?*@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService = null,
     on_did_change_contribution_services: Emitter(void),
     on_did_change_language_features: Emitter(?*LanguageFeaturesService),
     marker_service: ?*MarkerService = null,
@@ -945,7 +469,7 @@ pub const Editor = struct {
     /// feature attachment must not inflate the shared-model refcount.
     marker_model_registered: bool = false,
 
-    install_contributions: InstallContributions,
+    install_contributions: ?InstallContributions,
 
     pub const InstallContributions = *const fn (*Editor) anyerror!void;
 
@@ -962,7 +486,14 @@ pub const Editor = struct {
     /// Terminal host options. `reserve_scrollbar` makes the first wrapping
     /// pass use the final text width, avoiding a second full-file wrap when
     /// the View attaches.
+    pub const ContributionsMode = union(enum) {
+        registered,
+        none,
+        custom: InstallContributions,
+    };
+
     pub const CreateOptions = struct {
+        contributions: ContributionsMode = .registered,
         reserve_scrollbar: bool = false,
         resource: ?std.Uri = null,
         undo_store: ?*ModelUndoRedoStore = null,
@@ -973,16 +504,114 @@ pub const Editor = struct {
         return if (available >= 3) 2 else 0;
     }
 
-    pub fn createInternal(install: InstallContributions, allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, catalog: ?*const language_catalog.LanguageCatalog, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
+    /// Creates an empty document at `path`. The editor package performs no
+    /// file I/O: file-backed callers resolve and decode the file in the
+    /// workbench first and use a `*FromLoadedText` or `createFromText`
+    /// constructor. This overload remains for generated and in-memory
+    /// documents whose initial contents are populated by their producer.
+    pub fn create(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, null, .{}, null);
+    }
+
+    pub fn createWithOptions(
+        allocator: Allocator,
+        io: Io,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        options: CreateOptions,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, null, options, null);
+    }
+
+    /// Creates an editor whose language detection and configuration come from
+    /// the workbench-owned language catalog.
+    pub fn createWithLanguageCatalog(
+        allocator: Allocator,
+        io: Io,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        catalog: ?*const language_catalog.LanguageCatalog,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, catalog, .{}, null);
+    }
+
+    pub fn createWithLanguageCatalogOptions(
+        allocator: Allocator,
+        io: Io,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        catalog: ?*const language_catalog.LanguageCatalog,
+        options: CreateOptions,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, catalog, options, null);
+    }
+
+    pub fn createFromTextWithLanguageCatalog(
+        allocator: Allocator,
+        io: Io,
+        text: []const u8,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        catalog: ?*const language_catalog.LanguageCatalog,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, text, catalog, .{}, null);
+    }
+
+    pub fn createWithLanguageCatalogFromLoadedText(
+        allocator: Allocator,
+        io: Io,
+        loaded: *const LoadedText,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        catalog: ?*const language_catalog.LanguageCatalog,
+        options: CreateOptions,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, catalog, options, loaded);
+    }
+
+    pub fn createFromText(allocator: Allocator, io: Io, text: []const u8, path: []const u8, width: usize, height: usize) !*Editor {
+        return createInternal(allocator, io, path, width, height, text, null, .{}, null);
+    }
+
+    pub fn createFromTextWithOptions(allocator: Allocator, io: Io, text: []const u8, path: []const u8, width: usize, height: usize, options: CreateOptions) !*Editor {
+        return createInternal(allocator, io, path, width, height, text, null, options, null);
+    }
+
+    /// Builds an editor from text the caller already read and decoded on a
+    /// worker thread. Used by `Workbench.requestOpenPath` so the TUI thread
+    /// never performs the disk read/realpath.
+    pub fn createFromLoadedText(
+        allocator: Allocator,
+        io: Io,
+        loaded: *const LoadedText,
+        path: []const u8,
+        width: usize,
+        height: usize,
+        options: CreateOptions,
+    ) !*Editor {
+        return createInternal(allocator, io, path, width, height, null, null, options, loaded);
+    }
+
+    fn createInternal(allocator: Allocator, io: Io, path: []const u8, width: usize, height: usize, text: ?[]const u8, catalog: ?*const language_catalog.LanguageCatalog, options: CreateOptions, loaded: ?*const LoadedText) !*Editor {
         const document = try EditorDocument.init(allocator, io, path, text, catalog, loaded, options.resource, options.undo_store);
         errdefer document.release();
-        return createView(install, allocator, document, width, height, options);
+        return createView(allocator, document, width, height, options);
     }
 
     /// Widget lifetime is independent of the attached model, as in
     /// CodeEditorWidget. Terminal View instances are model-bound and must
     /// detach on onWillChangeModel before a new View is created.
-    pub fn createDetached(install: InstallContributions, allocator: Allocator, io: Io, width: usize, height: usize, options: CreateOptions) !*Editor {
+    pub fn createDetached(allocator: Allocator, io: Io, width: usize, height: usize, options: CreateOptions) !*Editor {
+        const install = switch (options.contributions) {
+            .registered => @import("../../editorExtensions.zig").EditorExtensionsRegistry(Editor).getDefaultInstaller(),
+            .none => null,
+            .custom => |callback| callback,
+        };
         const editor = try allocator.create(Editor);
         errdefer allocator.destroy(editor);
         const word_separators = try WordCharacterClassifier.init(allocator, DefaultWordSeparators);
@@ -1012,6 +641,7 @@ pub const Editor = struct {
             .working_copy_content_listeners = .empty,
             .scroll_listeners = .empty,
             .working_copy_save_listeners = .empty,
+            .on_did_change_color_theme = .init(allocator),
             .on_did_change_window = .init(allocator),
             .on_will_change_model = .init(allocator),
             .on_did_change_contribution_services = .init(allocator),
@@ -1067,14 +697,14 @@ pub const Editor = struct {
             .shortcut_commands = CommandRegistry.init(allocator),
         };
         errdefer editor.deinit();
-        try install(editor);
+        if (install) |callback| try callback(editor);
         return editor;
     }
 
     /// Creates one editor view over an existing, owned document. All editor
     /// construction paths use the same model attach procedure.
-    fn createView(install: InstallContributions, allocator: Allocator, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
-        const editor = try createDetached(install, allocator, document.io, width, height, options);
+    fn createView(allocator: Allocator, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
+        const editor = try createDetached(allocator, document.io, width, height, options);
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -1087,6 +717,291 @@ pub const Editor = struct {
     pub fn hasModel(self: *const Editor) bool {
         return self.model_attached;
     }
+
+    pub fn interface(self: *Editor) editorBrowser.ICodeEditor {
+        return .{ .context = self, .allocator = self.allocator, .vtable = &code_editor_vtable };
+    }
+
+    /// Terminal host operations require this concrete widget's native bindings.
+    pub fn fromInterface(control: ?editorBrowser.ICodeEditor) ?*Editor {
+        const value = control orelse return null;
+        if (value.vtable != &code_editor_vtable) return null;
+        return CodeEditorAdapter.editor(value.context);
+    }
+
+    const CodeEditorAdapter = struct {
+        fn editor(ctx: *anyopaque) *Editor {
+            return @ptrCast(@alignCast(ctx));
+        }
+        fn getContext(ctx: *anyopaque, key: []const u8) ?@import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyValue {
+            const target = editor(ctx);
+            if (std.mem.eql(u8, key, "editorReadonly")) return .{ .boolean = target.isReadOnly() };
+            if (std.mem.eql(u8, key, "editorHasRenameProvider")) return .{ .boolean = target.rename_available };
+            if (std.mem.eql(u8, key, "renameInputVisible")) return .{ .boolean = target.rename_input_visible };
+            if (std.mem.eql(u8, key, "config.editor.rename.enablePreview")) return .{ .boolean = target.rename_preview };
+            if (std.mem.eql(u8, key, "editorHasSignatureHelpProvider")) return .{ .boolean = target.parameter_hints_available };
+            if (std.mem.eql(u8, key, "parameterHintsVisible")) return .{ .boolean = target.parameter_hints_visible };
+            if (std.mem.eql(u8, key, "parameterHintsMultipleSignatures")) return .{ .boolean = target.parameter_hints_multiple };
+            if (std.mem.eql(u8, key, "editorHasCodeActionsProvider")) return .{ .boolean = target.has_code_action_provider };
+            if (std.mem.eql(u8, key, "editorLangId")) return .{ .string = if (target.getModel()) |model| model.getLanguageId() else "" };
+            if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = if (target.getModel()) |model| model.uri().scheme else "" };
+            if (std.mem.eql(u8, key, "inSnippetMode")) return .{ .boolean = target.snippet_state.in_snippet_mode };
+            if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = target.snippet_state.has_next_tabstop };
+            if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
+            if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
+            if (std.mem.eql(u8, key, "inDiffEditor")) return .{ .boolean = target.in_diff_editor };
+            if (std.mem.eql(u8, key, "isWordWrapMinified")) return .{ .boolean = target.is_word_wrap_minified };
+            if (std.mem.eql(u8, key, "isDominatedByLongLines")) return .{ .boolean = target.is_dominated_by_long_lines };
+            return null;
+        }
+        fn getContribution(ctx: *anyopaque, id: []const u8, instantiate: bool) ?*anyopaque {
+            return editor(ctx).contributions.getById(id, instantiate);
+        }
+        fn isReadOnly(ctx: *anyopaque) bool {
+            return editor(ctx).isReadOnly();
+        }
+        fn modelCursorPosition(ctx: *anyopaque) Position {
+            return editor(ctx).modelCursorPosition();
+        }
+        fn getDocument(ctx: *anyopaque) ?*@import("../../../common/services/editorDocument.zig").EditorDocument {
+            return if (editor(ctx).hasModel()) editor(ctx).document else null;
+        }
+        fn getWrappingInfo(ctx: *anyopaque) @import("../../../common/config/editorOptions.zig").EditorWrappingInfo {
+            return editor(ctx).getWrappingInfo();
+        }
+        fn getTabFocusMode(ctx: *anyopaque) bool {
+            return editor(ctx).getTabFocusMode();
+        }
+        fn reloadLanguageCatalog(ctx: *anyopaque) !void {
+            return editor(ctx).reloadLanguageCatalog();
+        }
+        fn onDidChangeModel(ctx: *anyopaque) *@import("../../../../base/common/event.zig").Emitter(@import("../../../common/editorCommon.zig").IModelChangedEvent) {
+            return &editor(ctx).on_did_change_model;
+        }
+        fn onDidChangeConfiguration(ctx: *anyopaque) *@import("../../../../base/common/event.zig").Emitter(@import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent) {
+            return &editor(ctx).on_did_change_configuration;
+        }
+        fn onWillDispose(ctx: *anyopaque) *@import("../../../../base/common/event.zig").Emitter(void) {
+            return &editor(ctx).on_will_dispose;
+        }
+        fn undo(ctx: *anyopaque) !void {
+            return editor(ctx).undo();
+        }
+        fn redo(ctx: *anyopaque) !void {
+            return editor(ctx).redo();
+        }
+        fn selectAll(ctx: *anyopaque) !void {
+            return editor(ctx).selectAll();
+        }
+        fn cancelSelection(ctx: *anyopaque) !void {
+            return editor(ctx).cancelSelection();
+        }
+        fn removeSecondaryCursors(ctx: *anyopaque) !void {
+            return editor(ctx).removeSecondaryCursors();
+        }
+        fn insertLineBefore(ctx: *anyopaque) !void {
+            return editor(ctx).insertLineBefore();
+        }
+        fn insertLineAfter(ctx: *anyopaque) !void {
+            return editor(ctx).insertLineAfter();
+        }
+        fn indentLines(ctx: *anyopaque) !void {
+            return editor(ctx).indentLines();
+        }
+        fn outdentLines(ctx: *anyopaque) !void {
+            return editor(ctx).outdentLines();
+        }
+        fn moveLineStart(ctx: *anyopaque, select: bool) !void {
+            return editor(ctx).moveLineStart(select);
+        }
+        fn moveLineEnd(ctx: *anyopaque, select: bool) !void {
+            return editor(ctx).moveLineEnd(select);
+        }
+        fn getSelections(ctx: *anyopaque) ![]Selection {
+            return editor(ctx).getSelections();
+        }
+        fn executeEditorCommands(ctx: *anyopaque, commands: []const ?@import("../../../common/editorCommon.zig").ICommand) !void {
+            return editor(ctx).executeEditorCommands(commands);
+        }
+        fn executeCommand(ctx: *anyopaque, command: @import("../../../common/editorCommon.zig").ICommand) !void {
+            return editor(ctx).executeCommand(command);
+        }
+        fn setSelections(ctx: *anyopaque, selections: []const Selection) !void {
+            return editor(ctx).setSelections(selections);
+        }
+        fn applyTextEdits(ctx: *anyopaque, edits: []const TextEdit, cursors: []const Position) !void {
+            return editor(ctx).applyTextEdits(edits, cursors);
+        }
+        fn applyTextEditsWithPositions(ctx: *anyopaque, edits: []const TextEdit) ![]AppliedTextEdit {
+            return editor(ctx).applyTextEditsWithPositions(edits);
+        }
+        fn pushUndoStop(ctx: *anyopaque) void {
+            return editor(ctx).pushUndoStop();
+        }
+        fn closeTypingGroup(ctx: *anyopaque) void {
+            return editor(ctx).closeTypingGroup();
+        }
+        fn applyCommandResult(ctx: *anyopaque, after: ?[]Selection) !void {
+            return editor(ctx).applyCommandResult(after);
+        }
+        fn cursorModel(ctx: *anyopaque) @import("../../../common/cursorCommon.zig").ICursorSimpleModel {
+            return editor(ctx).model_adapter.interface();
+        }
+        fn cursorViewModel(ctx: *anyopaque) @import("../../../common/cursorCommon.zig").ICursorSimpleModel {
+            return editor(ctx).view_lines.interface();
+        }
+        fn cursorConfiguration(ctx: *anyopaque) *const @import("../../../common/cursorCommon.zig").CursorConfiguration {
+            return &editor(ctx).cursor_config;
+        }
+        fn wordSeparators(ctx: *anyopaque) *@import("../../../common/core/wordCharacterClassifier.zig").WordCharacterClassifier {
+            return &editor(ctx).word_separators;
+        }
+        fn spreadMulticursorPaste(ctx: *anyopaque) bool {
+            return editor(ctx).multi_cursor_paste_spread;
+        }
+        fn getCursorColumnSelectData(ctx: *anyopaque) @import("../../../common/cursorCommon.zig").IColumnSelectData {
+            return editor(ctx).getCursorColumnSelectData();
+        }
+        fn applyColumnSelection(ctx: *anyopaque, result: @import("../../../common/cursor/cursorColumnSelection.zig").IColumnSelectResult) !void {
+            return editor(ctx).applyColumnSelection(result);
+        }
+        fn scrollEditor(ctx: *anyopaque, direction: ScrollDirection, unit: ScrollUnit, value: usize, reveal_cursor: bool, select: bool) bool {
+            return editor(ctx).scrollEditor(direction, unit, value, reveal_cursor, select);
+        }
+        fn revealLine(ctx: *anyopaque, line: usize, vertical_type: @import("../../../common/viewEvents.zig").VerticalRevealType) bool {
+            return editor(ctx).revealLine(line, vertical_type);
+        }
+        fn cursorMove(ctx: *anyopaque, parsed: @import("../../../common/cursor/cursorMoveCommands.zig").CursorMoveCommands.ParsedArguments) !bool {
+            return editor(ctx).cursorMove(parsed);
+        }
+        fn formatDocument(ctx: *anyopaque) !void {
+            return editor(ctx).formatDocument();
+        }
+        fn formatSelection(ctx: *anyopaque) !void {
+            return editor(ctx).formatSelection();
+        }
+        fn killSecondaryCursors(ctx: *anyopaque) !void {
+            return editor(ctx).killSecondaryCursors();
+        }
+        fn ensureCursorVisible(ctx: *anyopaque) void {
+            return editor(ctx).ensureCursorVisible();
+        }
+        fn refreshCursorOptions(ctx: *anyopaque) void {
+            return editor(ctx).refreshCursorOptions();
+        }
+        fn commentRule(ctx: *anyopaque) ?@import("../../../common/languages/languageConfiguration.zig").CommentRule {
+            return editor(ctx).commentRule();
+        }
+        fn getCursorStates(ctx: *anyopaque, a: std.mem.Allocator) ![]@import("../../../common/cursorCommon.zig").CursorState {
+            return editor(ctx).getCursorStates(a);
+        }
+        fn applyCursorStates(ctx: *anyopaque, states: []@import("../../../common/cursorCommon.zig").PartialCursorState) !void {
+            return editor(ctx).applyCursorStates(states);
+        }
+        fn setMouseCursorStates(ctx: *anyopaque, states: []const @import("../../../common/cursorCommon.zig").PartialCursorState, reveal: bool, horizontal: bool) !void {
+            return editor(ctx).setMouseCursorStates(states, reveal, horizontal);
+        }
+        fn updateSelectionsWithReason(ctx: *anyopaque, selections: []const Selection, reason: @import("../../../common/cursorEvents.zig").CursorChangeReason) !void {
+            return editor(ctx).updateSelectionsWithReason(selections, reason);
+        }
+        fn emitCursorStateChanged(ctx: *anyopaque, reason: @import("../../../common/cursorEvents.zig").CursorChangeReason) void {
+            return editor(ctx).emitCursorStateChanged(reason);
+        }
+        fn applyEditOperations(ctx: *anyopaque, operations: []const @import("../../../common/core/editOperation.zig").ISingleEditOperation) !void {
+            return editor(ctx).applyEditOperations(operations);
+        }
+        fn executeReplaceCommands(ctx: *anyopaque, commands: []const ?@import("../../../common/cursorCommon.zig").ReplaceCommand) !void {
+            return editor(ctx).executeReplaceCommands(commands);
+        }
+        fn expandLineSelection(ctx: *anyopaque) !void {
+            return editor(ctx).expandLineSelection();
+        }
+        fn clockIo(ctx: *anyopaque) std.Io {
+            return editor(ctx).clockIo();
+        }
+        fn getModel(ctx: *anyopaque) ?*TextModel {
+            return editor(ctx).getModel();
+        }
+        fn setPosition(ctx: *anyopaque, position: Position) !void {
+            try editor(ctx).setPosition(position);
+        }
+        fn getSelection(ctx: *anyopaque) Selection {
+            return editor(ctx).modelSelection();
+        }
+        fn setMessage(ctx: *anyopaque, text: []const u8) void {
+            editor(ctx).setMessage("{s}", .{text});
+        }
+        fn isSimpleWidget(ctx: *anyopaque) bool {
+            return editor(ctx).is_simple_widget;
+        }
+        fn inDiffEditor(ctx: *anyopaque) bool {
+            return editor(ctx).in_diff_editor;
+        }
+    };
+    const code_editor_vtable = editorBrowser.ICodeEditor.VTable{
+        .get_contribution = CodeEditorAdapter.getContribution,
+        .get_context_key = CodeEditorAdapter.getContext,
+        .is_read_only = CodeEditorAdapter.isReadOnly,
+        .model_cursor_position = CodeEditorAdapter.modelCursorPosition,
+        .get_document = CodeEditorAdapter.getDocument,
+        .get_wrapping_info = CodeEditorAdapter.getWrappingInfo,
+        .get_tab_focus_mode = CodeEditorAdapter.getTabFocusMode,
+        .reload_language_catalog = CodeEditorAdapter.reloadLanguageCatalog,
+        .on_did_change_model = CodeEditorAdapter.onDidChangeModel,
+        .on_did_change_configuration = CodeEditorAdapter.onDidChangeConfiguration,
+        .on_will_dispose = CodeEditorAdapter.onWillDispose,
+        .undo = CodeEditorAdapter.undo,
+        .redo = CodeEditorAdapter.redo,
+        .select_all = CodeEditorAdapter.selectAll,
+        .cancel_selection = CodeEditorAdapter.cancelSelection,
+        .remove_secondary_cursors = CodeEditorAdapter.removeSecondaryCursors,
+        .insert_line_before = CodeEditorAdapter.insertLineBefore,
+        .insert_line_after = CodeEditorAdapter.insertLineAfter,
+        .indent_lines = CodeEditorAdapter.indentLines,
+        .outdent_lines = CodeEditorAdapter.outdentLines,
+        .move_line_start = CodeEditorAdapter.moveLineStart,
+        .move_line_end = CodeEditorAdapter.moveLineEnd,
+        .get_selections = CodeEditorAdapter.getSelections,
+        .execute_editor_commands = CodeEditorAdapter.executeEditorCommands,
+        .execute_command = CodeEditorAdapter.executeCommand,
+        .set_selections = CodeEditorAdapter.setSelections,
+        .apply_text_edits = CodeEditorAdapter.applyTextEdits,
+        .apply_text_edits_with_positions = CodeEditorAdapter.applyTextEditsWithPositions,
+        .push_undo_stop = CodeEditorAdapter.pushUndoStop,
+        .close_typing_group = CodeEditorAdapter.closeTypingGroup,
+        .apply_command_result = CodeEditorAdapter.applyCommandResult,
+        .cursor_model = CodeEditorAdapter.cursorModel,
+        .cursor_view_model = CodeEditorAdapter.cursorViewModel,
+        .cursor_configuration = CodeEditorAdapter.cursorConfiguration,
+        .word_separators = CodeEditorAdapter.wordSeparators,
+        .spread_multicursor_paste = CodeEditorAdapter.spreadMulticursorPaste,
+        .get_cursor_column_select_data = CodeEditorAdapter.getCursorColumnSelectData,
+        .apply_column_selection = CodeEditorAdapter.applyColumnSelection,
+        .scroll_editor = CodeEditorAdapter.scrollEditor,
+        .reveal_line = CodeEditorAdapter.revealLine,
+        .cursor_move = CodeEditorAdapter.cursorMove,
+        .format_document = CodeEditorAdapter.formatDocument,
+        .format_selection = CodeEditorAdapter.formatSelection,
+        .kill_secondary_cursors = CodeEditorAdapter.killSecondaryCursors,
+        .ensure_cursor_visible = CodeEditorAdapter.ensureCursorVisible,
+        .refresh_cursor_options = CodeEditorAdapter.refreshCursorOptions,
+        .comment_rule = CodeEditorAdapter.commentRule,
+        .get_cursor_states = CodeEditorAdapter.getCursorStates,
+        .apply_cursor_states = CodeEditorAdapter.applyCursorStates,
+        .set_mouse_cursor_states = CodeEditorAdapter.setMouseCursorStates,
+        .update_selections_with_reason = CodeEditorAdapter.updateSelectionsWithReason,
+        .emit_cursor_state_changed = CodeEditorAdapter.emitCursorStateChanged,
+        .apply_edit_operations = CodeEditorAdapter.applyEditOperations,
+        .execute_replace_commands = CodeEditorAdapter.executeReplaceCommands,
+        .expand_line_selection = CodeEditorAdapter.expandLineSelection,
+        .clock_io = CodeEditorAdapter.clockIo,
+        .get_model = CodeEditorAdapter.getModel,
+        .set_position = CodeEditorAdapter.setPosition,
+        .get_selection = CodeEditorAdapter.getSelection,
+        .set_message = CodeEditorAdapter.setMessage,
+        .is_simple_widget = CodeEditorAdapter.isSimpleWidget,
+        .in_diff_editor = CodeEditorAdapter.inDiffEditor,
+    };
 
     pub fn getModel(self: *const Editor) ?*TextModel {
         return if (self.hasModel()) self.model else null;
@@ -1188,7 +1103,7 @@ pub const Editor = struct {
             allocator.destroy(view);
             self.attached_view = null;
         };
-        try document.addEditor(self);
+        try document.addView(.{ .context = self, .notify = onDocumentEvent, .apply_language = applyDocumentLanguage, .is_writable = isDocumentViewWritable });
         self.model_attached = true;
         if (self.window_queue) |window| {
             model.window_io = window.io;
@@ -1208,14 +1123,16 @@ pub const Editor = struct {
         return createViewFromEditorWithOptions(source, width, height, .{ .reserve_scrollbar = source.scrollbar_width != 0 });
     }
 
-    pub fn createViewFromDocument(install: InstallContributions, document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
+    pub fn createViewFromDocument(document: *EditorDocument, width: usize, height: usize, options: CreateOptions) !*Editor {
         document.retain();
         errdefer document.release();
-        return createView(install, document.allocator, document, width, height, options);
+        return createView(document.allocator, document, width, height, options);
     }
 
     pub fn createViewFromEditorWithOptions(source: *Editor, width: usize, height: usize, options: CreateOptions) !*Editor {
-        const editor = try createViewFromDocument(source.install_contributions, source.document, width, height, options);
+        var split_options = options;
+        if (split_options.contributions == .registered) split_options.contributions = if (source.install_contributions) |callback| .{ .custom = callback } else .none;
+        const editor = try createViewFromDocument(source.document, width, height, split_options);
         editor.keybinding_dispatch = source.keybinding_dispatch;
         editor.read_only = source.read_only;
         editor.status_row = source.status_row;
@@ -1311,10 +1228,12 @@ pub const Editor = struct {
         id: []const u8,
         run: *const fn (*anyopaque) anyerror!void,
 
-        pub fn init(comptime id: []const u8, comptime action: fn (*Editor) anyerror!void) ShortcutAction {
+        pub fn init(comptime id: []const u8, comptime action: anytype) ShortcutAction {
             return .{ .id = id, .run = struct {
                 fn run(context: *anyopaque) anyerror!void {
-                    return action(editorOf(context));
+                    const target = editorOf(context);
+                    if (@typeInfo(@TypeOf(action)).@"fn".param_types[0].? == editorBrowser.ICodeEditor) return action(target.interface());
+                    return action(target);
                 }
             }.run };
         }
@@ -1372,13 +1291,13 @@ pub const Editor = struct {
 
     /// Attaches the workbench's shared language services. Idempotent so both
     /// pre-existing and newly opened tabs can be wired.
-    pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, services: ?*const @import("../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection) !void {
+    pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, services: ?*@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService) !void {
         if (self.code_editor_service) |previous| {
             if (previous.context != service.context) {
-                try service.addCodeEditor(self);
-                previous.removeCodeEditor(self);
+                try service.addCodeEditor(self.interface());
+                previous.removeCodeEditor(self.interface());
             }
-        } else try service.addCodeEditor(self);
+        } else try service.addCodeEditor(self.interface());
         self.code_editor_service = service;
         if (self.contribution_services != services) {
             self.contribution_services = services;
@@ -1392,17 +1311,20 @@ pub const Editor = struct {
         marker_service: ?*MarkerService,
         marker_decorations: ?*MarkerDecorationsService,
     ) void {
+        self.marker_service = marker_service;
+        self.marker_decorations = marker_decorations;
         if (self.language_features != features) {
-            self.detachCodeActionRegistry();
+            self.detachLanguageProviderRegistries();
             self.language_features = features;
             self.on_did_change_language_features.fire(features) catch {};
         }
         if (features) |service| if (self.code_action_registry_listener == null) {
-            self.code_action_registry_listener = service.code_action_provider.on_did_change.listen(self, onCodeActionRegistryChanged) catch null;
+            self.code_action_registry_listener = service.code_action_provider.on_did_change.listen(self, onLanguageProviderChanged) catch null;
         };
-        self.updateCodeActionProviderContext();
-        self.marker_service = marker_service;
-        self.marker_decorations = marker_decorations;
+        if (features) |service| if (self.rename_registry_listener == null) {
+            self.rename_registry_listener = service.rename_provider.on_did_change.listen(self, onLanguageProviderChanged) catch null;
+        };
+        self.updateLanguageProviderContext();
         if (!self.hasModel()) return;
         if (marker_decorations) |service| {
             if (!self.marker_model_registered) {
@@ -1566,7 +1488,7 @@ pub const Editor = struct {
                 const edits = provider.provide_document_formatting_edits(
                     provider.context,
                     arena.allocator(),
-                    self.model,
+                    self.model.interface(),
                     .{ .tab_size = @intCast(self.cursor_config.tabSize), .insert_spaces = self.cursor_config.insertSpaces },
                     token,
                 ) catch continue;
@@ -1601,7 +1523,7 @@ pub const Editor = struct {
                 const edits = provider.provide_document_range_formatting_edits(
                     provider.context,
                     arena.allocator(),
-                    self.model,
+                    self.model.interface(),
                     full_range,
                     .{ .tab_size = @intCast(self.cursor_config.tabSize), .insert_spaces = self.cursor_config.insertSpaces },
                     token,
@@ -1648,7 +1570,7 @@ pub const Editor = struct {
                 const edits = provider.provide_document_range_formatting_edits(
                     provider.context,
                     arena.allocator(),
-                    self.model,
+                    self.model.interface(),
                     range,
                     .{ .tab_size = @intCast(self.cursor_config.tabSize), .insert_spaces = self.cursor_config.insertSpaces },
                     token,
@@ -1685,10 +1607,10 @@ pub const Editor = struct {
     fn applyCatalog(self: *Editor, catalog: *const language_catalog.LanguageCatalog) !void {
         self.document.catalog = catalog;
         try catalog.register_languages(catalog.context, self.language_service);
-        const guessed = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try guessFromFirstLine(self.language_service, self.model)) orelse self.languageId();
+        const guessed = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try document_mod.guessFromFirstLine(self.language_service, self.model)) orelse self.languageId();
         if (std.mem.eql(u8, guessed, self.languageId())) {
             try self.document.applyLanguageConfiguration(guessed);
-            for (self.document.editors.items) |editor| try editor.applyLanguageState(guessed);
+            try self.document.applyLanguageToViews(guessed);
         } else {
             try self.setLanguage(guessed);
         }
@@ -1696,12 +1618,13 @@ pub const Editor = struct {
 
     pub fn deinit(self: *Editor) void {
         self.cancelFormat();
-        if (self.code_editor_service) |service| service.removeCodeEditor(self);
+        if (self.code_editor_service) |service| service.removeCodeEditor(self.interface());
         self.on_will_dispose.fire({}) catch {};
         self.contributions.deinit(self.allocator);
-        self.detachCodeActionRegistry();
+        self.detachLanguageProviderRegistries();
         self.detachModel();
         self.on_will_dispose.deinit();
+        self.on_did_change_color_theme.deinit();
         self.on_did_change_window.deinit();
         self.on_will_change_model.deinit();
         self.on_did_change_contribution_services.deinit();
@@ -1774,9 +1697,9 @@ pub const Editor = struct {
         }
         for (self.last_content_changes.items) |change| self.allocator.free(change.text);
         self.last_content_changes.clearRetainingCapacity();
-        self.document.removeEditor(self);
+        self.document.removeView(self);
         self.model_attached = false;
-        self.updateCodeActionProviderContext();
+        self.updateLanguageProviderContext();
         self.document.release();
         self.document = undefined;
         self.path = undefined;
@@ -1805,7 +1728,6 @@ pub const Editor = struct {
         self.tokenized_viewport_end = 0;
         self.tokenized_viewport_version = 0;
         self.decoration_generation = 0;
-        self.focused_embedded = null;
         self.find_context = null;
         self.find_start_fn = null;
         self.search_highlight_sink = null;
@@ -1912,7 +1834,7 @@ pub const Editor = struct {
             // Async workspace preparation may deliver the undo result after
             // the original editor command returned. Like CursorsController,
             // the focused pane consumes the resulting selection on the event.
-            const focused = if (self.code_editor_service) |service| service.getFocusedCodeEditor() == self else true;
+            const focused = if (self.code_editor_service) |service| editorBrowser.ICodeEditor.same(service.getFocusedCodeEditor(), self.interface()) else true;
             if (focused) if (raw_change.resultingSelection) |selections| {
                 if (selections.len != 0) {
                     self.updateSelectionsWithReason(selections, if (raw_change.isUndoing) .Undo else .Redo) catch {};
@@ -2043,13 +1965,7 @@ pub const Editor = struct {
     }
 
     pub fn viewLineAtViewportRow(self: *const Editor, row: usize) ?usize {
-        if (row >= self.textHeight()) return null;
-        const layout = @constCast(&self.view_layout);
-        const offset = layout.getCurrentScrollTop() + @as(f64, @floatFromInt(row));
-        const line = layout.getLineNumberAtVerticalOffset(offset);
-        const line_offset = layout.getVerticalOffsetForLineNumber(line, false);
-        if (offset < line_offset or offset >= line_offset + layout.getLineHeightForLineNumber(line)) return null;
-        return line;
+        return @constCast(&self.view_layout).viewLineAtViewportRow(row);
     }
 
     /// The vertical scroll state (upstream `IViewModel.viewLayout`).
@@ -2237,17 +2153,6 @@ pub const Editor = struct {
         self.on_did_change_quick_diff_context.fire({}) catch {};
     }
 
-    pub const EmbeddedEditorFocus = struct {
-        view: *@import("terminalEditorView.zig").IEditorView,
-        diff: editorBrowser.IDiffEditor,
-    };
-
-    pub fn setEmbeddedFocus(self: *Editor, focus: ?EmbeddedEditorFocus) void {
-        if (self.focused_embedded) |old| _ = old.view.setFocused(false);
-        self.focused_embedded = focus;
-        if (focus) |child| _ = child.view.setFocused(true);
-    }
-
     pub fn setDirtyDiffVisible(self: *Editor, visible: bool) void {
         if (self.dirty_diff_visible == visible) return;
         self.dirty_diff_visible = visible;
@@ -2321,16 +2226,20 @@ pub const Editor = struct {
         self.on_did_change_word_highlights.fire(has_highlights) catch {};
     }
 
-    fn onCodeActionRegistryChanged(_: usize, self: *Editor) !void {
-        self.updateCodeActionProviderContext();
+    fn onLanguageProviderChanged(_: usize, self: *Editor) !void {
+        self.updateLanguageProviderContext();
     }
 
-    fn detachCodeActionRegistry(self: *Editor) void {
+    fn detachLanguageProviderRegistries(self: *Editor) void {
         if (self.language_features) |features| if (self.code_action_registry_listener) |id| features.code_action_provider.on_did_change.unlisten(id);
         self.code_action_registry_listener = null;
+        if (self.language_features) |features| if (self.rename_registry_listener) |id| features.rename_provider.on_did_change.unlisten(id);
+        self.rename_registry_listener = null;
     }
 
-    fn updateCodeActionProviderContext(self: *Editor) void {
+    fn updateLanguageProviderContext(self: *Editor) void {
+        const rename_available = if (self.language_features) |features| if (self.getModel()) |model| features.rename_provider.has(model) else false else false;
+        self.setRenameState(rename_available, self.rename_input_visible, self.rename_preview);
         const has_provider = if (self.language_features) |features| if (self.getModel()) |model| features.code_action_provider.has(model) else false else false;
         if (self.has_code_action_provider == has_provider) return;
         self.has_code_action_provider = has_provider;
@@ -2538,7 +2447,7 @@ pub const Editor = struct {
             });
         }
 
-        const language_id = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try guessFromFirstLine(self.language_service, self.model)) orelse "plaintext";
+        const language_id = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try document_mod.guessFromFirstLine(self.language_service, self.model)) orelse "plaintext";
         try self.setLanguage(language_id);
     }
 
@@ -3005,15 +2914,9 @@ pub const Editor = struct {
         return self.setScrollTop(@intFromFloat(self.view_layout.getVerticalOffsetForLineNumber(next, false)));
     }
 
-    pub const ScrollDirection = enum { up, down };
+    pub const ScrollDirection = editorBrowser.ScrollDirection;
 
-    pub const ScrollUnit = enum {
-        line,
-        wrapped_line,
-        page,
-        half_page,
-        editor,
-    };
+    pub const ScrollUnit = editorBrowser.ScrollUnit;
 
     /// Port of the vertical part of `EditorScrollImpl._computeDesiredScrollTop`
     /// in `src/vs/editor/browser/coreCommands.ts`.
@@ -4847,11 +4750,35 @@ pub const Editor = struct {
         }
     }
 
-    pub fn markConflict(self: *Editor) void {
-        self.document.conflict = true;
-        for (self.document.editors.items) |editor| {
-            editor.setMessage("Conflict: file changed on disk", .{});
+    fn onDocumentEvent(context: *anyopaque, event: document_mod.DocumentViewObserver.Event) void {
+        const self = editorOf(context);
+        switch (event) {
+            .language_changed => self.updateLanguageProviderContext(),
+            .saved => {
+                for (self.working_copy_save_listeners.items) |listener| listener.callback(listener.context);
+                self.setMessage("Saved {s}", .{self.path});
+            },
+            .message => |text| self.setMessage("{s}", .{text}),
+            .clear_message_prefix => |prefix| if (std.mem.startsWith(u8, self.message(), prefix)) self.clearMessage(),
+            .save_failed => |err| self.setMessage("Unable to save: {s}", .{@errorName(err)}),
+            .dirty => self.refreshDirtyState(),
+            .conflict => self.setMessage("Conflict: file changed on disk", .{}),
+            .conflict_cleared => if (std.mem.startsWith(u8, self.message(), "Conflict:")) self.clearMessage(),
+            .start_tracking => self.startTrackingCursorSelections(),
+            .stop_tracking => self.stopTrackingCursorSelections(),
         }
+    }
+
+    fn applyDocumentLanguage(context: *anyopaque, language_id: []const u8) anyerror!void {
+        try editorOf(context).applyLanguageState(language_id);
+    }
+
+    fn isDocumentViewWritable(context: *anyopaque) bool {
+        return !editorOf(context).isReadOnly();
+    }
+
+    pub fn markConflict(self: *Editor) void {
+        self.document.markConflict();
     }
 
     pub fn hasConflict(self: *const Editor) bool {
@@ -4887,110 +4814,6 @@ fn digitsFor(line_count: usize) usize {
     var n = line_count;
     while (n >= 10) : (n /= 10) digits += 1;
     return digits;
-}
-
-fn createModel(
-    allocator: Allocator,
-    io: Io,
-    path: []const u8,
-    language_id: []const u8,
-    undo_redo: *UndoRedoService,
-    language_service: *LanguageService,
-    language_configuration_service: *LanguageConfigurationService,
-    text: ?[]const u8,
-    loaded: ?*const LoadedText,
-    encoding_out: *[]const u8,
-    resource: ?std.Uri,
-    resource_allocator: Allocator,
-) !*TextModel {
-    const options = TextModelCreationOptions{
-        .tabSize = 4,
-        .indentSize = .{ .number = 4 },
-        .insertSpaces = true,
-        .detectIndentation = true,
-        .trimAutoWhitespace = true,
-        .defaultEOL = .LF,
-        .isForSimpleWidget = false,
-        .largeFileOptimizations = true,
-        // Upstream default: bracket-pair colorization is on unless a setting
-        // disables it. `View.rebuild` prepares the AST before decorations and
-        // defers the initial build for large documents.
-        .bracketPairColorizationOptions = .{ .enabled = true, .independentColorPoolPerBracketType = false },
-    };
-
-    // The workbench resolves and decodes files before constructing a
-    // document (`LoadedText`). A caller that supplies `text` provides already
-    // decoded contents; no disk read or BOM detection happens in the editor.
-    var owned_path: ?[]u8 = null;
-    defer if (owned_path) |value| allocator.free(value);
-    const encoding_name = if (loaded) |value| value.encoding_name else "utf8";
-    const absolute_path = if (loaded) |value|
-        value.absolute_path
-    else blk: {
-        owned_path = try modelResourcePath(allocator, io, path);
-        break :blk owned_path.?;
-    };
-    const contents = if (loaded) |value| value.text else text orelse "";
-    encoding_out.* = encoding_name;
-    var fixed = Io.Reader.fixed(contents);
-    const associated = if (resource) |uri| std.Uri{
-        .scheme = try resource_allocator.dupe(u8, uri.scheme),
-        .user = null,
-        .password = null,
-        .host = if (uri.host) |host| .{ .raw = try resource_allocator.dupe(u8, try host.toRawMaybeAlloc(resource_allocator)) } else null,
-        .port = uri.port,
-        .path = .{ .raw = try allocator.dupe(u8, try std_uri.path(uri, resource_allocator)) },
-        .query = if (uri.query) |query| .{ .raw = try resource_allocator.dupe(u8, try query.toRawMaybeAlloc(resource_allocator)) } else null,
-        .fragment = if (uri.fragment) |fragment| .{ .raw = try resource_allocator.dupe(u8, try fragment.toRawMaybeAlloc(resource_allocator)) } else null,
-    } else std.Uri{
-        .scheme = "file",
-        .user = null,
-        .password = null,
-        .host = .{ .raw = "" },
-        .port = null,
-        .path = .{ .raw = try allocator.dupe(u8, absolute_path) },
-        .query = null,
-        .fragment = null,
-    };
-    return try TextModel.init(allocator, io, &fixed, language_id, options, associated, undo_redo, language_service, language_configuration_service);
-}
-
-/// Canonical path used as the model resource when the caller supplies text
-/// instead of a workbench-resolved file. Terminal adaptation: the workbench
-/// canonicalizes real files, so this only mirrors that identity for editors
-/// constructed directly from text.
-fn modelResourcePath(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
-    if (std.fs.path.isAbsolute(path)) return std.fs.path.resolve(allocator, &.{path});
-    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-    if (Io.Dir.cwd().realPathFile(io, path, &buffer)) |length| {
-        return allocator.dupe(u8, buffer[0..length]);
-    } else |_| {}
-    var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-    const cwd_length = try Io.Dir.cwd().realPathFile(io, ".", &cwd_buffer);
-    return std.fs.path.resolve(allocator, &.{ cwd_buffer[0..cwd_length], path });
-}
-
-fn guessFromFirstLine(service: *LanguageService, model: *TextModel) !?[]const u8 {
-    const end = @min(1001, model.getLineMaxColumn(1));
-    var line = try model.getValueInRange(Range.init(1, 1, 1, end), null);
-    defer line.deinit();
-    return service.guessLanguageIdByFilepathOrFirstLine(null, line.items);
-}
-
-/// Applies the workbench catalog's configuration for one language. The
-/// catalog owns JSONC parsing and grammar registration; the document owns the
-/// resulting `ILanguageService` entry and the configuration's regex lifetime.
-fn registerLanguageConfigurationFromCatalog(
-    catalog: ?*const language_catalog.LanguageCatalog,
-    arena: Allocator,
-    service: *LanguageService,
-    language_id: []const u8,
-) !void {
-    const value = catalog orelse return;
-    const config = (try value.configure_language(value.context, arena, language_id)) orelse return;
-    var owned = config;
-    errdefer owned.deinit();
-    try service.registerLanguageConfiguration(language_id, owned);
 }
 
 /// Minimal editor-side contract implementation for tests. The workbench owns

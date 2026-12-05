@@ -87,7 +87,7 @@ pub const DiffEditorItemTemplate = struct {
     };
     pub const Host = struct {
         context: *anyopaque,
-        install_contributions: Editor.InstallContributions,
+        install_contributions: ?Editor.InstallContributions = null,
         view_factory: *const fn (Allocator, *Editor) anyerror!*View,
         configure_diff: ?*const fn (*anyopaque, *Widget) anyerror!void = null,
         dispose_diff: ?*const fn (*anyopaque, *Widget) void = null,

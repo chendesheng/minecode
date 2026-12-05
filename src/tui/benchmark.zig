@@ -221,9 +221,9 @@ fn openOnce(allocator: Allocator, io: Io, path: []const u8, stages: *[6]Stage) !
     stages[0] = .{ .name = "editor", .us = nowUs(io) - t0 };
 
     t0 = nowUs(io);
-    const input = try FileEditorInput.init(allocator, editor);
+    const input = try FileEditorInput.init(allocator, editor.document);
     errdefer input.deinit();
-    const tab = try Tab.initFromInput(@import("./editorView.zig").View.createHandle, allocator, input);
+    const tab = try Tab.initFromInput(@import("./editorView.zig").View.createHandle, allocator, input, editor);
     stages[1] = .{ .name = "view", .us = nowUs(io) - t0 };
 
     t0 = nowUs(io);
@@ -438,7 +438,7 @@ test "benchmark: word highlight" {
     const start = nowUs(io);
     const highlights = try TextualDocumentHighlightProvider.provideDocumentHighlights(
         allocator,
-        tab.editor.model,
+        tab.editor.model.interface(),
         Position.init(1, 2),
     );
     defer allocator.free(highlights);

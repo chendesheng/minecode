@@ -1,11 +1,11 @@
 // Coverage of `src/vs/editor/contrib/diffEditorBreadcrumbs/browser/contribution.ts`.
+const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
 const testing = std.testing;
 const source = @import("../../browser/contribution.zig");
 const Features = @import("../../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const OutlineService = @import("../../../documentSymbols/browser/outlineModel.zig").OutlineModelService;
-const TextModel = @import("../../../../common/model/textModel.zig").TextModel;
 const Range = @import("../../../../common/core/range.zig").Range;
 const LineRange = @import("../../../../common/core/ranges/lineRange.zig").LineRange;
 const languages = @import("../../../../common/languages.zig");
@@ -18,7 +18,7 @@ const Provider = struct {
     cancels: usize = 0,
     callback: ?languages.DocumentSymbolCallback = null,
 
-    fn provide(context: *anyopaque, arena: std.mem.Allocator, _: *TextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
+    fn provide(context: *anyopaque, arena: std.mem.Allocator, _: ITextModel, _: CancellationToken) ![]const languages.DocumentSymbol {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.calls += 1;
         const children = try arena.dupe(languages.DocumentSymbol, &.{
@@ -33,7 +33,7 @@ const Provider = struct {
         return .{ .name = name, .kind = 5, .range = Range.init(start, 1, end, 1), .selection_range = Range.init(start, 1, start, 1) };
     }
 
-    fn request(context: *anyopaque, _: std.mem.Allocator, _: *TextModel, callback: languages.DocumentSymbolCallback) !?Disposable {
+    fn request(context: *anyopaque, _: std.mem.Allocator, _: ITextModel, callback: languages.DocumentSymbolCallback) !?Disposable {
         const self: *Provider = @ptrCast(@alignCast(context));
         self.calls += 1;
         self.callback = callback;
