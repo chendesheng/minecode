@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const CharCode = @import("../../../../base/common/charCode.zig").CharCode;
 const diff = @import("algorithms/diffAlgorithm.zig");
 
@@ -30,13 +29,13 @@ pub const LineSequence = struct {
     }
 
     pub fn getText(self: *const Self, allocator: Allocator, range: @import("../../core/ranges/offsetRange.zig").OffsetRange) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         for (self.lines[range.start..range.endExclusive], 0..) |line, i| {
-            if (i > 0) try result.append('\n');
-            try result.appendSlice(line);
+            if (i > 0) try result.append(allocator, '\n');
+            try result.appendSlice(allocator, line);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn isStronglyEqual(self: *const Self, offset1: usize, offset2: usize) bool {

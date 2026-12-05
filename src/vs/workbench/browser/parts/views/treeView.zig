@@ -600,10 +600,10 @@ pub const CustomTreeView = struct {
         const right = width;
         if (render_indent_guides and node.depth > 1 and right > 1) {
             const guides_width = @min((node.depth -| 1) * 2, right - 1);
-            var guides = std.array_list.Managed(u8).init(self.allocator);
-            defer guides.deinit();
+            var guides: std.ArrayList(u8) = .empty;
+            defer guides.deinit(self.allocator);
             for (0..node.depth -| 1) |_| {
-                try guides.appendSlice("│ ");
+                try guides.appendSlice(self.allocator, "│ ");
             }
             _ = try appendCellText(doc, row_node, 1, 0, guides_width, guides.items, base);
         }

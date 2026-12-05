@@ -7,7 +7,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const TestModel = @import("../port/testSupport.zig").TestModel;
 const GuidesTextModelPart = @import("../../../common/model/guidesTextModelPart.zig").GuidesTextModelPart;
 
@@ -20,11 +19,11 @@ const ExpectedGuide = struct {
 };
 
 fn assertIndentGuides(allocator: Allocator, expected: []const ExpectedGuide, indent_size: usize) !void {
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
     for (expected, 0..) |line, index| {
-        if (index > 0) try text.append('\n');
-        try text.appendSlice(line.text);
+        if (index > 0) try text.append(allocator, '\n');
+        try text.appendSlice(allocator, line.text);
     }
 
     const language_id = "testLang";

@@ -209,9 +209,9 @@ test "ast: incremental parsing shares unchanged subtrees and releases old docume
     const lang = "astReuseLanguage";
     try TokenizationRegistry.instance.register(lang, Support.interface());
     defer TokenizationRegistry.instance.unregister(lang);
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
-    for (0..80) |_| try text.appendSlice("{[]}\n");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (0..80) |_| try text.appendSlice(allocator, "{[]}\n");
     var ctx = try TestModel.init(allocator, text.items, lang);
     defer ctx.deinit();
     var brackets = [_]CharacterPair{ .{ "{", "}" }, .{ "[", "]" } };

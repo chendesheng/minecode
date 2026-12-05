@@ -295,12 +295,12 @@ pub const Backend = struct {
         try watcher.tree.add(root, mtimeNs(stat.mtime), stat.kind == .directory);
         if (!watcher.recursive) return;
 
-        var stack = std.array_list.Managed([]u8).init(self.allocator);
+        var stack: std.ArrayList([]u8) = .empty;
         defer {
             for (stack.items) |item| self.allocator.free(item);
-            stack.deinit();
+            stack.deinit(self.allocator);
         }
-        try stack.append(try self.allocator.dupe(u8, root));
+        try stack.append(self.allocator, try self.allocator.dupe(u8, root));
         while (stack.pop()) |path| {
             defer self.allocator.free(path);
             var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch continue;
@@ -320,7 +320,7 @@ pub const Backend = struct {
                 };
                 try watcher.tree.add(child, mtimeNs(child_stat.mtime), child_stat.kind == .directory);
                 if (child_stat.kind == .directory) {
-                    try stack.append(child);
+                    try stack.append(self.allocator, child);
                 } else {
                     self.allocator.free(child);
                 }

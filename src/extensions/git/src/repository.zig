@@ -393,12 +393,12 @@ fn syncTransferWorker(git: *Git, root: []const u8, options: anytype) !void {
 fn discardWorkingChanges(git: *Git, io: std.Io, allocator: Allocator, root: []const u8) !void {
     var state = try git.status(root);
     defer state.deinit(git.allocator);
-    var restore_paths = std.array_list.Managed([]const u8).init(allocator);
-    defer restore_paths.deinit();
+    var restore_paths: std.ArrayList([]const u8) = .empty;
+    defer restore_paths.deinit(allocator);
     for (state.working_tree_changes) |change| {
         if (change.path.len == 0) continue;
-        try restore_paths.append(change.path);
-        if (change.original_path) |original| try restore_paths.append(original);
+        try restore_paths.append(allocator, change.path);
+        if (change.original_path) |original| try restore_paths.append(allocator, original);
     }
     if (restore_paths.items.len > 0) try git.runResourceAction(root, .restore, restore_paths.items);
     for (state.untracked_changes) |change| {
@@ -1049,15 +1049,15 @@ pub const Repository = struct {
         }
         self.setCommitShortHashLength(short_hash_length);
         self.status_bar.setEnabled(if (config) |service| service.getBool("git.enableStatusBarSync", true) else true);
-        var protected_branches = std.array_list.Managed([]const u8).init(self.allocator);
-        defer protected_branches.deinit();
+        var protected_branches: std.ArrayList([]const u8) = .empty;
+        defer protected_branches.deinit(self.allocator);
         if (config) |service| {
             if (service.getValue("git.branchProtection", .{})) |value| {
                 if (value.* == .array) for (value.array.items) |item| {
                     if (item != .string) continue;
                     const branch_pattern = std.mem.trim(u8, item.string, " \t\r\n");
                     if (branch_pattern.len == 0) continue;
-                    protected_branches.append(branch_pattern) catch continue;
+                    protected_branches.append(self.allocator, branch_pattern) catch continue;
                 };
             }
         }

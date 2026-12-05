@@ -752,31 +752,31 @@ fn lineEnd(text: []const u8, line_starts: []const usize, line: usize) usize {
 }
 
 fn collectLineStarts(allocator: Allocator, text: []const u8) ![]usize {
-    var starts = std.array_list.Managed(usize).init(allocator);
-    errdefer starts.deinit();
-    try starts.append(0);
+    var starts: std.ArrayList(usize) = .empty;
+    errdefer starts.deinit(allocator);
+    try starts.append(allocator, 0);
     for (text, 0..) |ch, index| {
-        if (ch == '\n') try starts.append(index + 1);
+        if (ch == '\n') try starts.append(allocator, index + 1);
     }
-    return starts.toOwnedSlice();
+    return starts.toOwnedSlice(allocator);
 }
 
 fn normalizeContent(allocator: Allocator, content: []const u8) ![]u8 {
     var start: usize = 0;
     if (content.len >= 3 and content[0] == 0xef and content[1] == 0xbb and content[2] == 0xbf) start = 3;
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index = start;
     while (index < content.len) : (index += 1) {
         const ch = content[index];
         if (ch == '\r') {
             if (index + 1 < content.len and content[index + 1] == '\n') index += 1;
-            try out.append('\n');
+            try out.append(allocator, '\n');
         } else {
-            try out.append(ch);
+            try out.append(allocator, ch);
         }
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn hasNulByte(content: []const u8) bool {

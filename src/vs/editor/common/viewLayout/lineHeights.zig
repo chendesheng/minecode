@@ -597,12 +597,12 @@ pub const LineHeightsManager = struct {
 
         // Only decorations that are adjacent both before and after the
         // insertion point span the inserted gap.
-        var decorations_with_gaps = ArrayList([]const u8).init(self.allocator);
-        defer decorations_with_gaps.deinit();
+        var decorations_with_gaps: std.ArrayList([]const u8) = .empty;
+        defer decorations_with_gaps.deinit(self.allocator);
         var it = decorations_immediately_before.keyIterator();
         while (it.next()) |key| {
             if (decorations_immediately_after.contains(key.*)) {
-                try decorations_with_gaps.append(key.*);
+                try decorations_with_gaps.append(self.allocator, key.*);
             }
         }
 

@@ -546,9 +546,9 @@ const TestTokens = struct {
 };
 
 fn testLineTokens(allocator: std.mem.Allocator, content: []const u8) !@import("./tokens/lineTokens.zig").LineTokens {
-    var line_content = std.array_list.Managed(u8).init(allocator);
-    errdefer line_content.deinit();
-    try line_content.appendSlice(content);
+    var line_content: std.ArrayList(u8) = .empty;
+    errdefer line_content.deinit(allocator);
+    try line_content.appendSlice(allocator, content);
     return @import("./tokens/lineTokens.zig").LineTokens.createEmpty(allocator, line_content, &TestTokens.decoder);
 }
 

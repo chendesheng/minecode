@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/languages/enterAction.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const range_module = @import("../core/range.zig");
 const Range = range_module.Range;
@@ -61,18 +60,18 @@ pub fn getEnterAction(
     const indent_action = enter_result.indentAction;
     const remove_text = enter_result.removeText orelse 0;
 
-    var append_text = ArrayList(u8).init(allocator);
-    errdefer append_text.deinit();
+    var append_text: std.ArrayList(u8) = .empty;
+    errdefer append_text.deinit(allocator);
 
     // We first add `\t` to appendText because enterAction is leveraging
     // appendText and removeText to change indentation.
     if (enter_result.appendText) |text| {
         if (indent_action == .Indent) {
-            try append_text.append('\t');
+            try append_text.append(allocator, '\t');
         }
-        try append_text.appendSlice(text);
+        try append_text.appendSlice(allocator, text);
     } else if (indent_action == .Indent or indent_action == .IndentOutdent) {
-        try append_text.append('\t');
+        try append_text.append(allocator, '\t');
     }
 
     var indentation = try getIndentationAtPosition(allocator, model, range.startLineNumber, range.startColumn);
@@ -83,7 +82,7 @@ pub fn getEnterAction(
 
     return EnterActionResult{
         .indentAction = indent_action,
-        .appendText = try append_text.toOwnedSlice(),
+        .appendText = try append_text.toOwnedSlice(allocator),
         .removeText = remove_text,
         .indentation = indentation,
     };

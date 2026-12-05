@@ -161,12 +161,12 @@ fn collectMarkHeaders(
     var start_line: usize = 1;
     while (start_line <= end_line_number) : (start_line += CHUNK_SIZE - MAX_SECTION_LINES) {
         const end_line = @min(start_line + CHUNK_SIZE - 1, end_line_number);
-        var text = ArrayList(u8).init(allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(allocator);
         var line = start_line;
         while (line <= end_line) : (line += 1) {
-            if (line > start_line) try text.append('\n');
-            try text.appendSlice(model.lineContent(line));
+            if (line > start_line) try text.append(allocator, '\n');
+            try text.appendSlice(allocator, model.lineContent(line));
         }
 
         var offset: usize = 0;

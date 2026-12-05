@@ -100,18 +100,18 @@ pub fn inspectSetting(
     if (inspected.workspace_inspect.value != null and tag != .workspace) overridden.append(.WORKSPACE) catch {};
     if (inspected.workspace_folder_inspect.value != null and tag != .folder) overridden.append(.WORKSPACE_FOLDER) catch {};
 
-    var languages = std.array_list.Managed([]const u8).init(allocator);
+    var languages: std.ArrayList([]const u8) = .empty;
     for (inspected.user_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| languages.append(identifier) catch {};
+        for (override.identifiers) |identifier| languages.append(allocator, identifier) catch {};
     }
     for (inspected.workspace_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| languages.append(identifier) catch {};
+        for (override.identifiers) |identifier| languages.append(allocator, identifier) catch {};
     }
     return .{
         .inspected = scope,
         .is_configured = scope.value != null,
         .overridden_scope_list = overridden.toOwnedSlice() catch &.{},
-        .overridden_languages = languages.toOwnedSlice() catch &.{},
+        .overridden_languages = languages.toOwnedSlice(allocator) catch &.{},
     };
 }
 
@@ -493,12 +493,12 @@ pub fn matchesAllLanguages(setting: *const ISetting, language_filter: ?[]const u
 }
 
 fn computedTags(arena: Allocator, setting: *const ISetting, is_configured: bool) ![]const []const u8 {
-    var tags = std.array_list.Managed([]const u8).init(arena);
+    var tags: std.ArrayList([]const u8) = .empty;
     if (setting.tags) |existing| {
-        for (existing) |tag| try tags.append(tag);
+        for (existing) |tag| try tags.append(arena, tag);
     }
-    if (is_configured) try tags.append(preferences.MODIFIED_SETTING_TAG);
-    return tags.toOwnedSlice();
+    if (is_configured) try tags.append(arena, preferences.MODIFIED_SETTING_TAG);
+    return tags.toOwnedSlice(arena);
 }
 
 pub const ParsedQuery = struct {
@@ -514,43 +514,43 @@ pub const ParsedQuery = struct {
 /// `@feature:`, `@id:` and `@lang:` tokens become filters, and `@modified` is a
 /// tag filter.
 pub fn parseQuery(allocator: Allocator, query: []const u8) !ParsedQuery {
-    var text = std.array_list.Managed(u8).init(allocator);
-    errdefer text.deinit();
-    var tags = std.array_list.Managed([]const u8).init(allocator);
-    errdefer tags.deinit();
-    var extensions = std.array_list.Managed([]const u8).init(allocator);
-    errdefer extensions.deinit();
-    var features = std.array_list.Managed([]const u8).init(allocator);
-    errdefer features.deinit();
-    var ids = std.array_list.Managed([]const u8).init(allocator);
-    errdefer ids.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    var tags: std.ArrayList([]const u8) = .empty;
+    errdefer tags.deinit(allocator);
+    var extensions: std.ArrayList([]const u8) = .empty;
+    errdefer extensions.deinit(allocator);
+    var features: std.ArrayList([]const u8) = .empty;
+    errdefer features.deinit(allocator);
+    var ids: std.ArrayList([]const u8) = .empty;
+    errdefer ids.deinit(allocator);
     var language: ?[]const u8 = null;
 
     var tokens = std.mem.tokenizeAny(u8, query, " \t");
     while (tokens.next()) |token| {
         if (std.mem.eql(u8, token, "@modified")) {
-            try tags.append(try allocator.dupe(u8, preferences.MODIFIED_SETTING_TAG));
+            try tags.append(allocator, try allocator.dupe(u8, preferences.MODIFIED_SETTING_TAG));
         } else if (std.mem.startsWith(u8, token, "@tag:")) {
-            try tags.append(try allocator.dupe(u8, token[5..]));
+            try tags.append(allocator, try allocator.dupe(u8, token[5..]));
         } else if (std.mem.startsWith(u8, token, "@ext:")) {
-            try extensions.append(try allocator.dupe(u8, token[5..]));
+            try extensions.append(allocator, try allocator.dupe(u8, token[5..]));
         } else if (std.mem.startsWith(u8, token, "@feature:")) {
-            try features.append(try allocator.dupe(u8, token[9..]));
+            try features.append(allocator, try allocator.dupe(u8, token[9..]));
         } else if (std.mem.startsWith(u8, token, "@id:")) {
-            try ids.append(try allocator.dupe(u8, token[4..]));
+            try ids.append(allocator, try allocator.dupe(u8, token[4..]));
         } else if (std.mem.startsWith(u8, token, "@lang:")) {
             language = try allocator.dupe(u8, token[6..]);
         } else {
-            if (text.items.len > 0) try text.append(' ');
-            try text.appendSlice(token);
+            if (text.items.len > 0) try text.append(allocator, ' ');
+            try text.appendSlice(allocator, token);
         }
     }
     return .{
-        .text = try text.toOwnedSlice(),
-        .tag_filters = try tags.toOwnedSlice(),
-        .extension_filters = try extensions.toOwnedSlice(),
-        .feature_filters = try features.toOwnedSlice(),
-        .id_filters = try ids.toOwnedSlice(),
+        .text = try text.toOwnedSlice(allocator),
+        .tag_filters = try tags.toOwnedSlice(allocator),
+        .extension_filters = try extensions.toOwnedSlice(allocator),
+        .feature_filters = try features.toOwnedSlice(allocator),
+        .id_filters = try ids.toOwnedSlice(allocator),
         .language_filter = language,
     };
 }

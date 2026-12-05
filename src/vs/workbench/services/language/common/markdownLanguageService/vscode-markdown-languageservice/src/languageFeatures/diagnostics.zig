@@ -671,9 +671,9 @@ pub const FileLinkState = struct {
         entry.exists = exists;
 
         const callback = self.on_did_change_linked_to_file orelse return;
-        var documents = std.array_list.Managed([]const u8).init(self.allocator);
-        defer documents.deinit();
-        for (entry.documents.keys()) |document| try documents.append(document);
+        var documents: std.ArrayList([]const u8) = .empty;
+        defer documents.deinit(self.allocator);
+        for (entry.documents.keys()) |document| try documents.append(self.allocator, document);
         callback.fire(callback.context, .{
             .changed_resource = resource,
             .linking_files = documents.items,

@@ -49,10 +49,10 @@ pub const TextDocument = struct {
     }
 
     fn computeLineStarts(allocator: Allocator, text: []const u8) ![]usize {
-        var starts = std.array_list.Managed(usize).init(allocator);
-        errdefer starts.deinit();
-        try starts.ensureTotalCapacity(text.len / 32 + 2);
-        try starts.append(0);
+        var starts: std.ArrayList(usize) = .empty;
+        errdefer starts.deinit(allocator);
+        try starts.ensureTotalCapacity(allocator, text.len / 32 + 2);
+        try starts.append(allocator, 0);
         var index: usize = 0;
         while (std.mem.indexOfAnyPos(u8, text, index, "\n\r")) |found| {
             if (text[found] == '\r' and found + 1 < text.len and text[found + 1] == '\n') {
@@ -60,9 +60,9 @@ pub const TextDocument = struct {
             } else {
                 index = found + 1;
             }
-            try starts.append(index);
+            try starts.append(allocator, index);
         }
-        return starts.toOwnedSlice();
+        return starts.toOwnedSlice(allocator);
     }
 
     /// Start offset of a line. Out-of-range lines clamp to the text end.

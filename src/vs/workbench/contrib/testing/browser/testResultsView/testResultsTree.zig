@@ -359,13 +359,13 @@ pub const OutputPeekTree = struct {
         _ = try parent.appendChild(row);
 
         const indent_width = (node.depth -| 1) * indent_cells;
-        var indent_text = std.array_list.Managed(u8).init(self.allocator);
-        defer indent_text.deinit();
+        var indent_text: std.ArrayList(u8) = .empty;
+        defer indent_text.deinit(self.allocator);
         for (0..indent_width) |cell| {
             if (render_indent_guides and cell % indent_cells == 0) {
-                try indent_text.appendSlice("│");
+                try indent_text.appendSlice(self.allocator, "│");
             } else {
-                try indent_text.append(' ');
+                try indent_text.append(self.allocator, ' ');
             }
         }
         const indent = try doc.createElement(.span);
@@ -439,8 +439,8 @@ pub const OutputPeekTree = struct {
     /// skipped terminal control sequences and mapped control characters to a
     /// space. Do the same before handing the string to the DOM text run.
     fn setSanitizedText(self: *OutputPeekTree, node: *ui.Node, text: []const u8) !void {
-        var value = std.array_list.Managed(u8).init(self.allocator);
-        defer value.deinit();
+        var value: std.ArrayList(u8) = .empty;
+        defer value.deinit(self.allocator);
         var index: usize = 0;
         while (index < text.len) {
             if (text[index] == 0x1b and index + 1 < text.len and text[index + 1] == '[') {
@@ -473,7 +473,7 @@ pub const OutputPeekTree = struct {
             const cp: u21 = if (decoded.cp < 32 or decoded.cp == 127) ' ' else decoded.cp;
             var buffer: [4]u8 = undefined;
             const length = std.unicode.utf8Encode(cp, &buffer) catch continue;
-            try value.appendSlice(buffer[0..length]);
+            try value.appendSlice(self.allocator, buffer[0..length]);
         }
         try node.setTextContent(value.items);
     }

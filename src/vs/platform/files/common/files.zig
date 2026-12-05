@@ -95,12 +95,12 @@ pub const FileChangesEvent = struct {
         changes: []const FileChange,
         ignore_path_casing: bool,
     ) !FileChangesEvent {
-        var added = std.array_list.Managed([]const u8).init(allocator);
-        errdefer added.deinit();
-        var updated = std.array_list.Managed([]const u8).init(allocator);
-        errdefer updated.deinit();
-        var deleted = std.array_list.Managed([]const u8).init(allocator);
-        errdefer deleted.deinit();
+        var added: std.ArrayList([]const u8) = .empty;
+        errdefer added.deinit(allocator);
+        var updated: std.ArrayList([]const u8) = .empty;
+        errdefer updated.deinit(allocator);
+        var deleted: std.ArrayList([]const u8) = .empty;
+        errdefer deleted.deinit(allocator);
 
         var correlation_id: ?u32 = null;
         var correlation_set = false;
@@ -108,9 +108,9 @@ pub const FileChangesEvent = struct {
 
         for (changes) |change| {
             switch (change.type) {
-                .ADDED => try added.append(change.resource),
-                .UPDATED => try updated.append(change.resource),
-                .DELETED => try deleted.append(change.resource),
+                .ADDED => try added.append(allocator, change.resource),
+                .UPDATED => try updated.append(allocator, change.resource),
+                .DELETED => try deleted.append(allocator, change.resource),
             }
 
             if (!mixed) {
@@ -127,11 +127,11 @@ pub const FileChangesEvent = struct {
             }
         }
 
-        const raw_added = try added.toOwnedSlice();
+        const raw_added = try added.toOwnedSlice(allocator);
         errdefer allocator.free(raw_added);
-        const raw_updated = try updated.toOwnedSlice();
+        const raw_updated = try updated.toOwnedSlice(allocator);
         errdefer allocator.free(raw_updated);
-        const raw_deleted = try deleted.toOwnedSlice();
+        const raw_deleted = try deleted.toOwnedSlice(allocator);
         errdefer allocator.free(raw_deleted);
 
         return .{

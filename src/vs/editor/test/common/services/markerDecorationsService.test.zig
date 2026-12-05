@@ -57,9 +57,9 @@ test "markerDecorationsService: applies and removes decorations" {
 
 test "markerDecorationsService: limit and suppression" {
     const allocator = std.testing.allocator;
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
-    for (0..5100) |_| try text.appendSlice("value\n");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (0..5100) |_| try text.appendSlice(allocator, "value\n");
     var model = try TestModel.init(allocator, text.items, "plaintext");
     defer model.deinit();
     var marker_service = MarkerService.init(allocator);

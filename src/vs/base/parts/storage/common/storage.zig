@@ -139,14 +139,14 @@ pub const Storage = struct {
     fn onDidChangeItemsExternal(event: IStorageItemsChangeEvent, self: *Self) !void {
         // Upstream pauses the change emitter and replays the events once the
         // external values are applied to the cache. Collect first, emit after.
-        var changed_keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer changed_keys.deinit();
+        var changed_keys: std.ArrayList([]const u8) = .empty;
+        defer changed_keys.deinit(self.allocator);
         if (event.changed) |changed| {
             var iterator = changed.iterator();
             while (iterator.next()) |entry| {
                 if (self.state == .closed) return;
                 if (self.acceptExternal(entry.key_ptr.*, entry.value_ptr.*)) {
-                    try changed_keys.append(entry.key_ptr.*);
+                    try changed_keys.append(self.allocator, entry.key_ptr.*);
                 }
             }
         }
@@ -155,7 +155,7 @@ pub const Storage = struct {
             while (iterator.next()) |entry| {
                 if (self.state == .closed) return;
                 if (self.acceptExternal(entry.key_ptr.*, null)) {
-                    try changed_keys.append(entry.key_ptr.*);
+                    try changed_keys.append(self.allocator, entry.key_ptr.*);
                 }
             }
         }

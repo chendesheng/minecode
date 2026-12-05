@@ -253,17 +253,17 @@ pub const LineNumbersOverlay = struct {
         {
             decoration_start_index.* += 1;
         }
-        var extra = std.array_list.Managed(u8).init(self.allocator);
-        defer extra.deinit();
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(self.allocator);
         for (decorations[decoration_start_index.*..]) |decoration| {
             if (decoration.range.startLineNumber <= line_number) {
                 if (decoration.options.lineNumberClassName) |class_name| {
-                    try extra.append(' ');
-                    try extra.appendSlice(class_name);
+                    try extra.append(self.allocator, ' ');
+                    try extra.appendSlice(self.allocator, class_name);
                 }
             }
         }
-        const extra_class_names = try extra.toOwnedSlice();
+        const extra_class_names = try extra.toOwnedSlice(self.allocator);
         errdefer self.allocator.free(extra_class_names);
 
         var active = false;

@@ -312,13 +312,13 @@ pub fn deduplicateRequestList(allocator: Allocator, io: Io, requests: []const Wa
                 for (existing.includes) |source| try includes.append(source);
                 for (request.includes) |source| try includes.append(source);
             }
-            var excludes = std.array_list.Managed([]const u8).init(arena);
+            var excludes: std.ArrayList([]const u8) = .empty;
             for (existing.excludes) |exclude| {
-                if (containsString(request.excludes, exclude)) try excludes.append(exclude);
+                if (containsString(request.excludes, exclude)) try excludes.append(arena, exclude);
             }
             existing.* = broad;
             existing.includes = if (includes.items.len > 0) try includes.toOwnedSlice() else &.{};
-            existing.excludes = try excludes.toOwnedSlice();
+            existing.excludes = try excludes.toOwnedSlice(arena);
             merged = true;
             break;
         }

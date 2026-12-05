@@ -7,7 +7,6 @@
 // `textChange`/`other` change reasons are unchanged.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../../../../../base/common/observableInternal/base.zig");
 const observableValueModule = @import("../../../../../base/common/observableInternal/observables/observableValue.zig");
 const observableSignalModule = @import("../../../../../base/common/observableInternal/observables/observableSignal.zig");
@@ -375,14 +374,14 @@ pub const TextModelDiffs = struct {
     }
 
     pub fn findTouchingDiffs(self: *Self, base_range: MergeEditorLineRange) ![]usize {
-        var result = ArrayList(usize).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(usize) = .empty;
+        errdefer result.deinit(self.allocator);
         for (self.diffs_observable.value, 0..) |diff, index| {
             if (diff.input_range.intersectsOrTouches(base_range)) {
-                try result.append(index);
+                try result.append(self.allocator, index);
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.allocator);
     }
 
     pub const ResultLine = union(enum) {

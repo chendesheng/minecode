@@ -322,10 +322,10 @@ pub const SearchView = struct {
         const exclude = std.mem.trim(u8, self.widget.value(self.widget.context, .excludes), " \t\r\n");
         const extras = self.host.extra_files(self.host.context, self.allocator) catch null;
         defer if (extras) |paths| self.host.free_paths(self.host.context, self.allocator, paths);
-        var extra_slices = std.array_list.Managed([]const u8).init(self.allocator);
-        defer extra_slices.deinit();
+        var extra_slices: std.ArrayList([]const u8) = .empty;
+        defer extra_slices.deinit(self.allocator);
         if (extras) |paths| {
-            for (paths) |path| try extra_slices.append(path);
+            for (paths) |path| try extra_slices.append(self.allocator, path);
         }
 
         const builder = QueryBuilder.init(self.allocator, self.configuration, self.workspace);

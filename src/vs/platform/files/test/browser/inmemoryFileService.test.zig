@@ -117,8 +117,8 @@ const Fixture = struct {
     }
 
     fn sortedChildren(self: *Fixture, stat: *const FileStat) ![]const []const u8 {
-        var names = std.array_list.Managed([]const u8).init(self.arena.allocator());
-        for (stat.children orelse &.{}) |child| try names.append(child.name);
+        var names: std.ArrayList([]const u8) = .empty;
+        for (stat.children orelse &.{}) |child| try names.append(self.arena.allocator(), child.name);
         std.mem.sort([]const u8, names.items, {}, struct {
             fn lessThan(_: void, a: []const u8, b: []const u8) bool {
                 return std.mem.lessThan(u8, a, b);

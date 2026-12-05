@@ -1417,12 +1417,12 @@ fn buttonCount(buttons: []const model.Button, width: usize) usize {
 }
 
 fn glyphLine(allocator: Allocator, left: []const u8, middle: []const u8, right: []const u8, count: usize) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    try out.appendSlice(left);
-    for (0..count) |_| try out.appendSlice(middle);
-    try out.appendSlice(right);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, left);
+    for (0..count) |_| try out.appendSlice(allocator, middle);
+    try out.appendSlice(allocator, right);
+    return out.toOwnedSlice(allocator);
 }
 
 /// Box-drawing frame used when the terminal has no native rounded cell border.

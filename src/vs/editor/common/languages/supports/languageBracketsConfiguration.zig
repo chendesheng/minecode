@@ -204,16 +204,16 @@ pub const LanguageBracketsConfiguration = struct {
 
     pub fn getBracketRegExp(self: *const Self, options: ?RegExpOptions) !RegExp {
         const allocator = self._openingBrackets.allocator;
-        var brackets = ArrayList([]const u8).init(allocator);
-        defer brackets.deinit();
+        var brackets: std.ArrayList([]const u8) = .empty;
+        defer brackets.deinit(allocator);
 
         var opening_iterator = self._openingBrackets.valueIterator();
         while (opening_iterator.next()) |opening| {
-            try brackets.append(opening.bracketText);
+            try brackets.append(allocator, opening.bracketText);
         }
         var closing_iterator = self._closingBrackets.valueIterator();
         while (closing_iterator.next()) |closing| {
-            try brackets.append(closing.bracketText);
+            try brackets.append(allocator, closing.bracketText);
         }
 
         return try createBracketOrRegExp(allocator, brackets.items, options orelse .{});

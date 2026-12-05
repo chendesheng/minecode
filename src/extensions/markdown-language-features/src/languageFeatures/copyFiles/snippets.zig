@@ -27,27 +27,27 @@ pub fn resolveVariables(
     vars: *const Variables,
     allow_empty_replacement: bool,
 ) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
 
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '\\' and index + 1 < text.len and text[index + 1] == '$') {
-            try out.append('$');
+            try out.append(arena, '$');
             index += 2;
             continue;
         }
         if (text[index] == '$' and index + 1 < text.len and text[index + 1] == '{') {
             if (try resolveVariableAt(arena, text, index, vars, allow_empty_replacement)) |resolved| {
-                try out.appendSlice(resolved.value);
+                try out.appendSlice(arena, resolved.value);
                 index = resolved.next;
                 continue;
             }
         }
-        try out.append(text[index]);
+        try out.append(arena, text[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 const ResolvedVariable = struct { value: []const u8, next: usize };
@@ -453,19 +453,19 @@ fn runTransform(
 }
 
 fn unescapeTransform(arena: Allocator, text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '\\' and index + 1 < text.len and text[index + 1] == '/') {
-            try out.append('/');
+            try out.append(arena, '/');
             index += 2;
             continue;
         }
-        try out.append(text[index]);
+        try out.append(arena, text[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 /// Applies a single `${name/pattern/replacement/}` transform to `input`.
@@ -503,12 +503,12 @@ pub fn applyTransform(
     const replacement = try unescapeTransform(arena, replacement_raw);
     const expansion = try expandReplacement(arena, replacement, input, found, @intCast(parser.group_count));
 
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
-    try out.appendSlice(input[0..found.start]);
-    try out.appendSlice(expansion);
-    try out.appendSlice(input[found.end..]);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    try out.appendSlice(arena, input[0..found.start]);
+    try out.appendSlice(arena, expansion);
+    try out.appendSlice(arena, input[found.end..]);
+    return out.toOwnedSlice(arena);
 }
 
 fn expandReplacement(
@@ -518,19 +518,19 @@ fn expandReplacement(
     found: Match,
     group_count: usize,
 ) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     var index: usize = 0;
     while (index < replacement.len) {
         if (replacement[index] == '$' and index + 1 < replacement.len) {
             const next = replacement[index + 1];
             if (next == '$') {
-                try out.append('$');
+                try out.append(arena, '$');
                 index += 2;
                 continue;
             }
             if (next == '&') {
-                try out.appendSlice(input[found.start..found.end]);
+                try out.appendSlice(arena, input[found.start..found.end]);
                 index += 2;
                 continue;
             }
@@ -539,17 +539,17 @@ fn expandReplacement(
                 if (group_index <= group_count) {
                     const capture = found.captures[group_index];
                     if (capture.start != null and capture.end != null) {
-                        try out.appendSlice(input[capture.start.?..capture.end.?]);
+                        try out.appendSlice(arena, input[capture.start.?..capture.end.?]);
                     }
                     index += 2;
                     continue;
                 }
             }
         }
-        try out.append(replacement[index]);
+        try out.append(arena, replacement[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 const testing = std.testing;

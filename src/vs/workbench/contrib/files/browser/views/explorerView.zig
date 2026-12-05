@@ -1027,17 +1027,17 @@ pub const Sidebar = struct {
         template.surface.setStyle(surface_style);
 
         const indent_width = (row_data.depth -| 1) * self.indent_cells;
-        var indent_text = std.array_list.Managed(u8).init(self.allocator);
-        defer indent_text.deinit();
+        var indent_text: std.ArrayList(u8) = .empty;
+        defer indent_text.deinit(self.allocator);
         const guide_color = if (self.theme) |palette|
             palette.color("tree.indentGuidesStroke", .{ 80, 80, 80 })
         else
             ui.Color{ .r = 80, .g = 80, .b = 80 };
         for (0..indent_width) |cell| {
             if (details.render_indent_guides and cell % self.indent_cells == 0) {
-                try indent_text.appendSlice("│");
+                try indent_text.appendSlice(self.allocator, "│");
             } else {
-                try indent_text.append(' ');
+                try indent_text.append(self.allocator, ' ');
             }
         }
         try template.indent.setTextContent(indent_text.items);
@@ -1074,12 +1074,12 @@ pub const Sidebar = struct {
             template.gap_after_icon.setStyle(.{ .display = .none });
         }
 
-        var label_text = std.array_list.Managed(u8).init(self.allocator);
-        defer label_text.deinit();
+        var label_text: std.ArrayList(u8) = .empty;
+        defer label_text.deinit(self.allocator);
         for (elements, 0..) |element_node, element_index| {
             const label_element = element_node.element orelse continue;
-            if (element_index > 0) try label_text.append('/');
-            try label_text.appendSlice(label_element.name);
+            if (element_index > 0) try label_text.append(self.allocator, '/');
+            try label_text.appendSlice(self.allocator, label_element.name);
         }
         try template.label.setTextContent(label_text.items);
     }

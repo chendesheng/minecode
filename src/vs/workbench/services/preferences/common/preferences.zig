@@ -256,19 +256,19 @@ pub fn settingKeyToDisplayFormat(allocator: std.mem.Allocator, key: []const u8, 
 }
 
 fn camelCaseToWords(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     for (text, 0..) |char, index| {
         if (index > 0 and std.ascii.isUpper(char) and !std.ascii.isUpper(text[index - 1])) {
-            try result.append(' ');
-            try result.append(std.ascii.toLower(char));
+            try result.append(allocator, ' ');
+            try result.append(allocator, std.ascii.toLower(char));
         } else if (char == '_' or char == '-') {
-            try result.append(' ');
+            try result.append(allocator, ' ');
         } else {
-            try result.append(char);
+            try result.append(allocator, char);
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "preferences: settingKeyToDisplayFormat splits the last path segment" {

@@ -104,13 +104,13 @@ pub const ITextDocument = struct {
 };
 
 fn computeLineStarts(allocator: Allocator, text: []const u8) ![]usize {
-    var starts = std.array_list.Managed(usize).init(allocator);
-    errdefer starts.deinit();
-    try starts.append(0);
+    var starts: std.ArrayList(usize) = .empty;
+    errdefer starts.deinit(allocator);
+    try starts.append(allocator, 0);
     for (text, 0..) |byte, index| {
-        if (byte == '\n') try starts.append(index + 1);
+        if (byte == '\n') try starts.append(allocator, index + 1);
     }
-    return starts.toOwnedSlice();
+    return starts.toOwnedSlice(allocator);
 }
 
 const testing = std.testing;

@@ -130,14 +130,14 @@ test "quick access: resolves picker styles and themed/fallback file icons" {
 
 pub fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
     const labels = @import("../../../../base/common/keybindingLabels.zig").UILabelProvider.labelsFor(@import("../../../services/keybinding/browser/keybindingService.zig").bindingOS());
-    var keys = std.array_list.Managed([]const u8).init(arena);
+    var keys: std.ArrayList([]const u8) = .empty;
     for (binding.getChords()) |chord| {
-        if (chord.ctrl_key) try keys.append(labels.ctrl_key);
-        if (chord.shift_key) try keys.append(labels.shift_key);
-        if (chord.alt_key) try keys.append(labels.alt_key);
-        if (chord.meta_key) try keys.append(labels.meta_key);
+        if (chord.ctrl_key) try keys.append(arena, labels.ctrl_key);
+        if (chord.shift_key) try keys.append(arena, labels.shift_key);
+        if (chord.alt_key) try keys.append(arena, labels.alt_key);
+        if (chord.meta_key) try keys.append(arena, labels.meta_key);
         if (chord.key_label) |key| {
-            if (key.len != 0) try keys.append(try arena.dupe(u8, key));
+            if (key.len != 0) try keys.append(arena, try arena.dupe(u8, key));
         }
     }
     return keys.items;

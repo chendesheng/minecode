@@ -342,10 +342,10 @@ pub const TextSearchWorker = struct {
         const cwd = try self.allocator.dupe(u8, root_path);
         defer self.allocator.free(cwd);
 
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.append(self.rg_path);
-        try argv.appendSlice(args.args);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.append(self.allocator, self.rg_path);
+        try argv.appendSlice(self.allocator, args.args);
 
         var child = std.process.spawn(self.io, .{
             .argv = argv.items,
@@ -614,13 +614,13 @@ fn processEnviron() std.process.Environ {
 
 fn collectExceptionGlobs(allocator: Allocator, query: *const search.TextQuery) ![][]u8 {
     const config_exceptions = try glob.getExcludeExceptions(allocator, query.exclude_entries);
-    var result = std.array_list.Managed([]u8).init(allocator);
+    var result: std.ArrayList([]u8) = .empty;
     errdefer {
         for (result.items) |value| allocator.free(value);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (config_exceptions) |value| {
-        try result.append(try allocator.dupe(u8, value));
+        try result.append(allocator, try allocator.dupe(u8, value));
     }
     freeStrings(allocator, config_exceptions);
 
@@ -631,9 +631,9 @@ fn collectExceptionGlobs(allocator: Allocator, query: *const search.TextQuery) !
     }
     for (pieces) |value| {
         if (!std.mem.startsWith(u8, value, "!") or value.len == 1) continue;
-        try result.append(try allocator.dupe(u8, value[1..]));
+        try result.append(allocator, try allocator.dupe(u8, value[1..]));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn collectExcludeGlobs(
@@ -641,15 +641,15 @@ fn collectExcludeGlobs(
     query: *const search.TextQuery,
     folder_query: search.FolderQuery,
 ) ![][]u8 {
-    var globs = std.array_list.Managed([]u8).init(allocator);
+    var globs: std.ArrayList([]u8) = .empty;
     errdefer {
         for (globs.items) |value| allocator.free(value);
-        globs.deinit();
+        globs.deinit(allocator);
     }
     for (query.exclude_entries) |entry| {
         if (!entry.enabled or entry.when != null) continue;
         if (glob.isExcludeException(entry.pattern)) continue;
-        try globs.append(try allocator.dupe(u8, entry.pattern));
+        try globs.append(allocator, try allocator.dupe(u8, entry.pattern));
     }
     const user_excludes = try ripgrep.splitGlobList(allocator, query.exclude_pattern);
     defer {
@@ -658,7 +658,7 @@ fn collectExcludeGlobs(
     }
     for (user_excludes) |value| {
         if (value.len == 0 or std.mem.startsWith(u8, value, "!")) continue;
-        try globs.append(try allocator.dupe(u8, value));
+        try globs.append(allocator, try allocator.dupe(u8, value));
     }
     for (query.folder_queries) |other| {
         if (std.mem.eql(u8, other.folder, folder_query.folder)) continue;
@@ -670,9 +670,9 @@ fn collectExcludeGlobs(
         for (copy) |*ch| {
             if (ch.* == '\\') ch.* = '/';
         }
-        try globs.append(copy);
+        try globs.append(allocator, copy);
     }
-    return globs.toOwnedSlice();
+    return globs.toOwnedSlice(allocator);
 }
 
 fn isEqualOrParent(path: []const u8, parent: []const u8) bool {

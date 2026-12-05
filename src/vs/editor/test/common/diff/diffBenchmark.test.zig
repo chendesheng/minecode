@@ -243,8 +243,8 @@ fn buildCodeDiffFixture(
     edit_stride: usize,
     include_ws_edits: bool,
 ) !LinePair {
-    var orig = std.array_list.Managed([]const u8).init(allocator);
-    var mod = std.array_list.Managed([]const u8).init(allocator);
+    var orig: std.ArrayList([]const u8) = .empty;
+    var mod: std.ArrayList([]const u8) = .empty;
 
     for (0..line_count) |i| {
         const indent = switch (i % 4) {
@@ -258,7 +258,7 @@ fn buildCodeDiffFixture(
             "{s}const value_{d} = computeDelta(alpha_{d}, beta_{d}, gamma_{d}); // line {d}",
             .{ indent, i, i % 31, i % 53, i % 17, i },
         );
-        try orig.append(base);
+        try orig.append(allocator, base);
 
         if (edit_stride > 0 and i % edit_stride == edit_stride / 2) {
             const kind = (i / edit_stride) % 4;
@@ -270,17 +270,17 @@ fn buildCodeDiffFixture(
                         "{s}const updatedValue_{d} = computeFastDelta(alpha_{d}, betaUpdated_{d}, gamma_{d}); // line {d}",
                         .{ indent, i, i % 31, i % 53, i % 17, i },
                     );
-                    try mod.append(edited);
+                    try mod.append(allocator, edited);
                 },
                 1 => {
                     // Insertion of 2 lines
-                    try mod.append(base);
-                    try mod.append(try std.fmt.allocPrint(
+                    try mod.append(allocator, base);
+                    try mod.append(allocator, try std.fmt.allocPrint(
                         allocator,
                         "{s}const extraA_{d} = validateRange(value_{d});",
                         .{ indent, i, i },
                     ));
-                    try mod.append(try std.fmt.allocPrint(
+                    try mod.append(allocator, try std.fmt.allocPrint(
                         allocator,
                         "{s}const extraB_{d} = finalizeEntry(extraA_{d});",
                         .{ indent, i, i },
@@ -296,21 +296,21 @@ fn buildCodeDiffFixture(
                         "{s}var result_{d} = transform(alpha_{d}, delta_{d}, omega_{d}); // updated {d}",
                         .{ indent, i, i % 31, i % 53, i % 17, i },
                     );
-                    try mod.append(edited);
+                    try mod.append(allocator, edited);
                 },
             }
         } else if (include_ws_edits and i % 11 == 3) {
             // Leading + trailing whitespace change only
             const ws_line = try std.fmt.allocPrint(allocator, "  {s}  ", .{base});
-            try mod.append(ws_line);
+            try mod.append(allocator, ws_line);
         } else {
-            try mod.append(base);
+            try mod.append(allocator, base);
         }
     }
 
     return .{
-        .original = try orig.toOwnedSlice(),
-        .modified = try mod.toOwnedSlice(),
+        .original = try orig.toOwnedSlice(allocator),
+        .modified = try mod.toOwnedSlice(allocator),
     };
 }
 
@@ -322,8 +322,8 @@ fn buildMovedBlocksFixture(
     block_count: usize,
     lines_per_block: usize,
 ) !LinePair {
-    var orig = std.array_list.Managed([]const u8).init(allocator);
-    var mod = std.array_list.Managed([]const u8).init(allocator);
+    var orig: std.ArrayList([]const u8) = .empty;
+    var mod: std.ArrayList([]const u8) = .empty;
 
     // Build blocks first.
     const blocks = try allocator.alloc([][]const u8, block_count);
@@ -342,8 +342,8 @@ fn buildMovedBlocksFixture(
     }
 
     for (blocks) |blk_lines| {
-        for (blk_lines) |line| try orig.append(line);
-        try orig.append("");
+        for (blk_lines) |line| try orig.append(allocator, line);
+        try orig.append(allocator, "");
     }
 
     // Reorder: move several blocks across the file and tweak some lines inside
@@ -367,28 +367,28 @@ fn buildMovedBlocksFixture(
         for (blk_lines, 0..) |line, j| {
             if (pos % 3 == 0 and j == 0) {
                 // Slightly modify header line of moved block -> exercises areLinesSimilar
-                try mod.append(try std.fmt.allocPrint(
+                try mod.append(allocator, try std.fmt.allocPrint(
                     allocator,
                     "pub fn processBlock_{d}(ctx: *Context, payload: []const u8) !usize {{",
                     .{b},
                 ));
             } else if (pos % 4 == 1 and j == lines_per_block - 1) {
-                try mod.append(try std.fmt.allocPrint(allocator, "    return finishMovedBlock_{d}(ctx); }}", .{b}));
+                try mod.append(allocator, try std.fmt.allocPrint(allocator, "    return finishMovedBlock_{d}(ctx); }}", .{b}));
             } else {
-                try mod.append(line);
+                try mod.append(allocator, line);
             }
         }
         // Insert an extra separator change around moved blocks so some are non-simple changes
         if (pos % 2 == 0) {
-            try mod.append(try std.fmt.allocPrint(allocator, "// relocated block marker {d}", .{pos}));
+            try mod.append(allocator, try std.fmt.allocPrint(allocator, "// relocated block marker {d}", .{pos}));
         } else {
-            try mod.append("");
+            try mod.append(allocator, "");
         }
     }
 
     return .{
-        .original = try orig.toOwnedSlice(),
-        .modified = try mod.toOwnedSlice(),
+        .original = try orig.toOwnedSlice(allocator),
+        .modified = try mod.toOwnedSlice(allocator),
     };
 }
 

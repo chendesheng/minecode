@@ -208,8 +208,8 @@ const TestModel = struct {
 
 fn setup() !void {
     TestModel.decoder = try LanguageIdCodec.init(testing.allocator);
-    var content = std.array_list.Managed(u8).init(testing.allocator);
-    try content.appendSlice("hello");
+    var content: std.ArrayList(u8) = .empty;
+    try content.appendSlice(testing.allocator, "hello");
     TestModel.tokens = try lineTokens.LineTokens.createEmpty(testing.allocator, content, &TestModel.decoder);
 }
 

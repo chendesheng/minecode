@@ -102,15 +102,15 @@ pub const WorkingCopyBackupService = struct {
     }
 
     pub fn deleteBackups(self: *WorkingCopyBackupService, resource: []const u8) void {
-        var keys = std.array_list.Managed([]u8).init(self.allocator);
+        var keys: std.ArrayList([]u8) = .empty;
         defer {
             for (keys.items) |key| self.allocator.free(key);
-            keys.deinit();
+            keys.deinit(self.allocator);
         }
         var iterator = self.entries.iterator();
         while (iterator.next()) |entry| {
             if (std.mem.eql(u8, entry.value_ptr.identifier.resource, resource)) {
-                keys.append(self.allocator.dupe(u8, entry.key_ptr.*) catch continue) catch continue;
+                keys.append(self.allocator, self.allocator.dupe(u8, entry.key_ptr.*) catch continue) catch continue;
             }
         }
         for (keys.items) |key| {

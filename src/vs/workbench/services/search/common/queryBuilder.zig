@@ -73,10 +73,10 @@ pub const QueryBuilder = struct {
         const normalized = try self.getContentPattern(allocator, content, options.is_smart_case);
         defer allocator.free(normalized.pattern);
 
-        var folder_paths = std.array_list.Managed([]const u8).init(allocator);
-        defer folder_paths.deinit();
+        var folder_paths: std.ArrayList([]const u8) = .empty;
+        defer folder_paths.deinit(allocator);
         for (self.workspace.getWorkspace().folders.items) |folder| {
-            try folder_paths.append(folder.resource);
+            try folder_paths.append(allocator, folder.resource);
         }
 
         const use_excludes = options.use_excludes_and_ignore_files;
@@ -167,24 +167,24 @@ fn trimPattern(pattern: []const u8) []const u8 {
 /// multi-line content pattern stays one regex. This keeps the same behavior
 /// without a JavaScript regex engine.
 fn normalizeRegexNewlines(allocator: Allocator, pattern: []const u8) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < pattern.len) {
         if (pattern[index] == '\r' and index + 1 < pattern.len and pattern[index + 1] == '\n') {
-            try out.appendSlice("\\n");
+            try out.appendSlice(allocator, "\\n");
             index += 2;
             continue;
         }
         if (pattern[index] == '\n') {
-            try out.appendSlice("\\n");
+            try out.appendSlice(allocator, "\\n");
             index += 1;
             continue;
         }
-        try out.append(pattern[index]);
+        try out.append(allocator, pattern[index]);
         index += 1;
     }
-    return try out.toOwnedSlice();
+    return try out.toOwnedSlice(allocator);
 }
 
 /// Port of `strings.containsUppercaseCharacter`. For regex sources an escaped

@@ -610,14 +610,14 @@ pub const StorageService = struct {
 
     /// Returns keys with the given target; the caller frees the returned slice.
     pub fn keys(self: *Self, allocator: Allocator, scope: StorageScope, target: StorageTarget) ![]const []const u8 {
-        var result = std.array_list.Managed([]const u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList([]const u8) = .empty;
+        errdefer result.deinit(allocator);
         const targets = try self.keyTargets(scope);
         var iterator = targets.iterator();
         while (iterator.next()) |entry| {
-            if (entry.value_ptr.* == target) try result.append(entry.key_ptr.*);
+            if (entry.value_ptr.* == target) try result.append(allocator, entry.key_ptr.*);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Registers a scoped/key-filtered listener (upstream

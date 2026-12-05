@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const Selection = @import("../core/selection.zig").Selection;
 const Range = @import("../core/range.zig").Range;
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
@@ -130,11 +129,11 @@ fn leadingWhitespaceUpTo(line: []const u8, column: usize) []const u8 {
 }
 
 fn lineCommand(allocator: Allocator, range: Range, eol: []const u8, indentation: []const u8) !ReplaceCommand {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
-    try text.appendSlice(eol);
-    try text.appendSlice(indentation);
-    return ReplaceCommand.initOwned(range, try text.toOwnedSlice());
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    try text.appendSlice(allocator, eol);
+    try text.appendSlice(allocator, indentation);
+    return ReplaceCommand.initOwned(range, try text.toOwnedSlice(allocator));
 }
 
 fn normalizedLineCommand(
@@ -150,11 +149,11 @@ fn normalizedLineCommand(
 }
 
 fn combinedIndentation(allocator: Allocator, indentation: []const u8, append_text: []const u8) ![]u8 {
-    var combined = ArrayList(u8).init(allocator);
-    errdefer combined.deinit();
-    try combined.appendSlice(indentation);
-    try combined.appendSlice(append_text);
-    return combined.toOwnedSlice();
+    var combined: std.ArrayList(u8) = .empty;
+    errdefer combined.deinit(allocator);
+    try combined.appendSlice(allocator, indentation);
+    try combined.appendSlice(allocator, append_text);
+    return combined.toOwnedSlice(allocator);
 }
 
 /// Port of `AutoIndentOperation` from
@@ -275,26 +274,26 @@ pub const AutoIndentOperation = struct {
         const start_line_number = selection.startLineNumber;
         const first_non_whitespace_column = model.getLineFirstNonWhitespaceColumn(start_line_number) catch 0;
 
-        var text = ArrayList(u8).init(allocator);
-        errdefer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(allocator);
 
         const normalized = try config.normalizeIndentation(allocator, indentation);
         defer allocator.free(normalized);
-        try text.appendSlice(normalized);
+        try text.appendSlice(allocator, normalized);
 
         if (first_non_whitespace_column != 0) {
             const line = try model.getLineContent(start_line_number);
             defer line.deinit();
             const start = @min(first_non_whitespace_column - 1, line.items.len);
             const end = @min(selection.startColumn - 1, line.items.len);
-            if (end > start) try text.appendSlice(line.items[start..end]);
+            if (end > start) try text.appendSlice(allocator, line.items[start..end]);
         }
 
-        if (include_ch) try text.appendSlice(ch);
+        if (include_ch) try text.appendSlice(allocator, ch);
 
         return ReplaceCommand.initOwned(
             Range.init(start_line_number, 1, selection.endLineNumber, selection.endColumn),
-            try text.toOwnedSlice(),
+            try text.toOwnedSlice(allocator),
         );
     }
 };
@@ -410,14 +409,14 @@ pub const EnterOperation = struct {
                     const increased_indent = try config.normalizeIndentation(allocator, combined);
                     defer allocator.free(increased_indent);
 
-                    var text = ArrayList(u8).init(allocator);
-                    errdefer text.deinit();
-                    try text.appendSlice(eol);
-                    try text.appendSlice(increased_indent);
-                    try text.appendSlice(eol);
-                    try text.appendSlice(normal_indent);
+                    var text: std.ArrayList(u8) = .empty;
+                    errdefer text.deinit(allocator);
+                    try text.appendSlice(allocator, eol);
+                    try text.appendSlice(allocator, increased_indent);
+                    try text.appendSlice(allocator, eol);
+                    try text.appendSlice(allocator, normal_indent);
 
-                    var command = ReplaceCommand.initOwned(range, try text.toOwnedSlice());
+                    var command = ReplaceCommand.initOwned(range, try text.toOwnedSlice(allocator));
                     if (!keep_position) {
                         command.cursor_line_offset = -1;
                         command.cursor_column_offset =

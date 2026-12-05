@@ -653,8 +653,8 @@ fn previewEdits(allocator: Allocator, document: *const TextDocument, edits: []co
     for (order, 0..) |*slot, index| slot.* = index;
     std.mem.sort(usize, order, edits, editLessThan);
 
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var last_modified_offset: usize = 0;
     for (order) |index| {
         const edit = edits[index];
@@ -662,12 +662,12 @@ fn previewEdits(allocator: Allocator, document: *const TextDocument, edits: []co
         var end = document.offsetAt(edit.range.end);
         if (end < start) std.mem.swap(usize, &start, &end);
         if (start < last_modified_offset) return error.OverlappingEdit;
-        try out.appendSlice(document.text[last_modified_offset..start]);
-        try out.appendSlice(edit.new_text);
+        try out.appendSlice(allocator, document.text[last_modified_offset..start]);
+        try out.appendSlice(allocator, edit.new_text);
         last_modified_offset = end;
     }
-    try out.appendSlice(document.text[last_modified_offset..]);
-    return out.toOwnedSlice();
+    try out.appendSlice(allocator, document.text[last_modified_offset..]);
+    return out.toOwnedSlice(allocator);
 }
 
 fn editLessThan(edits: []const TextEdit, left: usize, right: usize) bool {

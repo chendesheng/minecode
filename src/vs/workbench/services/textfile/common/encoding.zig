@@ -100,30 +100,30 @@ pub fn decode(allocator: Allocator, bytes: []const u8, encoding: Encoding) ![]u8
 fn decodeUTF8(allocator: Allocator, bytes: []const u8) ![]u8 {
     if (std.unicode.utf8ValidateSlice(bytes)) return allocator.dupe(u8, bytes);
 
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     const replacement = [_]u8{ 0xEF, 0xBF, 0xBD };
     var index: usize = 0;
     while (index < bytes.len) {
         const length = std.unicode.utf8ByteSequenceLength(bytes[index]) catch {
-            try result.appendSlice(&replacement);
+            try result.appendSlice(allocator, &replacement);
             index += 1;
             continue;
         };
         if (index + length > bytes.len or !std.unicode.utf8ValidateSlice(bytes[index .. index + length])) {
-            try result.appendSlice(&replacement);
+            try result.appendSlice(allocator, &replacement);
             index += 1;
             continue;
         }
-        try result.appendSlice(bytes[index .. index + length]);
+        try result.appendSlice(allocator, bytes[index .. index + length]);
         index += length;
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn decodeUTF16(allocator: Allocator, bytes: []const u8, endian: std.builtin.Endian) ![]u8 {
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var index: usize = 0;
     while (index + 1 < bytes.len) : (index += 2) {
@@ -138,12 +138,12 @@ fn decodeUTF16(allocator: Allocator, bytes: []const u8, endian: std.builtin.Endi
         }
         var buffer: [4]u8 = undefined;
         const length = std.unicode.utf8Encode(code_point, &buffer) catch {
-            try result.appendSlice(&.{ 0xEF, 0xBF, 0xBD });
+            try result.appendSlice(allocator, &.{ 0xEF, 0xBF, 0xBD });
             continue;
         };
-        try result.appendSlice(buffer[0..length]);
+        try result.appendSlice(allocator, buffer[0..length]);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Encodes UTF-8 `text` into `encoding`, adding the BOM for the `*_with_bom`

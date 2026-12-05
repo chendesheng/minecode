@@ -135,8 +135,8 @@ pub const VSDataTransfer = struct {
 
     /// Wildcard matching, including the special `files` mime type.
     pub fn matches(self: *const VSDataTransfer, allocator: Allocator, pattern: []const u8) bool {
-        var mimes = std.array_list.Managed([]const u8).init(allocator);
-        defer mimes.deinit();
+        var mimes: std.ArrayList([]const u8) = .empty;
+        defer mimes.deinit(allocator);
         for (self.items.items) |entry| {
             var seen = false;
             for (mimes.items) |existing| {
@@ -145,7 +145,7 @@ pub const VSDataTransfer = struct {
                     break;
                 }
             }
-            if (!seen) mimes.append(entry.mime) catch return false;
+            if (!seen) mimes.append(allocator, entry.mime) catch return false;
             if (entry.item.asFile() != null) {
                 var has_files = false;
                 for (mimes.items) |existing| {
@@ -154,7 +154,7 @@ pub const VSDataTransfer = struct {
                         break;
                     }
                 }
-                if (!has_files) mimes.append("files") catch return false;
+                if (!has_files) mimes.append(allocator, "files") catch return false;
             }
         }
         return matchesMimeType(allocator, pattern, mimes.items);
@@ -257,8 +257,8 @@ pub fn matchesMimeType(allocator: Allocator, pattern: []const u8, mime_types: []
 /// Port of the frozen `UriList` helper. Entries are borrowed strings.
 pub const UriList = struct {
     pub fn create(allocator: Allocator, entries: []const []const u8) ![]u8 {
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         for (entries, 0..) |entry, index| {
             var seen = false;
             for (entries[0..index]) |previous| {
@@ -268,10 +268,10 @@ pub const UriList = struct {
                 }
             }
             if (seen) continue;
-            if (result.items.len > 0) try result.appendSlice("\r\n");
-            try result.appendSlice(entry);
+            if (result.items.len > 0) try result.appendSlice(allocator, "\r\n");
+            try result.appendSlice(allocator, entry);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn split(value: []const u8) std.mem.SplitIterator(u8, .sequence) {
@@ -280,14 +280,14 @@ pub const UriList = struct {
 
     /// Returns the non-comment entries as slices borrowed from `value`.
     pub fn parse(allocator: Allocator, value: []const u8) ![]const []const u8 {
-        var result = std.array_list.Managed([]const u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList([]const u8) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = split(value);
         while (iterator.next()) |entry| {
             if (entry.len == 0 or entry[0] == '#') continue;
-            try result.append(entry);
+            try result.append(allocator, entry);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 };
 

@@ -191,16 +191,16 @@ pub const SQLiteStorageDatabase = struct {
         // INSERT runs with as many host parameters as possible. Upstream's
         // `> MAX` check admits one extra pair; this port caps at the documented
         // 256 host parameters, which is the same observable behavior.
-        var values = std.array_list.Managed([]const u8).init(self.allocator);
-        defer values.deinit();
+        var values: std.ArrayList([]const u8) = .empty;
+        defer values.deinit(self.allocator);
         var iterator = map.iterator();
         while (iterator.next()) |entry| {
-            try values.append(entry.key_ptr.*);
-            try values.append(entry.value_ptr.*);
+            try values.append(self.allocator, entry.key_ptr.*);
+            try values.append(self.allocator, entry.value_ptr.*);
         }
 
-        var sql = std.array_list.Managed(u8).init(self.allocator);
-        defer sql.deinit();
+        var sql: std.ArrayList(u8) = .empty;
+        defer sql.deinit(self.allocator);
 
         var start: usize = 0;
         while (start < values.items.len) {
@@ -208,12 +208,12 @@ pub const SQLiteStorageDatabase = struct {
             const pairs = chunk_len / 2;
 
             sql.clearRetainingCapacity();
-            try sql.appendSlice("INSERT INTO ItemTable VALUES ");
+            try sql.appendSlice(self.allocator, "INSERT INTO ItemTable VALUES ");
             for (0..pairs) |index| {
-                if (index > 0) try sql.appendSlice(",");
-                try sql.appendSlice("(?,?)");
+                if (index > 0) try sql.appendSlice(self.allocator, ",");
+                try sql.appendSlice(self.allocator, "(?,?)");
             }
-            try sql.appendSlice(" ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value");
+            try sql.appendSlice(self.allocator, " ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value != excluded.value");
 
             try self.runStatement(connection, sql.items, values.items[start..][0..chunk_len]);
             start += chunk_len;
@@ -224,25 +224,25 @@ pub const SQLiteStorageDatabase = struct {
         const set = delete orelse return;
         if (set.count() == 0) return;
 
-        var keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer keys.deinit();
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
         var iterator = set.iterator();
-        while (iterator.next()) |entry| try keys.append(entry.key_ptr.*);
+        while (iterator.next()) |entry| try keys.append(self.allocator, entry.key_ptr.*);
 
-        var sql = std.array_list.Managed(u8).init(self.allocator);
-        defer sql.deinit();
+        var sql: std.ArrayList(u8) = .empty;
+        defer sql.deinit(self.allocator);
 
         var start: usize = 0;
         while (start < keys.items.len) {
             const chunk_len = @min(keys.items.len - start, max_host_parameters);
 
             sql.clearRetainingCapacity();
-            try sql.appendSlice("DELETE FROM ItemTable WHERE key IN (");
+            try sql.appendSlice(self.allocator, "DELETE FROM ItemTable WHERE key IN (");
             for (0..chunk_len) |index| {
-                if (index > 0) try sql.appendSlice(",");
-                try sql.appendSlice("?");
+                if (index > 0) try sql.appendSlice(self.allocator, ",");
+                try sql.appendSlice(self.allocator, "?");
             }
-            try sql.appendSlice(")");
+            try sql.appendSlice(self.allocator, ")");
 
             try self.runStatement(connection, sql.items, keys.items[start..][0..chunk_len]);
             start += chunk_len;

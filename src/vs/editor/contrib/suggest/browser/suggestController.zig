@@ -516,9 +516,9 @@ pub const SuggestController = struct {
         self.choice_active = false;
         if (self.snippetController()) |snippet| if (snippet.session) |session| {
             if (session.activeChoice()) |active| {
-                var options = std.array_list.Managed([]const u8).init(self.allocator);
-                defer options.deinit();
-                for (active.choice.options.items) |option| try options.append(option.value);
+                var options: std.ArrayList([]const u8) = .empty;
+                defer options.deinit(self.allocator);
+                for (active.choice.options.items) |option| try options.append(self.allocator, option.value);
                 try self.model.showChoice(options.items, active.range);
                 self.choice_active = true;
                 self.showWidget();

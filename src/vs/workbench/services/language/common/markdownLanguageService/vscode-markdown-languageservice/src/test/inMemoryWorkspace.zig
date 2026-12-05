@@ -165,11 +165,11 @@ pub const InMemoryWorkspace = struct {
 };
 
 pub fn workspacePath(allocator: Allocator, segments: []const []const u8) !URI {
-    var text = std.array_list.Managed(u8).init(allocator);
-    try text.appendSlice(workspace_root);
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, workspace_root);
     for (segments) |segment| {
-        try text.append('/');
-        try text.appendSlice(segment);
+        try text.append(allocator, '/');
+        try text.appendSlice(allocator, segment);
     }
     return uri_mod.parse(allocator, text.items);
 }

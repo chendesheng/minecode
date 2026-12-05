@@ -214,10 +214,10 @@ test "size customization schema exposes only bounded semantic tokens" {
     const schema = registry.getSizeCustomizationSchema();
     try std.testing.expect(!schema.additional_properties);
 
-    var names = std.array_list.Managed([]const u8).init(allocator);
-    defer names.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(allocator);
     var iterator = schema.properties.iterator();
-    while (iterator.next()) |entry| try names.append(entry.key_ptr.*);
+    while (iterator.next()) |entry| try names.append(allocator, entry.key_ptr.*);
     std.mem.sort([]const u8, names.items, {}, struct {
         fn lessThan(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.lessThan(u8, a, b);

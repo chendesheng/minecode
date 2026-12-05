@@ -67,15 +67,15 @@ const Parser = struct {
             return inner;
         }
         if (!isIdentifierStart(ch)) return null;
-        var names = std.array_list.Managed([]const u8).init(self.allocator);
-        defer names.deinit();
+        var names: std.ArrayList([]const u8) = .empty;
+        defer names.deinit(self.allocator);
         while (true) {
             self.skipSpaces();
             if (self.index >= self.text.len) break;
             const start = self.index;
             while (self.index < self.text.len and isIdentifierChar(self.text[self.index])) self.index += 1;
             if (start == self.index) break;
-            try names.append(self.text[start..self.index]);
+            try names.append(self.allocator, self.text[start..self.index]);
             self.skipSpaces();
             if (self.index >= self.text.len or !isIdentifierStart(self.text[self.index])) break;
         }

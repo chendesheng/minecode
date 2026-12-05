@@ -1,6 +1,5 @@
 // Port of `src/vs/editor/common/core/wordHelper.ts`.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 const RegExp = @import("../../../../support/regexp.zig").RegExp;
 const timeCompat = @import("../../../base/common/timeCompat.zig");
 
@@ -13,15 +12,15 @@ pub const IWordAtPosition = struct {
 };
 
 fn createWordRegExp(allowInWords: []const u8) RegExp {
-    var source = ArrayList(u8).init(std.heap.page_allocator);
-    defer source.deinit();
-    source.appendSlice("(-?\\d*\\.\\d\\w*)|([^") catch unreachable;
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(std.heap.page_allocator);
+    source.appendSlice(std.heap.page_allocator, "(-?\\d*\\.\\d\\w*)|([^") catch unreachable;
     for (USUAL_WORD_SEPARATORS) |sep| {
         if (std.mem.indexOfScalar(u8, allowInWords, sep) != null) continue;
-        source.append('\\') catch unreachable;
-        source.append(sep) catch unreachable;
+        source.append(std.heap.page_allocator, '\\') catch unreachable;
+        source.append(std.heap.page_allocator, sep) catch unreachable;
     }
-    source.appendSlice("\\s]+)") catch unreachable;
+    source.appendSlice(std.heap.page_allocator, "\\s]+)") catch unreachable;
     return RegExp.init(source.items, .{}) catch unreachable;
 }
 
@@ -150,10 +149,10 @@ test "wordHelper: end-of-line position finds the last word" {
 
 test "wordHelper: windowed search finds words in long lines" {
     const allocator = std.testing.allocator;
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
-    try text.appendNTimes(' ', 2000);
-    try text.appendSlice("word");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.appendNTimes(allocator, ' ', 2000);
+    try text.appendSlice(allocator, "word");
     const line = text.items;
 
     const at_end = getWordAtText(std.testing.io, 2004, null, line, 0).?;

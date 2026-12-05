@@ -225,10 +225,10 @@ pub const Backend = struct {
     fn diffDirectory(self: *Backend, binding: Binding, now_ms: i64) !void {
         var present = std.StringHashMap(void).init(self.allocator);
         defer present.deinit();
-        var present_keys = std.array_list.Managed([]u8).init(self.allocator);
+        var present_keys: std.ArrayList([]u8) = .empty;
         defer {
             for (present_keys.items) |key| self.allocator.free(key);
-            present_keys.deinit();
+            present_keys.deinit(self.allocator);
         }
 
         var dir = Io.Dir.cwd().openDir(self.io, binding.path, .{ .iterate = true }) catch return;
@@ -245,7 +245,7 @@ pub const Backend = struct {
                 continue;
             }
             try present.put(child, {});
-            try present_keys.append(child);
+            try present_keys.append(self.allocator, child);
 
             const stat = dir.statFile(self.io, entry.name, .{ .follow_symlinks = false }) catch continue;
             if (binding.watcher.tree.find(child)) |old| {
@@ -265,8 +265,8 @@ pub const Backend = struct {
         }
 
         // Entries that disappeared from this directory.
-        var to_remove = std.array_list.Managed([]const u8).init(self.allocator);
-        defer to_remove.deinit();
+        var to_remove: std.ArrayList([]const u8) = .empty;
+        defer to_remove.deinit(self.allocator);
         var it = binding.watcher.tree.index.iterator();
         const prefix = binding.path;
         while (it.next()) |entry| {
@@ -276,7 +276,7 @@ pub const Backend = struct {
             if (path[prefix.len] != std.fs.path.sep) continue;
             if (std.mem.indexOfScalar(u8, path[prefix.len + 1 ..], std.fs.path.sep) != null) continue;
             if (present.contains(path)) continue;
-            try to_remove.append(path);
+            try to_remove.append(self.allocator, path);
         }
         for (to_remove.items) |path| {
             try binding.watcher.recordDelete(path);

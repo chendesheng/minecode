@@ -88,20 +88,20 @@ fn expectPath(actual: []const u8, expected: []const u8) !void {
 }
 
 fn relativePaths(allocator: Allocator, outcome: *const WalkOutcome) ![][]u8 {
-    var paths = std.array_list.Managed([]u8).init(allocator);
+    var paths: std.ArrayList([]u8) = .empty;
     errdefer {
         for (paths.items) |path| allocator.free(path);
-        paths.deinit();
+        paths.deinit(allocator);
     }
     for (outcome.matches) |match| {
-        try paths.append(try normalizedPath(allocator, match.relative_path));
+        try paths.append(allocator, try normalizedPath(allocator, match.relative_path));
     }
     std.mem.sort([]u8, paths.items, {}, struct {
         fn lessThan(_: void, a: []u8, b: []u8) bool {
             return std.mem.lessThan(u8, a, b);
         }
     }.lessThan);
-    return paths.toOwnedSlice();
+    return paths.toOwnedSlice(allocator);
 }
 
 fn freePaths(allocator: Allocator, paths: [][]u8) void {

@@ -229,22 +229,22 @@ fn isLocationFragment(fragment: []const u8) bool {
 /// Strict `decodeURIComponent`: malformed percent escapes and invalid UTF-8
 /// throw, like the JavaScript built-in.
 pub fn decodeUriComponent(arena: Allocator, text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '%') {
             if (index + 2 >= text.len) return error.InvalidPercentEncoding;
             const high = std.fmt.charToDigit(text[index + 1], 16) catch return error.InvalidPercentEncoding;
             const low = std.fmt.charToDigit(text[index + 2], 16) catch return error.InvalidPercentEncoding;
-            try out.append(high * 16 + low);
+            try out.append(arena, high * 16 + low);
             index += 3;
             continue;
         }
-        try out.append(text[index]);
+        try out.append(arena, text[index]);
         index += 1;
     }
-    const decoded = try out.toOwnedSlice();
+    const decoded = try out.toOwnedSlice(arena);
     if (!std.unicode.utf8ValidateSlice(decoded)) return error.InvalidPercentEncoding;
     return decoded;
 }

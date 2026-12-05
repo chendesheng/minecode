@@ -221,9 +221,9 @@ pub const Settings2EditorModel = struct {
 
 fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod.Property) !ISetting {
     const description_text = property.markdown_description orelse property.description orelse "";
-    var description = std.array_list.Managed([]const u8).init(arena);
+    var description: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.splitScalar(u8, description_text, '\n');
-    while (lines.next()) |line| try description.append(try arena.dupe(u8, line));
+    while (lines.next()) |line| try description.append(arena, try arena.dupe(u8, line));
 
     const is_language_tag = key.len >= 2 and key[0] == '[' and key[key.len - 1] == ']';
     const nullable = hasType(property.value_types, "null");

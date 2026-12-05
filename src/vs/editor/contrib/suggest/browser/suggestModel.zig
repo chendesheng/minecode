@@ -453,10 +453,10 @@ pub const SuggestModel = struct {
 
         var edits = std.array_list.Managed(TextEdit).init(self.allocator);
         defer edits.deinit();
-        var main_indices = std.array_list.Managed(usize).init(self.allocator);
-        defer main_indices.deinit();
-        var targets = std.array_list.Managed(usize).init(self.allocator);
-        defer targets.deinit();
+        var main_indices: std.ArrayList(usize) = .empty;
+        defer main_indices.deinit(self.allocator);
+        var targets: std.ArrayList(usize) = .empty;
+        defer targets.deinit(self.allocator);
 
         for (selections) |selection| {
             const position = selection.getPosition();
@@ -486,7 +486,7 @@ pub const SuggestModel = struct {
                     current_range
             else
                 current_range;
-            try main_indices.append(edits.items.len);
+            try main_indices.append(self.allocator, edits.items.len);
             try edits.append(.{ .range = range, .text = insert_text });
         }
 
@@ -516,7 +516,7 @@ pub const SuggestModel = struct {
                 const end = self.editor.model.getOffsetAt(edit.range.endPosition());
                 target += edit.text.len - (end - start);
             }
-            try targets.append(target);
+            try targets.append(self.allocator, target);
         }
 
         // Additional/main edits form their own undo group, like upstream's

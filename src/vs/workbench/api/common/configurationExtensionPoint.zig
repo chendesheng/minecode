@@ -135,11 +135,11 @@ fn schemaTypes(scratch: Allocator, value: ?std.json.Value) ![]const []const u8 {
             return types;
         },
         .array => |array| {
-            var types = std.array_list.Managed([]const u8).init(scratch);
+            var types: std.ArrayList([]const u8) = .empty;
             for (array.items) |candidate| {
-                if (candidate == .string) try types.append(try scratch.dupe(u8, candidate.string));
+                if (candidate == .string) try types.append(scratch, try scratch.dupe(u8, candidate.string));
             }
-            return types.toOwnedSlice();
+            return types.toOwnedSlice(scratch);
         },
         else => return &.{},
     }
@@ -154,16 +154,16 @@ fn stringField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8)
 fn stringArrayField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) ![]const []const u8 {
     const value = object.get(name) orelse return &.{};
     if (value != .array) return &.{};
-    var result = std.array_list.Managed([]const u8).init(scratch);
+    var result: std.ArrayList([]const u8) = .empty;
     for (value.array.items) |item| {
         switch (item) {
-            .string => |text| try result.append(try scratch.dupe(u8, text)),
-            .integer => |number| try result.append(try std.fmt.allocPrint(scratch, "{d}", .{number})),
-            .float => |number| try result.append(try std.fmt.allocPrint(scratch, "{d}", .{number})),
+            .string => |text| try result.append(scratch, try scratch.dupe(u8, text)),
+            .integer => |number| try result.append(scratch, try std.fmt.allocPrint(scratch, "{d}", .{number})),
+            .float => |number| try result.append(scratch, try std.fmt.allocPrint(scratch, "{d}", .{number})),
             else => {},
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(scratch);
 }
 
 fn jsonField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) !?std.json.Value {

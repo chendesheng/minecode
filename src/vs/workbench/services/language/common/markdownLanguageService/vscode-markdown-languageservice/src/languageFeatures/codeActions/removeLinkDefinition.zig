@@ -63,8 +63,8 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
         }
         if (!isEnabled(context)) return actions.toOwnedSlice();
 
-        var unused_definition_lines = std.array_list.Managed(usize).init(allocator);
-        defer unused_definition_lines.deinit();
+        var unused_definition_lines: std.ArrayList(usize) = .empty;
+        defer unused_definition_lines.deinit(allocator);
 
         for (context.diagnostics) |diagnostic| {
             if (diagnostic.code != .link_unused_definition) continue;
@@ -74,7 +74,7 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
             errdefer action.deinit();
             try actions.append(action);
             if (!containsLine(unused_definition_lines.items, definition.source.range.start.line)) {
-                try unused_definition_lines.append(definition.source.range.start.line);
+                try unused_definition_lines.append(allocator, definition.source.range.start.line);
             }
         }
 

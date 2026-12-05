@@ -177,16 +177,16 @@ pub const USLayoutResolvedKeybinding = struct {
     /// returned string.
     pub fn getDispatchStr(allocator: Allocator, chord: KeyCodeChord) !?[]u8 {
         if (chord.isModifierKey()) return null;
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
-        if (chord.ctrl_key) try result.appendSlice("ctrl+");
-        if (chord.shift_key) try result.appendSlice("shift+");
-        if (chord.alt_key) try result.appendSlice("alt+");
-        if (chord.meta_key) try result.appendSlice("meta+");
-        try result.appendSlice(KeyCodeUtils.toString(chord.key_code));
+        if (chord.ctrl_key) try result.appendSlice(allocator, "ctrl+");
+        if (chord.shift_key) try result.appendSlice(allocator, "shift+");
+        if (chord.alt_key) try result.appendSlice(allocator, "alt+");
+        if (chord.meta_key) try result.appendSlice(allocator, "meta+");
+        try result.appendSlice(allocator, KeyCodeUtils.toString(chord.key_code));
 
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     fn singleModifierChordDispatch(chord: KeyCodeChord) ?SingleModifierChord {

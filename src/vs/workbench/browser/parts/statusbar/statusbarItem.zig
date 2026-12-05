@@ -264,27 +264,27 @@ pub const StatusbarItem = struct {
     pub fn renderLabelText(self: *const StatusbarItem, allocator: Allocator, raw: []const u8) ![]const u8 {
         if (std.mem.indexOf(u8, raw, "$(") == null) return raw;
 
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
 
         var offset: usize = 0;
         while (std.mem.indexOfPos(u8, raw, offset, "$(")) |open| {
             const close = std.mem.indexOfScalarPos(u8, raw, open + 2, ')') orelse break;
             const token = raw[open + 2 .. close];
             const parsed = themables.parseIconName(token) orelse {
-                try out.appendSlice(raw[offset .. open + 2]);
+                try out.appendSlice(allocator, raw[offset .. open + 2]);
                 offset = open + 2;
                 continue;
             };
 
             const escaped = open > offset and raw[open - 1] == '\\';
             if (escaped) {
-                try out.appendSlice(raw[offset .. open - 1]);
-                try out.appendSlice(raw[open .. close + 1]);
+                try out.appendSlice(allocator, raw[offset .. open - 1]);
+                try out.appendSlice(allocator, raw[open .. close + 1]);
             } else {
-                try out.appendSlice(raw[offset..open]);
+                try out.appendSlice(allocator, raw[offset..open]);
                 const resolved = self.resolveInlineIcon(parsed.name);
-                try out.appendSlice(resolved);
+                try out.appendSlice(allocator, resolved);
                 if (resolved.len == 0 and close + 1 < raw.len and raw[close + 1] == ' ') {
                     offset = close + 2;
                     continue;
@@ -293,8 +293,8 @@ pub const StatusbarItem = struct {
             offset = close + 1;
         }
 
-        try out.appendSlice(raw[offset..]);
-        return out.toOwnedSlice();
+        try out.appendSlice(allocator, raw[offset..]);
+        return out.toOwnedSlice(allocator);
     }
 
     fn resolveInlineIcon(self: *const StatusbarItem, id: []const u8) []const u8 {
@@ -373,8 +373,8 @@ fn labelPadding(options: ItemOptions) ui.Edges {
 
 fn prepareText(doc: *ui.Document, text: []const u8, budget: usize) ![]const u8 {
     const allocator = doc.arena.allocator();
-    var sanitized = std.array_list.Managed(u8).init(allocator);
-    errdefer sanitized.deinit();
+    var sanitized: std.ArrayList(u8) = .empty;
+    errdefer sanitized.deinit(allocator);
 
     var offset: usize = 0;
     var buffer: [4]u8 = undefined;
@@ -386,32 +386,32 @@ fn prepareText(doc: *ui.Document, text: []const u8, budget: usize) ![]const u8 {
             offset += if (decoded.len == 0) 1 else decoded.len;
             continue;
         };
-        try sanitized.appendSlice(buffer[0..len]);
+        try sanitized.appendSlice(allocator, buffer[0..len]);
         offset += if (decoded.len == 0) 1 else decoded.len;
     }
 
     const total = doc.measureText(sanitized.items);
-    if (total <= budget) return sanitized.toOwnedSlice();
+    if (total <= budget) return sanitized.toOwnedSlice(allocator);
 
     // Reserve one cell for the ellipsis.
     const limit = budget -| 1;
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     var width: usize = 0;
     offset = 0;
     while (offset < sanitized.items.len) {
         const decoded = ui.dom.decodeAt(sanitized.items, offset);
         const cell_width = doc.measure_width(decoded.cp);
         if (width + cell_width > limit) break;
-        result.appendSlice(sanitized.items[offset .. offset + decoded.len]) catch |err| {
-            result.deinit();
+        result.appendSlice(allocator, sanitized.items[offset .. offset + decoded.len]) catch |err| {
+            result.deinit(allocator);
             return err;
         };
         width += cell_width;
         offset += decoded.len;
     }
-    if (budget > 0) try result.appendSlice("\u{2026}");
-    return result.toOwnedSlice();
+    if (budget > 0) try result.appendSlice(allocator, "\u{2026}");
+    return result.toOwnedSlice(allocator);
 }
 
 test "StatusbarItem: builds a label, truncates and renders progress" {

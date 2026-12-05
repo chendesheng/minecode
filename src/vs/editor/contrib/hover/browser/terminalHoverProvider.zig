@@ -61,12 +61,12 @@ pub const TuiHoverProvider = struct {
         if (word.word.items.len == 0) return null;
         const language_id = model.getLanguageIdAtPosition(position.lineNumber, position.column);
         const token_type = token_utils.getStandardTokenTypeAtPosition(model, position) catch null;
-        var details = std.array_list.Managed(u8).init(allocator);
-        defer details.deinit();
-        if (language_id.len > 0) try details.appendSlice(language_id);
+        var details: std.ArrayList(u8) = .empty;
+        defer details.deinit(allocator);
+        if (language_id.len > 0) try details.appendSlice(allocator, language_id);
         if (token_type) |kind| {
-            if (details.items.len > 0) try details.appendSlice(" · ");
-            try details.appendSlice(@tagName(kind));
+            if (details.items.len > 0) try details.appendSlice(allocator, " · ");
+            try details.appendSlice(allocator, @tagName(kind));
         }
         const value = try std.fmt.allocPrint(allocator, "**`{s}`**\n\n{s}", .{ word.word.items, details.items });
         const contents = try allocator.alloc(IMarkdownString, 1);

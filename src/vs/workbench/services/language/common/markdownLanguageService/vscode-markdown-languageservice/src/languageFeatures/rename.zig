@@ -577,11 +577,11 @@ fn applySingleEdit(
 ) ![]const u8 {
     const start = document.offsetAt(range.start);
     const end = document.offsetAt(range.end);
-    var out = std.array_list.Managed(u8).init(allocator);
-    try out.appendSlice(document.text[0..start]);
-    try out.appendSlice(new_text);
-    try out.appendSlice(document.text[end..]);
-    return out.toOwnedSlice();
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(allocator, document.text[0..start]);
+    try out.appendSlice(allocator, new_text);
+    try out.appendSlice(allocator, document.text[end..]);
+    return out.toOwnedSlice(allocator);
 }
 
 /// Node `path.posix.relative` returns an empty string for equal paths, while

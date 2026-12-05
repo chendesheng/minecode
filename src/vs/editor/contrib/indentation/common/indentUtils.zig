@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/contrib/indentation/common/indentUtils.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 pub fn getSpaceCnt(text: []const u8, tab_size: usize) usize {
     var spaces_cnt: usize = 0;
@@ -17,16 +16,16 @@ pub fn getSpaceCnt(text: []const u8, tab_size: usize) usize {
 
 pub fn generateIndent(allocator: Allocator, spaces_cnt_: usize, tab_size: usize, insert_spaces: bool) ![]u8 {
     var spaces_cnt = spaces_cnt_;
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     if (!insert_spaces) {
         const tabs_cnt = spaces_cnt / tab_size;
         spaces_cnt = spaces_cnt % tab_size;
-        for (0..tabs_cnt) |_| try result.append('\t');
+        for (0..tabs_cnt) |_| try result.append(allocator, '\t');
     }
-    try result.appendNTimes(' ', spaces_cnt);
-    return try result.toOwnedSlice();
+    try result.appendNTimes(allocator, ' ', spaces_cnt);
+    return try result.toOwnedSlice(allocator);
 }
 
 test "indentUtils: counts and generates indentation" {

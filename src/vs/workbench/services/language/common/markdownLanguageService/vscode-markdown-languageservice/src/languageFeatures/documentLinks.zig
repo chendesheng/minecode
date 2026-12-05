@@ -179,19 +179,19 @@ fn createHref(context: *Context, link: []const u8) !?LinkHref {
 
 fn unescapeAngleBracketHref(allocator: Allocator, text: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, text, '\\') == null) return text;
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '\\' and index + 1 < text.len and (text[index + 1] == '<' or text[index + 1] == '>')) {
-            try out.append(text[index + 1]);
+            try out.append(allocator, text[index + 1]);
             index += 2;
             continue;
         }
-        try out.append(text[index]);
+        try out.append(allocator, text[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 /// Upstream `/^[a-z\-][a-z\-]+:/i`.

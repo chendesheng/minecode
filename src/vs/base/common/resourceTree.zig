@@ -146,10 +146,10 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
             const relative = try self.relativePath(path);
             defer self.allocator.free(relative);
 
-            var segments = std.array_list.Managed([]const u8).init(self.allocator);
-            defer segments.deinit();
+            var segments: std.ArrayList([]const u8) = .empty;
+            defer segments.deinit(self.allocator);
             var iterator = SegmentIterator{ .path = relative };
-            while (iterator.next()) |name| try segments.append(name);
+            while (iterator.next()) |name| try segments.append(self.allocator, name);
             if (segments.items.len == 0) return null;
 
             var node = self.root;

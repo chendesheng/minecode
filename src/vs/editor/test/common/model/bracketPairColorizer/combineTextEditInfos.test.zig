@@ -33,26 +33,26 @@ fn randomEditInfo(allocator: Allocator, model: *@import("../../../../common/mode
 }
 
 fn editText(allocator: Allocator, edit: TextEditInfo) ![]u8 {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var i: usize = 0;
-    while (i < tree.lengthLineCount(edit.newLength)) : (i += 1) try text.appendSlice("LLL\n");
+    while (i < tree.lengthLineCount(edit.newLength)) : (i += 1) try text.appendSlice(allocator, "LLL\n");
     i = 0;
-    while (i < tree.lengthColumnCount(edit.newLength)) : (i += 1) try text.append('C');
-    return text.toOwnedSlice();
+    while (i < tree.lengthColumnCount(edit.newLength)) : (i += 1) try text.append(allocator, 'C');
+    return text.toOwnedSlice(allocator);
 }
 
 fn applyInfos(allocator: Allocator, model: *@import("../../../../common/model/textModel.zig").TextModel, edits: []const TextEditInfo) !void {
     var ops = ArrayList(IdentifiedSingleEditOperation).init(allocator);
     defer ops.deinit();
-    var texts = ArrayList([]u8).init(allocator);
+    var texts: std.ArrayList([]u8) = .empty;
     defer {
         for (texts.items) |text| allocator.free(text);
-        texts.deinit();
+        texts.deinit(allocator);
     }
     for (edits) |edit| {
         const text = try editText(allocator, edit);
-        try texts.append(text);
+        try texts.append(allocator, text);
         try ops.append(IdentifiedSingleEditOperation.init(
             Range.fromPositions(
                 tree.lengthToPosition(edit.startOffset),

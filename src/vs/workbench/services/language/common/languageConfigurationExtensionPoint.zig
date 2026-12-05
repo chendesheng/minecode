@@ -137,11 +137,11 @@ fn parseAutoClosingPairs(arena: Allocator, items: []const std.json.Value) ![]IAu
         var not_in: ?[]const []const u8 = null;
         if (item.object.get("notIn")) |value| {
             if (value == .array) {
-                var list = std.array_list.Managed([]const u8).init(arena);
+                var list: std.ArrayList([]const u8) = .empty;
                 for (value.array.items) |entry| {
-                    if (entry == .string) try list.append(try arena.dupe(u8, entry.string));
+                    if (entry == .string) try list.append(arena, try arena.dupe(u8, entry.string));
                 }
-                not_in = try list.toOwnedSlice();
+                not_in = try list.toOwnedSlice(arena);
             }
         }
         try result.append(.{ .open = try arena.dupe(u8, open), .close = try arena.dupe(u8, close), .notIn = not_in });

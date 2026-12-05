@@ -524,7 +524,7 @@ fn collectTableCells(context: *SmartSelectContext, line: usize, text: []const u8
 }
 
 fn findTablePipeOffsets(arena: Allocator, text: []const u8) ParseError![]usize {
-    var pipes = std.array_list.Managed(usize).init(arena);
+    var pipes: std.ArrayList(usize) = .empty;
     var index: usize = 0;
     var backticks: usize = 0;
     while (index < text.len) {
@@ -544,11 +544,11 @@ fn findTablePipeOffsets(arena: Allocator, text: []const u8) ParseError![]usize {
             continue;
         }
         if (text[index] == '|' and backticks == 0) {
-            try pipes.append(index);
+            try pipes.append(arena, index);
         }
         index += 1;
     }
-    return pipes.toOwnedSlice();
+    return pipes.toOwnedSlice(arena);
 }
 
 fn collectRowInlineSpans(context: *SmartSelectContext, line: usize, text: []const u8) ParseError!void {

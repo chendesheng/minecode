@@ -115,13 +115,13 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
             try new_definitions.append(allocator, definition);
         }
 
-        var def_block = std.array_list.Managed(u8).init(allocator);
-        defer def_block.deinit();
+        var def_block: std.ArrayList(u8) = .empty;
+        defer def_block.deinit(allocator);
         for (new_definitions.items, 0..) |definition, index| {
-            if (index > 0) try def_block.append('\n');
+            if (index > 0) try def_block.append(allocator, '\n');
             // Preserve the original definition line verbatim (including titles
             // and `<...>` angle brackets), matching upstream `doc.getText(def.source.range)`.
-            try def_block.appendSlice(doc.getText(definition.source.range));
+            try def_block.appendSlice(allocator, doc.getText(definition.source.range));
         }
 
         if (existing_def_block) |block| {
@@ -290,11 +290,11 @@ fn getLastNonWhitespaceLine(
 }
 
 fn buildEditText(allocator: Allocator, prefix: []const u8, body: []const u8) ![]u8 {
-    var text = std.array_list.Managed(u8).init(allocator);
-    errdefer text.deinit();
-    try text.appendSlice(prefix);
-    try text.appendSlice(body);
-    return text.toOwnedSlice();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    try text.appendSlice(allocator, prefix);
+    try text.appendSlice(allocator, body);
+    return text.toOwnedSlice(allocator);
 }
 
 /// Upstream `.filter(link => links.links.some(link => link.kind === Link &&

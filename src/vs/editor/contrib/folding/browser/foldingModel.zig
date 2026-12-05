@@ -201,17 +201,17 @@ pub const FoldingModel = struct {
 
     /// Port of `toggleCollapseState(foldingModel, levels, lineNumbers)`.
     pub fn toggleCollapseStateLevels(self: *FoldingModel, levels: usize, line_numbers: []const usize) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (line_numbers) |line| {
             const region = self.getRegionAtLine(line) orelse continue;
             const collapse = !region.isCollapsed;
-            try indexes.append(region.regionIndex);
+            try indexes.append(self.allocator, region.regionIndex);
             if (levels > 1) {
                 const inside = try self.getRegionsInside(region, levels - 1);
                 defer self.allocator.free(inside);
                 for (inside) |child| {
-                    if (child.isCollapsed != collapse) try indexes.append(child.regionIndex);
+                    if (child.isCollapsed != collapse) try indexes.append(self.allocator, child.regionIndex);
                 }
             }
         }
@@ -226,16 +226,16 @@ pub const FoldingModel = struct {
         levels: usize,
         line_numbers: []const usize,
     ) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (line_numbers) |line| {
             const region = self.getRegionAtLine(line) orelse continue;
-            if (region.isCollapsed != collapse) try indexes.append(region.regionIndex);
+            if (region.isCollapsed != collapse) try indexes.append(self.allocator, region.regionIndex);
             if (levels > 1) {
                 const inside = try self.getRegionsInside(region, levels - 1);
                 defer self.allocator.free(inside);
                 for (inside) |child| {
-                    if (child.isCollapsed != collapse) try indexes.append(child.regionIndex);
+                    if (child.isCollapsed != collapse) try indexes.append(self.allocator, child.regionIndex);
                 }
             }
         }
@@ -250,14 +250,14 @@ pub const FoldingModel = struct {
         levels: usize,
         line_numbers: []const usize,
     ) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (line_numbers) |line| {
             const regions = try self.getAllRegionsAtLine(line);
             defer self.allocator.free(regions);
             for (regions, 0..) |region, level| {
                 if (level + 1 > levels) break;
-                if (region.isCollapsed != collapse) try indexes.append(region.regionIndex);
+                if (region.isCollapsed != collapse) try indexes.append(self.allocator, region.regionIndex);
             }
         }
         self.setCollapsed(indexes.items, collapse);
@@ -266,14 +266,14 @@ pub const FoldingModel = struct {
     /// Port of `setCollapseStateUp`: toggle the innermost matching region at
     /// each line, falling back to the first matching parent.
     pub fn setCollapseStateUp(self: *FoldingModel, collapse: bool, line_numbers: []const usize) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (line_numbers) |line| {
             const regions = try self.getAllRegionsAtLine(line);
             defer self.allocator.free(regions);
             for (regions) |region| {
                 if (region.isCollapsed != collapse) {
-                    try indexes.append(region.regionIndex);
+                    try indexes.append(self.allocator, region.regionIndex);
                     break;
                 }
             }
@@ -426,8 +426,8 @@ pub const FoldingModel = struct {
 
     /// Fold exactly the requested depth, excluding regions containing selected lines.
     pub fn setCollapseStateAtLevel(self: *FoldingModel, level: usize, collapse: bool, blocked_lines: []const usize) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         region_loop: for (0..self.length()) |index| {
             const region = self.getRegion(index) orelse continue;
             if (region.isCollapsed == collapse) continue;
@@ -438,7 +438,7 @@ pub const FoldingModel = struct {
                 depth += 1;
                 parent = (self.getRegion(p) orelse break).parentIndex;
             }
-            if (depth == level) try indexes.append(index);
+            if (depth == level) try indexes.append(self.allocator, index);
         }
         self.setCollapsed(indexes.items, collapse);
     }
@@ -448,15 +448,15 @@ pub const FoldingModel = struct {
         var blocked = ArrayList(FoldingRegion).init(self.allocator);
         defer blocked.deinit();
         for (blocked_lines) |line| if (self.getRegionAtLine(line)) |region| try blocked.append(region);
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         region_loop: for (0..self.length()) |index| {
             const region = self.getRegion(index) orelse continue;
             if (region.isCollapsed == collapse) continue;
             for (blocked.items) |other| {
                 if (region.containedBy(other) or other.containedBy(region)) continue :region_loop;
             }
-            try indexes.append(index);
+            try indexes.append(self.allocator, index);
         }
         self.setCollapsed(indexes.items, collapse);
     }
@@ -507,21 +507,21 @@ pub const FoldingModel = struct {
     }
 
     pub fn setCollapseStateForType(self: *FoldingModel, kind: []const u8, collapse: bool) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (0..self.length()) |index| {
             const region = self.getRegion(index) orelse continue;
-            if (region.isCollapsed != collapse and std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(index);
+            if (region.isCollapsed != collapse and std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(self.allocator, index);
         }
         self.setCollapsed(indexes.items, collapse);
     }
 
     pub fn toggleCollapseStateForType(self: *FoldingModel, kind: []const u8) !void {
-        var indexes = ArrayList(usize).init(self.allocator);
-        defer indexes.deinit();
+        var indexes: std.ArrayList(usize) = .empty;
+        defer indexes.deinit(self.allocator);
         for (0..self.length()) |index| {
             const region = self.getRegion(index) orelse continue;
-            if (std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(index);
+            if (std.mem.eql(u8, region.type orelse "", kind)) try indexes.append(self.allocator, index);
         }
         self.toggleCollapseState(indexes.items);
     }

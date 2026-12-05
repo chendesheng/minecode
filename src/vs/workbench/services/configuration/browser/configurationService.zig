@@ -847,23 +847,23 @@ pub const ConfigurationService = struct {
     }
 
     pub fn settingsFilePaths(self: *const ConfigurationService, allocator: Allocator) ![]const []u8 {
-        var paths = std.array_list.Managed([]u8).init(allocator);
+        var paths: std.ArrayList([]u8) = .empty;
         errdefer {
             for (paths.items) |path| allocator.free(path);
-            paths.deinit();
+            paths.deinit(allocator);
         }
 
         for (self.user_settings_paths) |path| {
-            try paths.append(try allocator.dupe(u8, path));
+            try paths.append(allocator, try allocator.dupe(u8, path));
         }
         if (self.workspace.getWorkspace().configuration) |path| {
-            try paths.append(try allocator.dupe(u8, path));
+            try paths.append(allocator, try allocator.dupe(u8, path));
         }
         for (self.workspace.getWorkspace().folders.items) |folder| {
             const path = try std.fs.path.join(allocator, &.{ folder.resource, ".vscode", "settings.json" });
-            try paths.append(path);
+            try paths.append(allocator, path);
         }
-        return try paths.toOwnedSlice();
+        return try paths.toOwnedSlice(allocator);
     }
 
     pub fn freeSettingsFilePaths(self: *const ConfigurationService, allocator: Allocator, paths: []const []u8) void {

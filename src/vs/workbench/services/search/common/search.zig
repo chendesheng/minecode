@@ -589,8 +589,8 @@ pub const TextSearchMatch = struct {
             const chars = preview_options.?.chars_per_line;
             const leading_chars = chars / 5;
 
-            var preview = std.array_list.Managed(u8).init(allocator);
-            defer preview.deinit();
+            var preview: std.ArrayList(u8) = .empty;
+            defer preview.deinit(allocator);
             var locations = std.array_list.Managed(RangeLocation).init(allocator);
             defer locations.deinit();
 
@@ -602,15 +602,15 @@ pub const TextSearchMatch = struct {
                 if (preview_start > last_end + leading_chars + SEARCH_ELIDED_MIN_LEN) {
                     var number_buffer: [32]u8 = undefined;
                     const number = std.fmt.bufPrint(&number_buffer, "{d}", .{preview_start - last_end}) catch "0";
-                    try preview.appendSlice(SEARCH_ELIDED_PREFIX);
-                    try preview.appendSlice(number);
-                    try preview.appendSlice(SEARCH_ELIDED_SUFFIX);
+                    try preview.appendSlice(allocator, SEARCH_ELIDED_PREFIX);
+                    try preview.appendSlice(allocator, number);
+                    try preview.appendSlice(allocator, SEARCH_ELIDED_SUFFIX);
                     const elision_len = SEARCH_ELIDED_PREFIX.len + number.len + SEARCH_ELIDED_SUFFIX.len;
                     shift += @as(isize, @intCast(preview_start)) - @as(isize, @intCast(last_end + elision_len));
-                    if (preview_start <= line.len) try preview.appendSlice(line[preview_start..preview_end]);
+                    if (preview_start <= line.len) try preview.appendSlice(allocator, line[preview_start..preview_end]);
                 } else {
                     if (last_end <= line.len and last_end <= preview_end) {
-                        try preview.appendSlice(line[last_end..preview_end]);
+                        try preview.appendSlice(allocator, line[last_end..preview_end]);
                     }
                 }
                 last_end = preview_end;
@@ -627,7 +627,7 @@ pub const TextSearchMatch = struct {
 
             return .{
                 .allocator = allocator,
-                .preview_text = try preview.toOwnedSlice(),
+                .preview_text = try preview.toOwnedSlice(allocator),
                 .range_locations = try locations.toOwnedSlice(),
             };
         }
@@ -856,14 +856,14 @@ pub fn mergeExcludeEntries(allocator: Allocator, global: []const glob.ExcludeEnt
 pub fn resolveExcludePatternsForProvider(allocator: Allocator, global: []const glob.ExcludeEntry, folder: []const glob.ExcludeEntry) ![][]const u8 {
     const merged = try mergeExcludeEntries(allocator, global, folder);
     defer allocator.free(merged);
-    var patterns = std.array_list.Managed([]const u8).init(allocator);
-    errdefer patterns.deinit();
+    var patterns: std.ArrayList([]const u8) = .empty;
+    errdefer patterns.deinit(allocator);
     for (merged) |entry| {
         if (!entry.enabled or entry.when != null) continue;
         if (glob.isExcludeException(entry.pattern)) continue;
-        try patterns.append(entry.pattern);
+        try patterns.append(allocator, entry.pattern);
     }
-    return patterns.toOwnedSlice();
+    return patterns.toOwnedSlice(allocator);
 }
 
 /// Enabled `!`-prefixed exceptions for a provider, without the `!`.

@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/common/core/misc/indentation.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const CursorColumns = @import("../cursorColumns.zig").CursorColumns;
 
 fn normalizeIndentationFromWhitespace(allocator: Allocator, text: []const u8, indent_size: usize, insert_spaces: bool) ![]const u8 {
@@ -14,15 +13,15 @@ fn normalizeIndentationFromWhitespace(allocator: Allocator, text: []const u8, in
         }
     }
 
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
     if (!insert_spaces) {
         const tabs_count = spaces_count / indent_size;
         spaces_count = spaces_count % indent_size;
-        for (0..tabs_count) |_| try result.append('\t');
+        for (0..tabs_count) |_| try result.append(allocator, '\t');
     }
-    try result.appendNTimes(' ', spaces_count);
-    return try result.toOwnedSlice();
+    try result.appendNTimes(allocator, ' ', spaces_count);
+    return try result.toOwnedSlice(allocator);
 }
 
 /// Normalize the leading whitespace of `text` to the configured indentation.
@@ -38,11 +37,11 @@ pub fn normalizeIndentation(allocator: Allocator, text: []const u8, indent_size:
     const leading = try normalizeIndentationFromWhitespace(allocator, text[0..first_non_whitespace], indent_size, insert_spaces);
     defer allocator.free(leading);
 
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
-    try result.appendSlice(leading);
-    try result.appendSlice(text[first_non_whitespace..]);
-    return try result.toOwnedSlice();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
+    try result.appendSlice(allocator, leading);
+    try result.appendSlice(allocator, text[first_non_whitespace..]);
+    return try result.toOwnedSlice(allocator);
 }
 
 test "indentation: normalize tabs and spaces" {

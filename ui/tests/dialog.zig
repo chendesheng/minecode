@@ -170,16 +170,16 @@ test "Dialog: mouse press and release activate a button" {
 }
 
 fn allRows(allocator: Allocator, grid: *const CellGrid) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var row: usize = 0;
     while (row < grid.rows) : (row += 1) {
         const text = try grid.rowText(allocator, row);
         defer allocator.free(text);
-        try out.appendSlice(text);
-        try out.append('\n');
+        try out.appendSlice(allocator, text);
+        try out.append(allocator, '\n');
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "Dialog: compact layout keeps the focused choice visible with many buttons" {

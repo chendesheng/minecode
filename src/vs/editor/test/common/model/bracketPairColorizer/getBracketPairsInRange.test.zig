@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const TestModel = @import("../../port/testSupport.zig").TestModel;
 const TokenizationRegistry = @import("../../../../common/tokenizationRegistry.zig").TokenizationRegistry;
 const ITokenizationSupport = @import("../../../../common/languages.zig").ITokenizationSupport;
@@ -52,8 +51,8 @@ const Annotated = struct {
 };
 
 fn parseAnnotated(allocator: Allocator, src: []const u8) !Annotated {
-    var text = ArrayList(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var first: ?usize = null;
     var second: ?usize = null;
     var i: usize = 0;
@@ -70,10 +69,10 @@ fn parseAnnotated(allocator: Allocator, src: []const u8) !Annotated {
                 continue;
             }
         }
-        try text.append(src[i]);
+        try text.append(allocator, src[i]);
         i += 1;
     }
-    const owned = try text.toOwnedSlice();
+    const owned = try text.toOwnedSlice(allocator);
     return .{ .text = owned, .first = first orelse 0, .second = second orelse owned.len };
 }
 

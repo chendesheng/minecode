@@ -1178,10 +1178,10 @@ pub const CopyPasteController = struct {
 
         const handle = generateUuid(self.io, self.allocator) catch return;
         defer self.allocator.free(handle);
-        var copy_mime_types = std.array_list.Managed([]const u8).init(self.allocator);
-        defer copy_mime_types.deinit();
+        var copy_mime_types: std.ArrayList([]const u8) = .empty;
+        defer copy_mime_types.deinit(self.allocator);
         for (providers.items) |provider| {
-            for (provider.copy_mime_types) |copy_mime| copy_mime_types.append(copy_mime) catch {};
+            for (provider.copy_mime_types) |copy_mime| copy_mime_types.append(self.allocator, copy_mime) catch {};
         }
         self.setCopyMetadata(default_payload, handle, copy_mime_types.items);
 
@@ -1325,15 +1325,15 @@ pub const CopyPasteController = struct {
         const metadata = self.fetchCopyMetadata(metadata_raw, event.metadata, arena.allocator());
         const preferred = self.paste_as_action_context;
 
-        var potential = std.array_list.Managed([]const u8).init(arena.allocator());
+        var potential: std.ArrayList([]const u8) = .empty;
         var iterator = transfer.entries();
-        while (iterator.next()) |entry| potential.append(entry.mime) catch {};
+        while (iterator.next()) |entry| potential.append(arena.allocator(), entry.mime) catch {};
         if (metadata) |value| {
             if (value.provider_copy_mime_types) |types| {
-                for (types) |mime_type| potential.append(mime_type) catch {};
+                for (types) |mime_type| potential.append(arena.allocator(), mime_type) catch {};
             }
         }
-        potential.append(mime.Mimes.uriList) catch {};
+        potential.append(arena.allocator(), mime.Mimes.uriList) catch {};
 
         var all_providers = std.array_list.Managed(languages.DocumentPasteEditProvider).init(arena.allocator());
         const ordered = self.language_features.document_paste_edit_provider.ordered(self.allocator, model, false) catch return;
@@ -1413,11 +1413,11 @@ pub const CopyPasteController = struct {
             .only => |kind| kind.value,
             .preferences => |preferences| blk: {
                 if (preferences.len == 0) break :blk "empty";
-                var buffer = std.array_list.Managed(u8).init(self.allocator);
-                defer buffer.deinit();
+                var buffer: std.ArrayList(u8) = .empty;
+                defer buffer.deinit(self.allocator);
                 for (preferences, 0..) |kind, index| {
-                    if (index > 0) buffer.appendSlice(", ") catch {};
-                    buffer.appendSlice(kind.value) catch {};
+                    if (index > 0) buffer.appendSlice(self.allocator, ", ") catch {};
+                    buffer.appendSlice(self.allocator, kind.value) catch {};
                 }
                 break :blk buffer.items;
             },

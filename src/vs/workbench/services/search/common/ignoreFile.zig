@@ -98,18 +98,18 @@ pub const IgnoreFile = struct {
         defer self.allocator.free(normalized);
         try validatePath(normalized);
 
-        var segments = std.array_list.Managed([]const u8).init(self.allocator);
-        defer segments.deinit();
+        var segments: std.ArrayList([]const u8) = .empty;
+        defer segments.deinit(self.allocator);
         var iterator = std.mem.splitScalar(u8, normalized, '/');
         while (iterator.next()) |segment| {
-            if (segment.len > 0) try segments.append(segment);
+            if (segment.len > 0) try segments.append(self.allocator, segment);
         }
 
-        var walking_path = std.array_list.Managed(u8).init(self.allocator);
-        defer walking_path.deinit();
+        var walking_path: std.ArrayList(u8) = .empty;
+        defer walking_path.deinit(self.allocator);
         for (segments.items, 0..) |segment, index| {
-            try walking_path.append('/');
-            try walking_path.appendSlice(segment);
+            try walking_path.append(self.allocator, '/');
+            try walking_path.appendSlice(self.allocator, segment);
             const is_last = index + 1 == segments.items.len;
             const included = try self.isPathIncludedInTraversal(
                 walking_path.items,
@@ -155,36 +155,36 @@ pub const IgnoreFile = struct {
         }
         const arena = self.arena.allocator();
 
-        var content_lines = std.array_list.Managed([]const u8).init(arena);
+        var content_lines: std.ArrayList([]const u8) = .empty;
         var iterator = std.mem.splitScalar(u8, contents, '\n');
         while (iterator.next()) |raw_line| {
             const line = std.mem.trim(u8, raw_line, " \t\r\n");
             if (line.len == 0 or line[0] == '#') continue;
-            try content_lines.append(line);
+            try content_lines.append(arena, line);
         }
 
         // Lines that end with `/` only apply to directories. Upstream splits
         // the lines with `includes('!')`, so a `!` anywhere in a line marks it
         // as a negation.
-        var file_ignored_lines = std.array_list.Managed([]const u8).init(arena);
-        var file_included_lines = std.array_list.Managed([]const u8).init(arena);
-        var dir_ignored_lines = std.array_list.Managed([]const u8).init(arena);
-        var dir_included_lines = std.array_list.Managed([]const u8).init(arena);
+        var file_ignored_lines: std.ArrayList([]const u8) = .empty;
+        var file_included_lines: std.ArrayList([]const u8) = .empty;
+        var dir_ignored_lines: std.ArrayList([]const u8) = .empty;
+        var dir_included_lines: std.ArrayList([]const u8) = .empty;
 
         for (content_lines.items) |line| {
             const dir_only = std.mem.endsWith(u8, line, "/");
             if (std.mem.indexOfScalar(u8, line, '!') == null) {
-                if (!dir_only) try file_ignored_lines.append(line);
-                try dir_ignored_lines.append(line);
+                if (!dir_only) try file_ignored_lines.append(arena, line);
+                try dir_ignored_lines.append(arena, line);
             } else {
                 // Upstream's `line.replace(/!/g, '')`.
-                var stripped = std.array_list.Managed(u8).init(arena);
+                var stripped: std.ArrayList(u8) = .empty;
                 for (line) |ch| {
-                    if (ch != '!') try stripped.append(ch);
+                    if (ch != '!') try stripped.append(arena, ch);
                 }
-                const pattern = try stripped.toOwnedSlice();
-                if (!dir_only) try file_included_lines.append(pattern);
-                try dir_included_lines.append(pattern);
+                const pattern = try stripped.toOwnedSlice(arena);
+                if (!dir_only) try file_included_lines.append(arena, pattern);
+                try dir_included_lines.append(arena, pattern);
             }
         }
 
@@ -200,9 +200,9 @@ pub const IgnoreFile = struct {
         trim_for_exclusions: bool,
     ) !glob.Expression {
         const arena = self.arena.allocator();
-        var patterns = std.array_list.Managed([]const u8).init(arena);
+        var patterns: std.ArrayList([]const u8) = .empty;
         for (lines) |line| {
-            try patterns.append(try self.lineToGlob(arena, line));
+            try patterns.append(arena, try self.lineToGlob(arena, line));
         }
         return glob.Expression.init(arena, patterns.items, .{
             .trim_for_exclusions = trim_for_exclusions,

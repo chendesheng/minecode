@@ -31,19 +31,19 @@ fn assertMatches(
     const matches = try filters.createScorerMatches(allocator, score_value);
     defer allocator.free(matches);
 
-    var actual = std.array_list.Managed(u8).init(allocator);
-    defer actual.deinit();
+    var actual: std.ArrayList(u8) = .empty;
+    defer actual.deinit(allocator);
     var position: usize = 0;
     for (matches) |match| {
-        try actual.appendSlice(word[position..match.start]);
+        try actual.appendSlice(allocator, word[position..match.start]);
         var index = match.start;
         while (index < match.end) : (index += 1) {
-            try actual.append('^');
-            try actual.append(word[index]);
+            try actual.append(allocator, '^');
+            try actual.append(allocator, word[index]);
         }
         position = match.end;
     }
-    try actual.appendSlice(word[position..]);
+    try actual.appendSlice(allocator, word[position..]);
     try std.testing.expectEqualStrings(decorated_word.?, actual.items);
 }
 
@@ -388,19 +388,19 @@ test "anyScore should not require a strong first match" {
             defer value.deinit(alloc);
             const matches = try filters.createScorerMatches(alloc, value);
             defer alloc.free(matches);
-            var actual = std.array_list.Managed(u8).init(alloc);
-            defer actual.deinit();
+            var actual: std.ArrayList(u8) = .empty;
+            defer actual.deinit(alloc);
             var position: usize = 0;
             for (matches) |match| {
-                try actual.appendSlice(target[position..match.start]);
+                try actual.appendSlice(alloc, target[position..match.start]);
                 var index = match.start;
                 while (index < match.end) : (index += 1) {
-                    try actual.append('^');
-                    try actual.append(target[index]);
+                    try actual.append(alloc, '^');
+                    try actual.append(alloc, target[index]);
                 }
                 position = match.end;
             }
-            try actual.appendSlice(target[position..]);
+            try actual.appendSlice(alloc, target[position..]);
             try std.testing.expectEqualStrings(expected, actual.items);
         }
     };
@@ -466,19 +466,19 @@ fn assertGraceful(
     const matches = try filters.createScorerMatches(allocator, score_value);
     defer allocator.free(matches);
 
-    var actual = std.array_list.Managed(u8).init(allocator);
-    defer actual.deinit();
+    var actual: std.ArrayList(u8) = .empty;
+    defer actual.deinit(allocator);
     var position: usize = 0;
     for (matches) |match| {
-        try actual.appendSlice(word[position..match.start]);
+        try actual.appendSlice(allocator, word[position..match.start]);
         var index = match.start;
         while (index < match.end) : (index += 1) {
-            try actual.append('^');
-            try actual.append(word[index]);
+            try actual.append(allocator, '^');
+            try actual.append(allocator, word[index]);
         }
         position = match.end;
     }
-    try actual.appendSlice(word[position..]);
+    try actual.appendSlice(allocator, word[position..]);
     try std.testing.expectEqualStrings(decorated_word, actual.items);
 }
 
@@ -542,19 +542,19 @@ fn assertMatchesAt(
     const matches = try filters.createScorerMatches(allocator, score_value);
     defer allocator.free(matches);
 
-    var actual = std.array_list.Managed(u8).init(allocator);
-    defer actual.deinit();
+    var actual: std.ArrayList(u8) = .empty;
+    defer actual.deinit(allocator);
     var position: usize = 0;
     for (matches) |match| {
-        try actual.appendSlice(word[position..match.start]);
+        try actual.appendSlice(allocator, word[position..match.start]);
         var index = match.start;
         while (index < match.end) : (index += 1) {
-            try actual.append('^');
-            try actual.append(word[index]);
+            try actual.append(allocator, '^');
+            try actual.append(allocator, word[index]);
         }
         position = match.end;
     }
-    try actual.appendSlice(word[position..]);
+    try actual.appendSlice(allocator, word[position..]);
     try std.testing.expectEqualStrings(decorated_word.?, actual.items);
 }
 
@@ -609,19 +609,19 @@ fn assertAnyScore(allocator: std.mem.Allocator, pattern: []const u8, word: []con
     defer value.deinit(allocator);
     const matches = try filters.createScorerMatches(allocator, value);
     defer allocator.free(matches);
-    var actual = std.array_list.Managed(u8).init(allocator);
-    defer actual.deinit();
+    var actual: std.ArrayList(u8) = .empty;
+    defer actual.deinit(allocator);
     var position: usize = 0;
     for (matches) |match| {
-        try actual.appendSlice(word[position..match.start]);
+        try actual.appendSlice(allocator, word[position..match.start]);
         var index = match.start;
         while (index < match.end) : (index += 1) {
-            try actual.append('^');
-            try actual.append(word[index]);
+            try actual.append(allocator, '^');
+            try actual.append(allocator, word[index]);
         }
         position = match.end;
     }
-    try actual.appendSlice(word[position..]);
+    try actual.appendSlice(allocator, word[position..]);
     try std.testing.expectEqualStrings(decorated_word, actual.items);
 }
 

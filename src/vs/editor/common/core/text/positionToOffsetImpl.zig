@@ -130,26 +130,26 @@ pub const PositionOffsetTransformer = struct {
     }
 
     fn computeLineOffsets(self: *PositionOffsetTransformer) !void {
-        var line_start_offsets = std.array_list.Managed(usize).init(self.allocator);
-        errdefer line_start_offsets.deinit();
-        var line_end_offsets = std.array_list.Managed(usize).init(self.allocator);
-        errdefer line_end_offsets.deinit();
+        var line_start_offsets: std.ArrayList(usize) = .empty;
+        errdefer line_start_offsets.deinit(self.allocator);
+        var line_end_offsets: std.ArrayList(usize) = .empty;
+        errdefer line_end_offsets.deinit(self.allocator);
 
-        try line_start_offsets.append(0);
+        try line_start_offsets.append(self.allocator, 0);
         for (self.text, 0..) |character, i| {
             if (character == '\n') {
-                try line_start_offsets.append(i + 1);
+                try line_start_offsets.append(self.allocator, i + 1);
                 if (i > 0 and self.text[i - 1] == '\r') {
-                    try line_end_offsets.append(i - 1);
+                    try line_end_offsets.append(self.allocator, i - 1);
                 } else {
-                    try line_end_offsets.append(i);
+                    try line_end_offsets.append(self.allocator, i);
                 }
             }
         }
-        try line_end_offsets.append(self.text.len);
+        try line_end_offsets.append(self.allocator, self.text.len);
 
-        self.line_start_offset_by_line_idx = try line_start_offsets.toOwnedSlice();
-        self.line_end_offset_by_line_idx = try line_end_offsets.toOwnedSlice();
+        self.line_start_offset_by_line_idx = try line_start_offsets.toOwnedSlice(self.allocator);
+        self.line_end_offset_by_line_idx = try line_end_offsets.toOwnedSlice(self.allocator);
     }
 
     pub fn getOffset(self: *PositionOffsetTransformer, position: Position) usize {

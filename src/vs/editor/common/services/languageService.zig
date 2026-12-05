@@ -213,10 +213,10 @@ pub const LanguageService = struct {
     }
 
     pub fn getRegisteredLanguageIds(self: *LanguageService, allocator: Allocator) ![]const []const u8 {
-        var result = std.array_list.Managed([]const u8).init(allocator);
+        var result: std.ArrayList([]const u8) = .empty;
         var iterator = self.languages.keyIterator();
-        while (iterator.next()) |key| try result.append(key.*);
-        return result.toOwnedSlice();
+        while (iterator.next()) |key| try result.append(allocator, key.*);
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getLanguageName(self: *LanguageService, language_id: []const u8) ?[]const u8 {

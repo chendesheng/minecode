@@ -8,11 +8,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub fn joinLines(allocator: Allocator, parts: []const []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     for (parts, 0..) |part, index| {
-        if (index > 0) try out.append('\n');
-        try out.appendSlice(part);
+        if (index > 0) try out.append(allocator, '\n');
+        try out.appendSlice(allocator, part);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }

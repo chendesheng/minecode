@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
 const EditorAutoSurroundStrategy = @import("../config/editorOptions.zig").EditorAutoSurroundStrategy;
 const CursorConfiguration = @import("../cursorCommon.zig").CursorConfiguration;
@@ -40,8 +39,8 @@ pub const TypeOperations = struct {
 
 fn shiftUnshift(allocator: Allocator, config: *const CursorConfiguration, indentation: []const u8, column: usize, unshift: bool) ![]const u8 {
     const visible = CursorColumns.visibleColumnFromColumn(indentation, column, config.tabSize);
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     if (config.insertSpaces) {
         const desired = if (unshift)
@@ -49,16 +48,16 @@ fn shiftUnshift(allocator: Allocator, config: *const CursorConfiguration, indent
         else
             CursorColumns.nextIndentTabStop(visible, config.indentSize);
         const count = desired / config.indentSize;
-        for (0..count) |_| try result.appendNTimes(' ', config.indentSize);
+        for (0..count) |_| try result.appendNTimes(allocator, ' ', config.indentSize);
     } else {
         const desired = if (unshift)
             CursorColumns.prevRenderTabStop(visible, config.tabSize)
         else
             CursorColumns.nextRenderTabStop(visible, config.tabSize);
         const count = desired / config.tabSize;
-        for (0..count) |_| try result.append('\t');
+        for (0..count) |_| try result.append(allocator, '\t');
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 /// Normalize the leading whitespace of `str` to the configured indentation.

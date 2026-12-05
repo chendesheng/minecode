@@ -837,9 +837,9 @@ const ViewLineRenderingData = view_model.ViewLineRenderingData;
 const IViewLineTokens = line_tokens.IViewLineTokens;
 
 fn makeLineTokens(allocator: Allocator, codec: *LanguageIdCodec, content: []const u8) !line_tokens.LineTokens {
-    var owned_content = std.array_list.Managed(u8).init(allocator);
-    errdefer owned_content.deinit();
-    try owned_content.appendSlice(content);
+    var owned_content: std.ArrayList(u8) = .empty;
+    errdefer owned_content.deinit(allocator);
+    try owned_content.appendSlice(allocator, content);
     return line_tokens.LineTokens.createEmpty(allocator, owned_content, codec);
 }
 

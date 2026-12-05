@@ -52,23 +52,23 @@ pub fn parseGlob(
     raw_glob: []const u8,
     workspace_folders: []const URI,
 ) ![]const []const u8 {
-    var globs = std.array_list.Managed([]const u8).init(arena);
-    errdefer globs.deinit();
+    var globs: std.ArrayList([]const u8) = .empty;
+    errdefer globs.deinit(arena);
 
     if (std.mem.startsWith(u8, raw_glob, "/")) {
         for (workspace_folders) |folder| {
             const joined = try uri_mod.joinPath(arena, folder, raw_glob);
-            try globs.append(joined.path);
+            try globs.append(arena, joined.path);
         }
-        return globs.toOwnedSlice();
+        return globs.toOwnedSlice(arena);
     }
 
     if (!std.mem.startsWith(u8, raw_glob, "**")) {
-        try globs.append(try std.fmt.allocPrint(arena, "**/{s}", .{raw_glob}));
+        try globs.append(arena, try std.fmt.allocPrint(arena, "**/{s}", .{raw_glob}));
     } else {
-        try globs.append(try arena.dupe(u8, raw_glob));
+        try globs.append(arena, try arena.dupe(u8, raw_glob));
     }
-    return globs.toOwnedSlice();
+    return globs.toOwnedSlice(arena);
 }
 
 /// `vscode.workspace.getWorkspaceFolder(uri)?.uri`. The folder URI is

@@ -25,13 +25,13 @@ pub fn columnFor(ruler: IRulerOption, text_width: usize) ?usize {
 
 /// Filters configured rulers to visible 0-based cell columns.
 pub fn columns(allocator: std.mem.Allocator, rulers: []const IRulerOption, text_width: usize) ![]usize {
-    var result = std.array_list.Managed(usize).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(usize) = .empty;
+    errdefer result.deinit(allocator);
     for (rulers) |ruler| {
         const column = columnFor(ruler, text_width) orelse continue;
-        try result.append(column);
+        try result.append(allocator, column);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "rulers: filters and converts visible columns" {

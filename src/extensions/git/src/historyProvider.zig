@@ -434,14 +434,14 @@ pub const GitHistoryProvider = struct {
             return allocator.alloc(scm_history.ISCMHistoryItem, 0);
         }
 
-        var ref_names = std.array_list.Managed([]const u8).init(allocator);
-        defer ref_names.deinit();
+        var ref_names: std.ArrayList([]const u8) = .empty;
+        defer ref_names.deinit(allocator);
         var seen = std.StringHashMap(void).init(allocator);
         defer seen.deinit();
         for (options.history_item_refs) |name| {
             if (seen.contains(name)) continue;
             try seen.put(name, {});
-            try ref_names.append(name);
+            try ref_names.append(allocator, name);
         }
 
         var range: ?[]u8 = null;

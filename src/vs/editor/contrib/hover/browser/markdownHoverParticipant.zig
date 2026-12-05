@@ -742,19 +742,19 @@ fn repeat(allocator: Allocator, text: []const u8, count: usize) ![]const u8 {
 }
 
 fn accessibleText(allocator: Allocator, contents: []const markdown.Content) ![]const u8 {
-    var out = ArrayList(u8).init(allocator);
+    var out: std.ArrayList(u8) = .empty;
     for (contents, 0..) |content, content_index| {
-        if (content_index > 0) try out.append('\n');
+        if (content_index > 0) try out.append(allocator, '\n');
         for (content.lines) |line| {
             if (line.rule) {
-                try out.appendSlice("---");
+                try out.appendSlice(allocator, "---");
             } else {
-                for (line.spans) |span| try out.appendSlice(span.text);
+                for (line.spans) |span| try out.appendSlice(allocator, span.text);
             }
-            try out.append('\n');
+            try out.append(allocator, '\n');
         }
     }
-    return try out.toOwnedSlice();
+    return try out.toOwnedSlice(allocator);
 }
 
 fn isEmptyMarkdownString(value: []const u8) bool {

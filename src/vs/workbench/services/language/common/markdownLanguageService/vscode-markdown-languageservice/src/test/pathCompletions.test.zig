@@ -146,9 +146,9 @@ const ExpectedCompletion = struct {
 
 fn prepareContent(allocator: Allocator, contents: []const u8) !struct { text: []u8, position: Position } {
     const marker_index = std.mem.indexOf(u8, contents, cursor_marker) orelse return error.MissingCursor;
-    var text = std.array_list.Managed(u8).init(allocator);
-    try text.appendSlice(contents[0..marker_index]);
-    try text.appendSlice(contents[marker_index + cursor_marker.len ..]);
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, contents[0..marker_index]);
+    try text.appendSlice(allocator, contents[marker_index + cursor_marker.len ..]);
 
     var line: usize = 0;
     var line_start: usize = 0;
@@ -159,7 +159,7 @@ fn prepareContent(allocator: Allocator, contents: []const u8) !struct { text: []
         }
     }
     return .{
-        .text = try text.toOwnedSlice(),
+        .text = try text.toOwnedSlice(allocator),
         .position = .{ .line = line, .character = marker_index - line_start },
     };
 }

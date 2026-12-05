@@ -515,13 +515,13 @@ pub const TestingExplorerView = struct {
         _ = try parent.appendChild(row);
 
         const indent_width = (node.depth -| 1) * indent_cells;
-        var indent_text = std.array_list.Managed(u8).init(self.allocator);
-        defer indent_text.deinit();
+        var indent_text: std.ArrayList(u8) = .empty;
+        defer indent_text.deinit(self.allocator);
         for (0..indent_width) |cell| {
             if (render_indent_guides and cell % indent_cells == 0) {
-                try indent_text.appendSlice("│");
+                try indent_text.appendSlice(self.allocator, "│");
             } else {
-                try indent_text.append(' ');
+                try indent_text.append(self.allocator, ' ');
             }
         }
         const indent = try doc.createElement(.span);
@@ -602,8 +602,8 @@ pub const TestingExplorerView = struct {
     /// Test labels are single-line text; the previous cell renderer mapped
     /// line breaks and tabs to a space before writing cells.
     fn setRowText(self: *TestingExplorerView, node: *ui.Node, text: []const u8) !void {
-        var value = std.array_list.Managed(u8).init(self.allocator);
-        defer value.deinit();
+        var value: std.ArrayList(u8) = .empty;
+        defer value.deinit(self.allocator);
         var index: usize = 0;
         while (index < text.len) {
             const decoded = ui.dom.decodeAt(text, index);
@@ -615,7 +615,7 @@ pub const TestingExplorerView = struct {
             };
             var buffer: [4]u8 = undefined;
             const length = std.unicode.utf8Encode(cp, &buffer) catch continue;
-            try value.appendSlice(buffer[0..length]);
+            try value.appendSlice(self.allocator, buffer[0..length]);
         }
         try node.setTextContent(value.items);
     }

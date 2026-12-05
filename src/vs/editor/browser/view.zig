@@ -552,9 +552,9 @@ const Fixture = struct {
         self.allocator = allocator;
         self.codec = try LanguageIdCodec.init(allocator);
         errdefer self.codec.deinit();
-        var owned_content = std.array_list.Managed(u8).init(allocator);
-        errdefer owned_content.deinit();
-        try owned_content.appendSlice(content);
+        var owned_content: std.ArrayList(u8) = .empty;
+        errdefer owned_content.deinit(allocator);
+        try owned_content.appendSlice(allocator, content);
         self.tokens = try line_tokens.LineTokens.createEmpty(allocator, owned_content, &self.codec);
         errdefer self.tokens.deinit();
 

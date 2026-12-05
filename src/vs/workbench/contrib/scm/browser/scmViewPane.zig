@@ -1844,8 +1844,8 @@ pub const SCMViewPane = struct {
         if (ui.text.width(text) <= max_width) {
             return .{ .text = try allocator.dupe(u8, text), .width = ui.text.width(text), .truncated = false };
         }
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
         var width: usize = 0;
         var offset: usize = 0;
         while (offset < text.len) {
@@ -1853,12 +1853,12 @@ pub const SCMViewPane = struct {
             if (decoded.len == 0) break;
             const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
             if (width + cell_width + 1 > max_width) break;
-            try out.appendSlice(text[offset .. offset + decoded.len]);
+            try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
             width += cell_width;
             offset += decoded.len;
         }
-        try out.appendSlice("…");
-        return .{ .text = try out.toOwnedSlice(), .width = width + 1, .truncated = true };
+        try out.appendSlice(allocator, "…");
+        return .{ .text = try out.toOwnedSlice(allocator), .width = width + 1, .truncated = true };
     }
 
     fn appendTextAt(
@@ -2068,8 +2068,8 @@ pub const SCMViewPane = struct {
         template.surface.setStyle(scmRowSurfaceStyle(background));
 
         template.guides.setTextContent("") catch {};
-        var guide_text = std.array_list.Managed(u8).init(self.allocator);
-        defer guide_text.deinit();
+        var guide_text: std.ArrayList(u8) = .empty;
+        defer guide_text.deinit(self.allocator);
         if (self.config.indent_guides != .none) {
             for (0..row.depth) |depth| {
                 const col = 1 + depth * 2;
@@ -2080,8 +2080,8 @@ pub const SCMViewPane = struct {
                 const token = if (active) "tree.indentGuidesStroke" else "tree.inactiveIndentGuidesStroke";
                 const color = if (self.theme) |theme| theme.colorOr(token, fallback) else fallback;
                 _ = color;
-                while (guide_text.items.len < depth * 2) try guide_text.append(' ');
-                try guide_text.appendSlice("│");
+                while (guide_text.items.len < depth * 2) try guide_text.append(self.allocator, ' ');
+                try guide_text.appendSlice(self.allocator, "│");
             }
         }
         if (guide_text.items.len > 0) {
@@ -2626,12 +2626,12 @@ fn rowText(allocator: Allocator, grid: *ui.CellGrid, row: usize) ![]u8 {
 }
 
 fn resourceLabels(allocator: Allocator, view: *SCMViewPane) ![]const []const u8 {
-    var labels = std.array_list.Managed([]const u8).init(allocator);
-    errdefer labels.deinit();
+    var labels: std.ArrayList([]const u8) = .empty;
+    errdefer labels.deinit(allocator);
     for (view.rows.items) |row| {
-        if (row.kind == .resource) try labels.append(row.label);
+        if (row.kind == .resource) try labels.append(allocator, row.label);
     }
-    return labels.toOwnedSlice();
+    return labels.toOwnedSlice(allocator);
 }
 
 fn clickAt(view: *SCMViewPane, rect: ui.Rect, x: usize, y: usize) !bool {

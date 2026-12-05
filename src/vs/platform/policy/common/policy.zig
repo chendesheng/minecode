@@ -52,11 +52,11 @@ pub const InMemoryPolicyService = struct {
 
     pub fn updatePolicyDefinitions(self: *InMemoryPolicyService, definitions: []const PolicyDefinition) !void {
         const arena = self.arena.allocator();
-        var changed = std.array_list.Managed([]const u8).init(self.allocator);
-        defer changed.deinit();
+        var changed: std.ArrayList([]const u8) = .empty;
+        defer changed.deinit(self.allocator);
         for (definitions) |definition| {
             const name = try arena.dupe(u8, definition.name);
-            if (!self.definitions.contains(name)) try changed.append(name);
+            if (!self.definitions.contains(name)) try changed.append(self.allocator, name);
             try self.definitions.put(name, definition);
         }
         if (changed.items.len > 0) try self.onDidChange.fire(changed.items);

@@ -494,12 +494,12 @@ fn buildTree(allocator: Allocator, io: Io, root: []const u8, ignore_patterns: []
     if (stat.kind != .directory) return error.NotDir;
     try tree.add(root, mtimeNs(stat.mtime), true);
 
-    var stack = std.array_list.Managed([]u8).init(allocator);
+    var stack: std.ArrayList([]u8) = .empty;
     defer {
         for (stack.items) |path| allocator.free(path);
-        stack.deinit();
+        stack.deinit(allocator);
     }
-    try stack.append(try allocator.dupe(u8, root));
+    try stack.append(allocator, try allocator.dupe(u8, root));
 
     while (stack.pop()) |path| {
         defer allocator.free(path);
@@ -520,7 +520,7 @@ fn buildTree(allocator: Allocator, io: Io, root: []const u8, ignore_patterns: []
             };
             try tree.add(child, mtimeNs(child_stat.mtime), child_stat.kind == .directory);
             if (child_stat.kind == .directory) {
-                try stack.append(child);
+                try stack.append(allocator, child);
             } else {
                 allocator.free(child);
             }

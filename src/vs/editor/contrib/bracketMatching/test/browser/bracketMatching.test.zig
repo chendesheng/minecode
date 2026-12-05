@@ -1,5 +1,4 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
 
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
@@ -267,10 +266,10 @@ test "bracket matching: updateBrackets caches and only matches collapsed selecti
 
 test "bracket matching: a query does not force syntax tokens outside the viewport" {
     const allocator = std.testing.allocator;
-    var text = ArrayList(u8).init(allocator);
-    defer text.deinit();
-    try text.appendSlice("(a)\n");
-    for (0..600) |_| try text.appendSlice("{b}\n");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.appendSlice(allocator, "(a)\n");
+    for (0..600) |_| try text.appendSlice(allocator, "{b}\n");
     var fixture = try Fixture.init(allocator, text.items);
     defer fixture.deinit();
     const model = fixture.ctx.model;

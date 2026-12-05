@@ -100,16 +100,16 @@ pub const StringReplacement = struct {
     }
 
     pub fn replaceString(self: Self, allocator: Allocator, str: []const u8) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         const start = @min(self.replaceRange.start, str.len);
         const end = @min(self.replaceRange.endExclusive, str.len);
-        try result.appendSlice(str[0..start]);
-        try result.appendSlice(self.newText);
+        try result.appendSlice(allocator, str[0..start]);
+        try result.appendSlice(allocator, self.newText);
         if (end < str.len) {
-            try result.appendSlice(str[end..]);
+            try result.appendSlice(allocator, str[end..]);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Checks if the edit would produce no changes when applied to the given text.
@@ -139,23 +139,23 @@ pub const StringReplacement = struct {
     }
 
     pub fn normalizeEOL(self: Self, allocator: Allocator, eol: Eol) !Self {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
         var i: usize = 0;
         while (i < self.newText.len) {
             if (self.newText[i] == '\r' and i + 1 < self.newText.len and self.newText[i + 1] == '\n') {
-                try result.appendSlice(eol.bytes());
+                try result.appendSlice(allocator, eol.bytes());
                 i += 2;
             } else if (self.newText[i] == '\n') {
-                try result.appendSlice(eol.bytes());
+                try result.appendSlice(allocator, eol.bytes());
                 i += 1;
             } else {
-                try result.append(self.newText[i]);
+                try result.append(allocator, self.newText[i]);
                 i += 1;
             }
         }
-        return Self.init(self.replaceRange, try result.toOwnedSlice());
+        return Self.init(self.replaceRange, try result.toOwnedSlice(allocator));
     }
 
     pub fn removeCommonSuffixAndPrefix(self: Self, allocator: Allocator, source: []const u8) !Self {
@@ -306,20 +306,20 @@ pub fn parse(allocator: Allocator, value: []const u8) !StringEdit {
         if (pos >= value.len or value[pos] != '"') return error.InvalidFormat;
         pos += 1;
 
-        var text = ArrayList(u8).init(arena_allocator);
+        var text: std.ArrayList(u8) = .empty;
         while (pos < value.len and value[pos] != '"') {
             if (value[pos] == '\\' and pos + 1 < value.len) {
                 switch (value[pos + 1]) {
-                    'n' => try text.append('\n'),
-                    'r' => try text.append('\r'),
-                    '\\' => try text.append('\\'),
+                    'n' => try text.append(arena_allocator, '\n'),
+                    'r' => try text.append(arena_allocator, '\r'),
+                    '\\' => try text.append(arena_allocator, '\\'),
                     else => {
-                        try text.append(value[pos + 1]);
+                        try text.append(arena_allocator, value[pos + 1]);
                     },
                 }
                 pos += 2;
             } else {
-                try text.append(value[pos]);
+                try text.append(arena_allocator, value[pos]);
                 pos += 1;
             }
         }
@@ -400,23 +400,23 @@ pub fn composeSequentialReplacements(allocator: Allocator, replacements: []const
 }
 
 pub fn apply(string_edit: *const StringEdit, allocator: Allocator, base: []const u8) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var pos: usize = 0;
     for (string_edit.replacements) |replacement| {
         const start = @min(replacement.replaceRange.start, base.len);
         const end = @min(replacement.replaceRange.endExclusive, base.len);
         if (start > pos) {
-            try result.appendSlice(base[pos..start]);
+            try result.appendSlice(allocator, base[pos..start]);
         }
-        try result.appendSlice(replacement.newText);
+        try result.appendSlice(allocator, replacement.newText);
         pos = @max(pos, end);
     }
     if (pos < base.len) {
-        try result.appendSlice(base[pos..]);
+        try result.appendSlice(allocator, base[pos..]);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn applyOnText(string_edit: *const StringEdit, allocator: Allocator, doc_contents: StringText) !StringText {

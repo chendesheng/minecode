@@ -686,8 +686,8 @@ fn appendCellText(
 /// cross `max_width`. The Problems rows never append an ellipsis.
 fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: bool) ![]u8 {
     if (max_width == 0) return allocator.dupe(u8, "");
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var width: usize = 0;
     var offset: usize = 0;
     while (offset < text.len and width < max_width) {
@@ -695,21 +695,21 @@ fn fitText(allocator: Allocator, text: []const u8, max_width: usize, ellipsis: b
         if (decoded.len == 0) break;
         const cell_width = ui.dom.defaultMeasureWidth(decoded.cp);
         if (width + cell_width > max_width) break;
-        try out.appendSlice(text[offset .. offset + decoded.len]);
+        try out.appendSlice(allocator, text[offset .. offset + decoded.len]);
         width += cell_width;
         offset += decoded.len;
     }
-    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice("\u{2026}");
-    return out.toOwnedSlice();
+    if (ellipsis and offset < text.len and width < max_width) try out.appendSlice(allocator, "\u{2026}");
+    return out.toOwnedSlice(allocator);
 }
 
 fn repeatChar(allocator: Allocator, codepoint: u21, count: usize) ![]u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var buffer: [4]u8 = undefined;
     const length = std.unicode.utf8Encode(codepoint, &buffer) catch 0;
-    for (0..count) |_| try out.appendSlice(buffer[0..length]);
-    return out.toOwnedSlice();
+    for (0..count) |_| try out.appendSlice(allocator, buffer[0..length]);
+    return out.toOwnedSlice(allocator);
 }
 
 // ---------------------------------------------------------------------------

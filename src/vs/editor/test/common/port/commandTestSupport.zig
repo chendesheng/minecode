@@ -2,7 +2,6 @@
 // `testCommand` browser helper without pulling in an editor instance.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const ICommand = @import("../../../common/editorCommon.zig").ICommand;
@@ -22,11 +21,11 @@ pub const TestCommand = struct {
         language_id: []const u8,
         comment_rule: ?CommentRule,
     ) !TestCommand {
-        var text = ArrayList(u8).init(allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(allocator);
         for (lines, 0..) |line, i| {
-            if (i > 0) try text.append('\n');
-            try text.appendSlice(line);
+            if (i > 0) try text.append(allocator, '\n');
+            try text.appendSlice(allocator, line);
         }
 
         var model = try TestModel.init(allocator, text.items, language_id);

@@ -279,8 +279,8 @@ pub fn coalesceEventsWithCase(
 
     var add_or_change = std.array_list.Managed(FileChange).init(allocator);
     defer add_or_change.deinit();
-    var deleted_paths = std.array_list.Managed([]const u8).init(allocator);
-    defer deleted_paths.deinit();
+    var deleted_paths: std.ArrayList([]const u8) = .empty;
+    defer deleted_paths.deinit(allocator);
     var deleted = std.array_list.Managed(FileChange).init(allocator);
     defer deleted.deinit();
 
@@ -308,7 +308,7 @@ pub fn coalesceEventsWithCase(
             }
         }
         if (!ignored) {
-            try deleted_paths.append(change.resource);
+            try deleted_paths.append(allocator, change.resource);
             try add_or_change.append(change);
         }
     }

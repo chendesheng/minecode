@@ -21,20 +21,20 @@ pub fn previewTextEdits(allocator: Allocator, doc: *const TextDocument, edits: [
     for (order, 0..) |*slot, index| slot.* = index;
     std.mem.sort(usize, order, edits, textEditLessThan);
 
-    var text = std.array_list.Managed(u8).init(allocator);
-    errdefer text.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
     var position: usize = 0;
     for (order) |index| {
         const edit = edits[index];
         const start = doc.offsetAt(edit.range.start);
         const end = doc.offsetAt(edit.range.end);
         if (start < position) return error.OverlappingEdits;
-        try text.appendSlice(doc.text[position..start]);
-        try text.appendSlice(edit.new_text);
+        try text.appendSlice(allocator, doc.text[position..start]);
+        try text.appendSlice(allocator, edit.new_text);
         position = end;
     }
-    try text.appendSlice(doc.text[position..]);
-    return text.toOwnedSlice();
+    try text.appendSlice(allocator, doc.text[position..]);
+    return text.toOwnedSlice(allocator);
 }
 
 fn textEditLessThan(edits: []const TextEdit, left_index: usize, right_index: usize) bool {

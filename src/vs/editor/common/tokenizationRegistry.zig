@@ -134,10 +134,10 @@ pub const TokenizationRegistry = struct {
 
     pub fn setColorMap(self: *TokenizationRegistry, colorMap: []const Color) void {
         self._colorMap = colorMap;
-        var languages = std.array_list.Managed([]const u8).init(self.allocator);
-        defer languages.deinit();
+        var languages: std.ArrayList([]const u8) = .empty;
+        defer languages.deinit(self.allocator);
         var iter = self._tokenizationSupports.keyIterator();
-        while (iter.next()) |key| languages.append(key.*) catch {};
+        while (iter.next()) |key| languages.append(self.allocator, key.*) catch {};
         self._onDidChange.fire(.{ .changedLanguages = languages.items, .changedColorMap = true }) catch {};
     }
 
@@ -147,10 +147,10 @@ pub const TokenizationRegistry = struct {
 
     pub fn clearColorMap(self: *TokenizationRegistry) void {
         self._colorMap = null;
-        var languages = std.array_list.Managed([]const u8).init(self.allocator);
-        defer languages.deinit();
+        var languages: std.ArrayList([]const u8) = .empty;
+        defer languages.deinit(self.allocator);
         var iter = self._tokenizationSupports.keyIterator();
-        while (iter.next()) |key| languages.append(key.*) catch {};
+        while (iter.next()) |key| languages.append(self.allocator, key.*) catch {};
         self._onDidChange.fire(.{ .changedLanguages = languages.items, .changedColorMap = true }) catch {};
     }
 

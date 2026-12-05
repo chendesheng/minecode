@@ -85,8 +85,8 @@ pub fn removeTrailingPathSeparator(path: []const u8, allocator: Allocator, is_wi
 }
 
 fn normalizePosix(allocator: Allocator, path: []const u8) ![]u8 {
-    var parts = std.array_list.Managed([]const u8).init(allocator);
-    defer parts.deinit();
+    var parts: std.ArrayList([]const u8) = .empty;
+    defer parts.deinit(allocator);
     var iterator = std.mem.splitScalar(u8, path, '/');
     while (iterator.next()) |part| {
         if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
@@ -94,17 +94,17 @@ fn normalizePosix(allocator: Allocator, path: []const u8) ![]u8 {
             if (parts.items.len > 0) _ = parts.pop();
             continue;
         }
-        try parts.append(part);
+        try parts.append(allocator, part);
     }
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
-    if (path.len > 0 and path[0] == '/') try out.append('/');
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    if (path.len > 0 and path[0] == '/') try out.append(allocator, '/');
     for (parts.items, 0..) |part, index| {
-        if (index > 0) try out.append('/');
-        try out.appendSlice(part);
+        if (index > 0) try out.append(allocator, '/');
+        try out.appendSlice(allocator, part);
     }
-    if (out.items.len == 0 and path.len > 0 and path[0] == '/') try out.append('/');
-    return out.toOwnedSlice();
+    if (out.items.len == 0 and path.len > 0 and path[0] == '/') try out.append(allocator, '/');
+    return out.toOwnedSlice(allocator);
 }
 
 pub fn sanitizeFilePath(candidate: []const u8, cwd: []const u8, allocator: Allocator) ![]u8 {
@@ -168,8 +168,8 @@ pub const LineAndColumn = struct {
 /// `--goto` operands only contain decimal digits. An empty path means the
 /// input had no non-numeric segment and the caller must reject it.
 pub fn parseLineAndColumnAware(allocator: Allocator, raw_path: []const u8) !LineAndColumn {
-    var path_segments = std.array_list.Managed([]const u8).init(allocator);
-    defer path_segments.deinit();
+    var path_segments: std.ArrayList([]const u8) = .empty;
+    defer path_segments.deinit(allocator);
 
     var line: ?usize = null;
     var column: ?usize = null;
@@ -183,7 +183,7 @@ pub fn parseLineAndColumnAware(allocator: Allocator, raw_path: []const u8) !Line
                 column = position;
             }
         } else {
-            try path_segments.append(segment);
+            try path_segments.append(allocator, segment);
         }
     }
 

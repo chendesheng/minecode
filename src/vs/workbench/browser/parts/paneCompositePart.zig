@@ -347,20 +347,20 @@ pub const PaneCompositePart = struct {
         if (!self.shouldShowCompositeBar()) return allocator.alloc([]const u8, 0);
         const items = try self.bar.pinnedItems(allocator);
         defer allocator.free(items);
-        var ids = std.array_list.Managed([]const u8).init(allocator);
-        errdefer ids.deinit();
-        for (items) |item| try ids.append(item.id);
-        return ids.toOwnedSlice();
+        var ids: std.ArrayList([]const u8) = .empty;
+        errdefer ids.deinit(allocator);
+        for (items) |item| try ids.append(allocator, item.id);
+        return ids.toOwnedSlice(allocator);
     }
 
     pub fn getVisiblePaneCompositeIds(self: *const PaneCompositePart, allocator: Allocator) ![][]const u8 {
         if (!self.shouldShowCompositeBar()) return allocator.alloc([]const u8, 0);
         const items = try self.bar.visibleItems(allocator);
         defer allocator.free(items);
-        var ids = std.array_list.Managed([]const u8).init(allocator);
-        errdefer ids.deinit();
-        for (items) |item| try ids.append(item.id);
-        return ids.toOwnedSlice();
+        var ids: std.ArrayList([]const u8) = .empty;
+        errdefer ids.deinit(allocator);
+        for (items) |item| try ids.append(allocator, item.id);
+        return ids.toOwnedSlice(allocator);
     }
 
     pub fn getPaneCompositeIds(self: *const PaneCompositePart, allocator: Allocator) ![][]const u8 {
@@ -410,10 +410,10 @@ pub const PaneCompositePart = struct {
     fn getVisibleBarIds(self: *const PaneCompositePart, allocator: Allocator) ![][]const u8 {
         const items = try self.bar.visibleItems(allocator);
         defer allocator.free(items);
-        var ids = std.array_list.Managed([]const u8).init(allocator);
-        errdefer ids.deinit();
-        for (items) |item| try ids.append(item.id);
-        return ids.toOwnedSlice();
+        var ids: std.ArrayList([]const u8) = .empty;
+        errdefer ids.deinit(allocator);
+        for (items) |item| try ids.append(allocator, item.id);
+        return ids.toOwnedSlice(allocator);
     }
 };
 

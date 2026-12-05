@@ -359,14 +359,14 @@ fn stringField(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {
 }
 
 fn stringArray(allocator: Allocator, object: std.json.ObjectMap, name: []const u8) ![]const []const u8 {
-    var result = std.array_list.Managed([]const u8).init(allocator);
+    var result: std.ArrayList([]const u8) = .empty;
     const value = object.get(name) orelse return &.{};
     if (value != .array) return &.{};
     for (value.array.items) |item| {
         if (item != .string) continue;
-        try result.append(try allocator.dupe(u8, item.string));
+        try result.append(allocator, try allocator.dupe(u8, item.string));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 test "declarative scanner reads markdown-basics and theme-defaults" {

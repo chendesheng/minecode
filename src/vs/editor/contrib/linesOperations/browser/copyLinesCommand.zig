@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/contrib/linesOperations/browser/copyLinesCommand.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Range = @import("../../../common/core/range.zig").Range;
 const selection_mod = @import("../../../common/core/selection.zig");
@@ -57,14 +56,14 @@ pub const CopyLinesCommand = struct {
             s = withEndPosition(s, s.endLineNumber - 1, model.getLineMaxColumn(s.endLineNumber - 1));
         }
 
-        var source_text = ArrayList(u8).init(self.allocator);
-        defer source_text.deinit();
+        var source_text: std.ArrayList(u8) = .empty;
+        defer source_text.deinit(self.allocator);
         var line_number = s.startLineNumber;
         while (line_number <= s.endLineNumber) : (line_number += 1) {
-            if (line_number > s.startLineNumber) try source_text.append('\n');
+            if (line_number > s.startLineNumber) try source_text.append(self.allocator, '\n');
             const line = try model.getLineContent(line_number);
             defer line.deinit();
-            try source_text.appendSlice(line.items);
+            try source_text.appendSlice(self.allocator, line.items);
         }
 
         if (source_text.items.len == 0 and self.is_copying_down) {
@@ -81,10 +80,10 @@ pub const CopyLinesCommand = struct {
                 false,
             );
         } else if (!self.is_copying_down) {
-            var insertion = ArrayList(u8).init(self.allocator);
-            defer insertion.deinit();
-            try insertion.append('\n');
-            try insertion.appendSlice(source_text.items);
+            var insertion: std.ArrayList(u8) = .empty;
+            defer insertion.deinit(self.allocator);
+            try insertion.append(self.allocator, '\n');
+            try insertion.appendSlice(self.allocator, source_text.items);
             try builder.addEditOperation(
                 Range.init(
                     s.endLineNumber,
@@ -96,10 +95,10 @@ pub const CopyLinesCommand = struct {
                 false,
             );
         } else {
-            var insertion = ArrayList(u8).init(self.allocator);
-            defer insertion.deinit();
-            try insertion.appendSlice(source_text.items);
-            try insertion.append('\n');
+            var insertion: std.ArrayList(u8) = .empty;
+            defer insertion.deinit(self.allocator);
+            try insertion.appendSlice(self.allocator, source_text.items);
+            try insertion.append(self.allocator, '\n');
             try builder.addEditOperation(
                 Range.init(s.startLineNumber, 1, s.startLineNumber, 1),
                 insertion.items,

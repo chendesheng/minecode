@@ -11,7 +11,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const strings = @import("../../../base/common/strings.zig");
 const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
@@ -157,10 +156,10 @@ pub fn computeLineBreaksWithPrevious(
     if (width == 0 or width >= total) return null;
     const padding = computeWrappedTextIndentLength(text, tab_size, width, indent);
     const continuation = width - padding;
-    var offsets = ArrayList(usize).init(allocator);
-    defer offsets.deinit();
-    var columns = ArrayList(usize).init(allocator);
-    defer columns.deinit();
+    var offsets: std.ArrayList(usize) = .empty;
+    defer offsets.deinit(allocator);
+    var columns: std.ArrayList(usize) = .empty;
+    defer columns.deinit(allocator);
     var start = Break{ .offset = 0, .column = 0 };
     var target = width;
     var index: usize = 0;
@@ -172,17 +171,17 @@ pub fn computeLineBreaksWithPrevious(
 
         const next = findBreak(classifier, text, tab_size, start, anchor, target, continuation, word_break == .keepAll);
         if (next.offset >= text.len) break;
-        try offsets.append(next.offset);
-        try columns.append(next.column);
+        try offsets.append(allocator, next.offset);
+        try columns.append(allocator, next.column);
         start = next;
         target = start.column + continuation;
     }
     if (offsets.items.len == 0) return null;
-    try offsets.append(text.len);
-    try columns.append(total);
-    const owned_offsets = try offsets.toOwnedSlice();
+    try offsets.append(allocator, text.len);
+    try columns.append(allocator, total);
+    const owned_offsets = try offsets.toOwnedSlice(allocator);
     errdefer allocator.free(owned_offsets);
-    return ModelLineProjectionData.init(null, null, owned_offsets, try columns.toOwnedSlice(), padding);
+    return ModelLineProjectionData.init(null, null, owned_offsets, try columns.toOwnedSlice(allocator), padding);
 }
 
 fn findBreak(classifier: *const WrappingCharacterClassifier, text: []const u8, tab_size: usize, start: Break, checkpoint: Break, target: usize, continuation: usize, keep_all: bool) Break {
@@ -253,10 +252,10 @@ pub fn computeLineBreaks(
     const wrapped_text_indent_length = computeWrappedTextIndentLength(line_text, tab_size, wrapping_column, wrapping_indent);
     const wrapped_line_break_column = wrapping_column - wrapped_text_indent_length;
 
-    var breaking_offsets = ArrayList(usize).init(allocator);
-    errdefer breaking_offsets.deinit();
-    var breaking_offsets_visible_column = ArrayList(usize).init(allocator);
-    errdefer breaking_offsets_visible_column.deinit();
+    var breaking_offsets: std.ArrayList(usize) = .empty;
+    errdefer breaking_offsets.deinit(allocator);
+    var breaking_offsets_visible_column: std.ArrayList(usize) = .empty;
+    errdefer breaking_offsets_visible_column.deinit(allocator);
 
     var breaking_column = wrapping_column;
     var break_offset: usize = 0;
@@ -291,8 +290,8 @@ pub fn computeLineBreaks(
             }
 
             if (break_offset > current_line_start_offset) {
-                try breaking_offsets.append(break_offset);
-                try breaking_offsets_visible_column.append(break_offset_visible_column);
+                try breaking_offsets.append(allocator, break_offset);
+                try breaking_offsets_visible_column.append(allocator, break_offset_visible_column);
                 breaking_column = break_offset_visible_column + wrapped_line_break_column;
                 current_line_start_offset = break_offset;
                 break_offset = 0;
@@ -305,21 +304,21 @@ pub fn computeLineBreaks(
     }
 
     if (breaking_offsets.items.len == 0) {
-        breaking_offsets.deinit();
-        breaking_offsets_visible_column.deinit();
+        breaking_offsets.deinit(allocator);
+        breaking_offsets_visible_column.deinit(allocator);
         return null;
     }
 
-    try breaking_offsets.append(line_text.len);
-    try breaking_offsets_visible_column.append(visible_column);
+    try breaking_offsets.append(allocator, line_text.len);
+    try breaking_offsets_visible_column.append(allocator, visible_column);
 
-    const owned_offsets = try breaking_offsets.toOwnedSlice();
+    const owned_offsets = try breaking_offsets.toOwnedSlice(allocator);
     errdefer allocator.free(owned_offsets);
     return ModelLineProjectionData.init(
         null,
         null,
         owned_offsets,
-        try breaking_offsets_visible_column.toOwnedSlice(),
+        try breaking_offsets_visible_column.toOwnedSlice(allocator),
         wrapped_text_indent_length,
     );
 }

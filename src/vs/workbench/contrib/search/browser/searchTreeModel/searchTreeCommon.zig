@@ -81,14 +81,14 @@ pub const Match = struct {
         preview_range: SearchRange,
         source_range: SearchRange,
     ) !*Match {
-        var lines = std.array_list.Managed([]u8).init(allocator);
+        var lines: std.ArrayList([]u8) = .empty;
         errdefer {
             for (lines.items) |line| allocator.free(line);
-            lines.deinit();
+            lines.deinit(allocator);
         }
         var iterator = std.mem.splitScalar(u8, preview_text, '\n');
         while (iterator.next()) |line| {
-            try lines.append(try allocator.dupe(u8, line));
+            try lines.append(allocator, try allocator.dupe(u8, line));
         }
 
         const document_range = Range.init(
@@ -119,7 +119,7 @@ pub const Match = struct {
             .allocator = allocator,
             .parent_file = file,
             .id = id,
-            .full_preview_lines = try lines.toOwnedSlice(),
+            .full_preview_lines = try lines.toOwnedSlice(allocator),
             .full_preview_range = source_range,
             .preview_range = preview_range,
             .document_range = document_range,
@@ -204,25 +204,25 @@ pub const Match = struct {
                 self.full_preview_range.end_column
             else
                 self.preview_range.end_column;
-            var out = std.array_list.Managed(u8).init(self.allocator);
-            errdefer out.deinit();
+            var out: std.ArrayList(u8) = .empty;
+            errdefer out.deinit(self.allocator);
             var line_index = start_index;
             while (line_index <= end_index) : (line_index += 1) {
-                if (line_index > start_index) try out.append('\n');
+                if (line_index > start_index) try out.append(self.allocator, '\n');
                 const line = self.full_preview_lines[line_index];
                 const start = if (line_index == start_index) @min(start_column, line.len) else 0;
                 const end = if (line_index == end_index) @min(end_column, line.len) else line.len;
-                if (end >= start) try out.appendSlice(line[start..end]);
+                if (end >= start) try out.appendSlice(self.allocator, line[start..end]);
             }
-            return try out.toOwnedSlice();
+            return try out.toOwnedSlice(self.allocator);
         }
-        var out = std.array_list.Managed(u8).init(self.allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(self.allocator);
         for (self.full_preview_lines, 0..) |line, index| {
-            if (index > 0) try out.append('\n');
-            try out.appendSlice(line);
+            if (index > 0) try out.append(self.allocator, '\n');
+            try out.appendSlice(self.allocator, line);
         }
-        return try out.toOwnedSlice();
+        return try out.toOwnedSlice(self.allocator);
     }
 
     pub fn rangeInPreview(self: *const Match) SearchRange {

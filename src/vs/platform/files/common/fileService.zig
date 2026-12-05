@@ -818,15 +818,15 @@ pub const ProviderFileService = struct {
         const found = self.providerFor(resource) orelse return error.ProviderUnavailable;
         try ensureWritable(found.provider);
 
-        var prefix = std.array_list.Managed(u8).init(self.allocator);
-        defer prefix.deinit();
-        if (found.parsed.path.len > 0 and found.parsed.path[0] == '/') try prefix.append('/');
+        var prefix: std.ArrayList(u8) = .empty;
+        defer prefix.deinit(self.allocator);
+        if (found.parsed.path.len > 0 and found.parsed.path[0] == '/') try prefix.append(self.allocator, '/');
         var iterator = std.mem.splitScalar(u8, found.parsed.path, '/');
         var first = true;
         while (iterator.next()) |component| {
             if (component.len == 0) continue;
-            if (!first and prefix.items[prefix.items.len - 1] != '/') try prefix.append('/');
-            try prefix.appendSlice(component);
+            if (!first and prefix.items[prefix.items.len - 1] != '/') try prefix.append(self.allocator, '/');
+            try prefix.appendSlice(self.allocator, component);
             first = false;
             _ = found.provider.getStat(prefix.items) catch {
                 try found.provider.makeDirectory(prefix.items);

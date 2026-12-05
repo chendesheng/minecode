@@ -491,8 +491,8 @@ fn linkHref(link: *const MdLink) document_link.LinkHref {
 /// paths. Unreserved characters and `;,/?:@&=+$-_.!~*'()#` are kept; every
 /// other byte is percent-encoded.
 fn encodeUri(allocator: Allocator, text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < text.len) {
         const byte = text[index];
@@ -501,22 +501,22 @@ fn encodeUri(allocator: Allocator, text: []const u8) ![]const u8 {
         if (byte == '%' and index + 2 < text.len and
             std.ascii.isHex(text[index + 1]) and std.ascii.isHex(text[index + 2]))
         {
-            try out.appendSlice(text[index .. index + 3]);
+            try out.appendSlice(allocator, text[index .. index + 3]);
             index += 3;
             continue;
         }
         if (isUriUnreserved(byte) or std.mem.indexOfScalar(u8, ";,/?:@&=+$-_.!~*'()#", byte) != null) {
-            try out.append(byte);
+            try out.append(allocator, byte);
             index += 1;
             continue;
         }
         const hex = "0123456789ABCDEF";
-        try out.append('%');
-        try out.append(hex[byte >> 4]);
-        try out.append(hex[byte & 0x0f]);
+        try out.append(allocator, '%');
+        try out.append(allocator, hex[byte >> 4]);
+        try out.append(allocator, hex[byte & 0x0f]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 fn isUriUnreserved(byte: u8) bool {

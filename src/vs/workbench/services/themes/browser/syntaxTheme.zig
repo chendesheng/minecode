@@ -394,16 +394,16 @@ fn appendRule(
             });
         },
         .array => |array| {
-            var scope_list = std.array_list.Managed([]const u8).init(allocator);
+            var scope_list: std.ArrayList([]const u8) = .empty;
             for (array.items) |value| {
                 if (value == .string) {
                     try appendScopes(allocator, value.string, rules, foreground, background, font_style);
-                    try scope_list.append(value.string);
+                    try scope_list.append(allocator, value.string);
                 }
             }
             if (scope_list.items.len > 0) {
                 try tm_settings.append(.{
-                    .scope = .{ .list = try scope_list.toOwnedSlice() },
+                    .scope = .{ .list = try scope_list.toOwnedSlice(allocator) },
                     .settings = .{
                         .foreground = norm_fg,
                         .background = norm_bg,

@@ -97,18 +97,18 @@ pub const EditorHoverStatusBar = struct {
 
     /// Accessible description of the bar for the hover's screen-reader text.
     pub fn accessibleDescription(self: *const EditorHoverStatusBar, allocator: Allocator) ![]u8 {
-        var text = ArrayList(u8).init(allocator);
-        errdefer text.deinit();
-        try text.appendSlice("This is a hover status bar.");
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(allocator);
+        try text.appendSlice(allocator, "This is a hover status bar.");
         for (self.actions.items) |action| {
             const line = if (action.keybinding.len > 0)
                 try std.fmt.allocPrint(allocator, "\nIt has an action with label {s} and keybinding {s}.", .{ action.label, action.keybinding })
             else
                 try std.fmt.allocPrint(allocator, "\nIt has an action with label {s}.", .{action.label});
             defer allocator.free(line);
-            try text.appendSlice(line);
+            try text.appendSlice(allocator, line);
         }
-        return text.toOwnedSlice();
+        return text.toOwnedSlice(allocator);
     }
 
     pub fn copyToClipboard(self: *EditorHoverStatusBar) void {

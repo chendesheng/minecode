@@ -588,8 +588,8 @@ fn vscodeSyntaxAssets(
     optimize: std.builtin.Optimize,
 ) *std.Build.Module {
     const files = b.addWriteFiles();
-    var source = std.array_list.Managed(u8).init(b.allocator);
-    source.appendSlice(
+    var source: std.ArrayList(u8) = .empty;
+    source.appendSlice(b.allocator,
         \\const std = @import("std");
         \\
         \\pub const Grammar = struct { language: []const u8, scope: []const u8, data: []const u8 };
@@ -615,7 +615,7 @@ fn vscodeSyntaxAssets(
             "    .{{ .language = \"{s}\", .scope = \"{s}\", .data = @embedFile(\"{s}\") }},\n",
             .{ grammar.language, grammar.scope, dest },
         ) catch @panic("OOM");
-        source.appendSlice(line) catch @panic("OOM");
+        source.appendSlice(b.allocator, line) catch @panic("OOM");
     }
     if (missing_grammars > 0) {
         std.debug.print(
@@ -628,7 +628,7 @@ fn vscodeSyntaxAssets(
         "grammars/markdown-code-fences.tmLanguage.json",
         @embedFile("src/support/markdownCodeFences.tmLanguage.json"),
     );
-    source.appendSlice(
+    source.appendSlice(b.allocator,
         \\    .{ .language = "", .scope = "markdown.code.fences", .data = @embedFile("grammars/markdown-code-fences.tmLanguage.json") },
         \\
     ) catch @panic("OOM");
@@ -649,10 +649,10 @@ fn vscodeSyntaxAssets(
             "    .{{ .language = \"{s}\", .scope = \"{s}\", .data = @embedFile(\"{s}\") }},\n",
             .{ grammar.language, grammar.scope, dest },
         ) catch @panic("OOM");
-        source.appendSlice(line) catch @panic("OOM");
+        source.appendSlice(b.allocator, line) catch @panic("OOM");
     }
 
-    source.appendSlice(
+    source.appendSlice(b.allocator,
         \\};
         \\
         \\pub fn scopeForLanguage(language: []const u8) ?[]const u8 {
@@ -671,7 +671,7 @@ fn vscodeSyntaxAssets(
         \\
     ) catch @panic("OOM");
 
-    source.appendSlice(
+    source.appendSlice(b.allocator,
         \\pub const LanguageConfiguration = struct { language: []const u8, data: []const u8 };
         \\pub const language_configurations = [_]LanguageConfiguration{
         \\
@@ -691,9 +691,9 @@ fn vscodeSyntaxAssets(
             "    .{{ .language = \"{s}\", .data = @embedFile(\"{s}\") }},\n",
             .{ configuration.language, dest },
         ) catch @panic("OOM");
-        source.appendSlice(line) catch @panic("OOM");
+        source.appendSlice(b.allocator, line) catch @panic("OOM");
     }
-    source.appendSlice(
+    source.appendSlice(b.allocator,
         \\};
         \\
         \\pub fn languageConfigurationData(language: []const u8) ?[]const u8 {
@@ -710,7 +710,7 @@ fn vscodeSyntaxAssets(
     if (fileExists(b, dark_plus_path) and fileExists(b, dark_vs_path)) {
         _ = files.addCopyFile(.{ .cwd_relative = dark_plus_path }, "themes/dark_plus.json");
         _ = files.addCopyFile(.{ .cwd_relative = dark_vs_path }, "themes/dark_vs.json");
-        source.appendSlice(
+        source.appendSlice(b.allocator,
             \\pub const dark_plus = @embedFile("themes/dark_plus.json");
             \\pub const dark_vs = @embedFile("themes/dark_vs.json");
             \\pub fn themeData(name: []const u8) ?[]const u8 {
@@ -722,7 +722,7 @@ fn vscodeSyntaxAssets(
         ) catch @panic("OOM");
     } else {
         _ = files.addCopyFile(.{ .cwd_relative = "src/support/themes/dark-plus.json" }, "themes/dark_plus.json");
-        source.appendSlice(
+        source.appendSlice(b.allocator,
             \\pub const dark_plus = @embedFile("themes/dark_plus.json");
             \\pub fn themeData(name: []const u8) ?[]const u8 {
             \\    if (std.mem.eql(u8, name, "dark_plus.json")) return dark_plus;

@@ -57,23 +57,23 @@ pub const TextReplacement = struct {
         const start_pos = replacements[0].range.getStartPosition();
         const end_pos = replacements[replacements.len - 1].range.getEndPosition();
 
-        var new_text = ArrayList(u8).init(allocator);
-        errdefer new_text.deinit();
+        var new_text: std.ArrayList(u8) = .empty;
+        errdefer new_text.deinit(allocator);
 
         for (replacements, 0..) |replacement, i| {
-            try new_text.appendSlice(replacement.text);
+            try new_text.appendSlice(allocator, replacement.text);
             if (i < replacements.len - 1) {
                 const next_edit = replacements[i + 1];
                 const gap_range = range.fromPositions(replacement.range.getEndPosition(), next_edit.range.getStartPosition());
                 const gap_text = try initial_value.getValueOfRange(gap_range);
                 defer allocator.free(gap_text);
-                try new_text.appendSlice(gap_text);
+                try new_text.appendSlice(allocator, gap_text);
             }
         }
 
         return Self.init(
             range.fromPositions(start_pos, end_pos),
-            try new_text.toOwnedSlice(),
+            try new_text.toOwnedSlice(allocator),
         );
     }
 
@@ -110,12 +110,12 @@ pub const TextReplacement = struct {
         const text_after = try initial_value.getValueOfRange(after_range);
         defer allocator.free(text_after);
 
-        var new_text = ArrayList(u8).init(allocator);
-        errdefer new_text.deinit();
-        try new_text.appendSlice(text_before);
-        try new_text.appendSlice(self.text);
-        try new_text.appendSlice(text_after);
-        return Self.init(new_range, try new_text.toOwnedSlice());
+        var new_text: std.ArrayList(u8) = .empty;
+        errdefer new_text.deinit(allocator);
+        try new_text.appendSlice(allocator, text_before);
+        try new_text.appendSlice(allocator, self.text);
+        try new_text.appendSlice(allocator, text_after);
+        return Self.init(new_range, try new_text.toOwnedSlice(allocator));
     }
 
     pub fn extendToFullLine(self: Self, allocator: Allocator, initial_value: *AbstractText) !Self {
@@ -204,20 +204,20 @@ pub const TextReplacement = struct {
 };
 
 fn normalizeCRLF(allocator: Allocator, text: []const u8) ![]u8 {
-    var result = ArrayList(u8).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(u8) = .empty;
+    errdefer result.deinit(allocator);
 
     var i: usize = 0;
     while (i < text.len) {
         if (text[i] == '\r' and i + 1 < text.len and text[i + 1] == '\n') {
-            try result.append('\n');
+            try result.append(allocator, '\n');
             i += 2;
         } else {
-            try result.append(text[i]);
+            try result.append(allocator, text[i]);
             i += 1;
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// A set of replacements to a text. All these replacements are applied at once.
@@ -314,12 +314,12 @@ pub const TextEdit = struct {
             if (replacements.items.len > 0) {
                 const last = replacements.items[replacements.items.len - 1];
                 if (last.range.getEndPosition().equals(replacement.range.getStartPosition())) {
-                    var joined_text = ArrayList(u8).init(temp_allocator);
-                    try joined_text.appendSlice(last.text);
-                    try joined_text.appendSlice(replacement.text);
+                    var joined_text: std.ArrayList(u8) = .empty;
+                    try joined_text.appendSlice(temp_allocator, last.text);
+                    try joined_text.appendSlice(temp_allocator, replacement.text);
                     replacements.items[replacements.items.len - 1] = TextReplacement.init(
                         Range.plusRange(&last.range, &replacement.range),
-                        try joined_text.toOwnedSlice(),
+                        try joined_text.toOwnedSlice(temp_allocator),
                     );
                     continue;
                 }
@@ -416,8 +416,8 @@ pub const TextEdit = struct {
     }
 
     pub fn apply(self: *const Self, allocator: Allocator, text: *AbstractText) ![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
 
         var last_edit_end = Position.init(1, 1);
         for (self.replacements) |replacement| {
@@ -429,18 +429,18 @@ pub const TextEdit = struct {
             if (!r.isEmpty()) {
                 const value = try text.getValueOfRange(r);
                 defer allocator.free(value);
-                try result.appendSlice(value);
+                try result.appendSlice(allocator, value);
             }
-            try result.appendSlice(replacement.text);
+            try result.appendSlice(allocator, replacement.text);
             last_edit_end = edit_end;
         }
         const r = Self.rangeFromPositions(last_edit_end, text.endPositionExclusive());
         if (!r.isEmpty()) {
             const value = try text.getValueOfRange(r);
             defer allocator.free(value);
-            try result.appendSlice(value);
+            try result.appendSlice(allocator, value);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn applyToString(self: *const Self, allocator: Allocator, str: []const u8) ![]u8 {
@@ -504,20 +504,20 @@ pub const TextEdit = struct {
         const start_pos = self.replacements[0].range.getStartPosition();
         const end_pos = self.replacements[self.replacements.len - 1].range.getEndPosition();
 
-        var new_text = ArrayList(u8).init(allocator);
-        errdefer new_text.deinit();
+        var new_text: std.ArrayList(u8) = .empty;
+        errdefer new_text.deinit(allocator);
 
         for (self.replacements, 0..) |current_edit, i| {
-            try new_text.appendSlice(current_edit.text);
+            try new_text.appendSlice(allocator, current_edit.text);
             if (i < self.replacements.len - 1) {
                 const next_edit = self.replacements[i + 1];
                 const gap_range = range.fromPositions(current_edit.range.getEndPosition(), next_edit.range.getStartPosition());
                 const gap_text = try text.getValueOfRange(gap_range);
                 defer allocator.free(gap_text);
-                try new_text.appendSlice(gap_text);
+                try new_text.appendSlice(allocator, gap_text);
             }
         }
-        return TextReplacement.init(range.fromPositions(start_pos, end_pos), try new_text.toOwnedSlice());
+        return TextReplacement.init(range.fromPositions(start_pos, end_pos), try new_text.toOwnedSlice(allocator));
     }
 
     pub fn equals(self: *const Self, other: *const Self) bool {

@@ -186,12 +186,12 @@ pub const ActivityBarPart = struct {
     /// Port of `ActivitybarPart.getVisiblePaneCompositeIds`: the rail's
     /// composite bar entries in visual order.
     pub fn getVisiblePaneCompositeIds(self: *const ActivityBarPart, allocator: Allocator) ![][]const u8 {
-        var ids = std.array_list.Managed([]const u8).init(allocator);
-        errdefer ids.deinit();
+        var ids: std.ArrayList([]const u8) = .empty;
+        errdefer ids.deinit(allocator);
         for (self.activities.items) |activity| {
-            if (activity.visible) try ids.append(activity.id);
+            if (activity.visible) try ids.append(allocator, activity.id);
         }
-        return ids.toOwnedSlice();
+        return ids.toOwnedSlice(allocator);
     }
 
     /// Port of `ActivitybarPart.getPinnedPaneCompositeIds`. The terminal rail

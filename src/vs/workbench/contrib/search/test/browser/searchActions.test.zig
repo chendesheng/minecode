@@ -34,12 +34,12 @@ const Fixture = struct {
     fn addFile(self: *Fixture, path: []const u8, match_count: usize) !*tree.FileMatch {
         const ranges = try self.allocator.alloc(search.SearchRange, match_count);
         defer self.allocator.free(ranges);
-        var text = std.array_list.Managed(u8).init(self.allocator);
-        defer text.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
         for (ranges, 0..) |*range, index| {
             range.* = search.SearchRange.init(index, 0, index, 3);
         }
-        try text.appendSlice("abc");
+        try text.appendSlice(self.allocator, "abc");
         const raw_match = try search.TextSearchMatch.init(self.allocator, text.items, ranges, .{ .match_lines = 1, .chars_per_line = 1000 });
         var raw_file = search.SearchFileResult{
             .allocator = self.allocator,

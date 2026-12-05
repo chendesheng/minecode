@@ -245,19 +245,19 @@ pub fn createAddDefinitionEdit(
 ) !TextEdit {
     const def_block = organize.getExistingDefinitionBlock(doc, existing_definitions);
 
-    var text = std.array_list.Managed(u8).init(allocator);
-    defer text.deinit();
-    try text.appendSlice(if (def_block == null) "\n\n" else "\n");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.appendSlice(allocator, if (def_block == null) "\n\n" else "\n");
     for (new_defs, 0..) |new_def, index| {
-        if (index > 0) try text.append('\n');
+        if (index > 0) try text.append(allocator, '\n');
         const line = try std.fmt.allocPrint(allocator, "[{s}]: {s}", .{
             new_def.placeholder,
             new_def.definition_text,
         });
         defer allocator.free(line);
-        try text.appendSlice(line);
+        try text.appendSlice(allocator, line);
     }
-    const new_text = try text.toOwnedSlice();
+    const new_text = try text.toOwnedSlice(allocator);
 
     if (def_block) |block| {
         const line = doc.getLine(block.end_line);

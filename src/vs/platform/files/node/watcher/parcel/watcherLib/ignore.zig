@@ -27,7 +27,7 @@ pub const Ignore = struct {
         errdefer self.arena.deinit();
 
         const arena = self.arena.allocator();
-        var paths = std.array_list.Managed([]const u8).init(arena);
+        var paths: std.ArrayList([]const u8) = .empty;
         var sources = std.array_list.Managed(glob.Source).init(arena);
 
         for (patterns) |pattern| {
@@ -41,11 +41,11 @@ pub const Ignore = struct {
                     try arena.dupe(u8, pattern)
                 else
                     try std.fs.path.join(arena, &.{ root, pattern });
-                try paths.append(resolved);
+                try paths.append(arena, resolved);
             }
         }
 
-        self.paths = try paths.toOwnedSlice();
+        self.paths = try paths.toOwnedSlice(arena);
         if (sources.items.len > 0) {
             self.expression = try glob.Expression.initSources(arena, sources.items, .{});
         }

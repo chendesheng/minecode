@@ -315,13 +315,13 @@ pub const DecorationsOverlay = struct {
     /// The class names for a line, joined with spaces in render order. The
     /// caller owns the returned slice.
     pub fn classNames(self: *const DecorationsOverlay, allocator: Allocator, line_number: usize) ![]u8 {
-        var out = std.array_list.Managed(u8).init(allocator);
-        errdefer out.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
         for (self.renderedLine(line_number), 0..) |decoration, index| {
-            if (index != 0) try out.append(' ');
-            try out.appendSlice(decoration.class_name);
+            if (index != 0) try out.append(allocator, ' ');
+            try out.appendSlice(allocator, decoration.class_name);
         }
-        return out.toOwnedSlice();
+        return out.toOwnedSlice(allocator);
     }
 
     fn clearRenderResult(self: *DecorationsOverlay) void {
@@ -378,8 +378,8 @@ const Harness = struct {
         self.allocator = allocator;
         self.codec = try languages.LanguageIdCodec.init(allocator);
         errdefer self.codec.deinit();
-        var content = std.array_list.Managed(u8).init(allocator);
-        try content.appendSlice("line");
+        var content: std.ArrayList(u8) = .empty;
+        try content.appendSlice(allocator, "line");
         self.tokens = try line_tokens.LineTokens.createEmpty(allocator, content, &self.codec);
         errdefer self.tokens.deinit();
 

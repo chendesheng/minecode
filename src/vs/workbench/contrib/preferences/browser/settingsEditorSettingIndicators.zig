@@ -17,34 +17,34 @@ pub const SettingsTreeIndicatorsLabel = struct {
     /// `Preview · Modified in User`. The caller owns the returned slice.
     pub fn label(allocator: Allocator, element: *const treeModels.SettingsTreeElement) ![]const u8 {
         const setting = element.setting orelse return "";
-        var parts = std.array_list.Managed([]const u8).init(allocator);
-        defer parts.deinit();
+        var parts: std.ArrayList([]const u8) = .empty;
+        defer parts.deinit(allocator);
         if (treeModels.hasTag(setting, "experimental")) {
-            try parts.append("Experimental");
+            try parts.append(allocator, "Experimental");
         } else if (treeModels.hasTag(setting, "preview")) {
-            try parts.append("Preview");
+            try parts.append(allocator, "Preview");
         }
-        if (treeModels.hasTag(setting, "advanced")) try parts.append("Advanced");
-        if (element.is_configured) try parts.append("Modified");
+        if (treeModels.hasTag(setting, "advanced")) try parts.append(allocator, "Advanced");
+        if (element.is_configured) try parts.append(allocator, "Modified");
         for (element.overridden_scope_list) |scope| {
-            try parts.append(switch (scope) {
+            try parts.append(allocator, switch (scope) {
                 .USER_LOCAL, .USER => "In User",
                 .WORKSPACE => "In Workspace",
                 .WORKSPACE_FOLDER => "In Folder",
                 else => "Overridden",
             });
         }
-        if (element.overridden_languages.len > 0) try parts.append("Language Override");
-        if (setting.deprecation_message != null) try parts.append("Deprecated");
+        if (element.overridden_languages.len > 0) try parts.append(allocator, "Language Override");
+        if (setting.deprecation_message != null) try parts.append(allocator, "Deprecated");
         if (parts.items.len == 0) return "";
 
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         for (parts.items, 0..) |part, index| {
-            if (index > 0) try result.appendSlice(" · ");
-            try result.appendSlice(part);
+            if (index > 0) try result.appendSlice(allocator, " · ");
+            try result.appendSlice(allocator, part);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 };
 

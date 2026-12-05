@@ -2540,13 +2540,13 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
         }
     }
 
-    var commit = std.array_list.Managed([]const u8).init(allocator);
+    var commit: std.ArrayList([]const u8) = .empty;
     if (object.get("k")) |value| {
         if (value == .string) {
             for (value.string) |ch| {
                 const single = try allocator.alloc(u8, 1);
                 single[0] = ch;
-                try commit.append(single);
+                try commit.append(allocator, single);
             }
         }
     }
@@ -2574,7 +2574,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
         .insert_text_rules = if (object.get("i")) |value| if (value == .integer) @intCast(value.integer) else 0 else 0,
         .range = range,
         .additional_text_edits = try additional.toOwnedSlice(),
-        .commit_characters = try commit.toOwnedSlice(),
+        .commit_characters = try commit.toOwnedSlice(allocator),
         .preselect = boolValue(object.get("g")),
         .tags = tags,
     };

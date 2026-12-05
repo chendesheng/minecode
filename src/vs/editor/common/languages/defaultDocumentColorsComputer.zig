@@ -80,11 +80,11 @@ fn parseCaptureGroups(allocator: Allocator, match: regexp.SearchResult) !ArrayLi
     while (group_index < match.numberOfGroups()) : (group_index += 1) {
         const group = match.groupNOrNull(group_index) orelse continue;
         const parsed_number = std.fmt.parseFloat(f64, std.mem.trim(u8, group, " \t\r\n")) catch continue;
-        var without_whitespace = ArrayList(u8).init(allocator);
-        defer without_whitespace.deinit();
+        var without_whitespace: std.ArrayList(u8) = .empty;
+        defer without_whitespace.deinit(allocator);
         for (group) |character| {
             if (!std.ascii.isWhitespace(character)) {
-                try without_whitespace.append(character);
+                try without_whitespace.append(allocator, character);
             }
         }
         const is_truthy = parsed_number != 0 or (parsed_number == 0 and without_whitespace.items.len != 0);
@@ -208,12 +208,12 @@ fn computeColors(allocator: Allocator, model: IDocumentColorComputerTarget) !Arr
         // `initialMatch.filter(captureGroup => captureGroup !== undefined)` drops
         // the groups that did not participate in the match, so the remaining
         // ones are read in order.
-        var defined_groups = ArrayList([]const u8).init(allocator);
-        defer defined_groups.deinit();
+        var defined_groups: std.ArrayList([]const u8) = .empty;
+        defer defined_groups.deinit(allocator);
         var group_index: usize = 0;
         while (group_index < initial_match.numberOfGroups()) : (group_index += 1) {
             if (initial_match.groupNOrNull(group_index)) |group| {
-                try defined_groups.append(group);
+                try defined_groups.append(allocator, group);
             }
         }
         if (defined_groups.items.len < 3) {

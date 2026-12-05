@@ -583,9 +583,9 @@ fn renderTestLine(allocator: Allocator, content: []const u8, mode: RenderWhitesp
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice(content);
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, content);
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
     const rendered = try renderLine(allocator, .{
@@ -628,9 +628,9 @@ test "renderLine: visible whitespace becomes whitespace parts without token styl
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice("  a b  ");
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, "  a b  ");
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
 
@@ -663,9 +663,9 @@ test "renderLine: rendered tabs are a single whitespace part including padding" 
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice("a\tb");
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, "a\tb");
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
 
@@ -690,9 +690,9 @@ test "renderLine: selection-only whitespace" {
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice("  a  ");
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, "  a  ");
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
 
@@ -714,9 +714,9 @@ test "renderLine: control characters become Unicode control pictures" {
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice("a\x01b");
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, "a\x01b");
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
 
@@ -738,9 +738,9 @@ test "renderLine: inline decorations split parts and merge classes" {
 
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice("abcabc");
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, "abcabc");
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
 
@@ -780,9 +780,9 @@ fn renderTestInput(allocator: Allocator, content: []const u8, options: TestRende
     const line_tokens = @import("../tokens/lineTokens.zig");
     var codec = try languages.LanguageIdCodec.init(allocator);
     defer codec.deinit();
-    var owned = std.array_list.Managed(u8).init(allocator);
-    errdefer owned.deinit();
-    try owned.appendSlice(content);
+    var owned: std.ArrayList(u8) = .empty;
+    errdefer owned.deinit(allocator);
+    try owned.appendSlice(allocator, content);
     var tokens = try line_tokens.LineTokens.createEmpty(allocator, owned, &codec);
     defer tokens.deinit();
     return renderLine(allocator, .{

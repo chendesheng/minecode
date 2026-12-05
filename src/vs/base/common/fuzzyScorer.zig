@@ -72,24 +72,24 @@ fn normalizeQuery(allocator: Allocator, original: []const u8) !Normalized {
         if (character.* == '\\') character.* = '/';
     }
 
-    var filtered = std.array_list.Managed(u8).init(allocator);
-    defer filtered.deinit();
+    var filtered: std.ArrayList(u8) = .empty;
+    defer filtered.deinit(allocator);
     for (path_normalized) |character| {
         if (character == '*' or character == '"') continue;
         if (std.ascii.isWhitespace(character)) continue;
         if (std.mem.eql(u8, &.{ character, 0xE2, 0x80, 0xA6 }, "…")) continue;
-        try filtered.append(character);
+        try filtered.append(allocator, character);
     }
     // Remove an ellipsis (U+2026) as a UTF-8 sequence.
-    var without_ellipsis = std.array_list.Managed(u8).init(allocator);
-    defer without_ellipsis.deinit();
+    var without_ellipsis: std.ArrayList(u8) = .empty;
+    defer without_ellipsis.deinit(allocator);
     var index: usize = 0;
     while (index < filtered.items.len) {
         if (index + 2 < filtered.items.len and filtered.items[index] == 0xE2 and filtered.items[index + 1] == 0x80 and filtered.items[index + 2] == 0xA6) {
             index += 3;
             continue;
         }
-        try without_ellipsis.append(filtered.items[index]);
+        try without_ellipsis.append(allocator, filtered.items[index]);
         index += 1;
     }
     // Strip a trailing `#` query modifier, but only when something precedes it.
@@ -160,11 +160,11 @@ pub fn prepareQuery(allocator: Allocator, original_input: []const u8) !PreparedQ
 }
 
 pub fn pieceToQuery(allocator: Allocator, pieces: []const PreparedQueryPiece) !PreparedQuery {
-    var joined = std.array_list.Managed(u8).init(allocator);
-    defer joined.deinit();
+    var joined: std.ArrayList(u8) = .empty;
+    defer joined.deinit(allocator);
     for (pieces, 0..) |piece, index| {
-        if (index > 0) try joined.append(' ');
-        try joined.appendSlice(piece.original);
+        if (index > 0) try joined.append(allocator, ' ');
+        try joined.appendSlice(allocator, piece.original);
     }
     return prepareQuery(allocator, joined.items);
 }
@@ -291,21 +291,21 @@ pub fn scoreFuzzy(
         }
     }
 
-    var positions = std.array_list.Managed(usize).init(allocator);
-    errdefer positions.deinit();
+    var positions: std.ArrayList(usize) = .empty;
+    errdefer positions.deinit(allocator);
     var remaining_query = query_length;
     var remaining_target = target_length;
     while (remaining_query > 0 and remaining_target > 0) {
         remaining_target -= 1;
         const current_index = (remaining_query - 1) * target_length + remaining_target;
         if (matches[current_index] == NO_MATCH) continue;
-        try positions.append(remaining_target);
+        try positions.append(allocator, remaining_target);
         remaining_query -= 1;
     }
     std.mem.reverse(usize, positions.items);
     return .{
         .score = scores[query_length * target_length - 1],
-        .positions = try positions.toOwnedSlice(),
+        .positions = try positions.toOwnedSlice(allocator),
     };
 }
 
@@ -497,12 +497,12 @@ fn scoreSingleItem(
     }
 
     if (description) |description_value| {
-        var prefix = std.array_list.Managed(u8).init(allocator);
-        defer prefix.deinit();
-        try prefix.appendSlice(description_value);
-        if (path != null) try prefix.append('/');
+        var prefix: std.ArrayList(u8) = .empty;
+        defer prefix.deinit(allocator);
+        try prefix.appendSlice(allocator, description_value);
+        if (path != null) try prefix.append(allocator, '/');
         const description_prefix_length = prefix.items.len;
-        try prefix.appendSlice(label);
+        try prefix.appendSlice(allocator, label);
         const combined = prefix.items;
         const combined_score = try scoreFuzzy(allocator, combined, piece.normalized, piece.normalizedLowercase, allow_non_contiguous_matches and !piece.expectContiguousMatch);
         defer combined_score.deinit(allocator);
@@ -734,22 +734,22 @@ pub fn deinitItemScoreCache(cache: *FuzzyScorerCache, allocator: Allocator) void
 }
 
 fn cacheKey(allocator: Allocator, label: []const u8, description: ?[]const u8, allow_non_contiguous_matches: bool, query: *const PreparedQuery) ![]u8 {
-    var key = std.array_list.Managed(u8).init(allocator);
-    defer key.deinit();
-    try key.appendSlice(if (allow_non_contiguous_matches) "1|" else "0|");
-    try key.appendSlice(label);
-    try key.append('|');
-    if (description) |value| try key.appendSlice(value);
-    try key.append('|');
-    try key.appendSlice(query.normalized);
-    try key.append('|');
+    var key: std.ArrayList(u8) = .empty;
+    defer key.deinit(allocator);
+    try key.appendSlice(allocator, if (allow_non_contiguous_matches) "1|" else "0|");
+    try key.appendSlice(allocator, label);
+    try key.append(allocator, '|');
+    if (description) |value| try key.appendSlice(allocator, value);
+    try key.append(allocator, '|');
+    try key.appendSlice(allocator, query.normalized);
+    try key.append(allocator, '|');
     if (query.values) |values| {
         for (values) |piece| {
-            try key.appendSlice(piece.normalized);
-            try key.append(if (piece.expectContiguousMatch) '1' else '0');
+            try key.appendSlice(allocator, piece.normalized);
+            try key.append(allocator, if (piece.expectContiguousMatch) '1' else '0');
         }
     }
-    return key.toOwnedSlice();
+    return key.toOwnedSlice(allocator);
 }
 
 /// Cached variant of `scoreItemFuzzy`. Returned scores own their matches; the

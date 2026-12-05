@@ -522,9 +522,9 @@ pub const Git = struct {
     }
 
     fn runRevParse(self: *Git, start: []const u8, argument: []const u8, stdout_limit: usize) !?[]u8 {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "-C", start, "rev-parse", argument });
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "-C", start, "rev-parse", argument });
 
         var result = self.run(argv.items, start, stdout_limit) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -656,9 +656,9 @@ pub const Git = struct {
         if (!self.directoryExists(root)) return error.NoGit;
         self.invalidate();
 
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{
             self.exe,
             "-c",
             "core.quotepath=false",
@@ -806,12 +806,12 @@ pub const Git = struct {
 
     /// `git checkout -q [--track] [--detach] <treeish>`.
     pub fn checkout(self: *Git, root: []const u8, treeish: []const u8, options: CheckoutOptions) !void {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "checkout", "-q" });
-        if (options.track) try argv.append("--track");
-        if (options.detached) try argv.append("--detach");
-        try argv.append(treeish);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "checkout", "-q" });
+        if (options.track) try argv.append(self.allocator, "--track");
+        if (options.detached) try argv.append(self.allocator, "--detach");
+        try argv.append(self.allocator, treeish);
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -835,16 +835,16 @@ pub const Git = struct {
     /// checking out.
     pub fn createBranch(self: *Git, root: []const u8, name: []const u8, check_out: bool, ref: ?[]const u8) !void {
         if (name.len == 0 or std.mem.startsWith(u8, name, "-") or std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidBranchName;
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
         if (check_out) {
-            try argv.appendSlice(&.{ self.exe, "checkout", "-q", "-b", name, "--no-track" });
+            try argv.appendSlice(self.allocator, &.{ self.exe, "checkout", "-q", "-b", name, "--no-track" });
         } else {
-            try argv.appendSlice(&.{ self.exe, "branch", "-q", name });
+            try argv.appendSlice(self.allocator, &.{ self.exe, "branch", "-q", name });
         }
         if (ref) |value| {
             if (value.len == 0 or std.mem.startsWith(u8, value, "-")) return error.InvalidRef;
-            try argv.append(value);
+            try argv.append(self.allocator, value);
         }
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
@@ -891,12 +891,12 @@ pub const Git = struct {
 
     /// Upstream `Git.createStash`: `git stash push [-u] [-S] [-m <message>]`.
     pub fn createStash(self: *Git, root: []const u8, message: ?[]const u8, include_untracked: bool, staged: bool) !void {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "stash", "push" });
-        if (include_untracked) try argv.append("-u");
-        if (staged) try argv.append("-S");
-        if (message) |value| try argv.appendSlice(&.{ "-m", value });
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "stash", "push" });
+        if (include_untracked) try argv.append(self.allocator, "-u");
+        if (staged) try argv.append(self.allocator, "-S");
+        if (message) |value| try argv.appendSlice(self.allocator, &.{ "-m", value });
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -905,11 +905,11 @@ pub const Git = struct {
 
     /// Upstream `Git.popStash`: `git stash pop [stash@{n}]`.
     pub fn popStash(self: *Git, root: []const u8, index: ?usize) !void {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "stash", "pop" });
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "stash", "pop" });
         var index_buffer: [32]u8 = undefined;
-        if (index) |value| try argv.append(try std.fmt.bufPrint(&index_buffer, "stash@{{{d}}}", .{value}));
+        if (index) |value| try argv.append(self.allocator, try std.fmt.bufPrint(&index_buffer, "stash@{{{d}}}", .{value}));
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -947,16 +947,16 @@ pub const Git = struct {
     /// `git pull` with the upstream remote/branch. The old-Git auto-stash
     /// wrapper is not ported; `--autostash` is used when Git supports it.
     pub fn pull(self: *Git, root: []const u8, options: PullOptions) !void {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "pull" });
-        if (options.tags) try argv.append("--tags");
-        if (options.auto_stash and self.hasGitVersionAtLeast(2, 27)) try argv.append("--autostash");
-        if (options.rebase) try argv.append("-r");
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "pull" });
+        if (options.tags) try argv.append(self.allocator, "--tags");
+        if (options.auto_stash and self.hasGitVersionAtLeast(2, 27)) try argv.append(self.allocator, "--autostash");
+        if (options.rebase) try argv.append(self.allocator, "-r");
         if (options.remote) |remote| {
             if (options.branch) |branch| {
-                try argv.append(remote);
-                try argv.append(branch);
+                try argv.append(self.allocator, remote);
+                try argv.append(self.allocator, branch);
             }
         }
         const result = try self.run(argv.items, root, status_output_limit);
@@ -974,13 +974,13 @@ pub const Git = struct {
 
     /// `git push` with the upstream remote/refspec.
     pub fn push(self: *Git, root: []const u8, options: PushOptions) !void {
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "push" });
-        if (options.set_upstream) try argv.append("-u");
-        if (options.follow_tags) try argv.append("--follow-tags");
-        if (options.remote) |remote| try argv.append(remote);
-        if (options.refspec) |refspec| try argv.append(refspec);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "push" });
+        if (options.set_upstream) try argv.append(self.allocator, "-u");
+        if (options.follow_tags) try argv.append(self.allocator, "--follow-tags");
+        if (options.remote) |remote| try argv.append(self.allocator, remote);
+        if (options.refspec) |refspec| try argv.append(self.allocator, refspec);
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -1352,22 +1352,22 @@ pub const Git = struct {
         if (self.disabled) return error.NoGit;
         if (!self.directoryExists(root)) return error.NoGit;
 
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
 
-        var owned_args = std.array_list.Managed([]u8).init(self.allocator);
+        var owned_args: std.ArrayList([]u8) = .empty;
         defer {
             for (owned_args.items) |argument| self.allocator.free(argument);
-            owned_args.deinit();
+            owned_args.deinit(self.allocator);
         }
 
-        try argv.appendSlice(&.{ self.exe, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)" });
+        try argv.appendSlice(self.allocator, &.{ self.exe, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)" });
 
         if (query.count) |count| {
-            try owned_args.ensureUnusedCapacity(1);
+            try owned_args.ensureUnusedCapacity(self.allocator, 1);
             const argument = try std.fmt.allocPrint(self.allocator, "--count={d}", .{count});
             owned_args.appendAssumeCapacity(argument);
-            try argv.append(argument);
+            try argv.append(self.allocator, argument);
         }
 
         if (query.sort) |sort| {
@@ -1377,25 +1377,25 @@ pub const Git = struct {
                 .creatordate => "-creatordate",
             };
             if (sort_argument) |argument| {
-                try argv.append("--sort");
-                try argv.append(argument);
+                try argv.append(self.allocator, "--sort");
+                try argv.append(self.allocator, argument);
             }
         }
 
         if (query.pattern) |pattern| {
             if (pattern.len > 0 and !std.mem.startsWith(u8, pattern, "refs/")) {
-                try owned_args.ensureUnusedCapacity(1);
+                try owned_args.ensureUnusedCapacity(self.allocator, 1);
                 const argument = try std.fmt.allocPrint(self.allocator, "refs/{s}", .{pattern});
                 owned_args.appendAssumeCapacity(argument);
-                try argv.append(argument);
+                try argv.append(self.allocator, argument);
             } else if (pattern.len > 0) {
-                try argv.append(pattern);
+                try argv.append(self.allocator, pattern);
             }
         }
 
         if (query.contains) |contains| {
-            try argv.append("--contains");
-            try argv.append(contains);
+            try argv.append(self.allocator, "--contains");
+            try argv.append(self.allocator, contains);
         }
 
         var result = self.run(argv.items, root, get_refs_output_limit) catch |err| switch (err) {
@@ -1462,12 +1462,12 @@ pub const Git = struct {
     ) ![]GitDiffChange {
         if (self.disabled) return error.NoGit;
         if (!self.directoryExists(root)) return error.NoGit;
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "diff", "--raw", "--numstat", "--diff-filter=ADMR", "--find-renames=50%", "-z", refspec });
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "diff", "--raw", "--numstat", "--diff-filter=ADMR", "--find-renames=50%", "-z", refspec });
         if (path) |p| {
-            try argv.append("--");
-            try argv.append(p);
+            try argv.append(self.allocator, "--");
+            try argv.append(self.allocator, p);
         }
 
         var result = self.run(argv.items, root, diff_output_limit) catch |err| switch (err) {
@@ -1500,25 +1500,25 @@ pub const Git = struct {
             if (std.mem.indexOfScalar(u8, file, 0) != null) return error.InvalidPath;
         }
 
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
 
         if (files.len > 0) {
             try self.runResourceAction(root, .stage, files);
         }
 
-        try argv.appendSlice(&.{ self.exe, "commit" });
-        if (options.amend) try argv.append("--amend");
+        try argv.appendSlice(self.allocator, &.{ self.exe, "commit" });
+        if (options.amend) try argv.append(self.allocator, "--amend");
         if (options.amend and message.len == 0) {
-            try argv.append("--no-edit");
+            try argv.append(self.allocator, "--no-edit");
         } else {
-            try argv.appendSlice(&.{ "-m", message });
+            try argv.appendSlice(self.allocator, &.{ "-m", message });
         }
-        if (options.no_verify orelse false) try argv.append("--no-verify");
-        if (options.sign_off) try argv.append("--signoff");
-        if (options.allow_empty) try argv.append("--allow-empty");
+        if (options.no_verify orelse false) try argv.append(self.allocator, "--no-verify");
+        if (options.sign_off) try argv.append(self.allocator, "--signoff");
+        if (options.allow_empty) try argv.append(self.allocator, "--allow-empty");
         if (options.sign_commit) |sign| {
-            if (sign) try argv.append("-S") else try argv.append("--no-gpg-sign");
+            if (sign) try argv.append(self.allocator, "-S") else try argv.append(self.allocator, "--no-gpg-sign");
         }
 
         var commit_result = try self.run(argv.items, root, status_output_limit);
@@ -1668,57 +1668,57 @@ pub const Git = struct {
             }
         }
 
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        var owned_args = std.array_list.Managed([]u8).init(self.allocator);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        var owned_args: std.ArrayList([]u8) = .empty;
         defer {
             for (owned_args.items) |argument| self.allocator.free(argument);
-            owned_args.deinit();
+            owned_args.deinit(self.allocator);
         }
 
-        try argv.appendSlice(&.{ self.exe, "-c", "i18n.logOutputEncoding=UTF-8", "log", "--format=" ++ commit_format, "-z" });
+        try argv.appendSlice(self.allocator, &.{ self.exe, "-c", "i18n.logOutputEncoding=UTF-8", "log", "--format=" ++ commit_format, "-z" });
         if (options.short_stats) {
-            try argv.append("--shortstat");
-            if (self.hasGitVersionAtLeast(2, 31)) try argv.append("--diff-merges=first-parent");
+            try argv.append(self.allocator, "--shortstat");
+            if (self.hasGitVersionAtLeast(2, 31)) try argv.append(self.allocator, "--diff-merges=first-parent");
         }
         if (options.range) |range| {
-            try argv.append(range);
+            try argv.append(self.allocator, range);
         } else {
             const limit = options.max_entries orelse 32;
             const argument = try std.fmt.allocPrint(self.allocator, "-n{d}", .{limit});
-            try owned_args.append(argument);
-            try argv.append(argument);
+            try owned_args.append(self.allocator, argument);
+            try argv.append(self.allocator, argument);
         }
         if (options.author) |author| {
             const argument = try std.fmt.allocPrint(self.allocator, "--author={s}", .{author});
-            try owned_args.append(argument);
-            try argv.append(argument);
+            try owned_args.append(self.allocator, argument);
+            try argv.append(self.allocator, argument);
         }
         if (options.grep) |grep| {
             const argument = try std.fmt.allocPrint(self.allocator, "--grep={s}", .{grep});
-            try owned_args.append(argument);
-            try argv.append(argument);
-            try argv.append("--extended-regexp");
-            try argv.append("--regexp-ignore-case");
+            try owned_args.append(self.allocator, argument);
+            try argv.append(self.allocator, argument);
+            try argv.append(self.allocator, "--extended-regexp");
+            try argv.append(self.allocator, "--regexp-ignore-case");
         }
         if (options.max_parents) |max_parents| {
             const argument = try std.fmt.allocPrint(self.allocator, "--max-parents={d}", .{max_parents});
-            try owned_args.append(argument);
-            try argv.append(argument);
+            try owned_args.append(self.allocator, argument);
+            try argv.append(self.allocator, argument);
         }
         if (options.skip) |skip| {
             const argument = try std.fmt.allocPrint(self.allocator, "--skip={d}", .{skip});
-            try owned_args.append(argument);
-            try argv.append(argument);
+            try owned_args.append(self.allocator, argument);
+            try argv.append(self.allocator, argument);
         }
         if (options.all_refs) {
-            try argv.append("--topo-order");
-            try argv.append("--decorate=full");
-            try argv.append("--all");
+            try argv.append(self.allocator, "--topo-order");
+            try argv.append(self.allocator, "--decorate=full");
+            try argv.append(self.allocator, "--all");
         } else if (options.ref_names) |ref_names| {
-            try argv.append("--topo-order");
-            try argv.append("--decorate=full");
-            try argv.appendSlice(ref_names);
+            try argv.append(self.allocator, "--topo-order");
+            try argv.append(self.allocator, "--decorate=full");
+            try argv.appendSlice(self.allocator, ref_names);
         }
 
         var result = self.run(argv.items, root, log_output_limit) catch |err| switch (err) {
@@ -1744,9 +1744,9 @@ pub const Git = struct {
     ) ![]GitDiffChange {
         if (self.disabled) return error.NoGit;
         if (!self.directoryExists(root)) return error.NoGit;
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{
             self.exe,
             "diff-tree",
             "--root",
@@ -1782,11 +1782,11 @@ pub const Git = struct {
         if (refs.len == 0) return null;
         if (self.disabled) return error.NoGit;
         if (!self.directoryExists(root)) return error.NoGit;
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.append(self.exe);
-        try argv.append("merge-base");
-        try argv.appendSlice(refs);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.append(self.allocator, self.exe);
+        try argv.append(self.allocator, "merge-base");
+        try argv.appendSlice(self.allocator, refs);
         var result = self.run(argv.items, root, merge_base_output_limit) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Timeout, error.NoGit, error.OutputTooLarge, error.GitFailed => return null,
@@ -1810,9 +1810,9 @@ pub const Git = struct {
         if (self.disabled) return error.NoGit;
         if (!self.directoryExists(root)) return error.NoGit;
         if (name.len == 0 or name.len > 1024) return null;
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{
             self.exe,
             "for-each-ref",
             "--format=%(refname)%00%(upstream:short)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)",
@@ -1823,12 +1823,12 @@ pub const Git = struct {
         var argument_arena = std.heap.ArenaAllocator.init(self.allocator);
         defer argument_arena.deinit();
         if (std.mem.startsWith(u8, name, "refs/")) {
-            try argv.append(name);
+            try argv.append(self.allocator, name);
         } else {
             const local = try std.fmt.allocPrint(argument_arena.allocator(), "refs/heads/{s}", .{name});
             const remote = try std.fmt.allocPrint(argument_arena.allocator(), "refs/remotes/{s}", .{name});
-            try argv.append(local);
-            try argv.append(remote);
+            try argv.append(self.allocator, local);
+            try argv.append(self.allocator, remote);
         }
         var result = self.run(argv.items, root, get_refs_output_limit) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -1951,9 +1951,9 @@ pub const Git = struct {
     fn getReflogSubject(self: *Git, allocator: Allocator, root: []const u8, ref: []const u8, pattern: []const u8) !?[]u8 {
         const grep = try std.fmt.allocPrint(self.allocator, "--grep-reflog={s}", .{pattern});
         defer self.allocator.free(grep);
-        var argv = std.array_list.Managed([]const u8).init(self.allocator);
-        defer argv.deinit();
-        try argv.appendSlice(&.{ self.exe, "reflog", "show", ref, "--format=%gs", grep });
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        try argv.appendSlice(self.allocator, &.{ self.exe, "reflog", "show", ref, "--format=%gs", grep });
         const output = (try self.runOutput(allocator, root, argv.items, merge_base_output_limit)) orelse return null;
         defer self.allocator.free(output);
         const trimmed = std.mem.trim(u8, output, "\r\n");
@@ -2189,31 +2189,31 @@ pub fn parseGitVersion(bytes: []const u8) ?GitVersion {
 }
 
 fn parseSpaceList(allocator: Allocator, line: []const u8) ![]const []const u8 {
-    var result = std.array_list.Managed([]const u8).init(allocator);
+    var result: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (result.items) |value| allocator.free(value);
-        result.deinit();
+        result.deinit(allocator);
     }
     var iterator = std.mem.tokenizeScalar(u8, line, ' ');
     while (iterator.next()) |part| {
-        try result.append(try allocator.dupe(u8, part));
+        try result.append(allocator, try allocator.dupe(u8, part));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn parseRefNames(allocator: Allocator, line: []const u8) ![]const []const u8 {
-    var result = std.array_list.Managed([]const u8).init(allocator);
+    var result: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (result.items) |value| allocator.free(value);
-        result.deinit();
+        result.deinit(allocator);
     }
     var iterator = std.mem.splitScalar(u8, line, ',');
     while (iterator.next()) |raw| {
         const name = std.mem.trim(u8, raw, " \t");
         if (name.len == 0) continue;
-        try result.append(try allocator.dupe(u8, name));
+        try result.append(allocator, try allocator.dupe(u8, name));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn numberBefore(line: []const u8, needle: []const u8) ?usize {
@@ -2377,13 +2377,13 @@ const NumStat = struct { insertions: usize = 0, deletions: usize = 0 };
 /// Port of `parseGitChangesRaw`: parses the interleaved `--raw`/`--numstat -z`
 /// records into changes with status letters and line counts.
 pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
-    var segments = std.array_list.Managed([]const u8).init(allocator);
-    defer segments.deinit();
+    var segments: std.ArrayList([]const u8) = .empty;
+    defer segments.deinit(allocator);
     var start: usize = 0;
     while (start <= bytes.len) {
         const end = std.mem.indexOfScalarPos(u8, bytes, start, 0) orelse bytes.len;
         const segment = bytes[start..end];
-        if (segment.len > 0) try segments.append(segment);
+        if (segment.len > 0) try segments.append(allocator, segment);
         if (end == bytes.len) break;
         start = end + 1;
     }
@@ -3030,13 +3030,13 @@ fn parseNumStat(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
 // ---------------------------------------------------------------------------
 
 fn buildStatus(allocator: Allocator, fields: []const []const u8) ![]u8 {
-    var buffer = std.array_list.Managed(u8).init(allocator);
-    errdefer buffer.deinit();
+    var buffer: std.ArrayList(u8) = .empty;
+    errdefer buffer.deinit(allocator);
     for (fields) |field| {
-        try buffer.appendSlice(field);
-        try buffer.append(0);
+        try buffer.appendSlice(allocator, field);
+        try buffer.append(allocator, 0);
     }
-    return buffer.toOwnedSlice();
+    return buffer.toOwnedSlice(allocator);
 }
 
 fn expectChangePaths(changes: []const GitChange, expected: []const []const u8) !void {
@@ -3212,11 +3212,11 @@ test "parseStatus: malformed and truncated records are skipped" {
     try expectChangePaths(state.working_tree_changes, &.{"kept.zig"});
 
     // A trailing record without its terminating NUL is truncated and dropped.
-    var truncated = std.array_list.Managed(u8).init(allocator);
-    defer truncated.deinit();
-    try truncated.appendSlice("1 .M N... 100644 100644 100644 aaa bbb ok.zig");
-    try truncated.append(0);
-    try truncated.appendSlice("1 .M N... 100644 100644 100644 aaa bbb dropped.zig");
+    var truncated: std.ArrayList(u8) = .empty;
+    defer truncated.deinit(allocator);
+    try truncated.appendSlice(allocator, "1 .M N... 100644 100644 100644 aaa bbb ok.zig");
+    try truncated.append(allocator, 0);
+    try truncated.appendSlice(allocator, "1 .M N... 100644 100644 100644 aaa bbb dropped.zig");
     var truncated_state = try parseStatus(allocator, truncated.items);
     defer truncated_state.deinit(allocator);
     try expectChangePaths(truncated_state.working_tree_changes, &.{"ok.zig"});
@@ -3224,13 +3224,13 @@ test "parseStatus: malformed and truncated records are skipped" {
 
 test "parseStatus: entry cap" {
     const allocator = std.testing.allocator;
-    var buffer = std.array_list.Managed(u8).init(allocator);
-    defer buffer.deinit();
+    var buffer: std.ArrayList(u8) = .empty;
+    defer buffer.deinit(allocator);
     for (0..max_status_entries + 50) |index| {
         var line_buffer: [64]u8 = undefined;
         const line = try std.fmt.bufPrint(&line_buffer, "? file{d}.zig", .{index});
-        try buffer.appendSlice(line);
-        try buffer.append(0);
+        try buffer.appendSlice(allocator, line);
+        try buffer.append(allocator, 0);
     }
 
     var state = try parseStatus(allocator, buffer.items);
@@ -3397,10 +3397,10 @@ test "discover: repository lookup accepts either separator on Windows" {
 }
 
 fn runTestGit(allocator: Allocator, cwd: []const u8, args: []const []const u8) !std.process.RunResult {
-    var argv = std.array_list.Managed([]const u8).init(allocator);
-    defer argv.deinit();
-    try argv.append("git");
-    try argv.appendSlice(args);
+    var argv: std.ArrayList([]const u8) = .empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, "git");
+    try argv.appendSlice(allocator, args);
     return std.process.run(allocator, std.testing.io, .{
         .argv = argv.items,
         .cwd = .{ .path = cwd },

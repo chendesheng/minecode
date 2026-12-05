@@ -2,7 +2,6 @@
 // `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
@@ -148,10 +147,10 @@ pub const TypeWithAutoClosingCommand = struct {
 
     pub fn getEditOperations(self: *TypeWithAutoClosingCommand, model: *TextModel, builder: IEditOperationBuilder) !void {
         _ = model;
-        var text = ArrayList(u8).init(self.allocator);
-        defer text.deinit();
-        if (self.insert_open) try text.appendSlice(self.open);
-        try text.appendSlice(self.close);
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
+        if (self.insert_open) try text.appendSlice(self.allocator, self.open);
+        try text.appendSlice(self.allocator, self.close);
         try builder.addTrackedEditOperation(
             Range.init(self.selection.startLineNumber, self.selection.startColumn, self.selection.endLineNumber, self.selection.endColumn),
             text.items,

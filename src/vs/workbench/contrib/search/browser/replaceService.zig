@@ -325,13 +325,13 @@ pub const NativeEditorHost = struct {
         const content = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024 * 1024));
         defer allocator.free(content);
 
-        var starts = std.array_list.Managed(usize).init(allocator);
-        defer starts.deinit();
+        var starts: std.ArrayList(usize) = .empty;
+        defer starts.deinit(allocator);
         var bom_len: usize = 0;
         if (content.len >= 3 and content[0] == 0xef and content[1] == 0xbb and content[2] == 0xbf) bom_len = 3;
-        try starts.append(bom_len);
+        try starts.append(allocator, bom_len);
         for (content, 0..) |ch, index| {
-            if (ch == '\n' and index + 1 <= content.len) try starts.append(index + 1);
+            if (ch == '\n' and index + 1 <= content.len) try starts.append(allocator, index + 1);
         }
 
         const Resolved = struct { start: usize, end: usize, text: []const u8 };
@@ -348,12 +348,12 @@ pub const NativeEditorHost = struct {
             }
         }.lessThan);
 
-        var buffer = std.array_list.Managed(u8).init(allocator);
-        defer buffer.deinit();
-        try buffer.appendSlice(content);
+        var buffer: std.ArrayList(u8) = .empty;
+        defer buffer.deinit(allocator);
+        try buffer.appendSlice(allocator, content);
         for (resolved.items) |edit| {
             if (edit.end < edit.start or edit.end > buffer.items.len) continue;
-            try buffer.replaceRange(edit.start, edit.end - edit.start, edit.text);
+            try buffer.replaceRange(allocator, edit.start, edit.end - edit.start, edit.text);
         }
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = buffer.items });
     }

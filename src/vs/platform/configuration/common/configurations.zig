@@ -137,11 +137,11 @@ pub const PolicyConfiguration = struct {
     }
 
     pub fn initialize(self: *PolicyConfiguration) !void {
-        var keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer keys.deinit();
-        for (self.defaults.configurationModel().getKeys()) |key| try keys.append(key);
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
+        for (self.defaults.configurationModel().getKeys()) |key| try keys.append(self.allocator, key);
         var excluded = self.defaults.registry.getExcludedConfigurationProperties().keyIterator();
-        while (excluded.next()) |key| try keys.append(key.*);
+        while (excluded.next()) |key| try keys.append(self.allocator, key.*);
         try self.updateDefinitions(keys.items);
         try self.update(keys.items, false);
         self.listener_id = try self.policy_service.listen(self, onPolicyChanged);
@@ -149,11 +149,11 @@ pub const PolicyConfiguration = struct {
     }
 
     fn onRegistryChanged(_: []const []const u8, self: *PolicyConfiguration) anyerror!void {
-        var keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer keys.deinit();
-        for (self.defaults.configurationModel().getKeys()) |key| try keys.append(key);
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
+        for (self.defaults.configurationModel().getKeys()) |key| try keys.append(self.allocator, key);
         var excluded = self.defaults.registry.getExcludedConfigurationProperties().keyIterator();
-        while (excluded.next()) |key| try keys.append(key.*);
+        while (excluded.next()) |key| try keys.append(self.allocator, key.*);
         try self.updateDefinitions(keys.items);
         try self.update(keys.items, true);
     }
@@ -161,11 +161,11 @@ pub const PolicyConfiguration = struct {
     fn onPolicyChanged(names: []const []const u8, self: *PolicyConfiguration) anyerror!void {
         const owners = self.defaults.registry.getPolicyConfigurations();
         const references = self.defaults.registry.getPolicyReferenceConfigurations();
-        var keys = std.array_list.Managed([]const u8).init(self.allocator);
-        defer keys.deinit();
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
         for (names) |name| {
-            if (owners.get(name)) |key| try keys.append(key);
-            if (references.get(name)) |list| for (list.items) |key| try keys.append(key);
+            if (owners.get(name)) |key| try keys.append(self.allocator, key);
+            if (references.get(name)) |list| for (list.items) |key| try keys.append(self.allocator, key);
         }
         try self.update(keys.items, true);
     }

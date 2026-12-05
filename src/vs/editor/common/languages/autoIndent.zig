@@ -5,7 +5,6 @@
 // allocator.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const strings = @import("../../../base/common/strings.zig");
 
@@ -346,9 +345,9 @@ pub fn getGoodIndentForLine(
             const inherit_line_content = try virtual_model.getLineContent(allocator, inherit_line);
             defer allocator.free(inherit_line_content);
             if (rich_edit_support.onEnter(auto_indent, "", inherit_line_content, "")) |enter_result| {
-                var indentation = ArrayList(u8).init(allocator);
-                defer indentation.deinit();
-                try indentation.appendSlice(strings.getLeadingWhitespace(inherit_line_content));
+                var indentation: std.ArrayList(u8) = .empty;
+                defer indentation.deinit(allocator);
+                try indentation.appendSlice(allocator, strings.getLeadingWhitespace(inherit_line_content));
 
                 if (enter_result.removeText) |remove_text| {
                     indentation.shrinkRetainingCapacity(indentation.items.len -| remove_text);
@@ -358,23 +357,23 @@ pub fn getGoodIndentForLine(
                     const shifted = try indent_converter.shiftIndent(allocator, indentation.items);
                     defer allocator.free(shifted);
                     indentation.clearRetainingCapacity();
-                    try indentation.appendSlice(shifted);
+                    try indentation.appendSlice(allocator, shifted);
                 } else if (enter_result.indentAction == .Outdent) {
                     const unshifted = try indent_converter.unshiftIndent(allocator, indentation.items);
                     defer allocator.free(unshifted);
                     indentation.clearRetainingCapacity();
-                    try indentation.appendSlice(unshifted);
+                    try indentation.appendSlice(allocator, unshifted);
                 }
 
                 if (try processed_indent_rules_support.shouldDecrease(line_number, null)) {
                     const unshifted = try indent_converter.unshiftIndent(allocator, indentation.items);
                     defer allocator.free(unshifted);
                     indentation.clearRetainingCapacity();
-                    try indentation.appendSlice(unshifted);
+                    try indentation.appendSlice(allocator, unshifted);
                 }
 
                 if (enter_result.appendText) |append_text| {
-                    try indentation.appendSlice(append_text);
+                    try indentation.appendSlice(allocator, append_text);
                 }
 
                 return try leadingWhitespaceDup(allocator, indentation.items);
@@ -508,16 +507,16 @@ pub fn getIndentActionForType(
     const before_range_text = processed_context_tokens.beforeRangeProcessedTokens.getLineContent();
     const after_range_text = processed_context_tokens.afterRangeProcessedTokens.getLineContent();
 
-    var text_around_range = ArrayList(u8).init(allocator);
-    defer text_around_range.deinit();
-    try text_around_range.appendSlice(before_range_text);
-    try text_around_range.appendSlice(after_range_text);
+    var text_around_range: std.ArrayList(u8) = .empty;
+    defer text_around_range.deinit(allocator);
+    try text_around_range.appendSlice(allocator, before_range_text);
+    try text_around_range.appendSlice(allocator, after_range_text);
 
-    var text_around_range_with_character = ArrayList(u8).init(allocator);
-    defer text_around_range_with_character.deinit();
-    try text_around_range_with_character.appendSlice(before_range_text);
-    try text_around_range_with_character.appendSlice(ch);
-    try text_around_range_with_character.appendSlice(after_range_text);
+    var text_around_range_with_character: std.ArrayList(u8) = .empty;
+    defer text_around_range_with_character.deinit(allocator);
+    try text_around_range_with_character.appendSlice(allocator, before_range_text);
+    try text_around_range_with_character.appendSlice(allocator, ch);
+    try text_around_range_with_character.appendSlice(allocator, after_range_text);
 
     // If the previous content already matches the decreaseIndentPattern, the
     // indentation of this line should already be adjusted; users might have
@@ -707,9 +706,9 @@ fn testService() ILanguageConfigurationService {
 }
 
 fn testLineTokens(_: *anyopaque, allocator: Allocator, line_number: usize) anyerror!LineTokens {
-    var content = ArrayList(u8).init(allocator);
-    errdefer content.deinit();
-    try content.appendSlice(TestLanguage.lines[line_number - 1]);
+    var content: std.ArrayList(u8) = .empty;
+    errdefer content.deinit(allocator);
+    try content.appendSlice(allocator, TestLanguage.lines[line_number - 1]);
     return LineTokens.createEmpty(allocator, content, &TestLanguage.decoder);
 }
 
@@ -740,11 +739,11 @@ fn testVirtualModel() IVirtualModel {
 
 const SpacesConverter = struct {
     fn shift(_: *anyopaque, allocator: Allocator, indentation: []const u8) anyerror![]u8 {
-        var result = ArrayList(u8).init(allocator);
-        errdefer result.deinit();
-        try result.appendSlice(indentation);
-        try result.appendSlice("    ");
-        return result.toOwnedSlice();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
+        try result.appendSlice(allocator, indentation);
+        try result.appendSlice(allocator, "    ");
+        return result.toOwnedSlice(allocator);
     }
 
     fn unshift(_: *anyopaque, allocator: Allocator, indentation: []const u8) anyerror![]u8 {

@@ -11,7 +11,6 @@
 // and bracket highlights.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const ui = @import("ui");
 
@@ -150,19 +149,19 @@ pub const RenderedContentHover = struct {
                 part.range;
         }
 
-        var accessible = ArrayList(u8).init(allocator);
-        errdefer accessible.deinit();
+        var accessible: std.ArrayList(u8) = .empty;
+        errdefer accessible.deinit(allocator);
         for (self.parts, 0..) |part, index| {
-            if (index > 0) try accessible.appendSlice("\n\n");
-            try accessible.appendSlice(part.accessible_content);
+            if (index > 0) try accessible.appendSlice(allocator, "\n\n");
+            try accessible.appendSlice(allocator, part.accessible_content);
         }
         if (self.status_bar.actions.items.len > 0) {
-            try accessible.appendSlice("\n\n");
+            try accessible.appendSlice(allocator, "\n\n");
             const description = try self.status_bar.accessibleDescription(allocator);
             defer allocator.free(description);
-            try accessible.appendSlice(description);
+            try accessible.appendSlice(allocator, description);
         }
-        self.accessible_text = try accessible.toOwnedSlice();
+        self.accessible_text = try accessible.toOwnedSlice(allocator);
 
         if (host.clipboard) |clipboard| {
             var allow_copy = false;

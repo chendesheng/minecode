@@ -372,8 +372,8 @@ fn expectResolve(
     command: []const u8,
 ) !void {
     const expected = try h.kbInput(inputKeybinding(input), command, null, null, true);
-    var previous = std.array_list.Managed([]const u8).init(h.allocator);
-    defer previous.deinit();
+    var previous: std.ArrayList([]const u8) = .empty;
+    defer previous.deinit(h.allocator);
 
     for (expected.item.chords, 0..) |chord, index| {
         const result = try resolver.resolve(context, previous.items, chord);
@@ -383,7 +383,7 @@ fn expectResolve(
         } else {
             try std.testing.expectEqual(ResultKind.MoreChordsNeeded, result.kind);
         }
-        try previous.append(chord);
+        try previous.append(h.allocator, chord);
     }
 }
 

@@ -52,17 +52,17 @@ pub const GhostText = struct {
 
     /// Applies the parts to the given model line (1-based columns).
     pub fn render(self: *const GhostText, allocator: std.mem.Allocator, line: []const u8) ![]u8 {
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         var cursor: usize = 0;
         for (self.parts) |part| {
             const index = @min(part.column - 1, line.len);
-            if (index > cursor) try result.appendSlice(line[cursor..index]);
-            try result.appendSlice(part.text);
+            if (index > cursor) try result.appendSlice(allocator, line[cursor..index]);
+            try result.appendSlice(allocator, part.text);
             cursor = @max(cursor, index);
         }
-        if (cursor < line.len) try result.appendSlice(line[cursor..]);
-        return result.toOwnedSlice();
+        if (cursor < line.len) try result.appendSlice(allocator, line[cursor..]);
+        return result.toOwnedSlice(allocator);
     }
 };
 

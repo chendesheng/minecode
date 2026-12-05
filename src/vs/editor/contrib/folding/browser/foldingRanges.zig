@@ -1,7 +1,6 @@
 // Port of `src/vs/editor/contrib/folding/browser/foldingRanges.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Selection = @import("../../../common/core/selection.zig").Selection;
 
@@ -201,8 +200,8 @@ pub const FoldingRegions = struct {
     fn ensureParentIndices(self: *FoldingRegions) !void {
         if (self.parents_computed) return;
         self.parents_computed = true;
-        var parent_indexes = ArrayList(usize).init(self.allocator);
-        defer parent_indexes.deinit();
+        var parent_indexes: std.ArrayList(usize) = .empty;
+        defer parent_indexes.deinit(self.allocator);
 
         for (0..self.start_indexes.len) |i| {
             const start = self.start_indexes[i];
@@ -214,7 +213,7 @@ pub const FoldingRegions = struct {
                 _ = parent_indexes.pop();
             }
             const parent_index: usize = if (parent_indexes.items.len > 0) parent_indexes.items[parent_indexes.items.len - 1] else MAX_FOLDING_REGIONS;
-            try parent_indexes.append(i);
+            try parent_indexes.append(self.allocator, i);
             self.start_indexes[i] = @intCast(start + ((parent_index & 0xFF) << 24));
             self.end_indexes[i] = @intCast(end + ((parent_index & 0xFF00) << 16));
         }

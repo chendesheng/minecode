@@ -205,15 +205,15 @@ fn convertTextEdits(allocator: Allocator, edits: []const json_language.TextEdit)
 
 fn convertHover(allocator: Allocator, model: *TextModel, position: Position, result: *const json_language.Hover) !?languages.Hover {
     if (result.contents.len == 0) return null;
-    var text_buf = std.array_list.Managed(u8).init(allocator);
-    errdefer text_buf.deinit();
+    var text_buf: std.ArrayList(u8) = .empty;
+    errdefer text_buf.deinit(allocator);
     for (result.contents) |content| {
         if (content.value.len == 0) continue;
-        if (text_buf.items.len > 0) try text_buf.appendSlice("\n\n");
-        try text_buf.appendSlice(content.value);
+        if (text_buf.items.len > 0) try text_buf.appendSlice(allocator, "\n\n");
+        try text_buf.appendSlice(allocator, content.value);
     }
     if (text_buf.items.len == 0) {
-        text_buf.deinit();
+        text_buf.deinit(allocator);
         return null;
     }
     const range = if (result.range) |value|
@@ -224,7 +224,7 @@ fn convertHover(allocator: Allocator, model: *TextModel, position: Position, res
         break :blk Range.init(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
     } else null;
     const contents = try allocator.alloc(languages.IMarkdownString, 1);
-    contents[0] = .{ .value = try text_buf.toOwnedSlice() };
+    contents[0] = .{ .value = try text_buf.toOwnedSlice(allocator) };
     return .{ .contents = contents, .range = range };
 }
 

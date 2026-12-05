@@ -259,15 +259,15 @@ pub const Keybinding = struct {
 
     /// The caller owns the returned string.
     pub fn getHashCode(self: Keybinding, allocator: Allocator) ![]u8 {
-        var result = std.array_list.Managed(u8).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(allocator);
         for (self.chords, 0..) |chord, index| {
-            if (index != 0) try result.append(';');
+            if (index != 0) try result.append(allocator, ';');
             const hash = try chord.getHashCode(allocator);
             defer allocator.free(hash);
-            try result.appendSlice(hash);
+            try result.appendSlice(allocator, hash);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn equals(self: Keybinding, other: ?*const Keybinding) bool {

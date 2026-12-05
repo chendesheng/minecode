@@ -507,14 +507,14 @@ fn relatedLocationLabel(allocator: Allocator, info: markers.RelatedInformation) 
 }
 
 fn accessibleText(allocator: Allocator, hover: *const MarkerHover) ![]const u8 {
-    var text = ArrayList(u8).init(allocator);
-    try text.appendSlice(try std.fmt.allocPrint(allocator, "{s}: {s}", .{ severityLabel(hover.severity), hover.message }));
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{s}: {s}", .{ severityLabel(hover.severity), hover.message }));
     for (hover.related_information) |info| {
-        try text.append('\n');
-        try text.appendSlice(try relatedLocationLabel(allocator, info));
-        try text.appendSlice(info.message);
+        try text.append(allocator, '\n');
+        try text.appendSlice(allocator, try relatedLocationLabel(allocator, info));
+        try text.appendSlice(allocator, info.message);
     }
-    return try text.toOwnedSlice();
+    return try text.toOwnedSlice(allocator);
 }
 
 fn severityLabel(severity: u32) []const u8 {

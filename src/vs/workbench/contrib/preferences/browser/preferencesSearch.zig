@@ -29,11 +29,11 @@ pub const SettingMatches = struct {
     words: []const []const u8,
 
     pub fn init(allocator: Allocator, query: []const u8) !SettingMatches {
-        var words = std.array_list.Managed([]const u8).init(allocator);
-        errdefer words.deinit();
+        var words: std.ArrayList([]const u8) = .empty;
+        errdefer words.deinit(allocator);
         var iterator = std.mem.tokenizeAny(u8, query, " \t");
-        while (iterator.next()) |word| try words.append(word);
-        return .{ .query = query, .words = try words.toOwnedSlice() };
+        while (iterator.next()) |word| try words.append(allocator, word);
+        return .{ .query = query, .words = try words.toOwnedSlice(allocator) };
     }
 
     pub fn deinit(self: *SettingMatches, allocator: Allocator) void {

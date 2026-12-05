@@ -5,7 +5,6 @@
 // indentation contribution batch.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const Range = @import("../../../common/core/range.zig").Range;
 const selection_mod = @import("../../../common/core/selection.zig");
@@ -117,10 +116,10 @@ pub const MoveLinesCommand = struct {
                 false,
             );
 
-            var insertion = ArrayList(u8).init(self.allocator);
-            defer insertion.deinit();
-            try insertion.appendSlice(moving_line.items);
-            try insertion.append('\n');
+            var insertion: std.ArrayList(u8) = .empty;
+            defer insertion.deinit(self.allocator);
+            try insertion.appendSlice(self.allocator, moving_line.items);
+            try insertion.append(self.allocator, '\n');
             try builder.addEditOperation(Range.init(s.startLineNumber, 1, s.startLineNumber, 1), insertion.items, false);
         } else {
             const moving_line_number = s.startLineNumber - 1;
@@ -133,10 +132,10 @@ pub const MoveLinesCommand = struct {
                 false,
             );
 
-            var insertion = ArrayList(u8).init(self.allocator);
-            defer insertion.deinit();
-            try insertion.append('\n');
-            try insertion.appendSlice(moving_line.items);
+            var insertion: std.ArrayList(u8) = .empty;
+            defer insertion.deinit(self.allocator);
+            try insertion.append(self.allocator, '\n');
+            try insertion.appendSlice(self.allocator, moving_line.items);
             try builder.addEditOperation(
                 Range.init(
                     s.endLineNumber,

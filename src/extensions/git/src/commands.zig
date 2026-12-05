@@ -697,8 +697,8 @@ pub const CommandContribution = struct {
             self.status("No staged changes to commit", .{});
             return;
         }
-        var files = std.array_list.Managed([]const u8).init(self.allocator);
-        defer files.deinit();
+        var files: std.ArrayList([]const u8) = .empty;
+        defer files.deinit(self.allocator);
         var seen = std.StringHashMap(void).init(self.allocator);
         defer seen.deinit();
         if (request.all and no_staged) {
@@ -713,13 +713,13 @@ pub const CommandContribution = struct {
                 if (std.mem.eql(u8, change.path, "")) continue;
                 if (seen.contains(change.path)) continue;
                 seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
-                files.append(change.path) catch return self.reportStatusHandlerFailure("Commit failed");
+                files.append(self.allocator, change.path) catch return self.reportStatusHandlerFailure("Commit failed");
             }
             if (!tracked_only) for (state.untracked_changes) |change| {
                 if (std.mem.eql(u8, change.path, "")) continue;
                 if (seen.contains(change.path)) continue;
                 seen.put(change.path, {}) catch return self.reportStatusHandlerFailure("Commit failed");
-                files.append(change.path) catch return self.reportStatusHandlerFailure("Commit failed");
+                files.append(self.allocator, change.path) catch return self.reportStatusHandlerFailure("Commit failed");
             };
             if (files.items.len == 0) {
                 self.status("No tracked changes to commit", .{});
@@ -1481,10 +1481,10 @@ pub const CommandContribution = struct {
         defer freeCreateBranchPrompt(state);
         const typed = value orelse return;
         const self = state.contribution;
-        var combined = std.array_list.Managed(u8).init(self.allocator);
-        defer combined.deinit();
-        try combined.appendSlice(state.prefix);
-        try combined.appendSlice(typed);
+        var combined: std.ArrayList(u8) = .empty;
+        defer combined.deinit(self.allocator);
+        try combined.appendSlice(self.allocator, state.prefix);
+        try combined.appendSlice(self.allocator, typed);
         const trimmed = std.mem.trim(u8, combined.items, " \t\r\n");
         if (trimmed.len == 0) {
             self.status("Branch name is required", .{});
@@ -1975,38 +1975,38 @@ pub fn sanitizeBranchName(allocator: Allocator, name: []const u8, whitespace_cha
     const replacement: []const u8 = if (whitespace_char.len > 0) whitespace_char else "-";
     var trimmed = std.mem.trim(u8, name, " \t\r\n");
     while (trimmed.len > 0 and trimmed[0] == '-') trimmed = trimmed[1..];
-    var out = std.array_list.Managed(u8).init(allocator);
-    errdefer out.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < trimmed.len) {
         const rest = trimmed[index..];
         if (std.mem.startsWith(u8, rest, "/.")) {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += 2;
         } else if (std.mem.startsWith(u8, rest, "..")) {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += 2;
         } else if (std.mem.startsWith(u8, rest, ".lock/")) {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += ".lock/".len;
         } else if (std.mem.eql(u8, rest, ".lock")) {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += ".lock".len;
         } else if (rest.len == 1 and (rest[0] == '/' or rest[0] == '.' or rest[0] == ']')) {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += 1;
         } else if (index == 0 and rest[0] == '.') {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += 1;
         } else if (std.ascii.isWhitespace(rest[0]) or rest[0] == '~' or rest[0] == '^' or rest[0] == ':' or rest[0] == '\\' or rest[0] == '*' or rest[0] == '[') {
-            try out.appendSlice(replacement);
+            try out.appendSlice(allocator, replacement);
             index += 1;
         } else {
-            try out.append(rest[0]);
+            try out.append(allocator, rest[0]);
             index += 1;
         }
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(allocator);
 }
 
 test "sanitizeBranchName: upstream replacements" {

@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 
 const data = @import("./unicodeCharactersData.zig");
 
@@ -55,11 +54,11 @@ pub const AmbiguousCharacters = struct {
     map: ConfusableMap,
 
     pub fn getInstance(allocator: Allocator, locales: []const []const u8) !AmbiguousCharacters {
-        var filtered = ArrayList([]const u8).init(allocator);
-        defer filtered.deinit();
+        var filtered: std.ArrayList([]const u8) = .empty;
+        defer filtered.deinit(allocator);
         for (locales) |locale| {
             if (locale.len > 0 and locale[0] == '_') continue;
-            if (localeData(locale) != null) try filtered.append(locale);
+            if (localeData(locale) != null) try filtered.append(allocator, locale);
         }
 
         const default_locales = [_][]const u8{"_default"};

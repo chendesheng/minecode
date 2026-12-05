@@ -468,18 +468,18 @@ pub const Server = struct {
             self.notifyDocumentChanged(document);
             return;
         }
-        var text = std.array_list.Managed(u8).init(self.allocator);
-        errdefer text.deinit();
-        try text.ensureTotalCapacity(document.text.len);
-        try text.appendSlice(document.text);
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(self.allocator);
+        try text.ensureTotalCapacity(self.allocator, document.text.len);
+        try text.appendSlice(self.allocator, document.text);
         for (changes) |change| {
             if (change.range_offset > text.items.len) return Error.StaleVersion;
             if (change.range_length > text.items.len - change.range_offset) return Error.StaleVersion;
-            try text.replaceRange(change.range_offset, change.range_length, change.text);
+            try text.replaceRange(self.allocator, change.range_offset, change.range_length, change.text);
         }
         document.invalidate();
         self.allocator.free(document.text);
-        document.text = try text.toOwnedSlice();
+        document.text = try text.toOwnedSlice(self.allocator);
         document.version = version;
         self.notifyDocumentChanged(document);
     }

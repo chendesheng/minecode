@@ -16,12 +16,12 @@ const Schemes = uri_mod.Schemes;
 
 /// Escape `<` and `>` so the text can be used inside an angle-bracket link.
 pub fn escapeForAngleBracketLink(arena: Allocator, link_text: []const u8) ![]const u8 {
-    var out = std.array_list.Managed(u8).init(arena);
+    var out: std.ArrayList(u8) = .empty;
     for (link_text) |byte| {
-        if (byte == '<' or byte == '>') try out.append('\\');
-        try out.append(byte);
+        if (byte == '<' or byte == '>') try out.append(arena, '\\');
+        try out.append(arena, byte);
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 pub fn needsAngleBracketLink(link_text: []const u8) bool {
@@ -151,9 +151,9 @@ fn tryDecodeUriOptions(arena: Allocator, text: []const u8, preserve_reserved: bo
     if (std.mem.indexOfScalar(u8, text, '%') == null) {
         return arena.dupe(u8, text);
     }
-    var out = std.array_list.Managed(u8).init(arena);
-    errdefer out.deinit();
-    try out.ensureTotalCapacity(text.len);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    try out.ensureTotalCapacity(arena, text.len);
     var index: usize = 0;
     while (index < text.len) {
         if (text[index] == '%' and index + 2 < text.len) {
@@ -162,16 +162,16 @@ fn tryDecodeUriOptions(arena: Allocator, text: []const u8, preserve_reserved: bo
             if (high != 255 and low != 255) {
                 const decoded: u8 = @intCast(high * 16 + low);
                 if (!preserve_reserved or !isUriReserved(decoded)) {
-                    try out.append(decoded);
+                    try out.append(arena, decoded);
                     index += 3;
                     continue;
                 }
             }
         }
-        try out.append(text[index]);
+        try out.append(arena, text[index]);
         index += 1;
     }
-    return out.toOwnedSlice();
+    return out.toOwnedSlice(arena);
 }
 
 fn isUriReserved(byte: u8) bool {
