@@ -4149,7 +4149,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const start = try gallerySymbolPosition(model, 5, "Doub");
             var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 4), .{}, .None);
+                pending = try request(provider.context, a, model.interface(), Position.init(start.lineNumber, start.column + 4), .{}, .None);
                 if (pending != null) break;
             };
             const request = pending orelse return error.GoCompletionMissing;
@@ -5205,7 +5205,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const start = try gallerySymbolPosition(model, 5, "Twi");
             var pending: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                pending = try request(provider.context, a, model, Position.init(start.lineNumber, start.column + 3), .{}, .None);
+                pending = try request(provider.context, a, model.interface(), Position.init(start.lineNumber, start.column + 3), .{}, .None);
                 if (pending != null) break;
             };
             const request = pending orelse return error.CSharpCompletionMissing;
@@ -5877,7 +5877,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const providers = try registry.ordered(std.testing.allocator, editor.model, false);
                 defer std.testing.allocator.free(providers);
                 for (providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                    pending = try request(provider.context, arena.allocator(), editor.model, position, .{}, .None);
+                    pending = try request(provider.context, arena.allocator(), editor.model.interface(), position, .{}, .None);
                     if (pending != null) break;
                 };
                 if (pending != null) break;
@@ -6335,7 +6335,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(hover_providers.len > 0);
             const hover = try hover_providers[0].provide_hover(
                 hover_providers[0].context,
-                model,
+                model.interface(),
                 Position.init(1, 1),
                 @import("../../../base/common/cancellation.zig").CancellationToken.None,
                 null,
@@ -6343,7 +6343,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(hover != null);
             try std.testing.expect(hover.?.id != null and hover.?.can_increase_verbosity.?);
             const verbosity_context: @import("../../../editor/common/languages.zig").HoverContext = .{ .verbosity_request = .{ .verbosity_delta = 2, .previous_hover = hover.? } };
-            const verbose = (try hover_providers[0].provide_hover(hover_providers[0].context, model, Position.init(1, 1), .None, &verbosity_context)).?;
+            const verbose = (try hover_providers[0].provide_hover(hover_providers[0].context, model.interface(), Position.init(1, 1), .None, &verbosity_context)).?;
             try std.testing.expectEqualStrings("fixture hover verbosity 2: fixture hover", verbose.contents[0].value);
             try std.testing.expect(verbose.can_decrease_verbosity.?);
 
@@ -6526,7 +6526,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("variable", semantic_provider.legend.token_types[0]);
             const semantic_listener = try semantic_provider.on_did_change.?.listen(&semantic_probe, SemanticProbe.change);
             defer semantic_provider.on_did_change.?.unlisten(semantic_listener);
-            _ = try semantic_provider.request_document_semantic_tokens(semantic_provider.context, semantic_a, model, null, .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
+            _ = try semantic_provider.request_document_semantic_tokens(semantic_provider.context, semantic_a, model.interface(), null, .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
             const semantic_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (semantic_probe.result == null and semantic_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < semantic_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -6535,7 +6535,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const full = semantic_probe.result orelse return error.SemanticTokensUnavailable;
             try std.testing.expectEqualSlices(u32, &.{ 1, 0, 1, 0, 1 }, full.payload.full);
             semantic_probe.result = null;
-            _ = try semantic_provider.request_document_semantic_tokens(semantic_provider.context, semantic_a, model, full.id, .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
+            _ = try semantic_provider.request_document_semantic_tokens(semantic_provider.context, semantic_a, model.interface(), full.id, .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
             const delta_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (semantic_probe.result == null and semantic_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < delta_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -6549,7 +6549,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), range_providers.len);
             const range_provider = range_providers[0];
             semantic_probe.result = null;
-            _ = try range_provider.request_document_range_semantic_tokens(range_provider.context, semantic_a, model, Range.init(1, 1, 3, 1), .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
+            _ = try range_provider.request_document_range_semantic_tokens(range_provider.context, semantic_a, model.interface(), Range.init(1, 1, 3, 1), .{ .context = &semantic_probe, .complete = SemanticProbe.ready });
             const range_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (semantic_probe.result == null and semantic_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < range_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -6591,7 +6591,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inlay_provider = inlay_providers[0];
             const inlay_listener = try inlay_provider.on_did_change.?.listen(&inlay_probe, InlayProbe.change);
             defer inlay_provider.on_did_change.?.unlisten(inlay_listener);
-            _ = try inlay_provider.request_inlay_hints(inlay_provider.context, inlay_a, model, model.getFullModelRange(), .{ .context = &inlay_probe, .complete = InlayProbe.ready });
+            _ = try inlay_provider.request_inlay_hints(inlay_provider.context, inlay_a, model.interface(), model.getFullModelRange(), .{ .context = &inlay_probe, .complete = InlayProbe.ready });
             const inlay_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (inlay_probe.list == null and inlay_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < inlay_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -6603,7 +6603,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inlay_hint = inlay_list.hints[0];
             try std.testing.expectEqualStrings("fixtureHint", inlay_hint.label[0].label);
             try std.testing.expect(inlay_hint.padding_left and inlay_hint.padding_right and inlay_hint.label[0].location != null and inlay_hint.label[0].command != null);
-            _ = try inlay_provider.resolve_inlay_hint.?(inlay_provider.context, inlay_a, model, inlay_hint, .{ .context = &inlay_probe, .complete = InlayProbe.resolve });
+            _ = try inlay_provider.resolve_inlay_hint.?(inlay_provider.context, inlay_a, model.interface(), inlay_hint, .{ .context = &inlay_probe, .complete = InlayProbe.resolve });
             const inlay_resolve_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (inlay_probe.resolved == null and inlay_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < inlay_resolve_deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -6773,11 +6773,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var provider_arena = std.heap.ArenaAllocator.init(allocator);
             defer provider_arena.deinit();
             const completions = completion_providers[0];
-            const completion_request = (try completions.provide_completion_items_deferred.?(completions.context, provider_arena.allocator(), model, Position.init(1, 1), .{}, .None)).?;
+            const completion_request = (try completions.provide_completion_items_deferred.?(completions.context, provider_arena.allocator(), model.interface(), Position.init(1, 1), .{}, .None)).?;
             defer completion_request.cancel(completion_request.context);
             completion_request.on_complete(completion_request.context, &deferred_results, DeferredResults.completions);
             const symbols = symbol_providers[0];
-            const symbol_request = (try symbols.request_document_symbols.?(symbols.context, provider_arena.allocator(), model, .{ .context = &deferred_results, .complete = DeferredResults.documentSymbols })).?;
+            const symbol_request = (try symbols.request_document_symbols.?(symbols.context, provider_arena.allocator(), model.interface(), .{ .context = &deferred_results, .complete = DeferredResults.documentSymbols })).?;
             defer if (deferred_results.symbols == null) symbol_request.dispose();
             try std.testing.expect(deferred_results.completion_items == null and deferred_results.symbols == null);
             const deferred_deadline = time_compat.milliTimestamp(std.testing.io) + 5_000;
@@ -6868,7 +6868,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const check_links = try declaration_providers[0].provide_declaration(
                 declaration_providers[0].context,
                 check_arena.allocator(),
-                model,
+                model.interface(),
                 Position.init(1, 1),
                 @import("../../../base/common/cancellation.zig").CancellationToken.None,
             );
@@ -7227,7 +7227,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const completion_providers = try features.completion_provider.ordered(a, model, false);
             var request_completion: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (completion_providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                request_completion = try request(provider.context, a, model, Position.init(1, 1), .{}, .None);
+                request_completion = try request(provider.context, a, model.interface(), Position.init(1, 1), .{}, .None);
                 if (request_completion != null) break;
             };
             const completion_request = request_completion orelse return error.MockCompletionMissing;
@@ -7235,12 +7235,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             completion_request.on_complete(completion_request.context, &deferred_result, Deferred.completions);
             const symbol_providers = try features.document_symbol_provider.ordered(a, model, false);
             const symbols = symbol_providers[0];
-            const symbol_request = (try symbols.request_document_symbols.?(symbols.context, a, model, .{ .context = &deferred_result, .complete = Deferred.symbols })).?;
+            const symbol_request = (try symbols.request_document_symbols.?(symbols.context, a, model.interface(), .{ .context = &deferred_result, .complete = Deferred.symbols })).?;
             defer if (deferred_result.symbol_name == null) symbol_request.dispose();
             const highlight_providers = try features.document_highlight_provider.ordered(a, model, false);
             var highlight_request: ?@import("../../../base/common/lifecycle.zig").IDisposable = null;
             for (highlight_providers) |provider| if (provider.request_document_highlights) |request| {
-                highlight_request = try request(provider.context, a, model, Position.init(1, 2), .None, .{ .context = &deferred_result, .complete = Deferred.highlights });
+                highlight_request = try request(provider.context, a, model.interface(), Position.init(1, 2), .None, .{ .context = &deferred_result, .complete = Deferred.highlights });
                 if (highlight_request != null) break;
             };
             defer if (deferred_result.highlight_count == null) {
@@ -7351,12 +7351,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var language_results: MockLanguageResults = .{};
             const full_providers = try features.document_semantic_tokens_provider.ordered(a, model, false);
             const full_provider = full_providers[0];
-            const raw_full = try full_provider.request_document_semantic_tokens(full_provider.context, a, model, null, .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
+            const raw_full = try full_provider.request_document_semantic_tokens(full_provider.context, a, model.interface(), null, .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
             try language_results.wait(workbench, raw_full, true);
             const full_tokens = language_results.semantic.?;
             try std.testing.expectEqualSlices(u32, &.{ 0, 0, 5, 1, 1 }, full_tokens.payload.full);
             language_results.semantic = null;
-            const raw_delta = try full_provider.request_document_semantic_tokens(full_provider.context, a, model, full_tokens.id, .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
+            const raw_delta = try full_provider.request_document_semantic_tokens(full_provider.context, a, model.interface(), full_tokens.id, .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
             try language_results.wait(workbench, raw_delta, true);
             const delta = language_results.semantic.?;
             try std.testing.expect(delta.payload == .delta);
@@ -7365,11 +7365,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const range_providers = try features.document_range_semantic_tokens_provider.ordered(a, model, false);
             const range_provider = range_providers[0];
             language_results.semantic = null;
-            const raw_range = try range_provider.request_document_range_semantic_tokens(range_provider.context, a, model, model.getFullModelRange(), .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
+            const raw_range = try range_provider.request_document_range_semantic_tokens(range_provider.context, a, model.interface(), model.getFullModelRange(), .{ .context = &language_results, .complete = MockLanguageResults.semanticReady });
             try language_results.wait(workbench, raw_range, true);
             try std.testing.expectEqualSlices(u32, &.{ 0, 0, 5, 1, 1 }, language_results.semantic.?.payload.full);
             const item = inlay.parts[0].item;
-            const raw_resolve = try item.provider.resolve_inlay_hint.?(item.provider.context, a, model, item.hint, .{ .context = &language_results, .complete = MockLanguageResults.inlayReady });
+            const raw_resolve = try item.provider.resolve_inlay_hint.?(item.provider.context, a, model.interface(), item.hint, .{ .context = &language_results, .complete = MockLanguageResults.inlayReady });
             try language_results.wait(workbench, raw_resolve, false);
             try std.testing.expectEqualStrings("Mock resolved hint", language_results.resolved.?.tooltip.?);
 
@@ -7662,7 +7662,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             for ([_]*TextModel{ diff.originalModel(), diff.modifiedModel() }, [_][]const u8{ "Original:{\"old\":1}", "Modified:{\"new\":2}" }) |model, title| {
                 const providers = try features.code_lens_provider.ordered(arena.allocator(), model, false);
                 try std.testing.expect(providers.len > 0);
-                const list = (try providers[0].provide_code_lenses(providers[0].context, arena.allocator(), model, token)).?;
+                const list = (try providers[0].provide_code_lenses(providers[0].context, arena.allocator(), model.interface(), token)).?;
                 defer if (list.disposable) |disposable| disposable.dispose();
                 try std.testing.expectEqual(@as(usize, 2), list.lenses.len);
                 try std.testing.expectEqualStrings(title, list.lenses[0].command.?.title);
@@ -7713,8 +7713,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(features, diff.original_editor.language_features.?);
             try std.testing.expectEqual(features, diff.modified_editor.language_features.?);
             const registered_editors = wb.code_editor_api.listCodeEditors();
-            try std.testing.expect(std.mem.indexOfScalar(*Editor, registered_editors, diff.original_editor) != null);
-            try std.testing.expect(std.mem.indexOfScalar(*Editor, registered_editors, diff.modified_editor) != null);
+            for ([_]*Editor{ diff.original_editor, diff.modified_editor }) |expected| {
+                for (registered_editors) |registered| {
+                    if (registered.context == expected.interface().context) break;
+                } else return error.DiffEditorNotRegistered;
+            }
             const deadline = time_compat.milliTimestamp(std.testing.io) + 10_000;
             while (time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = extensions.pump();
@@ -8505,7 +8508,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const completion_providers = try features.completion_provider.ordered(a, model, false);
             var completion: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (completion_providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                completion = try request(provider.context, a, model, Position.init(call.lineNumber, call.column + "Position.ini".len), .{}, .None);
+                completion = try request(provider.context, a, model.interface(), Position.init(call.lineNumber, call.column + "Position.ini".len), .{}, .None);
                 if (completion != null) break;
             };
             const completion_request = completion orelse return error.RepositoryCompletionMissing;
@@ -8513,7 +8516,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             completion_request.on_complete(completion_request.context, &probe, Probe.completions);
             const symbols = try features.document_symbol_provider.ordered(a, model, false);
             const symbol_provider = symbols[0];
-            const symbol_request = (try symbol_provider.request_document_symbols.?(symbol_provider.context, a, model, .{ .context = &probe, .complete = Probe.symbols })).?;
+            const symbol_request = (try symbol_provider.request_document_symbols.?(symbol_provider.context, a, model.interface(), .{ .context = &probe, .complete = Probe.symbols })).?;
             defer if (probe.symbol == null) symbol_request.dispose();
             const probe_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
             while ((probe.completion == null or probe.symbol == null) and time_compat.milliTimestamp(std.testing.io) < probe_deadline) {
@@ -8857,7 +8860,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         const completion_providers = try features.completion_provider.ordered(probe_allocator, model, false);
                         var completion: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
                         for (completion_providers) |provider| if (provider.provide_completion_items_deferred) |request| {
-                            completion = try request(provider.context, probe_allocator, model, Position.init(3, 34), .{}, .None);
+                            completion = try request(provider.context, probe_allocator, model.interface(), Position.init(3, 34), .{}, .None);
                             if (completion != null) break;
                         };
                         const completion_request = completion orelse return error.ZlsCompletionProviderMissing;
@@ -8865,12 +8868,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         completion_request.on_complete(completion_request.context, &probe, RealProviderProbe.completions);
                         const symbol_providers = try features.document_symbol_provider.ordered(probe_allocator, model, false);
                         const symbol_provider = symbol_providers[0];
-                        const symbol_request = (try symbol_provider.request_document_symbols.?(symbol_provider.context, probe_allocator, model, .{ .context = &probe, .complete = RealProviderProbe.symbols })).?;
+                        const symbol_request = (try symbol_provider.request_document_symbols.?(symbol_provider.context, probe_allocator, model.interface(), .{ .context = &probe, .complete = RealProviderProbe.symbols })).?;
                         defer if (probe.symbol_found == null) symbol_request.dispose();
                         const highlight_providers = try features.document_highlight_provider.ordered(probe_allocator, model, false);
                         var highlight_request: ?@import("../../../base/common/lifecycle.zig").IDisposable = null;
                         for (highlight_providers) |provider| if (provider.request_document_highlights) |request| {
-                            highlight_request = try request(provider.context, probe_allocator, model, Position.init(3, 32), .None, .{ .context = &probe, .complete = RealProviderProbe.highlights });
+                            highlight_request = try request(provider.context, probe_allocator, model.interface(), Position.init(3, 32), .None, .{ .context = &probe, .complete = RealProviderProbe.highlights });
                             if (highlight_request != null) break;
                         };
                         defer if (probe.highlight_count == null) if (highlight_request) |request| request.dispose();
@@ -8897,7 +8900,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         const range_providers = try features.document_range_semantic_tokens_provider.ordered(probe_allocator, model, false);
                         try std.testing.expect(range_providers.len > 0);
                         const range_provider = range_providers[0];
-                        const range_request = try range_provider.request_document_range_semantic_tokens(range_provider.context, probe_allocator, model, Range.init(2, 1, 3, model.getLineMaxColumn(3)), .{ .context = &range_semantic, .complete = RangeSemanticProbe.complete });
+                        const range_request = try range_provider.request_document_range_semantic_tokens(range_provider.context, probe_allocator, model.interface(), Range.init(2, 1, 3, model.getLineMaxColumn(3)), .{ .context = &range_semantic, .complete = RangeSemanticProbe.complete });
                         const range_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
                         while (!range_semantic.ready and time_compat.milliTimestamp(std.testing.io) < range_deadline) {
                             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
@@ -9083,7 +9086,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const providers = try features.hover_provider.ordered(allocator, model, false);
                 defer allocator.free(providers);
                 for (providers) |provider| {
-                    const result = provider.provide_hover(provider.context, model, Position.init(3, 32), token, null) catch continue;
+                    const result = provider.provide_hover(provider.context, model.interface(), Position.init(3, 32), token, null) catch continue;
                     if (result) |hover| for (hover.contents) |contents| {
                         if (std.mem.indexOf(u8, contents.value, if (edited_document) "Updated by the editor." else "Returns the answer.") != null) hover_received = true;
                     };
@@ -9190,7 +9193,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const list = provider.provide_completion_items(
                         provider.context,
                         arena.allocator(),
-                        model,
+                        model.interface(),
                         Position.init(2, 19),
                         .{},
                         token,
@@ -9214,7 +9217,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const providers = try features.hover_provider.ordered(allocator, model, false);
                 defer allocator.free(providers);
                 for (providers) |provider| {
-                    const hover = provider.provide_hover(provider.context, model, Position.init(2, 14), token, null) catch continue;
+                    const hover = provider.provide_hover(provider.context, model.interface(), Position.init(2, 14), token, null) catch continue;
                     if (hover) |value| {
                         for (value.contents) |content| {
                             if (std.mem.indexOf(u8, content.value, "number") != null) {
@@ -9276,7 +9279,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const symbols = provider.provide_document_symbols(
                         provider.context,
                         arena.allocator(),
-                        model,
+                        model.interface(),
                         token,
                     ) catch continue;
                     for (symbols) |symbol| {
@@ -9509,7 +9512,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const a = arena.allocator();
                 const providers = try workbench.language_features.?.completion_provider.ordered(a, model, false);
                 for (providers) |provider| {
-                    const items = provider.provide_completion_items(provider.context, a, model, Position.init(1, source.len + 1), .{}, .None) catch continue;
+                    const items = provider.provide_completion_items(provider.context, a, model.interface(), Position.init(1, source.len + 1), .{}, .None) catch continue;
                     for (items.items) |item| {
                         if (std.mem.indexOf(u8, item.insert_text, expected) != null) return;
                     }
