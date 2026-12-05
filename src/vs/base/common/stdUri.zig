@@ -118,13 +118,13 @@ pub fn encodedResource(allocator: Allocator, uri: std.Uri) ![]u8 {
     if (!std.mem.eql(u8, uri.scheme, "file")) return std.fmt.allocPrint(allocator, "{f}", .{uri});
     var scratch = std.heap.ArenaAllocator.init(allocator);
     defer scratch.deinit();
-    const canonical = try fileUriComponents(scratch.allocator(), uri, false);
+    const canonical = try fileUriComponents(scratch.allocator(), uri, .serialized);
     return std.fmt.allocPrint(allocator, "{f}", .{canonical});
 }
 
 /// URI.file preserves the drive spelling in its path component. URI.toString
 /// lowercases the drive when writing that component to a serialized URI.
-fn fileUriComponents(a: Allocator, uri: std.Uri, keep_drive_letter_casing: bool) !std.Uri {
+pub fn fileUriComponents(a: Allocator, uri: std.Uri, form: enum { components, serialized }) !std.Uri {
     const raw = try path(uri, a);
     var normalized: std.ArrayList(u8) = .empty;
     var host = try authority(uri, a);
@@ -138,7 +138,7 @@ fn fileUriComponents(a: Allocator, uri: std.Uri, keep_drive_letter_casing: bool)
         if (raw.len == 0 or raw[0] != '/') try normalized.append(a, '/');
         for (raw) |byte| try normalized.append(a, if (raw.len > 0 and raw[0] != '/' and byte == '\\') '/' else byte);
     }
-    if (!keep_drive_letter_casing) normalizeDriveLetter(normalized.items);
+    if (form == .serialized) normalizeDriveLetter(normalized.items);
     return .{
         .scheme = uri.scheme,
         .host = .{ .raw = host },
@@ -244,7 +244,7 @@ pub fn jsonComponents(arena: Allocator, uri: std.Uri) !std.json.Value {
     const native_drive = raw.len >= 2 and std.ascii.isAlphabetic(raw[0]) and raw[1] == ':';
     const native_unc = std.mem.startsWith(u8, raw, "\\\\");
     const canonical = if (std.mem.eql(u8, uri.scheme, "file") and (native_drive or native_unc))
-        try fileUriComponents(arena, uri, true)
+        try fileUriComponents(arena, uri, .components)
     else
         uri;
     var object: std.json.ObjectMap = .empty;
