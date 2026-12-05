@@ -87,6 +87,12 @@ job handle so helpers with an independent lifetime can continue. Upstream's
 shared `vs/base/node/processes.ts` uses `taskkill /T` for Windows tree
 termination. The Zig implementation holds the job handle from launch.
 
+On POSIX, file and text searches launch ripgrep in a private process group.
+Ordinary `kill()` sends `SIGTERM`. Final teardown uses `SIGKILL` for that group
+before reaping its leader, matching the signal in upstream’s forceful
+`killTree` path. This closes inherited search pipes even when a wrapper exits
+and a descendant ignores `SIGTERM`.
+
 The pinned upstream tree is the specification. A similar-looking terminal UI,
 a passing test or a smaller shell file is not fidelity on its own. New feature
 work follows the upstream owner, service, registry, contribution and lifecycle

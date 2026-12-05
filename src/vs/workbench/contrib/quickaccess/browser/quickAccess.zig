@@ -1077,11 +1077,8 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     const root = root_buffer[0..root_length];
 
     const script = try writeQuickOpenScript(&tmp, io, allocator, "sleep-rg.sh",
-        \\trap ': > cancelled; exit 0' TERM
-        \\sleep 10 &
-        \\sleeper=$!
-        \\: > ready
-        \\wait "$sleeper"
+        \\sh -c 'trap "" TERM; : > ready; exec sleep 10' &
+        \\wait "$!"
         \\printf 'late.txt\n'
     );
     defer allocator.free(script);
@@ -1122,8 +1119,8 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     _ = try service.handleKey(&typed);
     try std.testing.expect(service.file_search.isBusy());
 
-    // isBusy also covers a queued listing. Wait until the search owns its
-    // stdout pipe and has installed its cancellation handler before timing Esc.
+    // The descendant inherits both pipes and ignores TERM. Wait until it is
+    // ready so a surviving descendant would hold the worker in read for 10s.
     const ready_deadline = Io.Clock.awake.now(io).addDuration(.fromSeconds(10));
     while (true) {
         tmp.dir.access(io, "ready", .{}) catch |err| switch (err) {
@@ -1140,7 +1137,6 @@ test "QuickAccessService: hiding during a running search joins cleanly" {
     var escape = ui.KeyEvent{ .key = .escape };
     _ = try service.handleKey(&escape);
     try std.testing.expect(Io.Clock.awake.now(io).compare(.lt, cancel_deadline));
-    try tmp.dir.access(io, "cancelled", .{});
     try std.testing.expect(!service.isOpen());
     try std.testing.expect(!service.file_search.isBusy());
 }

@@ -59,7 +59,13 @@ pub const ChildProcess = struct {
 
     /// Terminate, reap, and close the streams the caller still owns.
     pub fn killAndWait(self: *ChildProcess, io: std.Io) void {
-        if (is_windows or self.own_group) _ = self.kill();
+        if (is_windows) {
+            _ = self.kill();
+        } else if (self.own_group) {
+            // Match forceful killTree for a private search group. Signal it
+            // before reaping its leader, while the group ID is still ours.
+            if (self.native.id) |pid| std.posix.kill(-pid, .KILL) catch {};
+        }
         self.native.kill(io);
         self.finish(io);
     }
