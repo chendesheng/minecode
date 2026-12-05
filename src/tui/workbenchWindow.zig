@@ -801,6 +801,7 @@ pub const TerminalWorkbench = struct {
         errdefer if (self.language_catalog) |catalog| catalog.deinit();
         if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
+        self.text_model_resolver.language_catalog = self.language_catalog_api;
         self.json_client = null;
         self.json_features = null;
         self.json_activation = null;
@@ -2402,14 +2403,11 @@ pub const TerminalWorkbench = struct {
         if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
-        if (self.language_catalog) |catalog| catalog.deinit();
-        self.language_catalog = null;
         if (self.paste_drop) |paste_drop| {
             paste_drop.deinit();
             self.allocator.destroy(paste_drop);
             self.paste_drop = null;
         }
-        self.language_catalog_api = null;
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
         self.preferences.deinit();
@@ -2417,6 +2415,9 @@ pub const TerminalWorkbench = struct {
         self.document_semantic_tokens = null;
         self.tab_focus.deinit();
         self.text_model_resolver.deinit();
+        if (self.language_catalog) |catalog| catalog.deinit();
+        self.language_catalog = null;
+        self.language_catalog_api = null;
         self.word_highlight_session.deinit();
         self.code_editors.deinit();
         // Disposing diff editors and their controllers can cancel pending JSON/Markdown requests.

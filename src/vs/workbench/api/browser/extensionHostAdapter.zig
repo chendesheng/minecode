@@ -8215,11 +8215,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // A language feature can use the last unmounted document before
             // it is scrolled into view, and the real active editor follows both sides.
             const model = last.original.model;
+            try std.testing.expectEqualStrings("json", model.getLanguageId());
             const value = try extensions.host.requestSync(arena, command_id, "$executeContributedCommand", &.{
                 .{ .json = .{ .string = "fixture.executeCodeLens" } },
                 .{ .json = .{ .string = try std_uri.encodedResource(arena, model.uri()) } },
                 .{ .json = .{ .integer = 0 } },
             }, null, 5000);
+            try std.testing.expectEqual(@as(usize, 1), value.array.items.len);
             try std.testing.expectEqualStrings(":old-2", value.array.items[0].object.get("title").?.string);
             // Virtualized templates retain their editor contributions, not just
             // the native editor pointers. In-flight old model requests detach

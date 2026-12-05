@@ -29,6 +29,7 @@ pub const TextModelResolverService = struct {
     io: std.Io,
     window: *dispatch.Queue,
     collection: ResourceModelCollection,
+    language_catalog: ?*const @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     undo_store: ?*ModelUndoRedoStore = null,
     undo_participant: ?*@import("../../../../editor/common/services/modelUndoRedoParticipant.zig").ModelUndoRedoParticipant = null,
     file_service: ?files.IFileService = null,
@@ -701,7 +702,7 @@ pub const TextModelResolverService = struct {
     /// its model rather than constructing a second model at the same URI.
     pub fn createResolvedModelReference(self: *TextModelResolverService, resource: std.Uri, path: []const u8, text: []const u8, readonly: bool) !resolver.ModelReference {
         if (try self.acquireExisting(resource)) |reference| return reference;
-        const document = try EditorDocument.createFromTextWithUndoStore(self.allocator, self.io, path, text, resource, try self.undoRedoStore());
+        const document = try EditorDocument.init(self.allocator, self.io, path, text, self.language_catalog, null, resource, try self.undoRedoStore());
         defer document.release();
         self.configureDocumentSave(document, readonly);
         const entry = try self.collection.register(document, readonly);
