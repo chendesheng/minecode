@@ -39,6 +39,33 @@ const Probe = struct {
     }
 };
 
+test "signature help provider context follows registrations before the controller starts" {
+    const Features = @import("../../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
+    const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+    const a = std.testing.allocator;
+    var features = Features.init(a);
+    defer features.deinit();
+    const editor = try Editor.createFromTextWithOptions(a, std.testing.io, "", "test.txt", 40, 8, .{ .contributions = .none });
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.attachLanguageServices(&features, null, null);
+    try std.testing.expect(!editor.parameter_hints_available);
+    var probe: Probe = .{};
+    {
+        const registration = try features.signature_help_provider.register(.{ .language = "*" }, probe.interface());
+        defer registration.dispose();
+        try std.testing.expect(editor.parameter_hints_available);
+    }
+    try std.testing.expect(!editor.parameter_hints_available);
+    const registration = try features.signature_help_provider.register(.{ .language = "*" }, probe.interface());
+    defer registration.dispose();
+    try std.testing.expect(editor.parameter_hints_available);
+    try editor.setModel(null);
+    try std.testing.expect(!editor.parameter_hints_available);
+}
+
 test "ParameterHintsModel: typed triggers coalesce, retrigger with previous signature, and cancel" {
     const a = std.testing.allocator;
     const editor = try editor_all.createFromText(a, std.testing.io, "", "test.txt", 40, 8);

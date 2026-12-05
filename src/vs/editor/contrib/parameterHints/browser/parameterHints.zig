@@ -79,7 +79,7 @@ pub const ParameterHintsController = struct {
         self.widget_mounted = false;
         self.view = null;
         self.widget.view = null;
-        self.editor.setParameterHintsState(false, false, false);
+        self.editor.setParameterHintsState(false, false);
     }
 
     pub fn dispose(self: *ParameterHintsController) void {
@@ -94,8 +94,7 @@ pub const ParameterHintsController = struct {
 
     fn changed(help: ?languages.SignatureHelp, self: *ParameterHintsController) !void {
         const view = self.view orelse return;
-        const available = if (self.model.registry) |registry| if (self.editor.hasModel()) registry.has(self.editor.model) else false else false;
-        self.editor.setParameterHintsState(available, help != null, if (help) |value| value.signatures.len > 1 else false);
+        self.editor.setParameterHintsState(help != null, if (help) |value| value.signatures.len > 1 else false);
         if (help != null and !self.widget_mounted) {
             try view.addContentWidget(self.widget.interface());
             self.widget_mounted = true;

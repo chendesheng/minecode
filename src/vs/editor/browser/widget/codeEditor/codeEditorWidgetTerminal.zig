@@ -459,6 +459,7 @@ pub const Editor = struct {
     language_features: ?*LanguageFeaturesService = null,
     code_action_registry_listener: ?usize = null,
     rename_registry_listener: ?usize = null,
+    signature_help_registry_listener: ?usize = null,
     code_editor_service: ?@import("../../services/codeEditorService.zig").ICodeEditorService = null,
     contribution_services: ?*@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService = null,
     on_did_change_contribution_services: Emitter(void),
@@ -1328,6 +1329,9 @@ pub const Editor = struct {
         if (features) |service| if (self.rename_registry_listener == null) {
             self.rename_registry_listener = service.rename_provider.on_did_change.listen(self, onLanguageProviderChanged) catch null;
         };
+        if (features) |service| if (self.signature_help_registry_listener == null) {
+            self.signature_help_registry_listener = service.signature_help_provider.on_did_change.listen(self, onLanguageProviderChanged) catch null;
+        };
         self.updateLanguageProviderContext();
         if (!self.hasModel()) return;
         if (marker_decorations) |service| {
@@ -2186,9 +2190,8 @@ pub const Editor = struct {
         self.on_did_change_rename.fire({}) catch {};
     }
 
-    pub fn setParameterHintsState(self: *Editor, available: bool, visible: bool, multiple: bool) void {
-        if (self.parameter_hints_available == available and self.parameter_hints_visible == visible and self.parameter_hints_multiple == multiple) return;
-        self.parameter_hints_available = available;
+    pub fn setParameterHintsState(self: *Editor, visible: bool, multiple: bool) void {
+        if (self.parameter_hints_visible == visible and self.parameter_hints_multiple == multiple) return;
         self.parameter_hints_visible = visible;
         self.parameter_hints_multiple = multiple;
         self.on_did_change_parameter_hints.fire({}) catch {};
@@ -2239,11 +2242,18 @@ pub const Editor = struct {
         self.code_action_registry_listener = null;
         if (self.language_features) |features| if (self.rename_registry_listener) |id| features.rename_provider.on_did_change.unlisten(id);
         self.rename_registry_listener = null;
+        if (self.language_features) |features| if (self.signature_help_registry_listener) |id| features.signature_help_provider.on_did_change.unlisten(id);
+        self.signature_help_registry_listener = null;
     }
 
     fn updateLanguageProviderContext(self: *Editor) void {
         const rename_available = if (self.language_features) |features| if (self.getModel()) |model| features.rename_provider.has(model) else false else false;
         self.setRenameState(rename_available, self.rename_input_visible, self.rename_preview);
+        const signature_help_available = if (self.language_features) |features| if (self.getModel()) |model| features.signature_help_provider.has(model) else false else false;
+        if (self.parameter_hints_available != signature_help_available) {
+            self.parameter_hints_available = signature_help_available;
+            self.on_did_change_parameter_hints.fire({}) catch {};
+        }
         const has_provider = if (self.language_features) |features| if (self.getModel()) |model| features.code_action_provider.has(model) else false else false;
         if (self.has_code_action_provider == has_provider) return;
         self.has_code_action_provider = has_provider;
