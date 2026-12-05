@@ -33,6 +33,7 @@ pub const WorkspaceWatcher = struct {
     workspace: *WorkspaceContextService,
     file_service: *FileWatcherService,
     watched: std.StringHashMap(WatchedFolder),
+    folder_listener: ?usize = null,
     config_listener: ?usize = null,
     error_listener: ?@import("../../../../base/common/event.zig").Emitter(WatcherError).ListenerId = null,
     report: ReportFn,
@@ -67,12 +68,12 @@ pub const WorkspaceWatcher = struct {
         errdefer {
             if (self.config_listener) |listener| self.configuration.unlistenConfigurationChange(listener);
             if (self.error_listener) |listener| self.file_service.on_did_error.unlisten(listener);
+            if (self.folder_listener) |id| workspace.on_did_change_workspace_folders.unlisten(id);
+            self.unwatchAll();
             self.watched.deinit();
         }
 
-        // Upstream registers the configuration/workspace listeners before the
-        // initial `refresh()`. The ported workspace context is set once during
-        // startup, so the workbench calls `refresh()` when folders change.
+        self.folder_listener = try workspace.on_did_change_workspace_folders.listen(self, onFoldersChanged);
         self.config_listener = try configuration.listenConfigurationChange(self, onConfigurationChanged);
         self.error_listener = try file_service.on_did_error.listen(self, onWatchError);
         try self.refresh();
@@ -80,6 +81,7 @@ pub const WorkspaceWatcher = struct {
     }
 
     pub fn deinit(self: *WorkspaceWatcher) void {
+        if (self.folder_listener) |id| self.workspace.on_did_change_workspace_folders.unlisten(id);
         if (self.config_listener) |listener| {
             self.configuration.unlistenConfigurationChange(listener);
             self.config_listener = null;
@@ -114,6 +116,7 @@ pub const WorkspaceWatcher = struct {
     }
 
     fn watchWorkspace(self: *WorkspaceWatcher, folder: *const @import("../../../../platform/workspace/common/workspace.zig").WorkspaceFolder) !void {
+        if (!std.fs.path.isAbsolute(folder.resource) or self.watched.contains(folder.resource)) return;
         var excludes: std.ArrayList([]const u8) = .empty;
         defer {
             for (excludes.items) |value| self.allocator.free(value);
@@ -138,6 +141,7 @@ pub const WorkspaceWatcher = struct {
                 .recursive = true,
                 .excludes = excludes.items,
             });
+            errdefer handle.dispose();
             try handles.append(handle);
         }
 
@@ -170,7 +174,10 @@ pub const WorkspaceWatcher = struct {
         folder: *const @import("../../../../platform/workspace/common/workspace.zig").WorkspaceFolder,
         out: *std.ArrayList([]u8),
     ) !void {
-        try out.append(self.allocator, try std.fs.path.resolve(self.allocator, &.{folder.resource}));
+        try out.ensureUnusedCapacity(self.allocator, 1);
+        const root = try std.fs.path.resolve(self.allocator, &.{folder.resource});
+        out.appendAssumeCapacity(root);
+        const ignore_case = @import("builtin").os.tag != .linux;
 
         const value = self.configuration.getValue("files.watcherInclude", .{ .resource = folder.resource }) orelse return;
         if (value.* != .array) return;
@@ -187,30 +194,42 @@ pub const WorkspaceWatcher = struct {
                 std.fs.path.resolve(self.allocator, &.{ folder.resource, include }) catch |err| return err;
 
             if (std.fs.path.isAbsolute(include) and
-                !std.mem.eql(u8, candidate, folder.resource) and
-                !files.isParent(candidate, folder.resource, false))
+                !files.pathEqual(candidate, root, ignore_case) and
+                !files.isParent(candidate, root, ignore_case))
             {
                 self.allocator.free(candidate);
                 continue;
             }
-            out.append(self.allocator, candidate) catch |err| {
-                self.allocator.free(candidate);
-                return err;
-            };
+            for (out.items) |existing| {
+                if (files.pathEqual(candidate, existing, ignore_case)) break;
+            } else {
+                out.append(self.allocator, candidate) catch |err| {
+                    self.allocator.free(candidate);
+                    return err;
+                };
+                continue;
+            }
+            self.allocator.free(candidate);
         }
     }
 
     fn unwatchAll(self: *WorkspaceWatcher) void {
-        var keys: std.ArrayList([]const u8) = .empty;
-        defer keys.deinit(self.allocator);
-        var iterator = self.watched.keyIterator();
-        while (iterator.next()) |key| keys.append(self.allocator, key.*) catch {};
-        for (keys.items) |key| {
-            const removed = self.watched.fetchRemove(key) orelse continue;
-            var value = removed.value;
-            value.deinit();
-            self.allocator.free(@constCast(removed.key));
+        while (self.watched.count() != 0) {
+            var keys = self.watched.keyIterator();
+            self.unwatchWorkspace(keys.next().?.*);
         }
+    }
+
+    fn unwatchWorkspace(self: *WorkspaceWatcher, path: []const u8) void {
+        const removed = self.watched.fetchRemove(path) orelse return;
+        var value = removed.value;
+        value.deinit();
+        self.allocator.free(removed.key);
+    }
+
+    fn onFoldersChanged(change: @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceFoldersChangeEvent, self: *WorkspaceWatcher) !void {
+        for (change.removed) |folder| self.unwatchWorkspace(folder.resource);
+        for (change.added) |*folder| try self.watchWorkspace(folder);
     }
 
     fn onConfigurationChanged(change: configuration_mod.Change, self: *WorkspaceWatcher) !void {

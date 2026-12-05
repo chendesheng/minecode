@@ -31,7 +31,12 @@ const IWatcherErrorEvent = common.IWatcherErrorEvent;
 const WatchRequest = common.WatchRequest;
 
 pub const MAX_RESTARTS: usize = 5;
-const worker_wait_ms: i64 = 10;
+const queue_allocator = std.heap.smp_allocator;
+const is_windows = @import("builtin").os.tag == .windows;
+const HANDLE = std.os.windows.HANDLE;
+extern "kernel32" fn CreateEventW(?*anyopaque, std.os.windows.BOOL, std.os.windows.BOOL, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
+extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) std.os.windows.BOOL;
+extern "kernel32" fn WaitForMultipleObjects(u32, [*]const HANDLE, std.os.windows.BOOL, u32) callconv(.winapi) u32;
 
 /// Mirrors the error delivered by upstream `onDidError`.
 pub const WatcherError = struct {
@@ -59,7 +64,8 @@ pub const UniversalWatcherClient = struct {
     io: Io,
 
     mutex: Io.Mutex = .init,
-    condition: Io.Condition = .init,
+    control: if (is_windows) HANDLE else [2]std.posix.fd_t,
+    has_requests: bool = false,
     thread: ?std.Thread = null,
 
     stop_requested: bool = false,
@@ -87,14 +93,16 @@ pub const UniversalWatcherClient = struct {
         self.* = .{
             .allocator = allocator,
             .io_state = undefined,
+            .control = if (is_windows) CreateEventW(null, .FALSE, .FALSE, null) orelse return error.WakeupFailed else try Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true }),
             .io = undefined,
-            .changes = std.array_list.Managed(ChangeBatch).init(allocator),
-            .logs = std.array_list.Managed(LogItem).init(allocator),
-            .errors = std.array_list.Managed(ErrorItem).init(allocator),
+            .changes = std.array_list.Managed(ChangeBatch).init(queue_allocator),
+            .logs = std.array_list.Managed(LogItem).init(queue_allocator),
+            .errors = std.array_list.Managed(ErrorItem).init(queue_allocator),
             .on_change = Emitter([]const FileChange).init(allocator),
             .on_log = Emitter(ILogMessage).init(allocator),
             .on_error = Emitter(WatcherError).init(allocator),
         };
+        errdefer self.closeControl();
         errdefer {
             self.changes.deinit();
             self.logs.deinit();
@@ -123,6 +131,7 @@ pub const UniversalWatcherClient = struct {
         self.on_log.deinit();
         self.on_error.deinit();
         self.io_state.deinit();
+        self.closeControl();
         self.allocator.destroy(self);
     }
 
@@ -131,7 +140,7 @@ pub const UniversalWatcherClient = struct {
         self.mutex.lockUncancelable(self.io);
         self.stop_requested = true;
         self.scan_cancel.store(true, .release);
-        self.condition.broadcast(self.io);
+        self.wake();
         self.mutex.unlock(self.io);
 
         if (self.thread) |thread| {
@@ -148,14 +157,19 @@ pub const UniversalWatcherClient = struct {
     /// Upstream `AbstractWatcherClient.watch`: the request list is sent to the
     /// watcher and this call does not wait for the recursive scan.
     pub fn watch(self: *UniversalWatcherClient, requests: []const WatchRequest) !void {
-        const owned = try common.copyRequests(self.allocator, requests);
+        const owned = try common.copyRequests(queue_allocator, requests);
         errdefer owned.deinit();
 
         self.mutex.lockUncancelable(self.io);
+        if (self.stop_requested) {
+            self.mutex.unlock(self.io);
+            return error.WatcherStopped;
+        }
+        self.has_requests = requests.len != 0;
         if (self.pending_requests) |old| old.deinit();
         self.pending_requests = owned;
         self.watch_ready = false;
-        self.condition.broadcast(self.io);
+        self.wake();
         self.mutex.unlock(self.io);
     }
 
@@ -163,7 +177,7 @@ pub const UniversalWatcherClient = struct {
         self.mutex.lockUncancelable(self.io);
         self.verbose_logging = enabled;
         self.verbose_dirty = true;
-        self.condition.broadcast(self.io);
+        self.wake();
         self.mutex.unlock(self.io);
     }
 
@@ -177,6 +191,7 @@ pub const UniversalWatcherClient = struct {
     pub fn attachWindow(self: *UniversalWatcherClient, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        self.delivery.cancel();
         self.delivery = .{ .queue = window, .context = self, .run = deliver, .progress = true };
         if (self.changes.items.len != 0 or self.logs.items.len != 0 or self.errors.items.len != 0) self.delivery.post();
     }
@@ -195,11 +210,11 @@ pub const UniversalWatcherClient = struct {
     /// Drains the worker queues on the main thread and fires the upstream
     /// callbacks. Returns true when anything was delivered.
     pub fn poll(self: *UniversalWatcherClient) bool {
-        var change_batches = std.array_list.Managed(ChangeBatch).init(self.allocator);
+        var change_batches = std.array_list.Managed(ChangeBatch).init(queue_allocator);
         defer change_batches.deinit();
-        var logs = std.array_list.Managed(LogItem).init(self.allocator);
+        var logs = std.array_list.Managed(LogItem).init(queue_allocator);
         defer logs.deinit();
-        var errors = std.array_list.Managed(ErrorItem).init(self.allocator);
+        var errors = std.array_list.Managed(ErrorItem).init(queue_allocator);
         defer errors.deinit();
 
         self.mutex.lockUncancelable(self.io);
@@ -211,20 +226,20 @@ pub const UniversalWatcherClient = struct {
         var delivered = false;
         for (change_batches.items) |*batch| {
             defer {
-                for (batch.items) |change| self.allocator.free(@constCast(change.resource));
-                self.allocator.free(batch.items);
+                for (batch.items) |change| queue_allocator.free(@constCast(change.resource));
+                queue_allocator.free(batch.items);
             }
             if (batch.items.len == 0) continue;
             delivered = true;
             self.on_change.fire(batch.items) catch {};
         }
         for (logs.items) |*item| {
-            defer self.allocator.free(item.message);
+            defer queue_allocator.free(item.message);
             delivered = true;
             self.on_log.fire(.{ .type = item.type, .message = item.message }) catch {};
         }
         for (errors.items) |*item| {
-            defer self.allocator.free(item.message);
+            defer queue_allocator.free(item.message);
             delivered = true;
             self.on_error.fire(.{ .message = item.message, .failed_request = item.failed_request }) catch {};
             self.handleError(item.message, item.failed_request);
@@ -233,26 +248,65 @@ pub const UniversalWatcherClient = struct {
     }
 
     fn handleError(self: *UniversalWatcherClient, message: []const u8, failed_request: bool) void {
-        if (canRestart(message, failed_request)) {
-            if (self.restart_count < MAX_RESTARTS) {
-                self.restart_count += 1;
-                std.log.scoped(.file_watcher).warn(
-                    "restarting watcher after unexpected error: {s}",
-                    .{message},
-                );
-                self.mutex.lockUncancelable(self.io);
-                self.restart_requested = true;
-                self.condition.broadcast(self.io);
-                self.mutex.unlock(self.io);
-            } else {
-                std.log.scoped(.file_watcher).err(
-                    "gave up attempting to restart watcher after unexpected error: {s}",
-                    .{message},
-                );
-            }
-            return;
+        self.mutex.lockUncancelable(self.io);
+        const restarting = self.has_requests and !self.stop_requested and self.restart_count < MAX_RESTARTS and canRestart(message, failed_request);
+        if (restarting) {
+            self.restart_count += 1;
+            self.restart_requested = true;
+            self.wake();
         }
-        std.log.scoped(.file_watcher).err("{s}", .{message});
+        self.mutex.unlock(self.io);
+        const text = std.fmt.allocPrint(self.allocator, "[File Watcher (universal)] {s}{s}", .{ if (restarting) "restarting after unexpected error: " else "", message }) catch return;
+        defer self.allocator.free(text);
+        self.on_log.fire(.{ .type = .@"error", .message = text }) catch {};
+    }
+
+    fn wake(self: *UniversalWatcherClient) void {
+        if (is_windows) {
+            _ = SetEvent(self.control);
+        } else {
+            while (std.posix.errno(std.c.write(self.control[1], "W", 1)) == .INTR) {}
+        }
+    }
+
+    fn closeControl(self: *UniversalWatcherClient) void {
+        if (is_windows) std.os.windows.CloseHandle(self.control) else for (self.control) |fd| Io.Threaded.closeFd(fd);
+    }
+
+    fn wait(self: *UniversalWatcherClient, watcher: ?*UniversalWatcher, timeout: ?u32) void {
+        if (is_windows) {
+            var handles: [3]HANDLE = undefined;
+            handles[0] = self.control;
+            var count: usize = 1;
+            if (watcher) |w| {
+                for ([_]*@import("parcel/watcherLib/root.zig").Lib{ w.recursive_lib, w.non_recursive_lib }) |lib| {
+                    const handle = lib.waitHandle();
+                    if (handle == .handle and (count == 1 or handles[1] != handle.handle)) {
+                        handles[count] = handle.handle;
+                        count += 1;
+                    }
+                }
+            }
+            _ = WaitForMultipleObjects(@intCast(count), &handles, .FALSE, timeout orelse 0xffffffff);
+        } else {
+            var fds: [3]std.posix.pollfd = undefined;
+            fds[0] = .{ .fd = self.control[0], .events = std.posix.POLL.IN, .revents = 0 };
+            var count: usize = 1;
+            if (watcher) |w| {
+                for ([_]*@import("parcel/watcherLib/root.zig").Lib{ w.recursive_lib, w.non_recursive_lib }) |lib| {
+                    const handle = lib.waitHandle();
+                    if (handle == .fd and (count == 1 or fds[1].fd != handle.fd)) {
+                        fds[count] = .{ .fd = handle.fd, .events = std.posix.POLL.IN, .revents = 0 };
+                        count += 1;
+                    }
+                }
+            }
+            _ = std.posix.poll(fds[0..count], if (timeout) |ms| @intCast(@min(ms, std.math.maxInt(i32))) else -1) catch return;
+            if (fds[0].revents != 0) {
+                var buf: [128]u8 = undefined;
+                while ((std.posix.read(self.control[0], &buf) catch 0) != 0) {}
+            }
+        }
     }
 
     fn canRestart(message: []const u8, failed_request: bool) bool {
@@ -269,24 +323,24 @@ pub const UniversalWatcherClient = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         for (self.changes.items) |*batch| {
-            for (batch.items) |change| self.allocator.free(@constCast(change.resource));
-            self.allocator.free(batch.items);
+            for (batch.items) |change| queue_allocator.free(@constCast(change.resource));
+            queue_allocator.free(batch.items);
         }
         self.changes.clearRetainingCapacity();
-        for (self.logs.items) |item| self.allocator.free(item.message);
+        for (self.logs.items) |item| queue_allocator.free(item.message);
         self.logs.clearRetainingCapacity();
-        for (self.errors.items) |item| self.allocator.free(item.message);
+        for (self.errors.items) |item| queue_allocator.free(item.message);
         self.errors.clearRetainingCapacity();
     }
 
     fn pushChanges(self: *UniversalWatcherClient, changes: []const FileChange) void {
         if (changes.len == 0) return;
-        const items = self.allocator.alloc(FileChange, changes.len) catch return;
+        const items = queue_allocator.alloc(FileChange, changes.len) catch return;
         var copied: usize = 0;
         while (copied < changes.len) : (copied += 1) {
-            const resource = self.allocator.dupe(u8, changes[copied].resource) catch {
-                for (items[0..copied]) |item| self.allocator.free(@constCast(item.resource));
-                self.allocator.free(items);
+            const resource = queue_allocator.dupe(u8, changes[copied].resource) catch {
+                for (items[0..copied]) |item| queue_allocator.free(@constCast(item.resource));
+                queue_allocator.free(items);
                 return;
             };
             items[copied] = .{
@@ -299,32 +353,30 @@ pub const UniversalWatcherClient = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.changes.append(.{ .items = items }) catch {
-            for (items) |item| self.allocator.free(@constCast(item.resource));
-            self.allocator.free(items);
+            for (items) |item| queue_allocator.free(@constCast(item.resource));
+            queue_allocator.free(items);
             return;
         };
         self.delivery.post();
     }
 
     fn pushLog(self: *UniversalWatcherClient, message: ILogMessage) void {
-        const copy = self.allocator.dupe(u8, message.message) catch return;
+        const copy = queue_allocator.dupe(u8, message.message) catch return;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.logs.append(.{ .type = message.type, .message = copy }) catch {
-            self.allocator.free(copy);
+            queue_allocator.free(copy);
             return;
         };
         self.delivery.post();
     }
 
     fn pushError(self: *UniversalWatcherClient, comptime fmt: []const u8, args: anytype, failed_request: bool) void {
-        var buffer: [1024]u8 = undefined;
-        const text = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-        const copy = self.allocator.dupe(u8, text) catch return;
+        const copy = std.fmt.allocPrint(queue_allocator, fmt, args) catch return;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.errors.append(.{ .message = copy, .failed_request = failed_request }) catch {
-            self.allocator.free(copy);
+            queue_allocator.free(copy);
             return;
         };
         self.delivery.post();
@@ -379,19 +431,16 @@ fn workerMain(self: *UniversalWatcherClient) void {
             applied = false;
         }
 
-        if (watcher == null) {
+        const creating = watcher == null;
+        if (creating) {
             // The watcher worker owns its tree and event batches. Give it a
             // dedicated allocator, like the upstream watcher process has its
             // own heap: the Debug allocator's stack-trace capture and lock
             // would otherwise dominate a large recursive scan and contend
-            // with the UI thread. Client queues still use `self.allocator`.
+            // with the UI thread. Client queues also cross threads.
             watcher = UniversalWatcher.init(std.heap.smp_allocator, self.io) catch |err| {
-                self.pushError("failed to create file watcher: {s}", .{@errorName(err)}, false);
-                self.mutex.lockUncancelable(self.io);
-                self.condition.waitTimeout(self.io, &self.mutex, .{
-                    .duration = .{ .raw = std.Io.Duration.fromMilliseconds(100), .clock = .awake },
-                }) catch {};
-                self.mutex.unlock(self.io);
+                self.pushError("failed to create file watcher (ETERM): {s}", .{@errorName(err)}, false);
+                self.wait(null, null);
                 continue;
             };
             watcher.?.setCancelFlag(&self.scan_cancel);
@@ -402,7 +451,7 @@ fn workerMain(self: *UniversalWatcherClient) void {
             applied = false;
         }
 
-        if (verbose_dirty) watcher.?.setVerboseLogging(verbose);
+        if (creating or verbose_dirty) watcher.?.setVerboseLogging(verbose);
 
         if (!applied and current != null) {
             // Clear the shutdown cancellation only when the worker is not
@@ -419,7 +468,7 @@ fn workerMain(self: *UniversalWatcherClient) void {
             var applied_ok = true;
             watcher.?.watch(current.?.requests) catch |err| {
                 applied_ok = false;
-                self.pushError("file watcher failed to watch: {s}", .{@errorName(err)}, false);
+                self.pushError("file watcher failed to watch (EUNKNOWN): {s}", .{@errorName(err)}, false);
             };
             applied = true;
             self.mutex.lockUncancelable(self.io);
@@ -428,24 +477,42 @@ fn workerMain(self: *UniversalWatcherClient) void {
         }
 
         _ = watcher.?.poll(nowMs(self.io)) catch |err| {
-            self.pushError("file watcher poll failed: {s}", .{@errorName(err)}, false);
+            self.pushError("file watcher poll failed (EUNKNOWN): {s}", .{@errorName(err)}, false);
         };
 
-        self.mutex.lockUncancelable(self.io);
-        if (!self.stop_requested and self.pending_requests == null and
-            !self.restart_requested and !self.verbose_dirty)
-        {
-            self.condition.waitTimeout(self.io, &self.mutex, .{
-                .duration = .{ .raw = std.Io.Duration.fromMilliseconds(worker_wait_ms), .clock = .awake },
-            }) catch |err| switch (err) {
-                error.Timeout => {},
-                else => {},
-            };
-        }
-        self.mutex.unlock(self.io);
+        self.wait(watcher, watcher.?.nextTimeout(nowMs(self.io)));
     }
 }
 
 fn nowMs(io: Io) i64 {
-    return std.Io.Timestamp.now(io, .real).toMilliseconds();
+    return @import("../../../../base/common/async.zig").monotonicNowMs(io);
+}
+
+test "watcher client keeps long errors, logs failures and rejects watches after stop" {
+    const a = std.testing.allocator;
+    const client = try UniversalWatcherClient.init(a);
+    defer client.deinit();
+    const Probe = struct {
+        length: usize = 0,
+        logged: bool = false,
+        fn onError(e: WatcherError, self: *@This()) !void {
+            self.length = e.message.len;
+        }
+        fn onLog(e: ILogMessage, self: *@This()) !void {
+            if (e.type == .@"error" and std.mem.indexOf(u8, e.message, "[File Watcher (universal)]") != null) self.logged = true;
+        }
+    };
+    var probe = Probe{};
+    _ = try client.on_error.listen(&probe, Probe.onError);
+    _ = try client.on_log.listen(&probe, Probe.onLog);
+    var long: [2058]u8 = undefined;
+    @memset(&long, 'x');
+    @memcpy(long[2048..], "(EUNKNOWN)");
+    client.pushError("{s}", .{&long}, false);
+    _ = client.poll();
+    try std.testing.expectEqual(long.len, probe.length);
+    try std.testing.expect(probe.logged);
+    try std.testing.expectEqual(@as(usize, 0), client.restart_count);
+    client.stop();
+    try std.testing.expectError(error.WatcherStopped, client.watch(&.{}));
 }
