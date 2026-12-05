@@ -14,7 +14,7 @@ pub const WorkingCopySaveEvent = struct {
 
 pub const WorkingCopyService = struct {
     allocator: Allocator,
-    registrations: std.array_list.Managed(*Registration),
+    registrations: std.ArrayList(*Registration),
     on_did_register: Emitter(*const IWorkingCopy),
     on_did_unregister: Emitter(*const IWorkingCopy),
     on_did_change_dirty: Emitter(*const IWorkingCopy),
@@ -33,7 +33,7 @@ pub const WorkingCopyService = struct {
     pub fn init(allocator: Allocator) WorkingCopyService {
         return .{
             .allocator = allocator,
-            .registrations = std.array_list.Managed(*Registration).init(allocator),
+            .registrations = .empty,
             .on_did_register = Emitter(*const IWorkingCopy).init(allocator),
             .on_did_unregister = Emitter(*const IWorkingCopy).init(allocator),
             .on_did_change_dirty = Emitter(*const IWorkingCopy).init(allocator),
@@ -47,7 +47,7 @@ pub const WorkingCopyService = struct {
         // (or be unregistered explicitly); freeing registrations here avoids
         // touching destroyed copies.
         for (self.registrations.items) |registration| self.allocator.destroy(registration);
-        self.registrations.deinit();
+        self.registrations.deinit(self.allocator);
         self.on_did_register.deinit();
         self.on_did_unregister.deinit();
         self.on_did_change_dirty.deinit();
@@ -83,7 +83,7 @@ pub const WorkingCopyService = struct {
         copy.add_content_listener(copy.context, registration.content_listener);
         copy.add_save_listener(copy.context, registration.save_listener);
         errdefer self.unsubscribe(registration);
-        try self.registrations.append(registration);
+        try self.registrations.append(self.allocator, registration);
         self.on_did_register.fire(&registration.copy) catch {};
         if (copy.getDirty()) self.on_did_change_dirty.fire(&registration.copy) catch {};
     }
