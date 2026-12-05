@@ -118,7 +118,13 @@ pub fn encodedResource(allocator: Allocator, uri: std.Uri) ![]u8 {
     if (!std.mem.eql(u8, uri.scheme, "file")) return std.fmt.allocPrint(allocator, "{f}", .{uri});
     var scratch = std.heap.ArenaAllocator.init(allocator);
     defer scratch.deinit();
-    const a = scratch.allocator();
+    const canonical = try fileUriComponents(scratch.allocator(), uri, false);
+    return std.fmt.allocPrint(allocator, "{f}", .{canonical});
+}
+
+/// URI.file preserves the drive spelling in its path component. URI.toString
+/// lowercases the drive when writing that component to a serialized URI.
+fn fileUriComponents(a: Allocator, uri: std.Uri, keep_drive_letter_casing: bool) !std.Uri {
     const raw = try path(uri, a);
     var normalized: std.ArrayList(u8) = .empty;
     var host = try authority(uri, a);
@@ -132,14 +138,14 @@ pub fn encodedResource(allocator: Allocator, uri: std.Uri) ![]u8 {
         if (raw.len == 0 or raw[0] != '/') try normalized.append(a, '/');
         for (raw) |byte| try normalized.append(a, if (raw.len > 0 and raw[0] != '/' and byte == '\\') '/' else byte);
     }
-    const canonical: std.Uri = .{
+    if (!keep_drive_letter_casing) normalizeDriveLetter(normalized.items);
+    return .{
         .scheme = uri.scheme,
         .host = .{ .raw = host },
         .path = .{ .raw = normalized.items },
         .query = if (uri.query != null) .{ .raw = try query(uri, a) } else null,
         .fragment = if (uri.fragment != null) .{ .raw = try fragment(uri, a) } else null,
     };
-    return std.fmt.allocPrint(allocator, "{f}", .{canonical});
 }
 
 /// Canonical identity key used by the marker service and selector caching.
@@ -195,11 +201,7 @@ pub fn resourceKeyFromComponents(allocator: Allocator, components: Components) !
     // An LSP server returns its URI from URI.toString(), so a native D:\file
     // model and the returned file:///d:/file must have the same identity.
     if (!std.ascii.eqlIgnoreCase(components.scheme, "http") and !std.ascii.eqlIgnoreCase(components.scheme, "https")) {
-        const normalized = out.items[path_start..];
-        const drive_index: usize = if (normalized.len > 0 and normalized[0] == '/') 1 else 0;
-        if (normalized.len > drive_index + 1 and std.ascii.isAlphabetic(normalized[drive_index]) and normalized[drive_index + 1] == ':') {
-            normalized[drive_index] = std.ascii.toLower(normalized[drive_index]);
-        }
+        normalizeDriveLetter(out.items[path_start..]);
     }
     if (components.query.len > 0) {
         try out.append(allocator, '?');
@@ -210,6 +212,13 @@ pub fn resourceKeyFromComponents(allocator: Allocator, components: Components) !
         try out.appendSlice(allocator, components.fragment);
     }
     return try out.toOwnedSlice(allocator);
+}
+
+fn normalizeDriveLetter(raw_path: []u8) void {
+    const body = if (std.mem.startsWith(u8, raw_path, "/")) raw_path[1..] else raw_path;
+    if (body.len >= 2 and body[1] == ':' and std.ascii.isUpper(body[0])) {
+        body[0] = std.ascii.toLower(body[0]);
+    }
 }
 
 /// Appends a local filesystem path as the path component of a `file:` URI.
@@ -230,12 +239,12 @@ fn appendFilePath(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), fi
 /// (`URI.revive`). The `$mid` tag is required by the upstream RPC revival.
 pub fn jsonComponents(arena: Allocator, uri: std.Uri) !std.json.Value {
     // The extension host revives these as URI components, not filesystem
-    // paths. Canonicalize native Windows paths with the shared URI encoder.
+    // paths. Preserve the drive spelling in the path sent across RPC.
     const raw = try path(uri, arena);
     const native_drive = raw.len >= 2 and std.ascii.isAlphabetic(raw[0]) and raw[1] == ':';
     const native_unc = std.mem.startsWith(u8, raw, "\\\\");
     const canonical = if (std.mem.eql(u8, uri.scheme, "file") and (native_drive or native_unc))
-        try std.Uri.parse(try encodedResource(arena, uri))
+        try fileUriComponents(arena, uri, true)
     else
         uri;
     var object: std.json.ObjectMap = .empty;
@@ -321,6 +330,17 @@ test "std.Uri bridge: native Windows file paths serialize as parseable URIs" {
     try std.testing.expectEqualStrings("/c:/Users/me/a b.zig", try path(parsed, arena.allocator()));
 }
 
+test "std.Uri bridge: encoded file URIs normalize the drive letter" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const native: std.Uri = .{ .scheme = "file", .path = .{ .raw = "D:\\Repo\\a b.md" } };
+    const parsed = try std.Uri.parse("file:///D:/Repo/a%20b.md");
+    for ([_]std.Uri{ native, parsed }) |uri| {
+        try std.testing.expectEqualStrings("file:///d:/Repo/a%20b.md", try encodedResource(a, uri));
+    }
+}
+
 test "std.Uri bridge: file fsPath maps URI and native spellings to the native path" {
     if (builtin.os.tag != .windows) return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -354,7 +374,7 @@ test "stdUri: encoded model resource normalizes a native drive without losing re
     const parsed = try std.Uri.parse(encoded);
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    try std.testing.expectEqualStrings("/C:/repo/a #b.txt", try path(parsed, arena.allocator()));
+    try std.testing.expectEqualStrings("/c:/repo/a #b.txt", try path(parsed, arena.allocator()));
     try std.testing.expectEqualStrings("", try authority(parsed, arena.allocator()));
 }
 
