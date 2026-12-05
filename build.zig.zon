@@ -116,6 +116,9 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "scripts/configure-layer-test-runner.zig",
+        "scripts/parallel-tests.zig",
+        "scripts/parallel-tests-fixture.zig",
         // For example...
         //"LICENSE",
         //"README.md",

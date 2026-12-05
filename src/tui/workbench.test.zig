@@ -886,10 +886,13 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
     try std.testing.expect(preview_tab.markdown_preview != null);
 
     _ = tab.editor.setTopViewLine(31);
-    const now = @import("../vs/base/common/timeCompat.zig").milliTimestamp(std.testing.io);
-    while (workbench.window_events.nextTimeout(now + 60, 1) == 0) _ = workbench.window_events.dispatch(now + 60);
-    try std.testing.expect(terminal_markdown_preview.fromTab(preview_tab).?.scroll > 0);
-    while (workbench.window_events.nextTimeout(now + 120, 1) == 0) _ = workbench.window_events.dispatch(now + 120);
+    const preview = terminal_markdown_preview.fromTab(preview_tab).?;
+    const monitor_due = preview.monitor.due_ms;
+    while (workbench.window_events.nextTimeout(monitor_due, 1) == 0) _ = workbench.window_events.dispatch(monitor_due);
+    try std.testing.expect(preview.scroll > 0);
+    // The monitor callback starts a second timer to re-enable preview input.
+    const wheel_time = if (preview.scroll_disabled_timer.pending) |timer| @max(monitor_due, timer.deadline_ms) else monitor_due;
+    while (workbench.window_events.nextTimeout(wheel_time, 1) == 0) _ = workbench.window_events.dispatch(wheel_time);
 
     const before = tab.editor.topViewLine();
     var wheel = ui.MouseEvent{
@@ -898,7 +901,7 @@ test "Workbench: markdown preview follows editor scroll and can reveal the edito
         .y = 1,
         .delta_y = 20,
     };
-    _ = terminal_markdown_preview.fromTab(preview_tab).?.handleMouse(&wheel, now + 100);
+    _ = preview.handleMouse(&wheel, wheel_time);
     try std.testing.expect(tab.editor.topViewLine() != before);
 }
 

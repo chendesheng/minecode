@@ -555,13 +555,17 @@ test "FileSearch: cancellation kills a sleeping rg and returns quickly" {
         }
     };
     var context = ThreadContext{ .walker = &walker };
-    const thread = try std.Thread.spawn(.{}, ThreadContext.run, .{&context});
-    // Wait for the wrapper's sleep child: it holds the stdout pipe open, so
-    // cancellation must kill the whole process group to return promptly.
-    try waitForPath(io, ready, 3000);
-    const started = time_compat.milliTimestamp(std.testing.io);
-    walker.cancel();
-    thread.join();
+    const started = started: {
+        const thread = try std.Thread.spawn(.{}, ThreadContext.run, .{&context});
+        defer {
+            walker.cancel();
+            thread.join();
+        }
+        // The sleep child holds stdout open. Time cancellation after startup,
+        // and always join before the walker and fixture leave scope.
+        try waitForPath(io, ready, 10_000);
+        break :started time_compat.milliTimestamp(io);
+    };
     const elapsed = time_compat.milliTimestamp(std.testing.io) - started;
 
     try std.testing.expect(elapsed < 1000);

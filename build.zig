@@ -1126,6 +1126,17 @@ fn addFocusedTestRuns(
     }
 }
 
+/// Generate the layer runner from this SDK so Zig still owns test discovery,
+/// reporting and allocator setup. Only the six main layer suites use the pool.
+fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_traces: bool) std.Build.Step.Compile.TestRunner {
+    const run = b.addRunArtifact(generator);
+    run.addFileArg(std.Build.LazyPath.zig_lib.path(b, "compiler/test_runner.zig"));
+    run.addArg(if (omit_traces) "no-traces" else "traces");
+    const files = b.addWriteFiles();
+    _ = files.addCopyFile(b.path("scripts/parallel-tests.zig"), "parallel-tests.zig");
+    return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
+}
+
 fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) void {
     const test_step = b.step("test", "Run all tests");
     const bench_file = b.option(
@@ -1142,6 +1153,44 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     // One test binary per architectural layer. They compile independently and
     // in parallel, so editing vs/workbench or src/tui leaves the other roots
     // cached. `src/tests.zig` re-exports every root for E2E and benchmarks.
+    const workers = b.option(u16, "test-workers", "Shared case worker limit for the main test layers (local default: logical CPUs minus one)");
+    if (workers != null and workers.? == 0) @panic("-Dtest-workers must be at least 1");
+    const case_timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds");
+    const traces = b.option(bool, "tui-alloc-traces", "Record allocation stack traces in the macOS Debug TUI test suite") orelse false;
+    const simple_backend = codegen.use_llvm == false and switch (target.result.cpu.arch) {
+        .aarch64, .aarch64_be, .powerpc, .powerpcle, .powerpc64, .powerpc64le, .riscv64 => true,
+        else => false,
+    };
+    const native_pool = !simple_backend and switch (target.result.os.tag) {
+        .macos, .linux, .windows => true,
+        else => false,
+    };
+    const generator = b.addExecutable(.{
+        .name = "configure-layer-test-runner",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("scripts/configure-layer-test-runner.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+        }),
+    });
+    const runner = if (native_pool) layerTestRunner(b, generator, false) else null;
+    const tui_runner = if (target.result.os.tag == .macos and optimize == .debug and !traces) tui: {
+        var configured = layerTestRunner(b, generator, true);
+        if (simple_backend) configured.mode = .simple;
+        break :tui configured;
+    } else runner;
+    if (runner != null and (workers orelse 2) > 1 and test_filter == null) {
+        const fixture = b.addTest(.{
+            .name = "parallel_runner_fixture",
+            .root_module = b.createModule(.{ .root_source_file = b.path("scripts/parallel-tests-fixture.zig"), .target = target, .optimize = optimize }),
+            .test_runner = runner,
+        });
+        applyCompileOptions(fixture, codegen);
+        const run = b.addRunArtifact(fixture);
+        run.addArg("--minecode-test-workers=2");
+        run.setCwd(b.addTempFiles().getDirectory());
+        test_step.dependOn(&run.step);
+    }
     var layer_modules: [test_layers.len]*std.Build.Module = undefined;
     for (test_layers, 0..) |layer, index| {
         const module = createTestRootModule(
@@ -1166,11 +1215,24 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         layer_modules[index] = module;
         const artifact = b.addTest(.{
             .name = layer.artifact_name,
+            .test_runner = if (std.mem.eql(u8, layer.step_name, "tui")) tui_runner else runner,
             .filters = if (test_filter) |f| &.{f} else &.{},
             .root_module = module,
         });
         applyCompileOptions(artifact, codegen);
-        test_step.dependOn(&b.addRunArtifact(artifact).step);
+        const run = b.addRunArtifact(artifact);
+        if (artifact.test_runner) |configured| {
+            switch (configured.mode) {
+                .simple => run.expectExitCode(0),
+                .server => {
+                    if (workers) |n| run.addArg(b.fmt("--minecode-test-workers={d}", .{n})) else run.addArg("--minecode-test-workers=auto");
+                    if (case_timeout_ms) |ms| run.addArg(b.fmt("--minecode-test-timeout-ms={d}", .{ms}));
+                },
+            }
+        }
+        test_step.dependOn(&run.step);
+        const layer_step = b.step(b.fmt("test-{s}", .{layer.step_name}), b.fmt("Run the {s} tests", .{layer.step_name}));
+        layer_step.dependOn(&run.step);
     }
     const base_tests_module = layer_modules[0];
     const platform_tests_module = layer_modules[1];
@@ -1189,18 +1251,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         });
         applyCompileOptions(artifact, codegen);
         check_tests_step.dependOn(&artifact.step);
-    }
-
-    // Ergonomic per-layer runners.
-    inline for (test_layers, 0..) |layer, index| {
-        const step = b.step(b.fmt("test-{s}", .{layer.step_name}), b.fmt("Run the {s} tests", .{layer.step_name}));
-        const artifact = b.addTest(.{
-            .name = b.fmt("{s}_focused", .{layer.artifact_name}),
-            .filters = if (test_filter) |f| &.{f} else &.{},
-            .root_module = layer_modules[index],
-        });
-        applyCompileOptions(artifact, codegen);
-        step.dependOn(&b.addRunArtifact(artifact).step);
     }
 
     // Focused parity runner for the terminal image decoder and its MagickWand
