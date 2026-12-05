@@ -49,6 +49,8 @@ jobs:
           # Restored Windows build-cache manifests have referenced missing
           # maker.exe/compiler_rt.lib objects. Start Windows jobs clean.
           use-cache: ${{ runner.os != 'Windows' }}
+          # setup-zig clears the directory before upload if it exceeds this limit (MiB).
+          cache-size-limit: ${{ runner.os == 'Linux' && '8192' || '4096' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
