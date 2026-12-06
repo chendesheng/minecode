@@ -153,6 +153,28 @@ test "integration: semantic token partial update" {
     try std.testing.expectEqual(5, tokens.getForeground(0));
 }
 
+test "integration: discard late partial semantic tokens after a full response" {
+    const allocator = std.testing.allocator;
+    var ctx = try TestModel.init(allocator, "abc", "nullLanguage");
+    defer ctx.deinit();
+
+    const createSparseTokens = @import("./testSupport.zig").createSparseTokens;
+    const SparseMultilineTokens = @import("../../../common/tokens/sparseMultilineTokens.zig").SparseMultilineTokens;
+    var full = [_]SparseMultilineTokens{
+        try createSparseTokens(allocator, 1, &.{ 0, 0, 3, (5 << 15) | (1 << 4) }),
+    };
+    try ctx.model.setSemanticTokens(&full, true);
+    var partial = [_]SparseMultilineTokens{
+        try createSparseTokens(allocator, 1, &.{ 0, 0, 3, (7 << 15) | (1 << 4) }),
+    };
+    try ctx.model.setPartialSemanticTokens(Range.init(1, 1, 1, 4), &partial);
+
+    try std.testing.expect(ctx.model.hasCompleteSemanticTokens());
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    try std.testing.expectEqual(5, tokens.getForeground(0));
+}
+
 test "integration: language change event fires" {
     const allocator = std.testing.allocator;
     var support = SimpleSupport{ .foreground = 4, .standard_type = .Other };

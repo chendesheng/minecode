@@ -248,7 +248,12 @@ pub const TokenizationTextModelPart = struct {
     }
 
     pub fn setPartialSemanticTokens(self: *TokenizationTextModelPart, range: Range, tokens: []SparseMultilineTokens) !void {
-        if (self.hasCompleteSemanticTokens()) return;
+        if (self.hasCompleteSemanticTokens()) {
+            // The full response won the race. This call owns the discarded
+            // pieces just as the store owns them when it accepts the update.
+            for (tokens) |*piece| piece.deinit();
+            return;
+        }
         const changedRange = self.textModel().validateRange(try self._semanticTokens.setPartial(range, tokens));
         var ranges = [_]ModelTokensChangedRange{.{ .fromLineNumber = changedRange.startLineNumber, .toLineNumber = changedRange.endLineNumber }};
         self._emitModelTokensChangedEvent(.{ .semanticTokensApplied = true, .ranges = &ranges });
