@@ -3696,8 +3696,7 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Settings") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Text Editor") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "editor.detectIndentation") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Commonly Used") != null);
     try std.testing.expect(tab.cursorCell() == null);
     try std.testing.expect(tab.codeEditorControl() == null);
     try std.testing.expect(tab.interface().getControl() == null);
@@ -3727,6 +3726,185 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     // A second update keeps the JSONC document valid and the tab singular.
     try workbench.commands.execute("workbench.action.openSettings");
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+}
+
+test "Workbench: Settings category selection preserves the navigator and filters only the list" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 140, 36);
+    defer window.deinit();
+    const wb = window.workbench;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
+    defer allocator.free(path);
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    try pane.paint(&wb.frame, 0, 0, 115, 32);
+    try std.testing.expectEqualStrings("commonlyUsed", pane.toc.selected.?);
+    const editor_index = for (pane.toc.rows.items, 0..) |row, i| {
+        try std.testing.expect(row.group.count > 0);
+        if (std.mem.eql(u8, row.group.id, "editor")) break i;
+    } else return error.TestUnexpectedResult;
+    const siblings = pane.toc.rows.items.len;
+    const editor_count = pane.toc.rows.items[editor_index].group.count;
+    const expectEditorCount = struct {
+        fn check(grid: *const ui.CellGrid, index: usize, count: usize) !void {
+            var buf: [32]u8 = undefined;
+            const label = try std.fmt.bufPrint(&buf, "Text Editor ({d})", .{count});
+            for (label, 0..) |byte, column| {
+                try std.testing.expectEqual(@as(u32, byte), grid.cluster[grid.index(2 + column, 2 + index)]);
+            }
+        }
+    }.check;
+    try expectEditorCount(&wb.frame.next, editor_index, editor_count);
+    const last_count = pane.toc.rows.items[siblings - 1].group.count;
+    const select_editor = ui.MouseEvent{ .kind = .down, .x = 5, .y = 2 + editor_index };
+    try std.testing.expect(try pane.handleMouse(&select_editor));
+    try std.testing.expectEqualStrings("editor", pane.rows.items[0].element.id);
+    try std.testing.expectEqual(siblings, pane.toc.rows.items.len);
+    try std.testing.expectEqual(last_count, pane.toc.rows.items[siblings - 1].group.count);
+    const list_rows = pane.rows.items.len;
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 28, .y = 2 }));
+    try std.testing.expectEqual(list_rows, pane.rows.items.len);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = 0, .y = 2 + editor_index }));
+    try std.testing.expect(pane.toc.rows.items.len > siblings);
+    try std.testing.expect(pane.toc.rows.items[editor_index + 1].depth > 0);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .down }));
+    try std.testing.expectEqualStrings("editor", pane.rows.items[0].element.id);
+    try std.testing.expectEqualStrings(pane.toc.rows.items[editor_index + 1].group.id, pane.rows.items[1].element.id);
+    try std.testing.expectEqual(editor_count, pane.toc.rows.items[editor_index].group.count);
+    try pane.paint(&wb.frame, 0, 0, 115, 32);
+    try std.testing.expect(!pane.search_box.focused);
+    try expectEditorCount(&wb.frame.next, editor_index, editor_count);
+    pane.setOptions("@id:editor.insertSpaces", .user);
+    try pane.paint(&wb.frame, 0, 0, 115, 32);
+    for (pane.toc.rows.items, 0..) |entry, i| {
+        if (std.mem.eql(u8, entry.group.id, "editor")) {
+            try expectEditorCount(&wb.frame.next, i, 1);
+            break;
+        }
+    } else return error.TestUnexpectedResult;
+}
+
+test "Workbench: Settings wraps linked descriptions, reveals the target and commits an enum choice" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 40);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    pane.setOptions("@id:editor.tabSize", .user);
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    const row = pane.rows.items[0];
+    try std.testing.expect(row.description.len > 1);
+    outer: for (row.description, 0..) |line, i| {
+        var col: usize = 1;
+        for (line) |span| {
+            if (std.mem.eql(u8, span.link orelse "", "#editor.detectIndentation")) {
+                try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }));
+                break :outer;
+            }
+            col += @import("../vs/editor/common/markdown/markdownTerminalRenderer.zig").textWidth(span.text);
+        }
+    } else return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("editor.detectIndentation", pane.rows.items[pane.selected_row].element.id);
+    pane.setOptions("@id:editor.renderWhitespace", .user);
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    const ctrl = pane.rows.items[0].control_line;
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }));
+    // The terminal read loop refreshes the active tab after each input batch.
+    try wb.activeTab().?.refresh();
+    const select = pane.active_select orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(ui.dom.Tag.select, select.element.?.asElement().tag);
+    try std.testing.expectEqual(@as(usize, 5), select.optionCount());
+    try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    try std.testing.expect(select.isOpen());
+    const before = try wb.text_file_service.read(path, allocator);
+    defer allocator.free(before);
+    try std.testing.expectEqualStrings("{}", before);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
+    try std.testing.expect(pane.active_select == null);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+    try std.testing.expectEqualStrings("all", wb.configuration_api.getString("editor.renderWhitespace").?);
+}
+
+test "Workbench: Settings trees scroll independently and clamp to their content" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 36);
+    defer window.deinit();
+    const wb = window.workbench;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
+    defer allocator.free(path);
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    try pane.paint(&wb.frame, 0, 0, 100, 5);
+    try std.testing.expect(pane.results_view.?.hasVerticalScrollbar());
+    try std.testing.expect(pane.toc_view.?.hasVerticalScrollbar());
+    const grid = &wb.frame.next;
+    const thumb_color = grid.bg[grid.index(99, 2)];
+    try std.testing.expect(thumb_color != grid.bg[grid.index(99, 4)]);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .wheel, .x = 4, .y = 3, .delta_y = 2 }));
+    try std.testing.expectEqual(@min(@as(usize, 2), pane.toc_view.?.maxScroll()), pane.toc.scroll);
+    try std.testing.expectEqual(@as(usize, 0), pane.scroll_top);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 99, .y = 2 }));
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .move, .x = 80, .y = 4 }));
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .up, .x = 80, .y = 4 }));
+    try std.testing.expectEqual(pane.results_view.?.maxScroll(), pane.scroll_top);
+    try pane.paint(&wb.frame, 0, 0, 100, 5);
+    try std.testing.expectEqual(thumb_color, grid.bg[grid.index(99, 4)]);
+    try std.testing.expectEqual(@min(@as(usize, 2), pane.toc_view.?.maxScroll()), pane.toc.scroll);
+    pane.setOptions("@id:editor.insertSpaces", .user);
+    try pane.paint(&wb.frame, 0, 0, 100, 32);
+    try std.testing.expect(!pane.results_view.?.hasVerticalScrollbar());
+    try std.testing.expect(!pane.toc_view.?.hasVerticalScrollbar());
+    try std.testing.expectEqual(@as(usize, 0), pane.scroll_top);
+}
+
+test "Workbench: Settings Boolean checkbox toggles from description and keyboard" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{\"editor.insertSpaces\":true}");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 90, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    pane.setOptions("@id:editor.insertSpaces", .user);
+    try pane.paint(&wb.frame, 0, 0, 80, 24);
+    const checkbox = pane.checkboxes.get(0).?.node;
+    try std.testing.expectEqualStrings("checkbox", checkbox.getAttribute("role").?);
+    try std.testing.expectEqualStrings("☑", checkbox.first_child.?.asText().data);
+    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 8, .y = 2 + pane.rows.items[0].control_line }));
+    try pane.paint(&wb.frame, 0, 0, 80, 24);
+    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    try std.testing.expectEqual(false, wb.configuration_api.getBool("editor.insertSpaces", true));
+    try std.testing.expect(try pane.handleKey(&.{ .key = .{ .char = ' ' } }));
+    try std.testing.expectEqual(true, wb.configuration_api.getBool("editor.insertSpaces", false));
+    // An update through another configuration consumer also replaces the model storage.
+    try wb.configuration_api.updateResourceValue("editor.insertSpaces", .{ .bool = false }, .{}, .USER_LOCAL);
+    try pane.paint(&wb.frame, 0, 0, 80, 24);
+    try std.testing.expectEqualStrings("☐", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    const other = try seedFile(allocator, std.testing.io, &tmp, "other-settings.json", "{}");
+    defer allocator.free(other);
+    try wb.setUserSettingsPaths(&.{other});
+    try pane.paint(&wb.frame, 0, 0, 80, 24);
+    try std.testing.expectEqualStrings("☑", pane.checkboxes.get(0).?.node.first_child.?.asText().data);
+    try std.testing.expectEqualStrings(other, pane.input.settingsPath().?);
 }
 
 test "Workbench: Settings row context menu resets a setting" {
@@ -3769,7 +3947,7 @@ test "Workbench: Settings row context menu resets a setting" {
     try std.testing.expect(std.mem.indexOf(u8, written, "\"editor.insertSpaces\": true") != null);
 }
 
-test "Workbench: array setting list editor adds and saves an item" {
+test "Workbench: Settings list shows existing items and writes an accepted item inline" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -3784,17 +3962,17 @@ test "Workbench: array setting list editor adds and saves an item" {
     try workbench.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
-    var key = ui.KeyEvent{ .key = .{ .text = "watcherInclude" } };
+    var key = ui.KeyEvent{ .key = .{ .text = "@id:files.watcherInclude" } };
     _ = try pane.handleKey(&key);
     key = .{ .key = .tab };
     _ = try pane.handleKey(&key);
-    for (0..2) |_| {
-        key = .{ .key = .down };
-        _ = try pane.handleKey(&key);
-    }
+    try std.testing.expectEqual(@as(usize, 1), pane.rows.items.len);
+    try std.testing.expectEqualStrings("files.watcherInclude", pane.rows.items[0].element.id);
+    try pane.paint(&workbench.frame, 0, 0, 105, 24);
+    try std.testing.expectEqual(@as(usize, 1), pane.rows.items[0].items.?.count());
     key = .{ .key = .enter };
     _ = try pane.handleKey(&key);
-    try std.testing.expect(pane.array_editor != null);
+    try std.testing.expect(pane.list_widget != null);
 
     // Select the add row, create the item and accept the typed value.
     key = .{ .key = .down };
@@ -3805,9 +3983,7 @@ test "Workbench: array setting list editor adds and saves an item" {
     _ = try pane.handleKey(&key);
     key = .{ .key = .enter };
     _ = try pane.handleKey(&key);
-    key = .{ .key = .enter, .mods = .{ .ctrl = true } };
-    _ = try pane.handleKey(&key);
-    try std.testing.expect(pane.array_editor == null);
+    try std.testing.expect(pane.list_widget == null);
 
     const written = try workbench.text_file_service.read(settings_path, allocator);
     defer allocator.free(written);
@@ -3815,7 +3991,7 @@ test "Workbench: array setting list editor adds and saves an item" {
     try std.testing.expect(std.mem.indexOf(u8, written, "**/node_modules") != null);
 }
 
-test "Workbench: object setting editor adds and saves an entry" {
+test "Workbench: Settings object edits a pattern inline at the clicked row" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -3830,23 +4006,18 @@ test "Workbench: object setting editor adds and saves an entry" {
     try workbench.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
-    var key = ui.KeyEvent{ .key = .{ .text = "search.exclude" } };
+    var key = ui.KeyEvent{ .key = .{ .text = "@id:search.exclude" } };
     _ = try pane.handleKey(&key);
     key = .{ .key = .tab };
     _ = try pane.handleKey(&key);
-    for (0..2) |_| {
-        key = .{ .key = .down };
-        _ = try pane.handleKey(&key);
-    }
-    key = .{ .key = .enter };
-    _ = try pane.handleKey(&key);
-    try std.testing.expect(pane.object_editor != null);
-
-    // Add row -> key -> value -> save.
-    key = .{ .key = .down };
-    _ = try pane.handleKey(&key);
-    key = .{ .key = .enter };
-    _ = try pane.handleKey(&key);
+    try pane.paint(&workbench.frame, 0, 0, 105, 30);
+    const row = pane.rows.items[0];
+    try std.testing.expectEqualStrings("search.exclude", row.element.id);
+    const items = row.items.?;
+    try std.testing.expectEqualStrings("Add Pattern", items.addLabel());
+    const add = ui.MouseEvent{ .kind = .down, .x = 30, .y = 2 + row.control_line + items.count() };
+    try std.testing.expect(try pane.handleMouse(&add));
+    try std.testing.expectEqual(.key, pane.list_widget.?.field);
     key = .{ .key = .{ .text = "**/dist" } };
     _ = try pane.handleKey(&key);
     key = .{ .key = .enter };
@@ -3855,9 +4026,7 @@ test "Workbench: object setting editor adds and saves an entry" {
     _ = try pane.handleKey(&key);
     key = .{ .key = .enter };
     _ = try pane.handleKey(&key);
-    key = .{ .key = .enter, .mods = .{ .ctrl = true } };
-    _ = try pane.handleKey(&key);
-    try std.testing.expect(pane.object_editor == null);
+    try std.testing.expect(pane.list_widget == null);
 
     const written = try workbench.text_file_service.read(settings_path, allocator);
     defer allocator.free(written);
@@ -3886,7 +4055,13 @@ test "Workbench: Settings search is debounced and flushes before navigation" {
     try std.testing.expect(pane.search_timer.isScheduled());
     try std.testing.expectEqual(initial_count, pane.settings_count);
 
-    try pane.flushSearch();
+    const deadline = pane.search_timer.pending.?.deadline_ms;
+    // A window turn delivers one due task. Earlier startup tasks can precede
+    // the search callback at this deadline.
+    while (pane.window.?.nextTimeout(deadline, 1) == 0 and pane.search_timer.isScheduled()) {
+        _ = pane.window.?.dispatch(deadline);
+    }
+    try std.testing.expect(!pane.search_timer.isScheduled());
     try std.testing.expect(pane.settings_count < initial_count);
     try std.testing.expectEqualStrings("scrollback", pane.query.items);
     var found = false;
@@ -3945,7 +4120,7 @@ test "Workbench: settings filter menu applies a modified filter" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const click = ui.MouseEvent{ .kind = .down, .x = pane.width -| 24, .y = 0 };
+    const click = ui.MouseEvent{ .kind = .down, .x = pane.width -| 5, .y = 0 };
     try std.testing.expect(try pane.handleMouse(&click));
     try std.testing.expect(workbench.context_menu_service.current != null);
     try chooseContextMenuItem(workbench, "Modified");
