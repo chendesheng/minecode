@@ -39,7 +39,7 @@ pub const FocusDirection = event.FocusDirection;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
 
-pub const Tag = enum { div, span, generic, footer, img, select, option };
+pub const Tag = enum { div, span, generic, footer, img, button, input, select, option };
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
 /// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
@@ -73,7 +73,19 @@ pub const Text = struct {
     rect: Rect = .{},
 };
 
+pub const CheckboxGlyphs = struct {
+    checked: []const u8 = "☑",
+    unchecked: []const u8 = "☐",
+};
+
+const CheckboxState = struct {
+    // Null follows the checked content attribute until the live property is set.
+    checked: ?bool = null,
+    glyphs: CheckboxGlyphs = .{},
+};
+
 pub const Element = struct {
+    checkbox: ?*CheckboxState = null,
     tag: Tag,
     attributes: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// Class IDs indexing `Document.class_styles`; order is cascade order.
@@ -789,6 +801,47 @@ pub const Node = struct {
         return self.getAttribute("alt") orelse "";
     }
 
+    pub fn isCheckbox(self: *const Node) bool {
+        return self.isElement() and self.kind.element.checkbox != null;
+    }
+
+    pub fn isChecked(self: *const Node) bool {
+        if (!self.isCheckbox()) return false;
+        return self.kind.element.checkbox.?.checked orelse (self.getAttribute("checked") != null);
+    }
+
+    /// A property write updates the artwork without sending input or change.
+    pub fn setChecked(self: *Node, checked: bool) void {
+        self.asElement().checkbox.?.checked = checked;
+        self.updateCheckboxGlyph();
+    }
+
+    pub fn setCheckboxGlyphs(self: *Node, glyphs: CheckboxGlyphs) !void {
+        const arena = self.document.arena.allocator();
+        self.asElement().checkbox.?.glyphs = .{
+            .checked = try arena.dupe(u8, glyphs.checked),
+            .unchecked = try arena.dupe(u8, glyphs.unchecked),
+        };
+        self.updateCheckboxGlyph();
+    }
+
+    fn updateCheckboxGlyph(self: *Node) void {
+        const checkbox = self.asElement().checkbox orelse return;
+        const text = self.first_child orelse return;
+        if (text.kind != .text) return;
+        text.asText().data = if (self.isChecked()) checkbox.glyphs.checked else checkbox.glyphs.unchecked;
+        self.document.notifyMutation(text, .text);
+    }
+
+    fn clearCheckbox(self: *Node) void {
+        const element = self.asElement();
+        if (element.checkbox != null) {
+            self.clearChildren();
+            element.checkbox = null;
+            element.focusable = false;
+        }
+    }
+
     pub fn isSelect(self: *const Node) bool {
         return switch (self.kind) {
             .element => |element| element.tag == .select,
@@ -1210,6 +1263,20 @@ pub const Node = struct {
         const key = try allocator.dupe(u8, name);
         const val = try allocator.dupe(u8, value);
         try element.attributes.put(allocator, key, val);
+        if (element.tag == .input) {
+            if (std.mem.eql(u8, name, "type")) {
+                if (std.ascii.eqlIgnoreCase(value, "checkbox")) {
+                    if (element.checkbox == null) {
+                        const state = try allocator.create(CheckboxState);
+                        state.* = .{};
+                        try self.setTextContent("☐");
+                        element.checkbox = state;
+                        element.focusable = true;
+                        self.updateCheckboxGlyph();
+                    }
+                } else self.clearCheckbox();
+            } else if (std.mem.eql(u8, name, "checked")) self.updateCheckboxGlyph();
+        }
         // The selected content attribute is the option's default selectedness.
         // A browser applies the selectedness setting algorithm when it changes.
         if (element.tag == .option and std.mem.eql(u8, name, "selected")) {
@@ -1229,6 +1296,9 @@ pub const Node = struct {
         switch (self.kind) {
             .element => |*element| _ = element.attributes.remove(name),
             .text => {},
+        }
+        if (self.isCheckbox()) {
+            if (std.mem.eql(u8, name, "type")) self.clearCheckbox() else if (std.mem.eql(u8, name, "checked")) self.updateCheckboxGlyph();
         }
         self.document.notifyMutation(self, .style);
     }
@@ -1339,7 +1409,7 @@ pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
         .div, .generic, .footer => .block,
         .span, .img => .inline_,
-        .select => .inline_block,
+        .button, .input, .select => .inline_block,
         .option => .none,
     };
 }

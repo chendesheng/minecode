@@ -11,6 +11,7 @@
 // are intentionally never read from user configuration.
 
 const std = @import("std");
+const workspace_config = @import("../../configuration/common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const config_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const IConfigurationService = config_mod.IConfigurationService;
@@ -66,7 +67,7 @@ pub fn mapFromConfiguration(
                 .url = null,
                 .file_match = &.{
                     "**/User/settings.json",
-                    "**/.vscode/settings.json",
+                    "**/" ++ workspace_config.folder_config_folder_name ++ "/" ++ workspace_config.settings_file_name,
                 },
                 .schema = schema,
             });
@@ -532,7 +533,7 @@ test "JSON language settings: registry generates the settings schema" {
     const mapped = try mapFromConfiguration(arena.allocator(), config.interface(), &.{}, true, registry);
     try std.testing.expectEqual(@as(usize, 1), mapped.schemas.len);
     try std.testing.expect(mapped.schemas[0].url == null);
-    try std.testing.expectEqualStrings("**/.vscode/settings.json", mapped.schemas[0].file_match.?[1]);
+    try std.testing.expectEqualStrings("**/.minecode/settings.json", mapped.schemas[0].file_match.?[1]);
     const schema = mapped.schemas[0].schema.?.object;
     const property_map = schema.get("properties").?.object;
     try std.testing.expectEqualStrings("number", property_map.get("editor.tabSize").?.object.get("type").?.string);

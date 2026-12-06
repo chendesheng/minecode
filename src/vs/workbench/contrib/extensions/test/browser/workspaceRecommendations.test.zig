@@ -10,7 +10,9 @@ test "WorkspaceRecommendations: combine workspace files and exclude ignored IDs"
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDirPath(io, ".vscode");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".vscode/extensions.json", .data = "{\"recommendations\":[\"Pub.One\",\"pub.two\",\"bad.id.dot\"]}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".vscode/extensions.json", .data = "{\"recommendations\":[\"ignored.extension\"]}" });
+    try tmp.dir.createDirPath(io, ".minecode");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".minecode/extensions.json", .data = "{\"recommendations\":[\"Pub.One\",\"pub.two\",\"bad.id.dot\"]}" });
     try tmp.dir.writeFile(io, .{ .sub_path = "example.code-workspace", .data = "{\"extensions\":{\"recommendations\":[\"pub.one\",\"other.three\"],\"unwantedRecommendations\":[\"PUB.TWO\"]}}" });
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(root);

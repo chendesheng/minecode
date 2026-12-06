@@ -161,6 +161,7 @@ Rules:
   | Base list `list.css` | `0x01c0` | row/list relative/absolute layout and clipping; selectors, box-sizing, cursor/touch-action and scrollbar z-index are omitted. Registered by the DOM `ListView` |
   | Base tree `tree.css` | `0x01d0` | flex tree row, twistie and contents clipping; descendant selectors, ::before codicons, pixel indentation and overlay z-index are omitted. Registered by the Explorer surface |
   | Quick input `quickInput.css` | `0x01e0` | flex entry/label/rows/row, icon-label, file icon, keybinding, label meta, separator and action bar; pixel metrics, opacity, ellipsis and selectors are omitted. Registered by the quick pick surface |
+  | Settings `settingsEditor2.css` | `0x01f0` | Settings row backgrounds, group titles, setting names, descriptions and the current-scope modified border. The row container uses the UI hover style for its descendant chain. The Settings pane registers the sheet on its own surface and measures wrapped text in cells. |
 
   The multi-diff changed-files list's
   `media/multiDiffEditorWithFileList.css` is projected by the converted DOM

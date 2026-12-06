@@ -74,6 +74,7 @@ pub const Surface = struct {
     /// cleared or rebuilt tree can re-resolve its hover target on the next
     /// paint without the host re-sending the pointer position.
     hover_cell: ?[2]usize = null,
+    pressed_control: ?u64 = null,
     /// Retained ANSI scratch buffer reused across `renderWithOverlay` calls so
     /// steady-state frames do not allocate/free an output slice every render.
     ansi_buf: std.ArrayList(u8) = .empty,
@@ -277,6 +278,50 @@ pub const Surface = struct {
         const x = @as(f64, @floatFromInt(col)) + 0.5;
         const y = @as(f64, @floatFromInt(row)) + 0.5;
         return self.box_tree.elementFromPoint(x, y);
+    }
+
+    /// Routes a viewport mouse event through the hit element's DOM listeners.
+    /// Returns whether hover changed, so a host can repaint after idle motion.
+    pub fn dispatchMouseAt(self: *Surface, event: *dom.MouseEvent) !bool {
+        const moving = event.kind == .move;
+        const changed = moving and try self.updateHoverAt(event.x, event.y);
+        const target = (if (moving) self.doc.hoverTarget() else try self.elementFromPoint(event.x, event.y)) orelse {
+            self.pressed_control = null;
+            return changed;
+        };
+        const control = activationControl(target);
+        // Registered pane bodies can rebuild the DOM between a press and a
+        // release. An explicit element ID keeps the same control identifiable.
+        const control_id = if (control) |node| controlId(node) else null;
+        const pressed = self.pressed_control;
+        if (event.kind == .down) self.pressed_control = if (event.button == .left) control_id else null;
+        if (event.kind == .up or (moving and control_id != pressed)) self.pressed_control = null;
+        self.doc.dispatchMouse(target, event);
+        if (control != null and event.button == .left) {
+            if (event.kind == .up and pressed == control_id) {
+                var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods };
+                // A mouseup listener may have removed or replaced the control.
+                if (try self.elementFromPoint(event.x, event.y)) |hit| {
+                    if (activationControl(hit)) |current| {
+                        if (controlId(current) == pressed.?) self.doc.dispatchMouse(current, &click);
+                    }
+                }
+            }
+            if (event.kind == .down or event.kind == .up) event.stopPropagation();
+        }
+        return changed;
+    }
+
+    fn activationControl(target: *dom.Node) ?*dom.Node {
+        var current: ?*dom.Node = target;
+        while (current) |node| : (current = node.parent) {
+            if (node.isElement() and (node.asElement().tag == .button or node.isCheckbox())) return node;
+        }
+        return null;
+    }
+
+    fn controlId(node: *dom.Node) u64 {
+        return if (node.getAttribute("id")) |id| std.hash.Wyhash.hash(0, id) else node.serial;
     }
 
     /// The computed mouse pointer shape under a viewport cell, or null when no

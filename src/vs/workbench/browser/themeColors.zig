@@ -16,6 +16,15 @@ const color_theme = @import("../services/themes/common/colorThemeData.zig");
 const base_color = @import("../../base/common/color.zig");
 const theme_service = @import("../../platform/theme/common/themeService.zig");
 const icon_presentation = @import("../../platform/theme/common/iconPresentation.zig");
+const codicons = @import("../../base/common/codicons.zig").Codicon;
+
+pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
+    const glyph = if (expanded)
+        icon_presentation.codicon(codicons.chevronDown, "▾")
+    else
+        icon_presentation.codicon(codicons.chevronRight, "▸");
+    return if (palette) |colors| colors.icon(glyph) else glyph.fallback;
+}
 
 pub const ThemeColors = struct {
     theme: *color_theme.ColorThemeData,

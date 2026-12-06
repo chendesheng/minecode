@@ -51,6 +51,8 @@ pub const ConfigurationModel = struct {
     contents: Value = .{ .object = .empty },
     keys: std.ArrayList([]const u8),
     overrides: []const OverrideIdentifier = &.{},
+    // The merged language blocks before overlaying them on the base model.
+    resolved_override_contents: ?Value = null,
     // Upstream ConfigurationModel.overrideConfigurations. A null entry
     // denotes the base model itself, which must not be cloned or owned here.
     override_configurations: std.StringHashMapUnmanaged(?*ConfigurationModel) = .empty,
@@ -273,6 +275,12 @@ pub const ConfigurationModel = struct {
         return model orelse self;
     }
 
+    pub fn getOverrideValue(self: *ConfigurationModel, section: []const u8, identifier: []const u8) !?*const Value {
+        const resolved = try self.resolveOverride(identifier);
+        if (resolved == self) return null;
+        return configuration.getConfigurationValue(&resolved.resolved_override_contents.?, section);
+    }
+
     fn createOverrideConfigurationModel(self: *ConfigurationModel, identifier: []const u8) !?*ConfigurationModel {
         // No matching nonempty block: upstream returns the original model.
         var has_override = false;
@@ -305,6 +313,7 @@ pub const ConfigurationModel = struct {
             var base_iterator = self.contents.object.iterator();
             while (base_iterator.next()) |entry| try result.contents.object.put(arena, entry.key_ptr.*, entry.value_ptr.*);
         }
+        result.resolved_override_contents = override_contents;
         var iterator = override_contents.object.iterator();
         while (iterator.next()) |entry| {
             var value = entry.value_ptr.*;

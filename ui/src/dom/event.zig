@@ -666,6 +666,20 @@ fn invokeKeyListeners(node: *dom.Node, event: *KeyEvent, capture: bool) void {
 
 fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node) bool {
     if (event.mods.ctrl or event.mods.alt) return false;
+    if (event.target) |target| {
+        if (target.isCheckbox() and !target.isDisabled()) {
+            const space = switch (event.key) {
+                .char => |ch| ch == ' ',
+                .text => |text| std.mem.eql(u8, text, " "),
+                else => false,
+            };
+            if (space) {
+                var click = MouseEvent{ .kind = .click, .button = .left };
+                dispatchMouse(document, target, &click);
+                return true;
+            }
+        }
+    }
     const direction: FocusDirection = switch (event.key) {
         .tab => if (event.mods.shift) .backward else .forward,
         .backtab => .backward,
@@ -677,7 +691,7 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
 /// Dispatches a mouse event at `target`, the element hit-tested for the cell.
 /// The propagation flags are reset before the dispatch. A non-canceled press
 /// focuses the nearest focusable ancestor (or blurs), as TermDOM and browsers
-/// do; release, click and wheel have no library default. Motion additionally
+/// do. A primary click activates a checkbox. Motion additionally
 /// records `target` as the document's hover target; `Element.hover_style` is
 /// applied by the painter.
 pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEvent) void {
@@ -693,9 +707,26 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
     // paint state only and never invalidates layout.
     if (event.kind == .move) _ = document.setHoverTarget(target);
 
+    // Checkbox click listeners see the tentative value. Canceling the click
+    // restores it; a successful activation sends input followed by change.
+    const checkbox = if (event.kind == .click and event.button == .left and target.isCheckbox()) target else null;
+    const previous = if (checkbox) |input| input.isChecked() else false;
+    if (checkbox) |input| {
+        if (input.isDisabled()) return;
+        input.setChecked(!previous);
+    }
+    const generation = document.generation;
+    const serial = target.serial;
     dispatchMouseCapture(target, event);
     if (!event.propagation_stopped) dispatchMouseAtTarget(target, event);
     if (!event.propagation_stopped) dispatchMouseBubble(target, event);
+    if (document.generation != generation or target.serial != serial) return;
+    if (checkbox) |input| {
+        if (input.isCheckbox()) {
+            if (event.default_prevented) input.setChecked(previous) else if (input.isChecked() != previous) dispatchInputChange(input);
+        }
+        return;
+    }
     if (!event.default_prevented) runMouseDefaultAction(document, event);
 }
 
@@ -864,7 +895,7 @@ pub fn clearDetachedFocus(document: *dom.Document) void {
 /// `tab_index` stays programmatically focusable but is skipped by Tab.
 pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     if (!node.isElement()) return false;
-    if (!node.kind.element.focusable) return false;
+    if (!node.kind.element.focusable or (node.isCheckbox() and node.isDisabled())) return false;
     const root = document.root orelse return false;
 
     var visibility: ?style_mod.Visibility = null;

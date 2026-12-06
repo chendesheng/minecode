@@ -1289,7 +1289,7 @@ in [terminal-ui.md](terminal-ui.md).
 - The configuration service (`src/vs/workbench/services/configuration/browser/configurationService.zig`)
   resolves defaults, the VS Code profile's user settings, the terminal's own
   user settings, the workspace file's `settings` block and each folder's
-  `.vscode/settings.json`, in that precedence order. It uses the ported
+  `.minecode/settings.json`, in that precedence order. It uses the ported
   `ConfigurationModel`/`ConfigurationRegistry` and accepts JSONC comments and
   trailing commas. The profile layer is the VS Code stable `User` directory
   (`~/Library/Application Support/Code/User` on macOS, `~/.config/Code/User` on
@@ -1301,7 +1301,7 @@ in [terminal-ui.md](terminal-ui.md).
   application-data directory (`~/Library/Application Support/minecode`,
   `$XDG_CONFIG_HOME/minecode`, `%APPDATA%\minecode`).
   `src/tui/vscodeProfile.zig` owns the discovery. The TUI watches every user
-  layer, the workspace file, each folder's `.vscode/settings.json` and the
+  layer, the workspace file, each folder's `.minecode/settings.json` and the
   keybinding files, and reloads automatically. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
   missing.
@@ -1321,6 +1321,24 @@ in [terminal-ui.md](terminal-ui.md).
   key order and indentation in the target settings file survive. Language
   override blocks resolve through `override_identifier` and can be selected
   with `@lang:`.
+  Independent `ui.ScrollView` viewports clip the category and settings trees.
+  The settings enum renderer builds a DOM `Select` with separate option labels
+  and values. The registered pane exposes its input surface so the host can
+  dispatch pointer events directly to DOM controls. The boolean renderer uses a terminal DOM checkbox input with the upstream
+  Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
+  icons through the theme, with Unicode ballot boxes in plain mode.
+  With a horizontal activity bar, the registered main-window TitlebarPart owns
+  the Manage action. Both gear locations open the same workbench menu.
+  The category tree retains the counts for every group matching the query and
+  target. Selecting a category filters the results and keeps its siblings
+  available. The initial selection is Commonly Used. Section headings use the theme’s header foreground and one blank row underneath
+  to distinguish them at a fixed terminal font size. Hovering a setting highlights
+  its row. A focused row keeps its own background.
+  Configured settings use the current target’s modified indicator along the
+  left edge. Text and numeric inputs resolve their Settings-specific theme
+  colors. Scalar maps have Item and Value columns. Arrays and file patterns
+  use lists, with a shared primary button for adding entries. Pattern edits
+  write the selected scope’s overrides and preserve inherited defaults.
   Remaining configuration-editor gaps:
   - the built-in schema catalog covers the editor model/whitespace/eol options,
     Workbench activity bar/status bar/tips/notifications/editor tabs/panels/
@@ -1328,14 +1346,12 @@ in [terminal-ui.md](terminal-ui.md).
     search and SCM/Git; it is still far from the full upstream catalog, though
     extension-contributed descriptions/enums are preserved by the extension
     point;
-  - array and object rows preview item/entry counts; arrays use a centered list
-    editor and flat objects a key/value editor, while nested objects and
-    complex values edit JSON inline or through `Ctrl+J`. The upstream inline
-    chips/object cells are not ported; multiline text uses a single-line field
-    (no registered multiline setting currently needs `ui.TextArea`);
+  - complex values use a JSON editor. Multiline strings still use the
+    single-line terminal input. Browser list drag-and-drop and enum-valued
+    object property dropdowns are still missing;
   - settings JSON editors get a gutter cog for registered top-level keys and a
     warning marker for unknown keys, refreshed on edit; clickable cogs,
-    `#setting#` links unsupported-setting code actions and the default-settings
+    unsupported-setting code actions and the default-settings
     filesystem provider are not ported. The cursor command
     `workbench.action.openSettingsFromJson` substitutes for the cog;
   - `workbench.action.openDefaultSettings` renders the registry defaults as
@@ -1511,7 +1527,7 @@ in [terminal-ui.md](terminal-ui.md).
   and drag-and-drop for tree views are not ported.
   `workbench.activityBar.location` (`default`/`top`/`bottom`/`hidden`),
   `workbench.activityBar.autoHide` and `workbench.activityBar.compact` are read
-  from settings (workspace `.vscode/settings.json` or the user setting files).
+  from settings (workspace `.minecode/settings.json` or the user setting files).
   For `top`/`bottom` the rail is hidden and the activity items move into the
   side bar as a one-row icon composite bar in the header/footer. Closing the
   side bar (`Ctrl-B`) keeps the rail visible and clickable, so an activity

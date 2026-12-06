@@ -379,7 +379,8 @@ case-insensitively; there is no timer for a typeahead buffer). The bordered
 control is three terminal rows (one content row plus the frame); `borderless`
 draws a single-row control with no frame and uses `focus_background` as its
 focus cue. The popup flips above the control when there is no room below and
-windows tall option lists with the wheel. `<optgroup>`, multiple selection and the `size > 1` list box
+windows tall option lists with the wheel. Hovering an enabled option moves the
+highlight, and a left click commits its value. `<optgroup>`, multiple selection and the `size > 1` list box
 are represented in the DOM model but not rendered by the widget.
 
 ## 5. Layout tree
@@ -1929,8 +1930,10 @@ Library constraints:
   Source Control and Extensions containers. There is no Settings container:
   upstream's
   Settings entry is the activity-bar gear action whose Settings item opens the
-  Settings editor as an editor tab, not a view container, and the port has no
-  Settings editor.
+  Settings editor as an editor tab. In the default layout Manage sits at the
+  foot of the rail. With the activity bar at the top or bottom it sits at
+  the right of a one-row title toolbar, including with the sidebar closed.
+  Native window decoration and title text remain with the terminal host.
   Problems is not an activity-bar container: it lives in the panel
   (`ViewContainerLocation.Panel`) like upstream. The model owns activity
   order, visibility, the active container and compact width. Containers are
@@ -2038,7 +2041,7 @@ Library constraints:
   `configurationRegistry.zig` ports. It reads defaults, the VS Code profile's
   `User/settings.json`, the TUI profile's `<user-data-dir>/User/settings.json`,
   the workspace file's `settings` object and each folder's
-  `.vscode/settings.json`, with folder > workspace > terminal user > VS Code
+  `.minecode/settings.json`, with folder > workspace > terminal user > VS Code
   user > defaults precedence. `src/tui/vscodeProfile.zig` discovers the layers:
   the stable VS Code `Code/User` path has no override, and the TUI user data
   dir follows upstream `userDataPath.ts` (`MINECODE_PORTABLE`, `VSCODE_APPDATA`,
@@ -2054,31 +2057,38 @@ Library constraints:
   so comments, key order and indentation survive (the former whole-file
   `std.json.Stringify` rewrite is gone).
   The Settings editor is an editor tab rendered from the ported catalog:
-  - header rows hold the search `ui.InputBox`, the result count and the
-    `User`/`Workspace`/`Folder` target label (click or `Tab` focus cycles the
-    target; folder targets write the first workspace folder's
-    `.vscode/settings.json`);
-  - the TOC is 24 cells on the left and hides below 88 cells (the terminal
-    equivalent of upstream's 700px narrow threshold);
-  - groups occupy one row; settings occupy two (label/control, then a clipped
-    description); `*` marks a value configured in the selected target;
-  - bool settings toggle with `Enter`/`Space`; enums cycle; string/number rows
-    open a one-row `ui.InputBox`; arrays open a centered list editor
-    (`Enter` edits/adds, `Delete` removes, `Ctrl+Enter` saves, `Escape`
-    closes); flat object rows open the same overlay with key/value editing
-    (`Space` toggles boolean values; exclude/include maps show "+ Add pattern"),
-    while nested objects/complex values edit their JSON inline (`Enter`, then
-    `Enter` commits or `Escape` cancels), and `Ctrl+J` opens the target
-    settings file. The upstream inline chips and object cells are still
-    unported;
+  - the search input owns the single visible caret. A Settings tab has no
+    code-editor control. The header shows the query count during search and
+    the available User, Workspace and Folder targets;
+  - the TOC is 24 cells wide and hides below 88 cells. It initially selects
+    Commonly Used. Each category shows its total beside the label. Search expands
+    matching categories and shows their match counts independently of selection. Expandable categories use the Explorer’s themed disclosure arrows.
+    The TOC and results each use a clipped `ui.ScrollView`. When content
+    overflows, its vertical thumb supports track clicks and captured drags;
+  - group titles use the header foreground and one row of bottom padding.
+    Each setting’s title, description and control share a DOM row whose hover
+    background follows the theme. Focus takes precedence over hover.
+    Boolean settings use a DOM `input` of type `checkbox`. The control emits bubbling `input` and `change` events on activation. The terminal handles Space on key-down and the VS Code toggle also accepts Enter. Nerd Font mode draws the same marked and blank outlines as Quick Pick. Plain mode draws ☑ and ☐. Both modes leave one space before the description. Wrapped lines align with the description text. Other
+    controls follow the wrapped description. Enum rows mount a `ui.Select`
+    whose option labels can differ from the stored values. The terminal
+    dropdown currently shows labels only. Upstream also renders an option
+    details pane and marks the default option;
+  - text and number fields use the Settings input background even before focus.
+    Lists and scalar objects use themed primary buttons for their add actions.
+    Object maps have Item and Value headers. Pattern lists show enabled
+    defaults and optional sibling conditions. Enter
+    accepts an item edit, Delete removes an item and Escape discards the
+    current draft. Include and exclude patterns support a sibling condition.
+    Complex values use JSON editing, and Ctrl+J opens the target settings file;
   - `Shift+F9` or a right-click opens the row menu (Reset Setting, Copy
     Setting ID, Copy Setting as JSON, Copy Setting as URL); reset removes the
     value from the selected target and keeps unrelated JSONC comments;
   - invalid values are rejected before writing and the schema message is shown
     in the status line;
-  - a right-aligned text suffix shows `Preview`/`Experimental`, `Advanced`,
-    `Modified`, scope/language overrides and `Deprecated`; trust/sync/policy
-    indicators are absent with their services;
+  - a one-cell left border in `settings.modifiedItemIndicator` marks settings
+    configured in the current target, including a selected language override.
+    Indicators next to the title describe preview/experimental status and
+    other overrides. A deprecation message appears below the control;
   - the local search filters with `@modified`, `@tag:`, `@id:`, `@lang:` and
     `@ext:`; typing a token beginning with `@` opens a suggestion list
     (arrows select, Enter/Tab inserts); the 200 ms upstream search debounce runs
@@ -2088,10 +2098,8 @@ Library constraints:
     setting-indicator badge or `@` completion yet.
   Still not ported: policy, application, remote and profile scopes (their
   services do not exist in the terminal workbench), workspace-trust filtering
-  and restricted settings, the JSON settings cog/links/markers and schema
-  registration, and the painted activity-bar gear that hosts
-  `workbench.actions.manage`. The Settings editor opens from `Ctrl+,` and the
-  command palette.
+  and restricted settings. The Settings editor also opens from `Ctrl+,` and
+  the command palette.
 
 - User keybindings live in `src/vs/workbench/services/keybinding/browser/userKeybindings.zig`,
   over the ported `base/common/keybindingParser.zig` and

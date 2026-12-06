@@ -14,8 +14,6 @@
 //! they keep twisties, Nerd Font icons, compressed labels and indentation.
 
 const std = @import("std");
-const codicons = @import("../../../../../base/common/codicons.zig");
-const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ui = @import("ui");
@@ -1048,12 +1046,8 @@ pub const Sidebar = struct {
             .color = if (details.render_indent_guides) guide_color else fg,
         });
 
-        const twistie_icon = if (row_data.collapsed)
-            icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
-        else
-            icon_presentation.codicon(codicons.Codicon.chevronDown, "▾");
-        const glyph: []const u8 = if (item.is_directory)
-            (if (self.theme) |palette| palette.icon(twistie_icon) else twistie_icon.fallback)
+        const glyph = if (item.is_directory)
+            theme_colors_mod.treeTwistie(self.theme, !row_data.collapsed)
         else
             " ";
         try template.twistie.setTextContent(glyph);
@@ -1575,8 +1569,8 @@ test "explorer tree sidebar: sort order comes from settings" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(io, "{\"explorer.sortOrder\": \"type\"}");
     settings.close(io);
     var zig_file = try tmp.dir.createFile(io, "a.zig", .{});
@@ -1598,7 +1592,7 @@ test "explorer tree sidebar: sort order comes from settings" {
     pumpSidebar(sidebar, io);
 
     try std.testing.expectEqual(explorer.SortOrder.Type, sidebar.sort_order);
-    try std.testing.expectEqualStrings(".vscode", sidebar.renderedItem(0).?.name);
+    try std.testing.expectEqualStrings(".minecode", sidebar.renderedItem(0).?.name);
     try std.testing.expectEqualStrings("z.txt", sidebar.renderedItem(1).?.name);
     try std.testing.expectEqualStrings("a.zig", sidebar.renderedItem(2).?.name);
 }
@@ -1697,8 +1691,8 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(io, "{\"explorer.compactFolders\": false}");
     settings.close(io);
     try tmp.dir.createDirPath(io, "a/b/c");
@@ -1718,7 +1712,7 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     pumpSidebar(sidebar, io);
 
     try std.testing.expect(!sidebar.compression_enabled);
-    // `.vscode` (which holds the setting) and `a` are the top-level rows.
+    // `.minecode` (which holds the setting) and `a` are the top-level rows.
     try std.testing.expectEqual(@as(usize, 2), sidebar.count());
 
     var grid = try ui.CellGrid.init(allocator, 24, 8);

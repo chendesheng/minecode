@@ -101,7 +101,7 @@ pub const zen_show_single_editor_tab_description = "Show Tab Bar in Zen Mode wit
 
 /// Port of `getZenModeConfiguration` (`type ZenModeConfiguration` in
 /// `layout.ts`). Values are read from the effective configuration; a folder
-/// resource selects that folder's `.vscode/settings.json` layer.
+/// resource selects that folder's `.minecode/settings.json` layer.
 pub const ZenModeConfiguration = struct {
     center_layout: bool = true,
     full_screen: bool = true,

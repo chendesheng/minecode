@@ -55,6 +55,16 @@ pub fn icon(id: []const u8, fallback: []const u8) Icon {
     return .init(.{ .id = id }, fallback);
 }
 
+/// Checkbox artwork has no upstream Codicon; the inventory's Material Design
+/// glyphs are terminal artwork choices, with the text form as the fallback.
+pub fn checkboxIcon(checked: bool) Icon {
+    return .{
+        .theme_icon = .{ .id = if (checked) "checkbox-checked" else "checkbox-unchecked" },
+        .fallback = if (checked) "☑" else "☐",
+        .nerd = if (checked) "\u{f0135}" else "\u{f0131}",
+    };
+}
+
 /// Resolution interface implemented by the workbench theme service. A null
 /// presenter in the palette means "plain": render `Icon.fallback`.
 pub const IIconPresenter = struct {

@@ -421,7 +421,7 @@ pub const QuickPickWidget = struct {
 
     fn buttonText(self: *const QuickPickWidget, button: model.Button, raw: *[4]u8) []const u8 {
         if (button.checked) |checked| {
-            return self.iconText(checkboxIcon(checked));
+            return self.iconText(icon_presentation.checkboxIcon(checked));
         }
         const value: ?icon_presentation.Icon = switch (button.glyph) {
             '\u{2190}' => icon_presentation.codicon(codicons.Codicon.arrowLeft, "←"),
@@ -540,7 +540,7 @@ pub const QuickPickWidget = struct {
         if (picker.can_select_many) {
             const checked = picker.isChecked(entry.id);
             var check_buf: [32]u8 = undefined;
-            const check_text = std.fmt.bufPrint(&check_buf, "{s} ", .{self.iconText(checkboxIcon(checked))}) catch " ";
+            const check_text = std.fmt.bufPrint(&check_buf, "{s} ", .{self.iconText(icon_presentation.checkboxIcon(checked))}) catch " ";
             const checkbox = try appendFlexText(
                 doc,
                 label_node,
@@ -1400,16 +1400,6 @@ fn appendRun(doc: *ui.Document, span: *ui.Node, text: []const u8, paint: SpanPai
 
 fn appendGlyph(doc: *ui.Document, parent: *ui.Node, x: usize, y: usize, glyph: []const u8, paint: SpanPaint) !?*ui.Node {
     return addTextSpan(doc, parent, x, y, 1, glyph, paint, &.{});
-}
-
-/// Checkbox artwork has no upstream Codicon; the inventory's Material Design
-/// glyphs are terminal artwork choices, with the text form as the fallback.
-fn checkboxIcon(checked: bool) icon_presentation.Icon {
-    return .{
-        .theme_icon = .{ .id = if (checked) "checkbox-checked" else "checkbox-unchecked" },
-        .fallback = if (checked) "☑" else "☐",
-        .nerd = if (checked) "\u{f0135}" else "\u{f0131}",
-    };
 }
 
 fn buttonCount(buttons: []const model.Button, width: usize) usize {

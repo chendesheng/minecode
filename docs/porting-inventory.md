@@ -724,7 +724,7 @@ command/file providers live under `vs/platform/quickinput` and
   picker (`fileLog.ts`), which need a URI/file-service layer and a workbench
   log picker; the TUI has one `main.log`.
 - **Settings watcher.** `settingsWatcher.zig` watches the user settings file,
-  workspace file and each folder’s `.vscode/settings.json` and reloads the
+  workspace file and each folder’s `.minecode/settings.json` and reloads the
   configuration service. Upstream configuration service normally owns this
   through the file service. P5h moves the watch into the service, or documents
   it as a host adapter if the service stays explicit.

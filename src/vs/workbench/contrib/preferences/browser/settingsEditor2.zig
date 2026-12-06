@@ -1,22 +1,11 @@
-// Port of the `SettingsEditor2` settings pane from
-// `src/vs/workbench/contrib/preferences/browser/settingsEditor2.ts`.
-//
-// The browser pane builds a DOM header, a TOC `WorkbenchObjectTree` and a
-// settings `WorkbenchObjectTree` with per-type renderers. The terminal pane
-// keeps the same models and state machine but renders a cell-sized DOM through
-// `BodySurface`: a search header, a category TOC, flat group/setting rows with
-// two lines per setting (label/control and description), and inline controls.
-//
-// Terminal adaptations:
-// - rows are measured in cells, not pixels; the TOC is hidden below 88 cells
-//   (upstream's 700px narrow threshold at 8px/cell);
-// - enum controls cycle/accept typed values instead of opening a native
-//   select popup; text/number controls use the shared `ui.InputBox`;
-// - descriptions are clipped to one row and markdown is rendered as plain
-//   text spans (the shared markdown renderer is used by hovers, not rows);
-// - the search debounce is immediate plus a deadline-driven refresh when the
-//   pane is hosted by a window queue (the host calls `onDeadline`).
+// Port of `src/vs/workbench/contrib/preferences/browser/settingsEditor2.ts`.
+// The terminal replaces the browser split view and list delegates with cell
+// geometry. The category navigator, search results and non-collapsible list
+// have separate selection and visibility. Category counts stay visible while
+// browsing as well as searching in the terminal. Structured values use terminal
+// list/object editors and default settings use a read-only JSONC pane.
 const std = @import("std");
+const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
@@ -25,9 +14,14 @@ const preferences = @import("../../../services/preferences/common/preferences.zi
 const preferencesModels = @import("../../../services/preferences/common/preferencesModels.zig");
 const preferencesEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig");
 const treeModels = @import("./settingsTreeModels.zig");
-const settingsLayout = @import("./settingsLayout.zig");
-const search = @import("./preferencesSearch.zig");
-const indicators = @import("./settingsEditorSettingIndicators.zig");
+const TOCTree = @import("./tocTree.zig").TOCTree;
+const row_colors = @import("../common/settingsEditorColorRegistry.zig");
+const settingsCss = @import("media/settingsEditor2_css.zig");
+const Toggle = @import("../../../../base/browser/ui/toggle/toggle.zig").Toggle;
+const settingsTree = @import("./settingsTree.zig");
+const Row = settingsTree.Row;
+const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+const windowDispatch = @import("../../../../base/common/windowDispatch.zig");
 const contextMenuHandler = @import("../../../../platform/contextview/browser/contextMenuHandler.zig");
 const DeadlineTimer = @import("../../../../base/common/deadlineTimer.zig").DeadlineTimer;
 const settingsWidgets = @import("./settingsWidgets.zig");
@@ -45,26 +39,36 @@ pub const SettingsEditor2 = struct {
     edit_box: ui.InputBox,
     query: std.ArrayList(u8) = .empty,
     rows: std.ArrayList(Row) = .empty,
-    toc: std.ArrayList(TocRow) = .empty,
+    toc: TOCTree,
+    row_arena: std.heap.ArenaAllocator,
+    io: std.Io,
+    content_height: usize = 0,
+    hide_search_toc: bool = false,
+    origin_x: usize = 0,
+    origin_y: usize = 0,
+    results_view: ?ui.ScrollView = null,
+    toc_view: ?ui.ScrollView = null,
+    drag: ?struct { toc: bool, grab: usize } = null,
+    enum_controls: std.AutoHashMapUnmanaged(usize, *ui.Select) = .empty,
+    checkboxes: std.AutoHashMapUnmanaged(usize, *Toggle) = .empty,
+    open_enum_on_paint: bool = false,
     selected_row: usize = 0,
-    scroll_row: usize = 0,
+    scroll_top: usize = 0,
     selected_toc: usize = 0,
     target: preferences.SettingsTarget = .user,
-    target_label: []const u8 = "User",
-    active_category: ?[]const u8 = null,
     focus: Focus = .search,
     editing_row: ?usize = null,
     editing_json: bool = false,
-    array_editor: ?*settingsWidgets.ArrayEditor = null,
-    object_editor: ?*settingsWidgets.ObjectEditor = null,
+    list_widget: ?settingsWidgets.ListSettingWidget = null,
     status_message: ?[]const u8 = null,
     settings_count: usize = 0,
     width: usize = 0,
     height: usize = 0,
     palette: ?*const theme_colors.ThemeColors = null,
     dom_body: ?domViewSurface.BodySurface = null,
-    collapsed: std.StringHashMap(void),
     window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    writing_setting: bool = false,
     search_timer: DeadlineTimer = .{},
     pending_query: std.ArrayList(u8) = .empty,
     suggestion_matches: std.ArrayList(usize) = .empty,
@@ -77,21 +81,9 @@ pub const SettingsEditor2 = struct {
 
     const Focus = enum { search, toc, tree, control };
     const suggestions = [_][]const u8{ "@modified", "@tag:", "@id:", "@lang:", "@ext:", "@feature:" };
-    const RowKind = enum { group, setting };
-    const Row = struct {
-        kind: RowKind,
-        element: *treeModels.SettingsTreeElement,
-        depth: usize,
-        height: usize,
-    };
-    const TocRow = struct {
-        id: []const u8,
-        label: []const u8,
-        count: usize,
-    };
-
     pub fn init(
         allocator: Allocator,
+        io: std.Io,
         input: *preferencesEditorInput.SettingsEditor2Input,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue,
     ) !*SettingsEditor2 {
@@ -105,22 +97,37 @@ pub const SettingsEditor2 = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .search_box = ui.InputBox.init(allocator),
             .edit_box = ui.InputBox.init(allocator),
-            .collapsed = std.StringHashMap(void).init(allocator),
+            .toc = TOCTree.init(allocator),
+            .io = io,
+            .row_arena = std.heap.ArenaAllocator.init(allocator),
             .window = window,
         };
+        errdefer self.deinitFields();
+        if (window) |queue| self.search_timer.attachWindow(queue);
+        if (input.configuration.on_did_change_configuration) |changes| self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        self.focusPane();
         self.search_box.placeholder = "Search settings";
         self.search_box.placeholder_when_focused = true;
         if (input.pending_query) |pending| try self.setQuery(pending);
         self.target = input.pending_target;
-        self.rebuild() catch {};
+        try self.rebuild();
+        if (self.query.items.len == 0 and self.toc.rows.items.len > 0) try self.chooseCategory(0);
         return self;
     }
 
     pub fn deinit(self: *SettingsEditor2) void {
-        self.clearCollapsed();
-        self.collapsed.deinit();
+        self.deinitFields();
+        self.allocator.destroy(self);
+    }
+
+    fn deinitFields(self: *SettingsEditor2) void {
+        if (self.configuration_listener) |listener| listener.dispose();
+        if (self.window) |window| window.releasePointer(self);
+        self.checkboxes.deinit(self.allocator);
+        self.enum_controls.deinit(self.allocator);
+        self.toc.deinit();
+        self.row_arena.deinit();
         self.rows.deinit(self.allocator);
-        self.toc.deinit(self.allocator);
         self.query.deinit(self.allocator);
         self.pending_query.deinit(self.allocator);
         self.suggestion_matches.deinit(self.allocator);
@@ -128,12 +135,10 @@ pub const SettingsEditor2 = struct {
         if (self.defaults_text) |text| self.allocator.free(text);
         self.search_box.deinit();
         self.edit_box.deinit();
-        self.closeArrayEditor();
-        self.closeObjectEditor();
+        self.closeListWidget();
         self.tree.deinit();
         if (self.dom_body) |*body| body.deinit();
         self.arena.deinit();
-        self.allocator.destroy(self);
     }
 
     pub fn setThemeColors(self: *SettingsEditor2, palette: ?*const theme_colors.ThemeColors) void {
@@ -141,7 +146,12 @@ pub const SettingsEditor2 = struct {
     }
 
     pub fn setOptions(self: *SettingsEditor2, query: ?[]const u8, target: preferences.SettingsTarget) void {
-        if (query) |value| self.setQuery(value) catch {};
+        if (query) |value| {
+            self.search_timer.cancel();
+            self.pending_query.clearRetainingCapacity();
+            self.pending_query.appendSlice(self.allocator, value) catch return;
+            self.setQuery(value) catch return;
+        }
         self.target = target;
         self.rebuild() catch {};
     }
@@ -149,10 +159,19 @@ pub const SettingsEditor2 = struct {
     fn setQuery(self: *SettingsEditor2, value: []const u8) !void {
         try self.query.resize(self.allocator, value.len);
         @memcpy(self.query.items, value);
-        self.search_box.setValue(value) catch {};
+        if (!std.mem.eql(u8, self.search_box.getValue(), value)) try self.search_box.setValue(value);
+        self.toc.resetSearch(value.len != 0);
+        self.hide_search_toc = value.len != 0 and std.mem.eql(u8, self.input.configuration.getString("workbench.settings.settingsSearchTocBehavior") orelse "filter", "hide");
+        self.selected_row = 0;
+        self.selected_toc = 0;
+        self.scroll_top = 0;
     }
 
     pub fn focusPane(self: *SettingsEditor2) void {
+        if (self.activeSelect()) |control| control.closePopup();
+        self.open_enum_on_paint = false;
+        self.closeListWidget();
+        if (self.editing_row != null) self.cancelEdit();
         self.focus = .search;
         self.search_box.focused = true;
         self.edit_box.focused = false;
@@ -195,22 +214,21 @@ pub const SettingsEditor2 = struct {
 
     fn renderSuggestions(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, dim: ui.Color) !void {
         if (self.suggestion_matches.items.len == 0) return;
-        var width: usize = 0;
-        for (self.suggestion_matches.items) |index| width = @max(width, suggestions[index].len);
-        width = @min(self.width -| 2, width + 4);
+        const width = self.suggestionWidth();
         const height = self.suggestion_matches.items.len + 2;
-        const x: usize = @min(self.widget_width() -| 1, 1);
+        const x: usize = 1;
         const y: usize = 2;
-        try addBox(doc, x, y, width, height, selection);
+        try addBox(doc.root.?, x, y, width, height, selection);
         for (self.suggestion_matches.items, 0..) |index, position| {
-            if (position + 2 >= height + 1) break;
             const selected = position == self.suggestion_index;
-            try addText(doc, x + 2, y + 1 + position, width -| 3, suggestions[index], .{ .color = if (selected) fg else dim, .bold = selected });
+            try addText(doc.root.?, x + 2, y + 1 + position, width -| 3, suggestions[index], .{ .color = if (selected) fg else dim, .bold = selected });
         }
     }
 
-    fn widget_width(self: *const SettingsEditor2) usize {
-        return self.width;
+    fn suggestionWidth(self: *const SettingsEditor2) usize {
+        var width: usize = 0;
+        for (self.suggestion_matches.items) |index| width = @max(width, suggestions[index].len);
+        return @min(self.width -| 2, width + 4);
     }
 
     fn scheduleSearch(self: *SettingsEditor2, query: []const u8) !void {
@@ -239,11 +257,12 @@ pub const SettingsEditor2 = struct {
     }
 
     fn rebuild(self: *SettingsEditor2) !void {
-        self.closeArrayEditor();
-        self.closeObjectEditor();
+        self.closeListWidget();
+        self.status_message = null;
+        if (self.focus == .control) self.focus = .tree;
         _ = self.arena.reset(.free_all);
         self.rows.clearRetainingCapacity();
-        self.toc.clearRetainingCapacity();
+        self.toc.rows.clearRetainingCapacity();
         self.settings_count = 0;
         self.editing_row = null;
 
@@ -257,122 +276,181 @@ pub const SettingsEditor2 = struct {
             .feature_filters = parsed.feature_filters,
             .id_filters = parsed.id_filters,
             .language_filter = parsed.language_filter,
-            .category_filter = self.active_category,
         };
-        if (parsed.text.len > 0) {
-            const filtered = try search.filterGroups(arena, self.catalog.settingsGroups(), parsed.text);
-            try self.tree.updateFromGroups(filtered);
-        } else {
-            try self.tree.updateFromGroups(self.catalog.settingsGroups());
-        }
-        self.target_label = switch (self.target) {
-            .user => "User",
-            .workspace => "Workspace",
-            .folder => "Folder",
-        };
+        try self.tree.updateFromGroups(self.catalog.settingsGroups(), parsed.text);
         if (self.tree.root) |root| {
-            for (root.children) |child| {
-                if (child.kind == .group) try self.appendRows(child, 0);
+            try self.toc.refresh(root);
+            if (self.toc.selected) |id| {
+                if (findGroup(root, id) == null) self.toc.clearSelection();
             }
-            try self.buildToc(root);
         }
-        if (self.selected_row >= self.rows.items.len) self.selected_row = self.rows.items.len -| 1;
+        try self.refreshRows();
+    }
+
+    fn refreshRows(self: *SettingsEditor2) !void {
+        // A resize remeasures the display list, including its merged patterns.
+        // Keep the active draft and rebind its items to the new row storage.
+        const editing_setting = if (self.list_widget) |widget| widget.items.setting else null;
+        errdefer self.closeListWidget();
+        self.open_enum_on_paint = false;
+        self.enum_controls.clearRetainingCapacity();
+        self.checkboxes.clearRetainingCapacity();
+        _ = self.row_arena.reset(.retain_capacity);
+        self.rows.clearRetainingCapacity();
+        self.content_height = 0;
+        const root = self.tree.root orelse {
+            self.closeListWidget();
+            return;
+        };
+        const selected = if (self.toc.selected) |id| findGroup(root, id) else null;
+        if (self.tree.search_root) |matches| {
+            self.settings_count = matches.count;
+            for (matches.children) |child| {
+                if (selected) |group| if (!containsSetting(group, child.id)) continue;
+                try self.appendRow(child);
+            }
+        } else {
+            self.settings_count = self.tree.elements_by_key.count();
+            try self.appendGroups(root, selected);
+        }
+        self.selected_row = @min(self.selected_row, self.rows.items.len -| 1);
+        if (editing_setting) |setting| {
+            if (self.currentRow()) |row| {
+                if (row.element.setting == setting and row.items != null) {
+                    const widget = &self.list_widget.?;
+                    widget.items = row.items.?;
+                    widget.selected = @min(widget.selected, widget.items.count());
+                } else self.closeListWidget();
+            } else self.closeListWidget();
+        }
+        self.selected_toc = @min(self.selected_toc, self.toc.rows.items.len -| 1);
         self.clampScroll();
     }
 
-    fn appendRows(self: *SettingsEditor2, group: *treeModels.SettingsTreeElement, depth: usize) !void {
-        try self.rows.append(self.allocator, .{ .kind = .group, .element = group, .depth = depth, .height = 1 });
-        if (self.collapsed.contains(group.id)) return;
+    fn findGroup(group: *treeModels.SettingsTreeElement, id: []const u8) ?*treeModels.SettingsTreeElement {
+        if (std.mem.eql(u8, group.id, id)) return group;
         for (group.children) |child| {
-            switch (child.kind) {
-                .group => try self.appendRows(child, depth + 1),
-                .setting => {
-                    try self.rows.append(self.allocator, .{ .kind = .setting, .element = child, .depth = depth + 1, .height = 2 });
-                    self.settings_count += 1;
-                },
-            }
+            if (child.kind == .group) if (findGroup(child, id)) |found| return found;
+        }
+        return null;
+    }
+
+    fn containsSetting(group: *const treeModels.SettingsTreeElement, key: []const u8) bool {
+        for (group.children) |child| {
+            if (child.kind == .group) {
+                if (containsSetting(child, key)) return true;
+            } else if (std.mem.eql(u8, child.id, key)) return true;
+        }
+        return false;
+    }
+
+    fn isAncestor(ancestor: *const treeModels.SettingsTreeElement, child: *const treeModels.SettingsTreeElement) bool {
+        var node: ?*const treeModels.SettingsTreeElement = child;
+        while (node) |element| : (node = element.parent) if (element == ancestor) return true;
+        return false;
+    }
+
+    fn appendGroups(self: *SettingsEditor2, group: *treeModels.SettingsTreeElement, selected: ?*treeModels.SettingsTreeElement) !void {
+        const inside = if (selected) |category| isAncestor(category, group) else true;
+        if (!inside and !isAncestor(group, selected.?)) return;
+        if (group.parent != null) try self.appendRow(group);
+        for (group.children) |child| {
+            if (child.kind == .group) {
+                try self.appendGroups(child, selected);
+            } else if (inside) try self.appendRow(child);
         }
     }
 
-    fn buildToc(self: *SettingsEditor2, root: *treeModels.SettingsTreeElement) !void {
-        for (settingsLayout.tocData.children) |entry| {
-            if (entry.hide) continue;
-            var count: usize = 0;
-            for (root.children) |candidate| {
-                if (std.mem.eql(u8, candidate.id, entry.id)) count = countSettings(candidate);
-            }
-            try self.toc.append(self.allocator, .{
-                .id = entry.id,
-                .label = entry.label,
-                .count = count,
-            });
-        }
+    fn appendRow(self: *SettingsEditor2, element: *treeModels.SettingsTreeElement) !void {
+        const width = if (self.width == 0) 80 else self.width;
+        const row = try Row.measure(self.row_arena.allocator(), self.io, element, self.content_height, width -| (self.listX() + 2));
+        try self.rows.append(self.allocator, row);
+        self.content_height += row.height;
     }
 
-    fn countSettings(element: *const treeModels.SettingsTreeElement) usize {
-        var count: usize = if (element.kind == .setting) 1 else 0;
-        for (element.children) |child| count += countSettings(child);
-        return count;
+    fn tocWidth(self: *const SettingsEditor2) usize {
+        return if (self.width >= 88 and !self.hide_search_toc) 24 else 0;
+    }
+
+    fn listX(self: *const SettingsEditor2) usize {
+        const toc = self.tocWidth();
+        return if (toc == 0) 0 else toc + 1;
+    }
+
+    fn bodyTop(self: *const SettingsEditor2) usize {
+        return if (self.status_message == null) 2 else 3;
+    }
+
+    fn listHeight(self: *const SettingsEditor2) usize {
+        return self.height -| self.bodyTop();
     }
 
     fn clampScroll(self: *SettingsEditor2) void {
-        if (self.rows.items.len == 0) {
-            self.scroll_row = 0;
+        const row = self.currentRow() orelse {
+            self.scroll_top = 0;
             return;
-        }
-        if (self.scroll_row >= self.rows.items.len) self.scroll_row = self.rows.items.len - 1;
-        if (self.selected_row < self.scroll_row) self.scroll_row = self.selected_row;
-        while (self.scroll_row < self.selected_row and !self.rowVisibleFrom(self.scroll_row, self.selected_row)) : (self.scroll_row += 1) {}
-    }
-
-    fn rowVisibleFrom(self: *SettingsEditor2, start: usize, target: usize) bool {
-        var lines: usize = 0;
-        var index = start;
-        while (index <= target and index < self.rows.items.len) : (index += 1) {
-            lines += self.rows.items[index].height;
-        }
-        return lines <= self.listHeight();
-    }
-
-    fn listHeight(self: *SettingsEditor2) usize {
-        return self.height -| 3;
+        };
+        const viewport = self.listHeight();
+        if (row.top < self.scroll_top) self.scroll_top = row.top;
+        if (row.top + row.height > self.scroll_top + viewport) self.scroll_top = @min(row.top, row.top + row.height -| viewport);
+        self.scroll_top = @min(self.scroll_top, self.content_height -| viewport);
     }
 
     // ---- paint ---------------------------------------------------------
 
     pub fn paint(self: *SettingsEditor2, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
+        if (self.width == w and self.height == h and self.activeSelect() != null) {
+            self.origin_x = x;
+            self.origin_y = y;
+            try self.bodySurface().finish(&frame.next, x, y, w, h);
+            return;
+        }
+        self.enum_controls.clearRetainingCapacity();
+        self.checkboxes.clearRetainingCapacity();
+        self.results_view = null;
+        self.toc_view = null;
+        const resized = self.width != w;
         self.width = w;
         self.height = h;
+        self.origin_x = x;
+        self.origin_y = y;
+        if (resized) {
+            try self.refreshRows();
+            self.revealListItem();
+        }
         const palette = self.palette;
         const bg = if (palette) |p| p.colorOr("editor.background", p.background) else ui.Color{ .r = 30, .g = 30, .b = 33 };
         const fg = if (palette) |p| p.colorOr("editor.foreground", p.foreground) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const dim = if (palette) |p| p.color("disabledForeground", .{ 128, 128, 128 }) else ui.Color{ .r = 128, .g = 128, .b = 128 };
-        const selection = if (palette) |p| p.color("settings.focusedRowBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
+        const selection = if (palette) |p| p.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
         const border = if (palette) |p| p.color("settings.headerBorder", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
         const accent = if (palette) |p| p.color("focusBorder", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
 
         const body = self.bodySurface();
         const doc = (try body.begin(w, h, bg)) orelse return;
+        if (doc.classStyle(settingsCss.base) == null) _ = try doc.registerSheet(settingsCss.sheet);
         self.search_box.focused = self.focus == .search;
-        self.search_box.color = fg;
-        self.search_box.background = null;
-        self.search_box.focus_background = selection;
-        self.search_box.placeholder_color = dim;
+        self.search_box.color = if (palette) |p| p.colorOr("input.foreground", fg) else fg;
+        const input_bg = self.themeColor("input.background", .{ 60, 60, 60 });
+        self.search_box.background = input_bg;
+        self.search_box.focus_background = input_bg;
+        self.search_box.placeholder_color = if (palette) |p| p.colorOr("input.placeholderForeground", dim) else dim;
         if (self.show_defaults) {
             try self.renderDefaultSettings(doc, fg, dim, selection, border);
             try body.finish(&frame.next, x, y, w, h);
             return;
         }
-        try self.renderHeader(doc, fg, dim, border, accent);
-        try self.renderBody(doc, fg, dim, selection, border, accent);
-        if (self.array_editor) |editor| {
-            try editor.render(doc, w, h, fg, bg, dim, selection);
-        }
-        if (self.object_editor) |editor| {
-            try editor.render(doc, w, h, fg, bg, dim, selection);
-        }
+        try self.renderHeader(doc, fg, dim);
+        try self.renderBody(doc, fg, selection, accent);
         if (self.suggestion_visible) try self.renderSuggestions(doc, fg, selection, dim);
+        if (self.open_enum_on_paint) {
+            self.open_enum_on_paint = false;
+            if (self.enum_controls.get(self.selected_row)) |control| {
+                try body.surface.?.paintFrame();
+                openSelect(control);
+            }
+        }
         try body.finish(&frame.next, x, y, w, h);
     }
 
@@ -382,11 +460,12 @@ pub const SettingsEditor2 = struct {
     }
 
     /// Enters the read-only default-settings view generated from the
-    /// `DefaultSettings` model. `null` leaves the current mode unchanged.
+    /// `DefaultSettings` model. Passing null returns to the Settings UI.
     pub fn setDefaultSettings(self: *SettingsEditor2, defaults: ?*@import("../../../services/preferences/common/preferencesModels.zig").DefaultSettings) void {
+        self.open_enum_on_paint = false;
+        if (self.activeSelect()) |control| control.closePopup();
         if (defaults) |model| {
-            self.closeArrayEditor();
-            self.closeObjectEditor();
+            self.closeListWidget();
             if (self.defaults_text) |text| self.allocator.free(text);
             self.defaults_text = model.toJsonText(self.allocator) catch null;
             self.defaults_scroll = 0;
@@ -417,14 +496,17 @@ pub const SettingsEditor2 = struct {
 
     fn renderDefaultSettings(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color, selection: ui.Color, border: ui.Color) !void {
         _ = selection;
-        try addText(doc, 1, 0, self.width -| 2, "Default Settings (read-only)  Esc close", .{ .color = fg, .bold = true });
-        try addText(doc, 1, 1, self.width -| 2, "Generated from the configuration registry catalog.", .{ .color = dim });
+        try addText(doc.root.?, 1, 0, self.width -| 2, "Default Settings (read-only)  Esc close", .{ .color = fg, .bold = true });
+        try addText(doc.root.?, 1, 1, self.width -| 2, "Generated from the configuration registry catalog.", .{ .color = dim });
         const text = self.defaults_text orelse return;
         var total: usize = 0;
         var count = std.mem.splitScalar(u8, text, '\n');
         while (count.next()) |_| total += 1;
         const visible = self.height -| 3;
-        if (self.defaults_scroll > total -| visible) self.defaults_scroll = total -| visible;
+        if (visible == 0) return;
+        self.results_view = try self.createScrollView(doc, 0, 2, self.width, visible, total, self.defaults_scroll);
+        const view = &self.results_view.?;
+        self.defaults_scroll = view.scrollTop();
         var lines = std.mem.splitScalar(u8, text, '\n');
         var index: usize = 0;
         var row: usize = 0;
@@ -433,22 +515,19 @@ pub const SettingsEditor2 = struct {
             if (row >= visible) break;
             var number_buf: [16]u8 = undefined;
             const number = std.fmt.bufPrint(&number_buf, "{d:>5} ", .{index + 1}) catch "";
-            try addText(doc, 0, 2 + row, 6, number, .{ .color = dim });
-            try addText(doc, 6, 2 + row, self.width -| 6, line, .{ .color = fg });
+            try addText(view.contentNode(), 0, index, 6, number, .{ .color = dim });
+            try addText(view.contentNode(), 6, index, view.viewportWidth() -| 6, line, .{ .color = fg });
             row += 1;
         }
         _ = border;
     }
 
-    fn renderHeader(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color, border: ui.Color, accent: ui.Color) !void {
-        _ = accent;
-        _ = border;
+    fn renderHeader(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color) !void {
         const width = self.width;
         const search_x: usize = 1;
-        const target_width: usize = 18;
-        const filter_width: usize = 8;
-        const count_width: usize = 14;
-        const search_width = width -| (search_x + target_width + filter_width + count_width + 2);
+        const filter_width: usize = 9;
+        const count_width: usize = if (self.query.items.len != 0 and width > 42) 20 else 0;
+        const search_width = width -| (search_x + filter_width + count_width + 1);
         if (search_width > 4) {
             const container = try doc.createElement(.div);
             container.setStyle(.{
@@ -463,172 +542,306 @@ pub const SettingsEditor2 = struct {
             _ = try container.appendChild(node);
             if (doc.root) |root| _ = try root.appendChild(container);
         }
-        var count_buf: [48]u8 = undefined;
-        const count_text = std.fmt.bufPrint(&count_buf, "{d} Settings", .{self.settings_count}) catch "";
-        try addText(doc, width -| (target_width + filter_width + count_width), 0, count_width, count_text, .{ .color = dim });
-        const filter_x = width -| (target_width + filter_width);
-        try addText(doc, filter_x, 0, filter_width, "[Filter]", .{ .color = fg, .bold = true });
-        const target_text = std.fmt.bufPrint(&count_buf, "{s} v", .{self.target_label}) catch "";
-        try addText(doc, width -| target_width, 0, target_width, target_text, .{ .color = fg, .bold = true });
-        try addText(doc, 0, 1, width, if (self.status_message) |message| message else "Ctrl+, Settings  |  @modified  @tag:  @id:  @lang:", .{ .color = if (self.status_message != null) .{ .r = 220, .g = 120, .b = 120 } else dim });
+        if (count_width > 0) {
+            const count = self.settings_count;
+            const message = if (count == 0) "No Settings Found" else if (count == 1) "1 Setting Found" else try std.fmt.allocPrint(doc.arena.allocator(), "{d} Settings Found", .{count});
+            try addText(doc.root.?, width -| (count_width + filter_width), 0, count_width, message, .{ .color = dim });
+        }
+        try addText(doc.root.?, width -| filter_width, 0, filter_width, "[Filter]", .{ .color = fg });
+        try addText(doc.root.?, 1, 1, 5, "User", .{ .color = fg, .bold = self.target == .user, .underline = self.target == .user });
+        if (self.input.workspace) |workspace| {
+            if (workspace.getWorkbenchState() != .EMPTY) {
+                try addText(doc.root.?, 8, 1, 10, "Workspace", .{ .color = fg, .bold = self.target == .workspace, .underline = self.target == .workspace });
+            }
+            if (workspace.getWorkbenchState() == .WORKSPACE and workspace.getWorkspace().folders.items.len != 0) {
+                const label = if (self.target == .folder) std.fs.path.basename(self.target.folder) else "Folder";
+                try addText(doc.root.?, 20, 1, width -| 20, label, .{ .color = fg, .bold = self.target == .folder, .underline = self.target == .folder });
+            }
+        }
+        if (self.status_message) |message| try addText(doc.root.?, 1, 2, width -| 2, message, .{ .color = dim });
     }
 
-    fn renderBody(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, dim: ui.Color, selection: ui.Color, border: ui.Color, accent: ui.Color) !void {
-        const width = self.width;
-        const height = self.height;
-        if (height <= 3) return;
-        const toc_width: usize = if (width >= 88) 24 else 0;
+    fn createScrollView(self: *SettingsEditor2, doc: *ui.Document, x: usize, y: usize, w: usize, h: usize, content: usize, offset: usize) !ui.ScrollView {
+        var view: ui.ScrollView = undefined;
+        const thumb = ui.scroll_view.default_thumb_color;
+        try view.init(doc, doc.root.?, .{
+            .left = @floatFromInt(x),
+            .top = @floatFromInt(y),
+            .width = w,
+            .height = h,
+            .content_height = content,
+            .initial_scroll = offset,
+            .handle_mouse_wheel = false,
+            .track_color = null,
+            .thumb_color = if (self.palette) |palette| palette.colorOr("scrollbarSlider.background", thumb) else thumb,
+        });
+        return view;
+    }
+
+    fn renderBody(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, accent: ui.Color) !void {
+        const start = self.bodyTop();
+        if (self.query.items.len != 0 and self.settings_count == 0) {
+            try addText(doc.root.?, 1, start, self.width -| 2, "No Settings Found", .{ .color = fg });
+            return;
+        }
+        if (self.listHeight() == 0) return;
+        const toc_width = self.tocWidth();
         if (toc_width > 0) {
-            try addText(doc, toc_width, 2, 1, "", .{});
-            for (self.toc.items, 0..) |entry, index| {
-                if (2 + index >= height) break;
-                var label_buf: [64]u8 = undefined;
-                const label = std.fmt.bufPrint(&label_buf, "{s} ({d})", .{ entry.label, entry.count }) catch entry.label;
-                const selected = self.active_category != null and std.mem.eql(u8, self.active_category.?, entry.id);
-                if (selected) {
-                    try addBox(doc, 0, 2 + index, toc_width, 1, selection);
+            self.toc_view = try self.createScrollView(doc, 0, start, toc_width, self.listHeight(), self.toc.rows.items.len, self.toc.scroll);
+            const view = &self.toc_view.?;
+            self.toc.scroll = view.scrollTop();
+            for (self.toc.rows.items[@min(self.toc.scroll, self.toc.rows.items.len)..], 0..) |entry, index| {
+                if (index >= view.viewport_height) break;
+                const y = self.toc.scroll + index;
+                const x = entry.depth * 2;
+                const selected = self.toc.isSelected(entry.group.id);
+                if (selected) try addBox(view.contentNode(), 0, y, view.viewportWidth(), 1, selection);
+                if (entry.collapsible) try addText(view.contentNode(), x, y, 1, theme_colors.treeTwistie(self.palette, entry.expanded), .{ .color = fg });
+                const count = try std.fmt.allocPrint(doc.arena.allocator(), " ({d})", .{entry.group.count});
+                const label_x = x + 2;
+                const label_width = @min(doc.measureText(entry.group.label), view.viewportWidth() -| (label_x + count.len));
+                try addText(view.contentNode(), label_x, y, label_width, entry.group.label, .{ .color = fg, .bold = selected, .text_overflow = .ellipsis });
+                try addText(view.contentNode(), label_x + label_width, y, count.len, count, .{ .color = fg });
+            }
+        }
+        const list_width = self.width -| self.listX();
+        self.results_view = try self.createScrollView(doc, self.listX(), start, list_width, self.listHeight(), self.content_height, self.scroll_top);
+        const view = &self.results_view.?;
+        self.scroll_top = view.scrollTop();
+        const x = 1;
+        const width = list_width -| 2;
+        const heading = if (self.palette) |p| p.colorOr(row_colors.headerForeground, fg) else ui.Color{ .r = 231, .g = 231, .b = 231 };
+        const hovered_bg: ?ui.Color = if (self.palette) |p| if (p.rawColor(row_colors.rowHoverBackground)) |color| p.compositeColor(color) else null else .{ .r = 34, .g = 35, .b = 37 };
+        const focused_bg: ?ui.Color = if (self.palette) |p| if (p.rawColor(row_colors.focusedRowBackground)) |color| p.compositeColor(color) else null else .{ .r = 37, .g = 39, .b = 41 };
+        for (self.rows.items, 0..) |row, index| {
+            if (row.top + row.height <= self.scroll_top) continue;
+            if (row.top >= self.scroll_top + self.listHeight()) break;
+            const first = self.scroll_top -| row.top;
+            const last = @min(row.height, self.scroll_top + self.listHeight() - row.top);
+            const selected = index == self.selected_row and (self.focus == .tree or self.focus == .control);
+            const parent = try doc.createElement(.div);
+            try parent.addClass(settingsCss.Class.settings_row_inner_container);
+            parent.setStyle(.{
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(row.top) },
+                .width = .{ .cells = @floatFromInt(view.viewportWidth()) },
+                .height = .{ .cells = @floatFromInt(row.height) },
+                .background = if (selected) focused_bg else null,
+            });
+            if (!selected) if (hovered_bg) |color| parent.setHoverStyle(.{ .background = color });
+            _ = try view.contentNode().appendChild(parent);
+            if (row.element.is_configured) {
+                const marker = try doc.createElement(.div);
+                try marker.addClass(settingsCss.Class.setting_item_modified_indicator);
+                try marker.setAttribute("title", "The setting has been configured in the current scope.");
+                marker.setStyle(.{
+                    .height = .{ .cells = @floatFromInt(row.height -| 1) },
+                    .border_color = if (self.palette) |p| p.color(row_colors.modifiedItemIndicator, .{ 12, 125, 157 }) else .{ .r = 12, .g = 125, .b = 157 },
+                });
+                _ = try parent.appendChild(marker);
+            }
+            for (first..last) |line| {
+                const y = line;
+                if (line < row.title.len) {
+                    try addSpans(parent, x, y, width, row.title[line], if (row.kind == .group) heading else fg, if (row.kind == .group) .settings_group_title_label else .setting_item_label);
+                    continue;
                 }
-                try addText(doc, 1, 2 + index, toc_width -| 2, label, .{ .color = if (selected) fg else dim });
+                const description_line = line - row.title.len;
+                if (description_line < row.description.len) {
+                    const inset = row.descriptionInset();
+                    try addSpans(parent, x + inset, y, width -| inset, row.description[description_line], fg, .setting_item_description);
+                }
+                const warning_start = row.height - 1 - row.deprecation.len;
+                if (line >= warning_start and line - warning_start < row.deprecation.len) {
+                    const info = std.mem.eql(u8, row.element.setting.?.deprecation_message_severity orelse "", "info");
+                    const color = if (info) fg else self.themeColor("errorForeground", .{ 244, 135, 113 });
+                    if (line == warning_start) try addText(parent, x, y, 1, if (info) "ⓘ" else "⚠", .{ .color = color });
+                    try addSpans(parent, x + 2, y, width -| 2, row.deprecation[line - warning_start], color, .setting_item_description);
+                    continue;
+                }
+                if (row.items) |items| {
+                    if (items.hasHeader() and line + 1 == row.control_line) {
+                        try renderColumns(parent, x, y, width, "Item", "Value", fg, true);
+                    }
+                    if (line >= row.control_line and line <= row.control_line + items.count()) {
+                        try self.renderListItem(parent, items, line - row.control_line, index, x, y, width, fg, accent, selection);
+                    }
+                } else if (line == row.control_line and row.element.setting != null) {
+                    if (self.editing_row == index) {
+                        try self.renderInput(parent, &self.edit_box, x, y, fieldWidth(row, width), fg, isNumber(row));
+                    } else try self.renderControl(parent, index, row, y, x, width, fg, accent);
+                }
             }
         }
-        const list_x = if (toc_width > 0) toc_width + 1 else 0;
-        const list_width = width -| list_x;
-        var line: usize = 0;
-        var index = self.scroll_row;
-        while (index < self.rows.items.len and 2 + line < height) : (index += 1) {
-            const row = self.rows.items[index];
-            if (line + row.height > height - 2) break;
-            const row_y = 2 + line;
-            const selected = index == self.selected_row;
-            if (selected and self.focus != .search) try addBox(doc, list_x, row_y, list_width, row.height, selection);
-            switch (row.kind) {
-                .group => {
-                    const arrow = if (self.collapsed.contains(row.element.id)) ">" else "v";
-                    var label_buf: [128]u8 = undefined;
-                    const label = std.fmt.bufPrint(&label_buf, "{s} {s}", .{ arrow, row.element.label }) catch row.element.label;
-                    try addText(doc, list_x + row.depth * 2, row_y, list_width -| row.depth * 2, label, .{ .color = fg, .bold = true });
-                    var count_buf: [32]u8 = undefined;
-                    const count = std.fmt.bufPrint(&count_buf, "{d}", .{row.element.count}) catch "";
-                    try addText(doc, width -| 6, row_y, 5, count, .{ .color = dim });
-                },
-                .setting => {
-                    if (row.element.is_configured) try addText(doc, list_x, row_y, 1, "*", .{ .color = accent });
-                    const setting = row.element.setting.?;
-                    const label = setting.key;
-                    try addText(doc, list_x + 2, row_y, list_width -| 28, label, .{ .color = fg });
-                    try self.renderControl(doc, row, row_y, list_x, list_width, fg, dim, accent);
-                    if (self.editing_row != null and self.editing_row.? == index) {
-                        try self.renderEditBox(doc, row_y, list_x, list_width, fg, dim, selection);
-                    }
-                    const indicator_label = indicators.SettingsTreeIndicatorsLabel.label(self.arena.allocator(), row.element) catch "";
-                    if (row.element.description.len > 0) {
-                        const suffix_width = if (indicator_label.len > 0) indicator_label.len + 3 else 0;
-                        try addText(doc, list_x + 2, row_y + 1, list_width -| (3 + suffix_width), row.element.description[0], .{ .color = dim });
-                    }
-                    if (indicator_label.len > 0) {
-                        try addText(doc, width -| (indicator_label.len + 1), row_y + 1, indicator_label.len, indicator_label, .{ .color = accent });
-                    }
-                },
-            }
-            line += row.height;
-        }
-        if (self.rows.items.len == 0) {
-            try addText(doc, list_x + 1, 3, list_width -| 2, "No settings found", .{ .color = dim });
-        }
-        _ = border;
     }
 
-    fn renderControl(self: *SettingsEditor2, doc: *ui.Document, row: Row, y: usize, list_x: usize, list_width: usize, fg: ui.Color, dim: ui.Color, accent: ui.Color) !void {
-        _ = list_x;
-        const setting = row.element.setting.?;
-        const value = self.valueText(row.element.value) catch "";
-        const control_x = self.width -| 26;
-        switch (setting.value_type) {
-            .boolean => {
-                const checked = if (row.element.value) |v| (v.* == .bool and v.bool) else false;
-                try addText(doc, control_x, y, 4, if (checked) "[x]" else "[ ]", .{ .color = accent });
+    fn renderControl(self: *SettingsEditor2, parent: *ui.Node, index: usize, row: Row, y: usize, x: usize, width: usize, fg: ui.Color, accent: ui.Color) !void {
+        const doc = parent.document;
+        const kind = row.element.setting.?.value_type;
+        const value = try valueText(doc.arena.allocator(), row.element.value);
+        switch (kind) {
+            .string, .multiline_string, .integer, .number, .nullable_integer, .nullable_number => {
+                const input = try doc.arena.allocator().create(ui.InputBox);
+                input.* = ui.InputBox.init(doc.arena.allocator());
+                try input.setValue(value);
+                try self.renderInput(parent, input, x, y, fieldWidth(row, width), fg, isNumber(row));
+                return;
             },
-            .enum_value => try addText(doc, control_x, y, 24, value, .{ .color = fg }),
-            .integer, .number, .nullable_integer, .nullable_number, .string, .multiline_string => try addText(doc, control_x, y, 24, value, .{ .color = dim }),
-            .array, .object, .complex, .complex_object, .boolean_object, .exclude, .include, .language_tag, .extension_toggle => try addText(doc, control_x, y, 24, "Edit in JSON", .{ .color = dim }),
-            else => try addText(doc, control_x, y, 24, value, .{ .color = dim }),
+            else => {},
         }
-        _ = list_width;
+        const text = switch (kind) {
+            .boolean => {
+                const toggle = try settingsTree.SettingBoolRenderer.render(parent, row, x, y, accent, self.palette, .{ .context = self, .update = onSettingChange });
+                try self.checkboxes.put(self.allocator, index, toggle);
+                return;
+            },
+            .enum_value => {
+                const select = try settingsTree.SettingEnumRenderer.render(parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
+                try self.enum_controls.put(self.allocator, index, select);
+                return;
+            },
+            .array, .object, .boolean_object, .exclude, .include => "Edit in settings.json",
+            .complex, .language_tag, .extension_toggle => "Edit in settings.json",
+            .complex_object => "Edit JSON",
+            else => value,
+        };
+        try addText(parent, x, y, width, text, .{ .color = if (row.boolean) accent else fg });
     }
 
-    fn renderEditBox(self: *SettingsEditor2, doc: *ui.Document, y: usize, list_x: usize, list_width: usize, fg: ui.Color, dim: ui.Color, selection: ui.Color) !void {
-        _ = list_x;
-        _ = list_width;
-        const control_x = self.width -| 26;
-        const width: usize = 24;
-        self.edit_box.focused = self.focus == .control;
-        self.edit_box.color = fg;
-        self.edit_box.background = selection;
-        self.edit_box.borderless = true;
+    fn renderListItem(self: *SettingsEditor2, parent: *ui.Node, items: settingsWidgets.Items, item: usize, row: usize, x: usize, y: usize, width: usize, fg: ui.Color, accent: ui.Color, selection: ui.Color) !void {
+        const doc = parent.document;
+        const current = row == self.selected_row;
+        if (current) {
+            if (self.list_widget) |*widget| {
+                if (widget.selected == item) {
+                    if (widget.activeInput()) |input| {
+                        try self.renderInput(parent, input, x, y, width, fg, false);
+                        return;
+                    }
+                    try addBox(parent, x, y, width, 1, selection);
+                }
+            }
+        }
+        if (item == items.count()) {
+            const binding = try doc.arena.allocator().create(AddItemAction);
+            binding.* = .{ .pane = self, .row = row };
+            const label = items.addLabel();
+            const button_width = @min(width, doc.measureText(label) + 2);
+            const button = try ui.Button.create(parent, label, .{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(x) },
+                .top = .{ .cells = @floatFromInt(y) },
+                .width = .{ .cells = @floatFromInt(button_width -| 2) },
+                .height = .{ .cells = 1 },
+                .padding = .{ .left = 1, .right = 1 },
+                .overflow = .hidden,
+                .white_space = .pre,
+                .pointer = .pointer,
+                .background = self.themeColor("button.background", .{ 14, 99, 156 }),
+                .color = self.themeColor("button.foreground", .{ 255, 255, 255 }),
+            }, self.themeColor("button.hoverBackground", .{ 17, 119, 187 }), .{ .context = binding, .click = AddItemAction.run });
+            try button.setAttribute("id", items.setting.key);
+            return;
+        }
+        const can_remove = current and item < items.count() and width > 16 and self.focus != .search;
+        const available = width -| (if (can_remove) @as(usize, 8) else 0);
+        if (items.hasHeader()) {
+            try renderColumns(parent, x, y, width, items.key(item), try items.itemValueText(doc.arena.allocator(), item), fg, false);
+        } else {
+            try addText(parent, x, y, available, try items.label(doc.arena.allocator(), item), .{ .color = fg });
+        }
+        if (can_remove) try addText(parent, x + width - 8, y, 8, "[Remove]", .{ .color = accent });
+    }
+
+    const AddItemAction = struct {
+        pane: *SettingsEditor2,
+        row: usize,
+
+        fn run(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+            const action: *@This() = @ptrCast(@alignCast(ctx.?));
+            event.preventDefault();
+            event.stopPropagation();
+            const pane = action.pane;
+            if (action.row >= pane.rows.items.len) return;
+            const items = pane.rows.items[action.row].items orelse return;
+            pane.cancelEdit();
+            pane.selected_row = action.row;
+            pane.beginEdit() catch return;
+            if (pane.list_widget) |*widget| {
+                widget.edit(items.count()) catch return;
+                pane.revealListItem();
+            }
+        }
+    };
+
+    fn renderColumns(parent: *ui.Node, x: usize, y: usize, width: usize, key: []const u8, value: []const u8, fg: ui.Color, bold: bool) !void {
+        const split = width * 2 / 5;
+        try addText(parent, x, y, split -| 1, key, .{ .color = fg, .bold = bold });
+        try addText(parent, x + split, y, width - split, value, .{ .color = fg, .bold = bold });
+    }
+
+    fn themeColor(self: *const SettingsEditor2, id: []const u8, fallback: [3]u8) ui.Color {
+        return if (self.palette) |p| p.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    }
+
+    fn isNumber(row: Row) bool {
+        return switch (row.element.setting.?.value_type) {
+            .integer, .number, .nullable_integer, .nullable_number => true,
+            else => false,
+        };
+    }
+
+    fn fieldWidth(row: Row, width: usize) usize {
+        return @min(width, if (isNumber(row)) @as(usize, 25) else 52);
+    }
+
+    fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
+        const doc = parent.document;
+        input.focused = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
+        const bg = self.themeColor("input.background", .{ 60, 60, 60 });
+        input.color = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputForeground else row_colors.settingsTextInputForeground, p.colorOr("input.foreground", fg)) else fg;
+        input.background = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputBackground else row_colors.settingsTextInputBackground, bg) else bg;
+        input.focus_background = input.background;
+        input.borderless = true;
         const container = try doc.createElement(.div);
         container.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(control_x) },
+            .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
         });
-        const node = try self.edit_box.build(doc, width);
+        const node = try input.build(doc, width);
         _ = try container.appendChild(node);
-        if (doc.root) |root| _ = try root.appendChild(container);
-        _ = dim;
+        _ = try parent.appendChild(container);
     }
 
-    fn valueText(self: *SettingsEditor2, value: ?*const std.json.Value) ![]const u8 {
+    fn valueText(allocator: Allocator, value: ?*const std.json.Value) ![]const u8 {
         const raw = value orelse return "";
         return switch (raw.*) {
             .string => |text| text,
             .bool => |inner| if (inner) "true" else "false",
-            .integer => |inner| try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{inner}),
-            .float => |inner| try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{inner}),
+            .integer => |inner| try std.fmt.allocPrint(allocator, "{d}", .{inner}),
+            .float => |inner| try std.fmt.allocPrint(allocator, "{d}", .{inner}),
             .number_string => |text| text,
             .null => "",
-            .array => |items| try std.fmt.allocPrint(self.arena.allocator(), "[{d} items]", .{items.items.len}),
-            .object => |entries| try std.fmt.allocPrint(self.arena.allocator(), "{d} entries", .{entries.count()}),
+            .array => |items| try std.fmt.allocPrint(allocator, "[{d} items]", .{items.items.len}),
+            .object => |entries| try std.fmt.allocPrint(allocator, "{d} entries", .{entries.count()}),
         };
     }
 
     // ---- input ---------------------------------------------------------
 
     pub fn handleKey(self: *SettingsEditor2, event: *const ui.KeyEvent) !bool {
-        const mutable = @constCast(event);
+        var key = event.*;
+        const mutable = &key;
         if (self.show_defaults) return self.handleDefaultSettingsKey(event);
-        if (self.object_editor) |editor| {
-            const action = try editor.handleKey(event);
-            switch (action) {
-                .none => {},
-                .close => self.closeObjectEditor(),
-                .save => {
-                    const value = try editor.toJson(self.arena.allocator());
-                    const key = editor.key;
-                    self.closeObjectEditor();
-                    try self.updateValue(key, value);
-                },
-            }
-            return true;
+        if (self.activeSelect()) |control| {
+            const handled = control.handleKey(mutable);
+            if (handled or control.isOpen()) return true;
         }
-        if (self.array_editor) |editor| {
-            const action = try editor.handleKey(event);
-            switch (action) {
-                .none => {},
-                .close => self.closeArrayEditor(),
-                .save => {
-                    const numbers = if (editor.items.items.len > 0 and editor.key.len > 0) blk: {
-                        const setting = if (self.currentRow()) |row| row.element.setting else null;
-                        break :blk if (setting) |value| value.array_item_type != null and
-                            (std.mem.eql(u8, value.array_item_type.?, "integer") or std.mem.eql(u8, value.array_item_type.?, "number")) else false;
-                    } else false;
-                    const value = try editor.toJson(self.arena.allocator(), numbers);
-                    const key = editor.key;
-                    self.closeArrayEditor();
-                    try self.updateValue(key, value);
-                },
-            }
+        if (self.list_widget) |*widget| {
+            try self.applyListAction(try widget.handleKey(mutable));
             return true;
         }
         if (event.mods.ctrl) {
@@ -678,11 +891,10 @@ pub const SettingsEditor2 = struct {
         }
         switch (event.key) {
             .escape => {
-                if (self.query.items.len > 0) {
+                if (self.search_box.getValue().len > 0 or self.query.items.len > 0) {
                     self.search_timer.cancel();
                     self.pending_query.clearRetainingCapacity();
-                    self.query.clearRetainingCapacity();
-                    self.search_box.setValue("") catch {};
+                    try self.setQuery("");
                     try self.rebuild();
                     return true;
                 }
@@ -700,32 +912,37 @@ pub const SettingsEditor2 = struct {
         if (!self.search_box.handleKey(event)) return false;
         const after = self.search_box.getValue();
         self.refreshSuggestions(after);
-        if (!std.mem.eql(u8, after, self.query.items)) {
-            try self.scheduleSearch(after);
-        }
+        try self.scheduleSearch(after);
         return true;
     }
 
     fn handleTocKey(self: *SettingsEditor2, event: *ui.KeyEvent) !bool {
         switch (event.key) {
-            .up => {
-                self.selected_toc = self.selected_toc -| 1;
+            .up, .down => {
+                const index = if (event.key == .up) self.selected_toc -| 1 else @min(self.selected_toc + 1, self.toc.rows.items.len -| 1);
+                try self.chooseCategory(index);
                 return true;
             },
-            .down => {
-                if (self.selected_toc + 1 < self.toc.items.len) self.selected_toc += 1;
-                return true;
-            },
-            .enter => {
-                try self.chooseCategory(self.selected_toc);
-                self.focus = .tree;
+            .right, .left, .enter => {
+                if (self.selected_toc >= self.toc.rows.items.len) return true;
+                const row = self.toc.rows.items[self.selected_toc];
+                if (row.collapsible and (event.key == .enter or (event.key == .right) != row.expanded)) {
+                    try self.toc.toggle(row);
+                    try self.toc.refresh(self.tree.root.?);
+                } else if (event.key == .right and row.expanded) {
+                    try self.chooseCategory(self.selected_toc + 1);
+                } else if (event.key == .left and row.depth > 0) {
+                    var index = self.selected_toc;
+                    while (index > 0 and self.toc.rows.items[index].depth >= row.depth) index -= 1;
+                    try self.chooseCategory(index);
+                } else if (event.key == .enter) self.focus = .tree;
                 return true;
             },
             .f9 => {
                 if (!event.mods.shift) return false;
                 const row = self.currentRow() orelse return false;
                 if (row.kind != .setting) return false;
-                self.showRowContextMenu(row.element.setting.?, .{ .x = 2, .y = 3 + self.selected_row });
+                self.showRowContextMenu(row.element.setting.?, self.rowAnchor(row));
                 return true;
             },
             .escape => {
@@ -772,54 +989,29 @@ pub const SettingsEditor2 = struct {
                 self.clampScroll();
                 return true;
             },
-            .right => {
-                const row = self.currentRow() orelse return false;
-                if (row.kind == .group) {
-                    _ = self.collapsed.remove(row.element.id);
-                    try self.rebuild();
-                } else {
-                    try self.beginEdit();
-                }
+            .right, .enter => {
+                try self.beginEdit();
                 return true;
             },
             .left => {
-                const row = self.currentRow() orelse return false;
-                if (row.kind == .group) {
-                    const key = try self.allocator.dupe(u8, row.element.id);
-                    try self.collapsed.put(key, {});
-                    try self.rebuild();
-                } else {
-                    self.focus = .toc;
-                }
+                if (self.tocWidth() > 0) self.focus = .toc;
                 return true;
             },
-            .enter, .text => {
-                const is_space = switch (event.key) {
-                    .text => |text| std.mem.eql(u8, text, " "),
-                    else => false,
-                };
-                if (std.meta.activeTag(event.key) == .text and !is_space) return false;
-                const row = self.currentRow() orelse return false;
-                if (row.kind == .group) {
-                    if (self.collapsed.contains(row.element.id)) {
-                        _ = self.collapsed.remove(row.element.id);
-                    } else {
-                        const key = try self.allocator.dupe(u8, row.element.id);
-                        try self.collapsed.put(key, {});
-                    }
-                    try self.rebuild();
-                } else if (std.meta.activeTag(event.key) == .enter) {
-                    try self.beginEdit();
-                } else {
-                    try self.toggleCurrent();
-                }
+            .char => |ch| {
+                if (ch != ' ') return false;
+                if (self.currentRow()) |row| if (row.boolean) try self.toggleCurrent();
+                return true;
+            },
+            .text => |text| {
+                if (!std.mem.eql(u8, text, " ")) return false;
+                if (self.currentRow()) |row| if (row.boolean) try self.toggleCurrent();
                 return true;
             },
             .f9 => {
                 if (!event.mods.shift) return false;
                 const row = self.currentRow() orelse return false;
                 if (row.kind != .setting) return false;
-                self.showRowContextMenu(row.element.setting.?, .{ .x = 2, .y = 3 + self.selected_row });
+                self.showRowContextMenu(row.element.setting.?, self.rowAnchor(row));
                 return true;
             },
             .escape => {
@@ -827,7 +1019,7 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .tab => {
-                self.focus = .toc;
+                self.focus = if (self.tocWidth() > 0) .toc else .search;
                 return true;
             },
             else => return false,
@@ -971,12 +1163,14 @@ pub const SettingsEditor2 = struct {
             },
             .override_identifier = self.tree.view_state.language_filter,
         };
+        self.writing_setting = true;
+        defer self.writing_setting = false;
         self.input.configuration.updateResourceValue(key, null, overrides, self.target.configurationTarget()) catch {
             self.status_message = "The setting could not be reset.";
             return;
         };
-        self.status_message = "Reset the setting.";
         try self.rebuild();
+        self.status_message = "Reset the setting.";
     }
 
     fn currentRow(self: *SettingsEditor2) ?Row {
@@ -990,19 +1184,29 @@ pub const SettingsEditor2 = struct {
         const setting = row.element.setting.?;
         switch (setting.value_type) {
             .boolean => try self.toggleCurrent(),
-            .enum_value => try self.cycleEnum(row),
+            .enum_value => {
+                if (self.enum_controls.get(self.selected_row)) |control| {
+                    openSelect(control);
+                } else {
+                    const line = row.top + row.control_line;
+                    self.scroll_top = @min(line, @max(self.scroll_top, line + 1 -| self.listHeight()));
+                    self.open_enum_on_paint = true;
+                }
+            },
             .integer, .number, .nullable_integer, .nullable_number, .string, .multiline_string => {
                 self.editing_row = self.selected_row;
                 self.editing_json = false;
-                const text = self.valueText(row.element.value) catch "";
+                const text = valueText(self.arena.allocator(), row.element.value) catch "";
                 try self.edit_box.setValue(text);
                 self.edit_box.focused = true;
                 self.focus = .control;
             },
-            .array => try self.openArrayEditor(row),
-            .object, .boolean_object, .include, .exclude => self.openObjectEditor(row) catch |err| switch (err) {
-                error.UnsupportedObject => try self.beginJsonEdit(row),
-                else => return err,
+            .array, .object, .boolean_object, .include, .exclude => {
+                const items = row.items orelse return self.openJsonForSetting();
+                self.closeListWidget();
+                self.list_widget = settingsWidgets.ListSettingWidget.init(self.allocator, items);
+                self.focus = .control;
+                self.revealListItem();
             },
             .complex_object => try self.beginJsonEdit(row),
             else => try self.openJsonForSetting(),
@@ -1023,52 +1227,66 @@ pub const SettingsEditor2 = struct {
         self.status_message = "Editing the value as JSON. Enter commits; Escape cancels. Ctrl+J opens the file.";
     }
 
-    fn openObjectEditor(self: *SettingsEditor2, row: Row) !void {
-        self.closeObjectEditor();
-        const setting = row.element.setting.?;
-        self.object_editor = try settingsWidgets.ObjectEditor.init(self.allocator, setting.key, row.element.value, setting.value_type == .exclude or setting.value_type == .include);
-        self.focus = .control;
-        self.edit_box.focused = false;
-        self.status_message = "Editing object values. Ctrl+Enter saves.";
-    }
-
-    fn closeObjectEditor(self: *SettingsEditor2) void {
-        if (self.object_editor) |editor| {
-            editor.deinit();
-            self.object_editor = null;
+    fn closeListWidget(self: *SettingsEditor2) void {
+        if (self.list_widget) |*widget| {
+            widget.deinit();
+            self.list_widget = null;
+            self.focus = .tree;
         }
     }
 
-    fn openArrayEditor(self: *SettingsEditor2, row: Row) !void {
-        self.closeArrayEditor();
-        const setting = row.element.setting.?;
-        self.array_editor = try settingsWidgets.ArrayEditor.init(self.allocator, setting.key, row.element.value);
-        self.focus = .control;
-        self.edit_box.focused = false;
-        self.status_message = "Editing list values. Ctrl+Enter saves.";
+    fn revealListItem(self: *SettingsEditor2) void {
+        const widget = self.list_widget orelse return;
+        const row = self.currentRow() orelse return;
+        const line = row.top + row.control_line + widget.selected;
+        self.scroll_top = @min(line, @max(self.scroll_top, line + 1 -| self.listHeight()));
     }
 
-    fn closeArrayEditor(self: *SettingsEditor2) void {
-        if (self.array_editor) |editor| {
-            editor.deinit();
-            self.array_editor = null;
+    fn applyListAction(self: *SettingsEditor2, action: settingsWidgets.ListSettingWidget.Action) !void {
+        switch (action) {
+            .none => self.revealListItem(),
+            .cancel => {
+                self.closeListWidget();
+                self.status_message = null;
+            },
+            .accept, .toggle, .remove => {
+                const widget = &self.list_widget.?;
+                var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                defer scratch.deinit();
+                const arena = scratch.allocator();
+                const value = widget.changedValue(arena, action) catch |err| switch (err) {
+                    error.InvalidItem => {
+                        self.status_message = "Enter a value of the required type.";
+                        return;
+                    },
+                    error.InvalidKey => {
+                        self.status_message = "Enter a unique, non-empty key.";
+                        return;
+                    },
+                    else => return err,
+                };
+                const key = try arena.dupe(u8, widget.items.setting.key);
+                if (widget.items.patterns() and value.object.count() == 0) {
+                    try self.resetValue(key);
+                } else try self.updateValue(key, try configuration.cloneValue(arena, value));
+            },
         }
     }
 
     fn openJsonForSetting(self: *SettingsEditor2) !void {
         const arena = self.arena.allocator();
         const path = switch (self.target) {
-            .user => self.input.settings_path,
+            .user => self.input.settingsPath(),
             .workspace => blk: {
                 if (self.input.workspace) |workspace| {
                     if (workspace.getWorkspace().configuration) |settings_file| break :blk settings_file;
                     if (workspace.getWorkspace().folders.items.len > 0) {
-                        break :blk try std.fs.path.join(arena, &.{ workspace.getWorkspace().folders.items[0].resource, ".vscode", "settings.json" });
+                        break :blk try workspace_config.folderSettingsPath(arena, workspace.getWorkspace().folders.items[0].resource);
                     }
                 }
-                break :blk self.input.settings_path;
+                break :blk self.input.settingsPath();
             },
-            .folder => |folder| try std.fs.path.join(arena, &.{ folder, ".vscode", "settings.json" }),
+            .folder => |folder| try workspace_config.folderSettingsPath(arena, folder),
         } orelse {
             self.status_message = "No settings file is available for this target.";
             return;
@@ -1094,12 +1312,13 @@ pub const SettingsEditor2 = struct {
         const setting = row.element.setting.?;
         const text = self.edit_box.getValue();
         if (self.editing_json) {
-            var parsed = std.json.parseFromSlice(std.json.Value, self.arena.allocator(), text, .{}) catch {
+            var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, text, .{}) catch {
                 self.status_message = "Invalid JSON value.";
                 return;
             };
             defer parsed.deinit();
             try self.updateValue(setting.key, parsed.value);
+            if (self.status_message != null) return;
             self.editing_row = null;
             self.editing_json = false;
             self.edit_box.focused = false;
@@ -1125,31 +1344,53 @@ pub const SettingsEditor2 = struct {
             else => value = .{ .string = try self.arena.allocator().dupe(u8, text) },
         }
         try self.updateValue(setting.key, value);
+        if (self.status_message != null) return;
         self.editing_row = null;
         self.editing_json = false;
         self.edit_box.focused = false;
         self.focus = .tree;
     }
 
+    fn onConfigurationChanged(change: configuration.Change, self: *SettingsEditor2) !void {
+        if (self.writing_setting) return;
+        if (change.source == .DEFAULT and change.keys.len == 0) return self.rebuild();
+        for (change.keys) |key| {
+            if (self.catalog.getSetting(key) != null) return self.rebuild();
+        }
+        if (change.overrides.len != 0) try self.rebuild();
+    }
+
+    fn onSettingChange(context: *anyopaque, key: []const u8, value: std.json.Value) void {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(context));
+        for (self.rows.items, 0..) |row, index| {
+            if (row.kind == .setting and std.mem.eql(u8, row.element.id, key)) {
+                self.selected_row = index;
+                self.focus = .tree;
+                break;
+            }
+        }
+        self.updateValue(key, value) catch {};
+    }
+
     fn toggleCurrent(self: *SettingsEditor2) !void {
         const row = self.currentRow() orelse return;
+        if (self.checkboxes.get(self.selected_row)) |toggle| return toggle.activate();
         const current = if (row.element.value) |value| (value.* == .bool and value.bool) else false;
         try self.updateValue(row.element.setting.?.key, .{ .bool = !current });
     }
 
-    fn cycleEnum(self: *SettingsEditor2, row: Row) !void {
-        const setting = row.element.setting.?;
-        const values = setting.enum_values orelse return;
-        if (values.len == 0) return;
-        const current = if (row.element.value) |value| (if (value.* == .string) value.string else "") else "";
-        var next: usize = 0;
-        for (values, 0..) |candidate, index| {
-            if (std.mem.eql(u8, candidate, current)) {
-                next = (index + 1) % values.len;
-                break;
-            }
-        }
-        try self.updateValue(setting.key, .{ .string = values[next] });
+    fn activeSelect(self: *SettingsEditor2) ?*ui.Select {
+        const control = self.enum_controls.get(self.selected_row) orelse return null;
+        return if (control.isOpen()) control else null;
+    }
+
+    fn openSelect(control: *ui.Select) void {
+        if (control.element) |node| _ = node.focus();
+        _ = control.openPopup();
+    }
+
+    fn rowAnchor(self: *SettingsEditor2, row: Row) contextMenuHandler.Anchor {
+        return .{ .x = self.origin_x + self.listX() + 1, .y = self.origin_y + self.bodyTop() + ((row.top + row.control_line) -| self.scroll_top) };
     }
 
     pub fn updateValue(self: *SettingsEditor2, key: []const u8, value: std.json.Value) !void {
@@ -1171,6 +1412,8 @@ pub const SettingsEditor2 = struct {
             },
             .override_identifier = self.tree.view_state.language_filter,
         };
+        self.writing_setting = true;
+        defer self.writing_setting = false;
         self.input.configuration.updateResourceValue(key, value, overrides, self.target.configurationTarget()) catch |err| {
             self.status_message = switch (err) {
                 error.UnsupportedConfigurationTarget => "This setting cannot be written to the selected target.",
@@ -1185,118 +1428,266 @@ pub const SettingsEditor2 = struct {
     }
 
     fn chooseCategory(self: *SettingsEditor2, index: usize) !void {
-        if (index >= self.toc.items.len) return;
-        const id = self.toc.items[index].id;
-        if (self.active_category) |current| {
-            if (std.mem.eql(u8, current, id)) {
-                self.active_category = null;
-            } else {
-                self.active_category = id;
+        if (index >= self.toc.rows.items.len) return;
+        self.selected_toc = index;
+        try self.toc.select(self.toc.rows.items[index].group.id);
+        self.selected_row = 0;
+        self.scroll_top = 0;
+        self.toc.scroll = @min(index, @max(self.toc.scroll, index + 1 -| self.listHeight()));
+        self.editing_row = null;
+        try self.refreshRows();
+    }
+
+    fn settingLinkAt(self: *SettingsEditor2, row: Row, line: usize, x: usize) ?[]const u8 {
+        if (line < row.title.len or line - row.title.len >= row.description.len) return null;
+        var column = self.listX() + 1 + row.descriptionInset();
+        if (x < column) return null;
+        for (row.description[line - row.title.len]) |span| {
+            column += markdown.textWidth(span.text);
+            if (x < column) {
+                const link = span.link orelse return null;
+                return if (link.len > 1 and link[0] == '#') link[1..] else null;
             }
-        } else {
-            self.active_category = id;
         }
-        try self.rebuild();
+        return null;
+    }
+
+    fn revealSetting(self: *SettingsEditor2, key: []const u8) !void {
+        // Rebuilding the list releases the wrapped span containing the link.
+        const id = try self.allocator.dupe(u8, key);
+        defer self.allocator.free(id);
+        for (0..3) |attempt| {
+            for (self.rows.items, 0..) |row, i| {
+                if (row.kind == .setting and std.mem.eql(u8, row.element.id, id)) {
+                    self.selected_row = i;
+                    self.focus = .tree;
+                    self.clampScroll();
+                    return;
+                }
+            }
+            if (attempt == 0 and self.toc.selected != null) {
+                self.toc.clearSelection();
+                try self.refreshRows();
+            } else if (attempt != 2) {
+                const query = try std.fmt.allocPrint(self.allocator, "@id:{s}", .{id});
+                defer self.allocator.free(query);
+                self.setOptions(query, self.target);
+            }
+        }
+    }
+
+    pub fn inputSurface(self: *SettingsEditor2) ?*ui.Surface {
+        const body = if (self.dom_body) |*body| body else return null;
+        return if (body.surface) |*surface| surface else null;
     }
 
     pub fn pointerAt(self: *SettingsEditor2, x: usize, y: usize) !?ui.Pointer {
-        if (y == 0) return .text;
-        if (y == 1) return .default;
-        const toc_width: usize = if (self.width >= 88) 24 else 0;
-        if (toc_width > 0 and x < toc_width) return .pointer;
-        if (x + 26 >= self.width) return .pointer;
+        if (y == 0) return if (x >= self.width -| 9) .pointer else .text;
+        if (y == 1 or x < self.tocWidth()) return .pointer;
+        if (self.rowAt(y)) |hit| if (self.isControlHit(self.rows.items[hit.index], hit.line, x) or self.settingLinkAt(self.rows.items[hit.index], hit.line, x) != null) return .pointer;
         return .default;
     }
 
-    pub fn handleMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
-        if (self.array_editor != null or self.object_editor != null) return true;
-        if (event.kind != .down) return false;
-        const width = self.width;
-        const height = self.height;
-        if (event.y == 0) {
-            if (event.x >= width -| 18) {
-                try self.cycleTarget();
-                return true;
+    fn rowAt(self: *SettingsEditor2, y: usize) ?struct { index: usize, line: usize } {
+        if (y < self.bodyTop() or y >= self.height) return null;
+        const line = self.scroll_top + y - self.bodyTop();
+        for (self.rows.items, 0..) |row, index| {
+            if (line < row.top + row.height) return .{ .index = index, .line = line - row.top };
+        }
+        return null;
+    }
+
+    fn isControlHit(self: *SettingsEditor2, row: Row, line: usize, x: usize) bool {
+        if (row.kind == .group or x < self.listX() + 1) return false;
+        if (row.element.setting.?.value_type == .enum_value and x >= self.listX() + 1 + settingsTree.SettingEnumRenderer.max_width) return false;
+        if (isNumber(row) or row.element.setting.?.value_type == .string or row.element.setting.?.value_type == .multiline_string) {
+            if (x >= self.listX() + 1 + fieldWidth(row, self.width -| (self.listX() + 2))) return false;
+        }
+        return if (row.boolean or row.items != null) line >= row.control_line and line < row.height - 1 - row.deprecation.len else line == row.control_line;
+    }
+
+    fn scrollView(self: *SettingsEditor2, toc: bool) ?*ui.ScrollView {
+        const view = if (toc) &self.toc_view else &self.results_view;
+        return if (view.*) |*v| v else null;
+    }
+
+    fn saveScroll(self: *SettingsEditor2, toc: bool, view: *const ui.ScrollView) void {
+        if (toc) self.toc.scroll = view.scrollTop() else if (self.show_defaults) self.defaults_scroll = view.scrollTop() else self.scroll_top = view.scrollTop();
+    }
+
+    fn dragScroll(self: *SettingsEditor2, y: usize) void {
+        const drag = self.drag orelse return;
+        const view = self.scrollView(drag.toc) orelse return;
+        view.scrollThumbTo(y -| ui.cell.snap(view.root.asElement().rect.y), drag.grab);
+        self.saveScroll(drag.toc, view);
+    }
+
+    fn capturedScroll(ctx: *anyopaque, input: windowDispatch.PointerInput) bool {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
+        self.dragScroll(input.y -| self.origin_y);
+        if (input.kind != .move) self.drag = null;
+        return true;
+    }
+
+    fn cancelScroll(ctx: *anyopaque) void {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
+        self.drag = null;
+    }
+
+    fn handleScrollMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) bool {
+        if (self.drag != null and (event.kind == .move or event.kind == .up)) {
+            self.dragScroll(event.y);
+            if (event.kind == .up) {
+                self.drag = null;
+                if (self.window) |window| window.releasePointer(self);
             }
-            if (event.x >= width -| 26 and event.x < width -| 18) {
-                self.showFilterMenu(.{ .x = event.x, .y = event.y, .opening_press = true });
-                return true;
-            }
-            self.focus = .search;
-            self.search_box.focused = true;
             return true;
         }
-        if (event.y == 1) return true;
-        const toc_width: usize = if (width >= 88) 24 else 0;
-        if (toc_width > 0 and event.x < toc_width and event.y >= 2) {
-            const index = event.y - 2;
-            if (index < self.toc.items.len) {
-                self.selected_toc = index;
-                try self.chooseCategory(index);
-                self.focus = .tree;
-                return true;
-            }
+        const toc = !self.show_defaults and event.x < self.tocWidth();
+        const view = self.scrollView(toc) orelse return false;
+        const rect = view.root.asElement().rect;
+        if (event.x < ui.cell.snap(rect.x) or event.x >= ui.cell.snap(rect.right()) or event.y < ui.cell.snap(rect.y) or event.y >= ui.cell.snap(rect.bottom())) return false;
+        if (event.kind == .wheel) {
+            _ = view.scrollBy(event.delta_y);
+            self.saveScroll(toc, view);
+            return true;
         }
-        const list_x = if (toc_width > 0) toc_width + 1 else 0;
-        if (event.x < list_x or event.y < 2) return false;
-        var line: usize = 0;
-        var index = self.scroll_row;
-        while (index < self.rows.items.len) : (index += 1) {
-            const row = self.rows.items[index];
-            if (event.y >= 2 + line and event.y < 2 + line + row.height) {
-                self.selected_row = index;
-                self.focus = .tree;
-                if (event.button == .right and row.kind == .setting) {
-                    self.showRowContextMenu(row.element.setting.?, .mouse(event));
-                    self.clampScroll();
+        if (!view.hasVerticalScrollbar() or event.x < ui.cell.snap(rect.x) + view.viewportWidth()) return false;
+        if (event.kind == .down and event.button == .left) {
+            const row = event.y - ui.cell.snap(rect.y);
+            const thumb = view.verticalThumbTop();
+            const grab = if (row >= thumb and row < thumb + view.thumb_height) row - thumb else view.thumb_height / 2;
+            self.drag = .{ .toc = toc, .grab = grab };
+            self.dragScroll(event.y);
+            if (self.window) |window| window.capturePointer(.{ .context = self, .dispatch = capturedScroll, .cancel = cancelScroll });
+        }
+        return true;
+    }
+
+    pub fn handleMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
+        const toc_width = self.tocWidth();
+        if (self.handleScrollMouse(event)) return true;
+        if (self.show_defaults) return false;
+        if (event.kind != .down) return false;
+        if (self.suggestion_visible and event.y >= 3 and event.y - 3 < self.suggestion_matches.items.len and event.x >= 1 and event.x < 1 + self.suggestionWidth()) {
+            self.suggestion_index = event.y - 3;
+            try self.applySuggestion();
+            return true;
+        }
+        if (event.y != 0) self.suggestion_visible = false;
+        if (self.list_widget != null) {
+            if (self.rowAt(event.y)) |hit| {
+                const row = self.rows.items[hit.index];
+                const widget = &self.list_widget.?;
+                if (hit.index == self.selected_row and self.isControlHit(row, hit.line, event.x) and hit.line - row.control_line == widget.selected) {
+                    if (widget.activeInput() != null) return true;
+                }
+            }
+            self.closeListWidget();
+        }
+        if (self.editing_row) |index| {
+            if (self.rowAt(event.y)) |hit| {
+                if (hit.index == index and self.isControlHit(self.rows.items[index], hit.line, event.x)) {
                     return true;
                 }
-                if (row.kind == .group) {
-                    try self.toggleGroup(row);
-                } else if (event.x >= width -| 26) {
-                    try self.beginEdit();
-                }
-                self.clampScroll();
-                return true;
             }
-            line += row.height;
-            if (2 + line >= height) break;
+            self.cancelEdit();
         }
-        return false;
+        const anchor = contextMenuHandler.Anchor{ .x = self.origin_x + event.x, .y = self.origin_y + event.y, .opening_press = true };
+        if (event.y == 0) {
+            if (event.x >= self.width -| 9) {
+                self.showFilterMenu(anchor);
+            } else {
+                self.focusPane();
+            }
+            return true;
+        }
+        if (event.y == 1) {
+            if (event.x >= 1 and event.x < 6) {
+                self.target = .user;
+            } else if (self.input.workspace) |workspace| {
+                if (event.x >= 8 and event.x < 18 and workspace.getWorkbenchState() != .EMPTY) {
+                    self.target = .workspace;
+                } else if (event.x >= 20 and workspace.getWorkbenchState() == .WORKSPACE) {
+                    try self.showFolderMenu(anchor);
+                    return true;
+                } else return false;
+            } else return false;
+            try self.rebuild();
+            return true;
+        }
+        if (event.y < self.bodyTop()) return false;
+        if (event.x < toc_width) {
+            const index = self.toc.scroll + event.y - self.bodyTop();
+            if (index >= self.toc.rows.items.len) return false;
+            const row = self.toc.rows.items[index];
+            if (row.collapsible and event.x < row.depth * 2 + 2) {
+                try self.toc.toggle(row);
+                try self.toc.refresh(self.tree.root.?);
+            }
+            try self.chooseCategory(index);
+            self.focus = .toc;
+            return true;
+        }
+        const hit = self.rowAt(event.y) orelse return false;
+        const row = self.rows.items[hit.index];
+        const was_selected = self.selected_row == hit.index and self.focus != .search;
+        self.selected_row = hit.index;
+        self.focus = .tree;
+        if (event.button == .right and row.kind == .setting) {
+            self.showRowContextMenu(row.element.setting.?, anchor);
+        } else if (self.settingLinkAt(row, hit.line, event.x)) |key| {
+            try self.revealSetting(key);
+        } else if (self.isControlHit(row, hit.line, event.x)) {
+            if (row.element.setting.?.value_type == .enum_value) return true;
+            if (row.items) |items| if (hit.line == row.control_line + items.count()) return true;
+            try self.beginEdit();
+            if (self.list_widget) |*widget| {
+                const item = hit.line - row.control_line;
+                widget.selected = item;
+                const width = self.width -| (self.listX() + 2);
+                if (was_selected and width > 16 and event.x >= self.width -| 9 and item < widget.items.count()) {
+                    try self.applyListAction(.remove);
+                } else {
+                    try widget.edit(item);
+                    self.revealListItem();
+                }
+            }
+        }
+        return true;
     }
 
-    fn toggleGroup(self: *SettingsEditor2, row: Row) !void {
-        const key = try self.allocator.dupe(u8, row.element.id);
-        if (self.collapsed.contains(row.element.id)) {
-            _ = self.collapsed.remove(row.element.id);
-            self.allocator.free(key);
-        } else {
-            try self.collapsed.put(key, {});
-        }
-        try self.rebuild();
-    }
-
-    fn cycleTarget(self: *SettingsEditor2) !void {
-        const host = self.input.workspace;
-        const has_workspace = if (host) |workspace| workspace.getWorkbenchState() != .EMPTY else false;
-        const folder = if (host) |workspace| if (workspace.getWorkspace().folders.items.len > 0) workspace.getWorkspace().folders.items[0].resource else null else null;
-        self.target = switch (self.target) {
-            .user => if (has_workspace) .workspace else .user,
-            .workspace => if (folder) |resource| .{ .folder = resource } else .user,
-            .folder => .user,
+    fn showFolderMenu(self: *SettingsEditor2, anchor: contextMenuHandler.Anchor) !void {
+        const service = self.input.context_menu orelse return;
+        const workspace = self.input.workspace orelse return;
+        const Action = struct {
+            pane: *SettingsEditor2,
+            index: usize,
+            pub fn run(action: *@This()) !void {
+                const folders = action.pane.input.workspace.?.getWorkspace().folders.items;
+                if (action.index >= folders.len) return;
+                action.pane.target = .{ .folder = folders[action.index].resource };
+                try action.pane.rebuild();
+            }
         };
-        try self.rebuild();
-    }
-
-    fn clearCollapsed(self: *SettingsEditor2) void {
-        var iterator = self.collapsed.keyIterator();
-        while (iterator.next()) |key| self.allocator.free(key.*);
-        self.collapsed.clearRetainingCapacity();
+        const menu = try contextMenuHandler.Menu.init(self.allocator, @as(u8, 0), struct {
+            fn run(_: *u8, _: []const u8) !void {}
+        }.run);
+        errdefer menu.deinit();
+        for (workspace.getWorkspace().folders.items, 0..) |folder, i|
+            try menu.addAction(folder.resource, folder.name, null, Action{ .pane = self, .index = i });
+        try service.showContextMenu(menu, anchor);
     }
 };
 
-fn addText(doc: *ui.Document, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style) !void {
+fn addText(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style) !void {
+    try addTextWithClass(parent, x, y, width, text, style, null);
+}
+
+fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style, class: ?settingsCss.Class) !void {
+    const doc = parent.document;
     const node = try doc.createElement(.div);
+    if (class) |id| try node.addClass(id);
     node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(x) },
@@ -1305,16 +1696,33 @@ fn addText(doc: *ui.Document, x: usize, y: usize, width: usize, text: []const u8
         .height = .{ .cells = 1 },
         .overflow = .hidden,
         .white_space = .pre,
+        .text_overflow = style.text_overflow,
         .color = style.color,
         .background = style.background,
         .bold = style.bold,
+        .italic = style.italic,
+        .underline = style.underline,
         .dim = style.dim,
     });
     if (text.len > 0) _ = try node.appendChild(try doc.createText(text));
-    if (doc.root) |root| _ = try root.appendChild(node);
+    _ = try parent.appendChild(node);
 }
 
-fn addBox(doc: *ui.Document, x: usize, y: usize, width: usize, height: usize, color: ui.Color) !void {
+fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const markdown.Span, fg: ui.Color, class: settingsCss.Class) !void {
+    const doc = parent.document;
+    var column: usize = 0;
+    for (spans) |span| {
+        if (column >= width) break;
+        const cells = doc.measureText(span.text);
+        var style = span.style;
+        style.color = style.color orelse fg;
+        try addTextWithClass(parent, x + column, y, @min(width - column, cells), span.text, style, class);
+        column += cells;
+    }
+}
+
+fn addBox(parent: *ui.Node, x: usize, y: usize, width: usize, height: usize, color: ui.Color) !void {
+    const doc = parent.document;
     const node = try doc.createElement(.div);
     node.setStyle(.{
         .position = .absolute,
@@ -1324,7 +1732,7 @@ fn addBox(doc: *ui.Document, x: usize, y: usize, width: usize, height: usize, co
         .height = .{ .cells = @floatFromInt(height) },
         .background = color,
     });
-    if (doc.root) |root| _ = try root.appendChild(node);
+    _ = try parent.appendChild(node);
 }
 
 const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");
@@ -1342,8 +1750,9 @@ pub fn descriptor(opening: *@import("../../../services/editor/browser/editorServ
 fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
     const opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening = @ptrCast(@alignCast(context));
     const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
-    const pane = try SettingsEditor2.init(opening.allocator, settings, opening.window_events);
+    const pane = try SettingsEditor2.init(opening.allocator, opening.io, settings, opening.window_events);
     errdefer pane.deinit();
+    if (opening.theme_palette) |palette| pane.setThemeColors(palette.*);
     var control = pane_mod.RegisteredPane.init(pane);
     control.focus = struct {
         fn focus(ctx: *anyopaque) void {
@@ -1360,5 +1769,5 @@ fn setInputOptions(context: *anyopaque, input: *EditorInput) void {
     const pane: *SettingsEditor2 = @ptrCast(@alignCast(context));
     const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl.?));
     pane.setOptions(settings.pending_query, settings.pending_target);
-    if (settings.show_defaults) pane.setDefaultSettings(settings.defaults);
+    if (settings.show_defaults or pane.show_defaults) pane.setDefaultSettings(if (settings.show_defaults) settings.defaults else null);
 }

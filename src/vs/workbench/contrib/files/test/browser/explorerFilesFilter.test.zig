@@ -49,8 +49,8 @@ test "FilesFilter: shows exclude exceptions and the folders leading to them" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": {
         \\    "node_modules": true,
@@ -110,11 +110,11 @@ test "FilesFilter: gitignored folders that lead to an exception are not ignored"
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
+    try tmp.dir.createDirPath(io, ".minecode");
     try tmp.dir.createDirPath(io, "build");
     try tmp.dir.createDirPath(io, "out");
     try writeFile(&tmp, io, ".gitignore", "build/\nout/\n");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": { "!build/keep.txt": true },
         \\  "explorer.excludeGitIgnore": true
@@ -157,8 +157,8 @@ test "FilesFilter: an open editor keeps excluded files and parents visible" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": { "dist": true },
         \\  "explorer.excludeGitIgnore": false
@@ -205,8 +205,8 @@ test "FilesFilter: configuration changes invalidate cached root filters" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": { "dist": true },
         \\  "explorer.excludeGitIgnore": false
@@ -228,7 +228,7 @@ test "FilesFilter: configuration changes invalidate cached root filters" {
     defer filter.deinit();
     try std.testing.expect(!filter.filter(dist, .visible));
 
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": { "dist": false },
         \\  "explorer.excludeGitIgnore": false
@@ -245,8 +245,8 @@ test "FilesFilter: files.exclude sibling clauses use the resolved siblings" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  "files.exclude": {
         \\    "*.js": { "when": "$(basename).ts" },

@@ -2,6 +2,8 @@ comptime {
     _ = @import("ansi.zig");
     _ = @import("bench_baseline.zig");
     _ = @import("box.zig");
+    _ = @import("button.zig");
+    _ = @import("checkbox.zig");
     _ = @import("cell.zig");
     _ = @import("cell_border.zig");
     _ = @import("contextmenu.zig");

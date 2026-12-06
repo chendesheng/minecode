@@ -175,6 +175,7 @@ pub const Workbench = struct {
         const side: Class = if (self.layout_api.getSideBarPosition() == .left) .left else .right;
         const panel_side = Layout.panelPositionClass(self.layout_api.getPanelPosition());
         inline for (.{
+            .{ .titlebar, "banner", &[_]Class{.titlebar} },
             .{ .activitybar, "none", &[_]Class{ .activitybar, side } },
             .{ .sidebar, "none", &[_]Class{ .sidebar, side } },
             .{ .editor, "main", &[_]Class{.editor} },

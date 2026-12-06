@@ -4091,7 +4091,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 // rediscover and replace the very IDs being reported by the
                 // running process, leaving real results marked skipped. Use
                 // an existing settings file and the explicit Refresh action.
-                .{ .path = ".vscode/settings.json", .contents = "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n" },
+                .{ .path = ".minecode/settings.json", .contents = "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n" },
             }, verifyPythonPytest, &.{}, preparePythonPytestWorkspace);
         }
 
@@ -5599,6 +5599,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const tasks_path = try std.fs.path.join(scratch, &.{ wb.workspaceFolderPath().?, ".vscode", "tasks.json" });
             const tasks = try std.Io.Dir.cwd().readFileAlloc(io, tasks_path, scratch, .limited(64 * 1024));
             try std.testing.expect(std.mem.indexOf(u8, tasks, "dotnet") != null and std.mem.indexOf(u8, tasks, "build") != null);
+            // The third-party C# extension generates VS Code assets. Install its
+            // generated task in this test workspace's Minecode task configuration.
+            const task_config = @import("../../services/configuration/common/configuration.zig");
+            const minecode_tasks = try task_config.folderConfigPath(scratch, wb.workspaceFolderPath().?, "tasks.json");
+            try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(minecode_tasks).?);
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = minecode_tasks, .data = tasks });
             try std.testing.expectEqual(@as(i32, 0), try runCSharpBuildTask(host, wb));
             // Verify the generated task's actual $msCompile problem matcher
             // independently of Roslyn's editor diagnostics.

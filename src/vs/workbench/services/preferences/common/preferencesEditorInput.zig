@@ -29,7 +29,7 @@ pub const SettingsEditor2Input = struct {
     editor_service: editor_service.IEditorService,
     /// Editable user settings file (the last profile path), used by the
     /// "Edit in JSON" fallback for complex setting values.
-    settings_path: ?[]const u8 = null,
+    settings_paths: ?*const []const []const u8 = null,
     clipboard: ?clipboard.IClipboardService = null,
     context_menu: ?context_menu.IContextMenuService = null,
     /// Read-only default settings view (`workbench.action.openDefaultSettings`).
@@ -69,6 +69,11 @@ pub const SettingsEditor2Input = struct {
 
     pub fn interface(self: *SettingsEditor2Input) EditorInput {
         return self.base;
+    }
+
+    pub fn settingsPath(self: *const SettingsEditor2Input) ?[]const u8 {
+        const paths = (self.settings_paths orelse return null).*;
+        return if (paths.len > 0) paths[paths.len - 1] else null;
     }
 
     pub fn setOptions(self: *SettingsEditor2Input, query: ?[]const u8, target: preferences.SettingsTarget) !void {

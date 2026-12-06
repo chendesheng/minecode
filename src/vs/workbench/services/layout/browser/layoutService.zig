@@ -207,7 +207,7 @@ pub const LayoutSettingsValues = struct {
     /// Reads the layout settings for `resource` (the workspace folder).
     ///
     /// Terminal adaptation: the port's configuration service only resolves the
-    /// folder-level `.vscode/settings.json` layer for a resource inside the
+    /// folder-level `.minecode/settings.json` layer for a resource inside the
     /// folder, so the workbench passes its workspace root; upstream
     /// `getValue(key)` resolves the window-level setting without a resource.
     pub fn load(configuration_service: ?*ConfigurationService, resource: ?[]const u8) LayoutSettingsValues {

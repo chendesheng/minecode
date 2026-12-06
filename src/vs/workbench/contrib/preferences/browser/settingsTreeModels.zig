@@ -11,6 +11,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const preferences = @import("../../../services/preferences/common/preferences.zig");
+const search = @import("preferencesSearch.zig");
+const SearchMatches = std.StringHashMapUnmanaged(search.SettingMatch);
+const wordifyKey = @import("../common/preferences.zig").wordifyKey;
 const preferencesModels = @import("../../../services/preferences/common/preferencesModels.zig");
 const settingsLayout = @import("./settingsLayout.zig");
 
@@ -29,7 +32,6 @@ pub const ISettingsEditorViewState = struct {
     feature_filters: []const []const u8 = &.{},
     id_filters: []const []const u8 = &.{},
     language_filter: ?[]const u8 = null,
-    category_filter: ?[]const u8 = null,
 };
 
 pub const Kind = enum { group, setting };
@@ -66,7 +68,8 @@ pub const ResolvedTOC = struct {
 };
 
 pub const InspectResult = struct {
-    inspected: configuration.InspectValue = .{},
+    display_value: ?*const Value = null,
+    default_value: ?*const Value = null,
     is_configured: bool = false,
     overridden_scope_list: []const ConfigurationTarget = &.{},
     overridden_languages: []const []const u8 = &.{},
@@ -80,7 +83,7 @@ pub fn inspectSetting(
     target: SettingsTarget,
     language_filter: ?[]const u8,
     configuration_service: configuration.IConfigurationService,
-) InspectResult {
+) !InspectResult {
     const overrides: configuration.Overrides = .{
         .override_identifier = language_filter,
         .resource = switch (target) {
@@ -89,29 +92,33 @@ pub fn inspectSetting(
         },
     };
     const inspected = configuration_service.inspect(key, overrides);
-    const scope = switch (target) {
-        .user => inspected.user_inspect,
-        .workspace => inspected.workspace_inspect,
-        .folder => inspected.workspace_folder_inspect,
-    };
+    const scope = targetScope(inspected, target);
+    const configured_value = if (language_filter != null) scope.override_value else scope.value;
     var overridden = std.array_list.Managed(ConfigurationTarget).init(allocator);
     const tag = std.meta.activeTag(target);
-    if (inspected.user_inspect.value != null and tag != .user) overridden.append(.USER_LOCAL) catch {};
-    if (inspected.workspace_inspect.value != null and tag != .workspace) overridden.append(.WORKSPACE) catch {};
-    if (inspected.workspace_folder_inspect.value != null and tag != .folder) overridden.append(.WORKSPACE_FOLDER) catch {};
+    if (inspected.user_inspect.value != null and (tag != .user or language_filter != null)) try overridden.append(.USER_LOCAL);
+    if (inspected.workspace_inspect.value != null and (tag != .workspace or language_filter != null)) try overridden.append(.WORKSPACE);
+    if (inspected.workspace_folder_inspect.value != null and tag != .folder) try overridden.append(.WORKSPACE_FOLDER);
 
     var languages: std.ArrayList([]const u8) = .empty;
     for (inspected.user_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| languages.append(allocator, identifier) catch {};
+        for (override.identifiers) |identifier| {
+            if (tag == .user and std.mem.eql(u8, language_filter orelse "", identifier)) continue;
+            try languages.append(allocator, try allocator.dupe(u8, identifier));
+        }
     }
     for (inspected.workspace_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| languages.append(allocator, identifier) catch {};
+        for (override.identifiers) |identifier| {
+            if (tag == .workspace and std.mem.eql(u8, language_filter orelse "", identifier)) continue;
+            try languages.append(allocator, try allocator.dupe(u8, identifier));
+        }
     }
     return .{
-        .inspected = scope,
-        .is_configured = scope.value != null,
-        .overridden_scope_list = overridden.toOwnedSlice() catch &.{},
-        .overridden_languages = languages.toOwnedSlice(allocator) catch &.{},
+        .display_value = configured_value orelse inspected.default_inspect.override_value orelse inspected.default_inspect.value,
+        .default_value = inspected.default_inspect.override_value orelse inspected.default_inspect.value,
+        .is_configured = configured_value != null,
+        .overridden_scope_list = try overridden.toOwnedSlice(),
+        .overridden_languages = try languages.toOwnedSlice(allocator),
     };
 }
 
@@ -121,6 +128,7 @@ pub const SettingsTreeModel = struct {
     configuration_service: configuration.IConfigurationService,
     view_state: ISettingsEditorViewState = .{},
     root: ?*SettingsTreeElement = null,
+    search_root: ?*SettingsTreeElement = null,
     elements_by_key: std.StringHashMap(*SettingsTreeElement),
 
     pub fn init(allocator: Allocator, configuration_service: configuration.IConfigurationService) !*SettingsTreeModel {
@@ -141,26 +149,67 @@ pub const SettingsTreeModel = struct {
         self.allocator.destroy(self);
     }
 
-    /// Rebuilds the element tree from the catalog groups and the current view
-    /// state (target, category and language). Search results use
-    /// `updateFromToc` with a search-specific resolved tree instead.
-    pub fn updateFromGroups(self: *SettingsTreeModel, groups: []const ISettingsGroup) !void {
+    /// Build the TOC from catalog groups, independently of category selection.
+    /// Search has its own flat root, including keys absent from the layout.
+    pub fn updateFromGroups(self: *SettingsTreeModel, groups: []const ISettingsGroup, query: []const u8) !void {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
-        const resolved = try resolveSettingsTree(scratch.allocator(), settingsLayout.tocData, groups, .{
-            .category = self.view_state.category_filter,
-        });
-        try self.updateFromToc(resolved);
+        const arena = scratch.allocator();
+        const resolved = try resolveSettingsTree(arena, settingsLayout.tocData, groups);
+        var catalog = std.StringArrayHashMapUnmanaged(*const ISetting).empty;
+        for (groups) |group| {
+            for (group.sections) |section| {
+                for (section.settings) |*setting| try catalog.put(arena, setting.key, setting);
+            }
+        }
+        var children: std.ArrayList(*ResolvedTOC) = .empty;
+        var common_settings: std.ArrayList(*const ISetting) = .empty;
+        for (settingsLayout.COMMONLY_USED_SETTINGS) |key| {
+            if (catalog.get(key)) |setting| try common_settings.append(arena, setting);
+        }
+        if (common_settings.items.len > 0) {
+            const common = try arena.create(ResolvedTOC);
+            common.* = .{ .id = "commonlyUsed", .label = "Commonly Used", .settings = common_settings.items };
+            try children.append(arena, common);
+        }
+        try children.appendSlice(arena, resolved.children);
+        if (try extensionTree(arena, groups)) |extensions| try children.append(arena, extensions);
+        resolved.children = children.items;
+        var matches: SearchMatches = .empty;
+        const filter: ?*const SearchMatches = if (query.len > 0) blk: {
+            var matcher = try search.SettingMatches.init(arena, query);
+            defer matcher.deinit(arena);
+            for (catalog.values()) |setting| {
+                if (matcher.match(setting)) |match| try matches.put(arena, setting.key, match);
+            }
+            break :blk &matches;
+        } else null;
+        try self.updateFromToc(resolved, filter);
+        if (self.view_state.query) |raw_query| if (raw_query.len != 0) {
+            var ordered = std.StringArrayHashMapUnmanaged(*const ISetting).empty;
+            try collectSettings(arena, resolved, &ordered);
+            for (catalog.values()) |setting| try ordered.put(arena, setting.key, setting);
+            const storage = self.arena.allocator();
+            const root = try storage.create(SettingsTreeElement);
+            root.* = .{ .kind = .group, .id = "searchResultModel", .label = "" };
+            const flat: ResolvedTOC = .{ .id = root.id, .label = "", .settings = ordered.values() };
+            root.children = try self.buildChildren(storage, &flat, root, 1, filter);
+            if (filter) |scores| std.mem.sort(*SettingsTreeElement, root.children, scores, searchResultBefore);
+            root.count = root.children.len;
+            self.search_root = root;
+        };
     }
 
-    pub fn updateFromToc(self: *SettingsTreeModel, resolved: *ResolvedTOC) !void {
+    fn updateFromToc(self: *SettingsTreeModel, resolved: *ResolvedTOC, filter: ?*const SearchMatches) !void {
+        self.root = null;
+        self.search_root = null;
         _ = self.arena.reset(.free_all);
         self.elements_by_key.clearRetainingCapacity();
         const arena = self.arena.allocator();
         const root = try arena.create(SettingsTreeElement);
         root.* = .{ .id = try arena.dupe(u8, resolved.id), .label = try arena.dupe(u8, resolved.label), .kind = .group, .level = 0 };
-        root.children = try self.buildChildren(arena, resolved, root, 1);
-        root.count = root.children.len;
+        root.children = try self.buildChildren(arena, resolved, root, 1, filter);
+        root.count = elementCount(root.children);
         if (root.children.len > 0) root.children[0].is_first_group = true;
         self.root = root;
     }
@@ -171,14 +220,15 @@ pub const SettingsTreeModel = struct {
         resolved: *const ResolvedTOC,
         parent: *SettingsTreeElement,
         level: usize,
+        filter: ?*const SearchMatches,
     ) ![]*SettingsTreeElement {
         var children = std.array_list.Managed(*SettingsTreeElement).init(arena);
         for (resolved.settings) |setting| {
+            if (filter) |matches| if (!matches.contains(setting.key)) continue;
             const element = try self.createSettingElement(arena, setting, parent, level);
             if (element) |created| try children.append(created);
         }
         for (resolved.children) |child| {
-            if (allChildrenEmpty(child)) continue;
             const group = try arena.create(SettingsTreeElement);
             group.* = .{
                 .id = try arena.dupe(u8, child.id),
@@ -187,9 +237,9 @@ pub const SettingsTreeModel = struct {
                 .level = level,
                 .parent = parent,
             };
-            group.children = try self.buildChildren(arena, child, group, level + 1);
-            group.count = countSettings(child);
-            try children.append(group);
+            group.children = try self.buildChildren(arena, child, group, level + 1, filter);
+            group.count = elementCount(group.children);
+            if (group.count > 0) try children.append(group);
         }
         return children.toOwnedSlice();
     }
@@ -208,18 +258,19 @@ pub const SettingsTreeModel = struct {
         if (!matchesAnyId(setting, self.view_state.id_filters)) return null;
         if (!matchesAllLanguages(setting, self.view_state.language_filter)) return null;
 
-        const inspected = inspectSetting(arena, setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
+        const inspected = try inspectSetting(arena, setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
+        if (setting.deprecation_message != null and setting.deprecation_message.?.len > 0 and !setting.deprecation_message_show_in_settings and !inspected.is_configured) return null;
         const element = try arena.create(SettingsTreeElement);
         const stored_key = try arena.dupe(u8, setting.key);
         element.* = .{
             .id = stored_key,
-            .label = setting.key,
+            .label = try displayTitle(arena, setting, parent.id),
             .kind = .setting,
             .level = level,
             .parent = parent,
             .setting = setting,
-            .value = inspected.inspected.value orelse setting.value,
-            .default_value = self.defaultValue(setting.key),
+            .value = try ownValue(arena, inspected.display_value) orelse setting.value,
+            .default_value = try ownValue(arena, inspected.default_value),
             .is_configured = inspected.is_configured,
             .overridden_scope_list = inspected.overridden_scope_list,
             .overridden_languages = inspected.overridden_languages,
@@ -231,51 +282,190 @@ pub const SettingsTreeModel = struct {
         return element;
     }
 
-    fn defaultValue(self: *SettingsTreeModel, key: []const u8) ?*const Value {
-        const inspected = self.configuration_service.inspect(key, .{});
-        return inspected.default_inspect.value;
+    // Configuration reload replaces the inspected JSON storage independently
+    // of the visible tree. Keep values alive until these elements are rebuilt.
+    fn ownValue(arena: Allocator, borrowed: ?*const Value) !?*const Value {
+        const value = borrowed orelse return null;
+        const copy = try arena.create(Value);
+        copy.* = try configuration.cloneValue(arena, value.*);
+        return copy;
     }
 
     pub fn getElementsByName(self: *SettingsTreeModel, key: []const u8) ?*SettingsTreeElement {
         return self.elements_by_key.get(key);
     }
 
-    pub fn reinspectSettings(self: *SettingsTreeModel) void {
+    pub fn reinspectSettings(self: *SettingsTreeModel) !void {
         var iterator = self.elements_by_key.valueIterator();
         while (iterator.next()) |element_ptr| {
             const element = element_ptr.*;
             const setting = element.setting orelse continue;
-            const inspected = inspectSetting(self.arena.allocator(), setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
+            const inspected = try inspectSetting(self.arena.allocator(), setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
             element.is_configured = inspected.is_configured;
-            element.value = inspected.inspected.value orelse setting.value;
+            element.value = try ownValue(self.arena.allocator(), inspected.display_value) orelse setting.value;
+            element.default_value = try ownValue(self.arena.allocator(), inspected.default_value);
+            element.overridden_languages = inspected.overridden_languages;
             element.overridden_scope_list = inspected.overridden_scope_list;
         }
     }
 };
 
-fn startsWithCategory(category: []const u8, id: []const u8) bool {
-    return category.len > id.len and std.mem.startsWith(u8, category, id) and category[id.len] == '/';
+// Stable TOC order breaks ties, as in SearchResultModel.sortResults.
+fn searchResultBefore(matches: *const SearchMatches, left: *SettingsTreeElement, right: *SettingsTreeElement) bool {
+    const a = matches.get(left.id).?;
+    const b = matches.get(right.id).?;
+    if (a.match_type != b.match_type) return a.match_type > b.match_type;
+    const words = preferences.SettingMatchType.non_contiguous_words_in_settings_label | preferences.SettingMatchType.contiguous_words_in_settings_label;
+    return (a.match_type & words) != 0 and a.key_match_score > b.key_match_score;
 }
 
-fn countSettings(node: *const ResolvedTOC) usize {
-    var count = node.settings.len;
-    for (node.children) |child| count += countSettings(child);
+fn collectSettings(arena: Allocator, node: *const ResolvedTOC, ordered: *std.StringArrayHashMapUnmanaged(*const ISetting)) !void {
+    for (node.settings) |setting| try ordered.put(arena, setting.key, setting);
+    for (node.children) |child| try collectSettings(arena, child, ordered);
+}
+
+/// Upstream createTocTreeForExtensionSettings: flatten single-category
+/// extensions, retain ordered subcategories and sort extensions by label.
+fn extensionTree(arena: Allocator, groups: []const ISettingsGroup) !?*ResolvedTOC {
+    var extensions = std.StringArrayHashMapUnmanaged(*ResolvedTOC).empty;
+    for (groups) |group| {
+        const info = group.extension_info orelse continue;
+        const slot = try extensions.getOrPut(arena, info.id);
+        if (!slot.found_existing) {
+            slot.value_ptr.* = try arena.create(ResolvedTOC);
+            slot.value_ptr.*.* = .{ .id = info.id, .label = info.display_name orelse info.id };
+        }
+        const parent = slot.value_ptr.*;
+        const child = try arena.create(ResolvedTOC);
+        var flat: std.ArrayList(*const ISetting) = .empty;
+        for (group.sections) |section| {
+            for (section.settings) |*setting| try flat.append(arena, setting);
+        }
+        sortSettings(flat.items);
+        child.* = .{
+            .id = if (group.id.len != 0 and !std.mem.eql(u8, group.id, info.id)) group.id else group.title,
+            .label = group.title,
+            .order = group.order,
+            .settings = flat.items,
+        };
+        parent.children = try std.mem.concat(arena, *ResolvedTOC, &.{ parent.children, &.{child} });
+    }
+    if (extensions.count() == 0) return null;
+    for (extensions.values()) |ext| {
+        if (ext.children.len == 1) {
+            ext.label = ext.children[0].label;
+            ext.settings = ext.children[0].settings;
+            ext.children = &.{};
+        } else {
+            std.mem.sort(*ResolvedTOC, ext.children, {}, struct {
+                fn less(_: void, a: *ResolvedTOC, b: *ResolvedTOC) bool {
+                    return (a.order orelse std.math.maxInt(i64)) < (b.order orelse std.math.maxInt(i64));
+                }
+            }.less);
+            for (ext.children, 0..) |child, i| {
+                if (std.mem.eql(u8, child.label, ext.label)) {
+                    ext.settings = child.settings;
+                    ext.children = try std.mem.concat(arena, *ResolvedTOC, &.{ ext.children[0..i], ext.children[i + 1 ..] });
+                    break;
+                }
+            }
+        }
+    }
+    const sorted = extensions.values();
+    std.mem.sort(*ResolvedTOC, sorted, {}, struct {
+        fn less(_: void, a: *ResolvedTOC, b: *ResolvedTOC) bool {
+            return std.ascii.lessThanIgnoreCase(a.label, b.label);
+        }
+    }.less);
+    const root = try arena.create(ResolvedTOC);
+    root.* = .{ .id = "extensions", .label = "Extensions", .children = sorted };
+    return root;
+}
+
+pub fn settingKeyToDisplayFormat(allocator: std.mem.Allocator, key: []const u8, group_id: []const u8, language_tag: bool) !struct { category: []const u8, label: []const u8 } {
+    const dot = std.mem.lastIndexOfScalar(u8, key, '.');
+    const final_key = if (dot) |n| key[n + 1 ..] else key;
+    var label: ?[]const u8 = null;
+    if (language_tag) {
+        const tags = std.mem.trim(u8, final_key, "[]");
+        const plain = try std.mem.replaceOwned(u8, allocator, tags, "][", ", ");
+        defer allocator.free(plain);
+        return .{ .category = "", .label = try std.fmt.allocPrint(allocator, "[] {s}", .{plain}) };
+    }
+    const overrides = .{
+        .{ "chat.agent.sandbox.network.allowNetwork", "Allow Outbound Connections" },
+        .{ "chat.agent.sandbox.allowUnsandboxedCommands", "Allow Sandbox Bypass" },
+        .{ "chat.agent.sandbox.mcpServers", "Sandbox MCP Servers" },
+        .{ "chat.agent.sandbox.lspServers", "Sandbox LSP Servers" },
+        .{ "chat.agent.sandbox.credentials.authenticategit", "Authenticate git" },
+        .{ "chat.agent.sandbox.credentials.authenticategh", "Authenticate gh" },
+        .{ "chat.agent.sandbox.credentials.envVars", "Masked environment variables" },
+        .{ "chat.agent.sandbox.fileSystem.userConfiguredPaths", "User-Configured Paths" },
+    };
+    inline for (overrides) |item| {
+        if (std.mem.eql(u8, key, item[0])) label = item[1];
+    }
+    const group = try allocator.dupe(u8, group_id);
+    defer allocator.free(group);
+    std.mem.replaceScalar(u8, group, '/', '.');
+    var category = key[0 .. dot orelse 0];
+    var parts: []const u8 = group;
+    if (!std.ascii.endsWithIgnoreCase(category, "insiders") and std.ascii.endsWithIgnoreCase(parts, "insiders")) {
+        parts = std.mem.trimEnd(u8, parts[0 .. parts.len - "insiders".len], "-");
+    }
+    const normalized = try allocator.dupe(u8, parts);
+    defer allocator.free(normalized);
+    var used: usize = 0;
+    var it = std.mem.splitScalar(u8, parts, '.');
+    while (it.next()) |part| {
+        if (used != 0) {
+            normalized[used] = '.';
+            used += 1;
+        }
+        const start = used;
+        for (part) |c| {
+            if (c != '-') {
+                normalized[used] = c;
+                used += 1;
+            }
+        }
+        if (!std.ascii.eqlIgnoreCase(normalized[start..used], category)) {
+            @memcpy(normalized[start..][0..part.len], part);
+            used = start + part.len;
+        }
+    }
+    const group_parts = normalized[0..used];
+    for ([_]bool{ true, false }) |forward| {
+        var prefix = group_parts;
+        while (prefix.len > 0) {
+            if (std.ascii.startsWithIgnoreCase(category, prefix) and (category.len == prefix.len or category[prefix.len] == '.')) {
+                category = category[@min(category.len, prefix.len + 1)..];
+                break;
+            }
+            if (forward) {
+                prefix = prefix[0 .. std.mem.lastIndexOfScalar(u8, prefix, '.') orelse break];
+            } else {
+                prefix = prefix[(std.mem.indexOfScalar(u8, prefix, '.') orelse break) + 1 ..];
+            }
+        }
+        if (category.len != (dot orelse 0)) break;
+    }
+    const display_category = try wordifyKey(allocator, category);
+    errdefer allocator.free(display_category);
+    return .{ .category = display_category, .label = if (label) |override| try allocator.dupe(u8, override) else try wordifyKey(allocator, final_key) };
+}
+
+fn displayTitle(arena: Allocator, setting: *const ISetting, group_id: []const u8) ![]const u8 {
+    const parts = try settingKeyToDisplayFormat(arena, setting.key, group_id, setting.is_language_tag_setting);
+    if (parts.category.len == 0) return parts.label;
+    return std.fmt.allocPrint(arena, "{s}: {s}", .{ parts.category, parts.label });
+}
+
+fn elementCount(children: []const *SettingsTreeElement) usize {
+    var count: usize = 0;
+    for (children) |child| count += if (child.kind == .setting) 1 else child.count;
     return count;
 }
-
-fn allChildrenEmpty(node: *const ResolvedTOC) bool {
-    if (node.settings.len > 0) return false;
-    for (node.children) |child| {
-        if (!allChildrenEmpty(child)) return false;
-    }
-    return true;
-}
-
-pub const ResolveOptions = struct {
-    /// Only resolve the TOC branch with this id (the selected category).
-    category: ?[]const u8 = null,
-    language_filter: ?[]const u8 = null,
-};
 
 /// Upstream `resolveSettingsTree`/`_resolveSettingsTree`. Children consume
 /// their matching settings first; a parent then receives the remaining
@@ -285,10 +475,10 @@ pub fn resolveSettingsTree(
     arena: Allocator,
     toc: settingsLayout.TOCEntry([]const u8),
     groups: []const ISettingsGroup,
-    options: ResolveOptions,
 ) !*ResolvedTOC {
     var all = std.array_list.Managed(*const ISetting).init(arena);
     for (groups) |group| {
+        if (group.extension_info != null) continue;
         for (group.sections) |section| {
             for (section.settings, 0..) |_, index| {
                 try all.append(&section.settings[index]);
@@ -296,7 +486,7 @@ pub fn resolveSettingsTree(
         }
     }
     var used = std.StringHashMap(void).init(arena);
-    return (try resolveNode(arena, toc, all.items, &used, options)) orelse blk: {
+    return (try resolveNode(arena, toc, all.items, &used)) orelse blk: {
         const empty = try arena.create(ResolvedTOC);
         empty.* = .{ .id = "root", .label = "root" };
         break :blk empty;
@@ -308,20 +498,11 @@ fn resolveNode(
     toc: settingsLayout.TOCEntry([]const u8),
     all: []*const ISetting,
     used: *std.StringHashMap(void),
-    options: ResolveOptions,
 ) !?*ResolvedTOC {
     if (toc.hide) return null;
-    if (options.category) |category| {
-        if (!std.mem.eql(u8, toc.id, "root") and
-            !std.mem.eql(u8, toc.id, category) and
-            !startsWithCategory(category, toc.id))
-        {
-            return null;
-        }
-    }
     var children = std.array_list.Managed(*ResolvedTOC).init(arena);
     for (toc.children) |child| {
-        if (try resolveNode(arena, child, all, used, options)) |resolved| {
+        if (try resolveNode(arena, child, all, used)) |resolved| {
             try children.append(resolved);
         }
     }
@@ -439,20 +620,26 @@ fn isConfiguredForTarget(
             else => null,
         },
     });
+    const scope = targetScope(inspected, target);
+    return if (language_filter != null) scope.override_value != null else scope.value != null;
+}
+
+fn targetScope(inspected: configuration.ConfigurationValue, target: SettingsTarget) configuration.InspectValue {
     return switch (target) {
-        .user => inspected.user_inspect.value != null,
-        .workspace => inspected.workspace_inspect.value != null,
-        .folder => inspected.workspace_folder_inspect.value != null,
+        .user => inspected.user_inspect,
+        .workspace => inspected.workspace_inspect,
+        .folder => inspected.workspace_folder_inspect,
     };
 }
 
 pub fn matchesScope(setting: *const ISetting, target: SettingsTarget) bool {
-    const scope = setting.scope orelse .WINDOW;
+    const scope = setting.scope orelse return true;
     return switch (target) {
         .user => true,
         .workspace, .folder => switch (scope) {
-            .APPLICATION, .MACHINE, .APPLICATION_MACHINE => false,
-            else => true,
+            .WINDOW => target == .workspace,
+            .RESOURCE, .LANGUAGE_OVERRIDABLE, .MACHINE_OVERRIDABLE => true,
+            else => false,
         },
     };
 }
@@ -588,7 +775,7 @@ test "settingsTreeModels: resolve children first and parent gets the rest" {
         .title = "Text Editor",
         .sections = &.{.{ .settings = &.{ setting_a, setting_b, setting_c } }},
     }};
-    const resolved = try resolveSettingsTree(arena.allocator(), settingsLayout.tocData, &groups, .{});
+    const resolved = try resolveSettingsTree(arena.allocator(), settingsLayout.tocData, &groups);
     try std.testing.expect(resolved.children.len > 0);
     var found_editor = false;
     for (resolved.children) |child| {
@@ -618,4 +805,23 @@ test "settingsTreeModels: wildcard setting patterns are case-insensitive" {
     try std.testing.expect(settingMatches("editor.*suggest*", "editor.quickSuggestions"));
     try std.testing.expect(!settingMatches("files.*", "editor.fontSize"));
     try std.testing.expect(settingMatches("EDITOR.FONT*", "editor.fontSize"));
+}
+
+test "Settings display format uses group paths, acronyms and known terms" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][4][]const u8{
+        .{ "foo.bar.etc", "foo/bar", "", "Etc" },
+        .{ "foo.bar.etc", "something/foo", "Bar", "Etc" },
+        .{ "fooBar.etcSomething", "foo", "Foo Bar", "Etc Something" },
+        .{ "foo.1Leading.number", "", "Foo › 1 Leading", "Number" },
+        .{ "powershell.somePowerShellSetting", "", "PowerShell", "Some PowerShell Setting" },
+        .{ "css.someCssSetting", "", "CSS", "Some CSS Setting" },
+        .{ "ocaml.server.extendedHover", "", "OCaml › Server", "Extended Hover" },
+        .{ "chat.agent.sandbox.credentials.authenticategit", "chat.agent.sandbox.credentials", "", "Authenticate git" },
+    }) |example| {
+        const display = try settingKeyToDisplayFormat(arena.allocator(), example[0], example[1], false);
+        try std.testing.expectEqualStrings(example[2], display.category);
+        try std.testing.expectEqualStrings(example[3], display.label);
+    }
 }

@@ -510,6 +510,7 @@ pub const Layout = struct {
             if (!visible) self.workbench_grid.onSashEnd();
         }
         const rects = geometry.workbenchGridLayout();
+        self.layoutPart(.titlebar, geometry.titlebarRect());
         self.layout(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
         if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
     }
@@ -1216,6 +1217,15 @@ pub const TerminalGeometry = struct {
         return self.layout.workbenchRows(self.rows);
     }
 
+    pub fn titlebarRect(self: *const TerminalGeometry) ui.Rect {
+        if (!self.layout.isVisible(.titlebar) or self.layout.isZenModeActive() or self.workbenchRows() < 2) return .{};
+        return .{ .w = @floatFromInt(self.cols), .h = 1 };
+    }
+
+    fn contentHeight(self: *const TerminalGeometry) usize {
+        return self.workbenchRows() - ui.cell.snap(self.titlebarRect().h);
+    }
+
     /// The panel is visible with an active container. `hideIfEmpty`
     /// containers hide their title (not the panel) while they are empty; the
     /// panel itself stays open until the workbench closes it.
@@ -1237,11 +1247,11 @@ pub const TerminalGeometry = struct {
 
     pub fn panelHeight(self: *const TerminalGeometry) usize {
         if (!self.panelShown()) return 0;
-        return if (isHorizontal(self.layout.getPanelPosition())) self.panelPrimarySize() else self.workbenchRows();
+        return if (isHorizontal(self.layout.getPanelPosition())) self.panelPrimarySize() else self.contentHeight();
     }
 
     pub fn panelHeightLimits(self: *const TerminalGeometry) WorkbenchGrid.Limits {
-        const available = self.workbenchRows();
+        const available = self.contentHeight();
         if (self.layout.isPanelMaximized()) return .{ .minimum = available, .maximum = available };
         const editor_minimum = @min(editor_part_mod.min_pane_height, @max(available -| self.panel_part.minimum_height, 1));
         const maximum = @min(self.panel_part.maximum_height, available -| editor_minimum);
@@ -1251,7 +1261,7 @@ pub const TerminalGeometry = struct {
     pub fn panelWidthLimits(self: *const TerminalGeometry) WorkbenchGrid.Limits {
         const available = self.cols -| self.activityBarWidth() -| (if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0);
         if (self.layout.isPanelMaximized()) return .{ .minimum = available, .maximum = available };
-        const editor_minimum = @min(self.part.minimumWidth(self.workbenchRows()), @max(available -| self.panel_part.minimum_width, 1));
+        const editor_minimum = @min(self.part.minimumWidth(self.contentHeight()), @max(available -| self.panel_part.minimum_width, 1));
         const maximum = available -| editor_minimum;
         return .{ .minimum = @min(self.panel_part.minimum_width, maximum), .maximum = maximum };
     }
@@ -1267,8 +1277,9 @@ pub const TerminalGeometry = struct {
 
     pub fn workbenchGridLayout(self: *const TerminalGeometry) WorkbenchGrid.Rects {
         return WorkbenchGrid.layout(.{
+            .y = self.titlebarRect().h,
             .w = @floatFromInt(self.cols),
-            .h = @floatFromInt(self.workbenchRows()),
+            .h = @floatFromInt(self.contentHeight()),
         }, self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
     }
 
@@ -1309,7 +1320,7 @@ pub const TerminalGeometry = struct {
     pub fn editorColumnMinimum(self: *const TerminalGeometry) usize {
         const available = self.cols -| self.activityBarWidth() -| self.sidebarMinimum();
         const horizontal = isHorizontal(self.layout.getPanelPosition());
-        const editor = if (!self.layout.isVisible(.editor)) 0 else if (self.part.maximized_group != null) editor_part_mod.min_pane_width else self.part.minimumWidth(self.workbenchRows() -| (if (horizontal) self.panelHeight() else 0));
+        const editor = if (!self.layout.isVisible(.editor)) 0 else if (self.part.maximized_group != null) editor_part_mod.min_pane_width else self.part.minimumWidth(self.contentHeight() -| (if (horizontal) self.panelHeight() else 0));
         const panel = if (self.panelShown()) self.panel_part.minimum_width else 0;
         return @min(available, if (horizontal) @max(editor, panel) else editor +| panel);
     }
