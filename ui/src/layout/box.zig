@@ -724,7 +724,7 @@ fn elementImage(node: *dom.Node, element: *const dom.Element) ?ResolvedImage {
         if (!image.valid()) return null;
         return .{ .image = image };
     }
-    const key = element.image_key orelse return null;
+    const key = element.imageKey() orelse return null;
     const loaded = node.document.images.entryForKey(key) orelse return null;
     const cells = node.document.images.intrinsicCells(loaded) orelse return null;
     return .{

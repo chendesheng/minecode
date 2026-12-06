@@ -85,7 +85,13 @@ const CheckboxState = struct {
 };
 
 pub const Element = struct {
-    checkbox: ?*CheckboxState = null,
+    /// Only checkbox inputs and images with a source need this arena-owned data.
+    const TagData = union(enum) {
+        checkbox: CheckboxState,
+        image_key: []const u8,
+    };
+
+    tag_data: ?*TagData = null,
     tag: Tag,
     attributes: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// Class IDs indexing `Document.class_styles`; order is cascade order.
@@ -103,9 +109,6 @@ pub const Element = struct {
     /// one option selected; the list lives on the options themselves, so the
     /// select's own `selectedIndex` is derived.
     selected: bool = false,
-    /// Normalized source of an image loaded with `Node.setSrc`; the document's
-    /// image store resolves it to content. Arena-owned.
-    image_key: ?[]const u8 = null,
     /// Paint-only overrides applied while this element is in the hover chain
     /// (the pointer target or one of its ancestors). `null` opts the element
     /// out of hover. Kept separate from `Style` so layout boxes never copy it
@@ -122,6 +125,16 @@ pub const Element = struct {
     /// CSS `pointer-events` analogue: a transparent container that lays out
     /// children but is not itself a hit-test target.
     pointer_events: bool = true,
+
+    fn checkboxState(self: *const Element) ?*CheckboxState {
+        const data = self.tag_data orelse return null;
+        return if (data.* == .checkbox) &data.checkbox else null;
+    }
+
+    pub fn imageKey(self: *const Element) ?[]const u8 {
+        const data = self.tag_data orelse return null;
+        return if (data.* == .image_key) data.image_key else null;
+    }
 };
 
 pub const MutationKind = enum { tree, style, text };
@@ -763,10 +776,13 @@ pub const Node = struct {
         const document = self.document;
         const key = document.images.keyFor(src) catch null;
         if (key) |resolved| {
-            element.image_key = try document.arena.allocator().dupe(u8, resolved);
+            const arena = document.arena.allocator();
+            const data = element.tag_data orelse try arena.create(Element.TagData);
+            data.* = .{ .image_key = try arena.dupe(u8, resolved) };
+            element.tag_data = data;
             _ = document.images.request(src, io);
         } else {
-            element.image_key = null;
+            element.tag_data = null;
         }
         try self.setAttribute("src", src);
         document.notifyMutation(self, .style);
@@ -802,23 +818,24 @@ pub const Node = struct {
     }
 
     pub fn isCheckbox(self: *const Node) bool {
-        return self.isElement() and self.kind.element.checkbox != null;
+        return self.isElement() and self.kind.element.checkboxState() != null;
     }
 
     pub fn isChecked(self: *const Node) bool {
-        if (!self.isCheckbox()) return false;
-        return self.kind.element.checkbox.?.checked orelse (self.getAttribute("checked") != null);
+        if (!self.isElement()) return false;
+        const checkbox = self.kind.element.checkboxState() orelse return false;
+        return checkbox.checked orelse (self.getAttribute("checked") != null);
     }
 
     /// A property write updates the artwork without sending input or change.
     pub fn setChecked(self: *Node, checked: bool) void {
-        self.asElement().checkbox.?.checked = checked;
+        self.asElement().checkboxState().?.checked = checked;
         self.updateCheckboxGlyph();
     }
 
     pub fn setCheckboxGlyphs(self: *Node, glyphs: CheckboxGlyphs) !void {
         const arena = self.document.arena.allocator();
-        self.asElement().checkbox.?.glyphs = .{
+        self.asElement().checkboxState().?.glyphs = .{
             .checked = try arena.dupe(u8, glyphs.checked),
             .unchecked = try arena.dupe(u8, glyphs.unchecked),
         };
@@ -826,7 +843,7 @@ pub const Node = struct {
     }
 
     fn updateCheckboxGlyph(self: *Node) void {
-        const checkbox = self.asElement().checkbox orelse return;
+        const checkbox = self.asElement().checkboxState() orelse return;
         const text = self.first_child orelse return;
         if (text.kind != .text) return;
         text.asText().data = if (self.isChecked()) checkbox.glyphs.checked else checkbox.glyphs.unchecked;
@@ -835,9 +852,9 @@ pub const Node = struct {
 
     fn clearCheckbox(self: *Node) void {
         const element = self.asElement();
-        if (element.checkbox != null) {
+        if (element.checkboxState() != null) {
             self.clearChildren();
-            element.checkbox = null;
+            element.tag_data = null;
             element.focusable = false;
         }
     }
@@ -1266,11 +1283,11 @@ pub const Node = struct {
         if (element.tag == .input) {
             if (std.mem.eql(u8, name, "type")) {
                 if (std.ascii.eqlIgnoreCase(value, "checkbox")) {
-                    if (element.checkbox == null) {
-                        const state = try allocator.create(CheckboxState);
-                        state.* = .{};
+                    if (element.checkboxState() == null) {
+                        const data = try allocator.create(Element.TagData);
+                        data.* = .{ .checkbox = .{} };
                         try self.setTextContent("☐");
-                        element.checkbox = state;
+                        element.tag_data = data;
                         element.focusable = true;
                         self.updateCheckboxGlyph();
                     }
