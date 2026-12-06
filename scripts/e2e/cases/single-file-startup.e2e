@@ -43,3 +43,10 @@ expect-all
     expect screen() "EXPLORER"
     expect-not screen() "sibling.txt"
 end
+
+# The restored file has its own watch in a directory outside Git.
+file startup-test.md "# ChangedAfterRestore\n"
+expect-all
+    expect screen(.editor) "ChangedAfterRestore"
+    expect-not screen(.editor) "SingleFileStartupMarker"
+end

@@ -330,13 +330,13 @@ pub const TextModelResolverService = struct {
         message: worker_mod.Request = .{ .compute = compute, .reply = reply },
 
         fn compute(message: *worker_mod.Request) void {
-            const self: *VirtualUpdate = @fieldParentPtr("message", message);
+            const self: *VirtualUpdate = @alignCast(@fieldParentPtr("message", message));
             if (self.skip_minimal) return;
             self.result = web_worker.computeMoreMinimalEdits(self.arena.allocator(), self.original, self.text, self.eol, false) catch null;
         }
 
         fn reply(message: *worker_mod.Request) bool {
-            const self: *VirtualUpdate = @fieldParentPtr("message", message);
+            const self: *VirtualUpdate = @alignCast(@fieldParentPtr("message", message));
             defer {
                 self.arena.deinit();
                 self.allocator.destroy(self);
@@ -615,7 +615,7 @@ pub const TextModelResolverService = struct {
         }
 
         fn compute(message: *worker_mod.Request) void {
-            const self: *PendingReference = @fieldParentPtr("message", message);
+            const self: *PendingReference = @alignCast(@fieldParentPtr("message", message));
             if (self.canceled.load(.acquire)) return;
             const source = self.source.?;
             self.result = source.read(source.context, self.arena.allocator()) catch |err| {
@@ -625,7 +625,7 @@ pub const TextModelResolverService = struct {
         }
 
         fn reply(message: *worker_mod.Request) bool {
-            const self: *PendingReference = @fieldParentPtr("message", message);
+            const self: *PendingReference = @alignCast(@fieldParentPtr("message", message));
             self.worker_submitted = false;
             if (self.service == null) {
                 self.destroy();
@@ -680,7 +680,7 @@ pub const TextModelResolverService = struct {
                             self.failure = error.ProviderResourceMismatch;
                         } else {
                             if (owner == null) {
-                                owner = service.createResolvedModelReference(value.uri, value.path, text, !value.is_working_file) catch |err| blk: {
+                                owner = service.createResolvedModelWithVersion(value.uri, value.path, text, !value.is_working_file, value.disk_version) catch |err| blk: {
                                     self.failure = err;
                                     break :blk null;
                                 };
@@ -729,9 +729,14 @@ pub const TextModelResolverService = struct {
     /// by existing documents. If another request completed first, acquire
     /// its model rather than constructing a second model at the same URI.
     pub fn createResolvedModelReference(self: *TextModelResolverService, resource: std.Uri, path: []const u8, text: []const u8, readonly: bool) !resolver.ModelReference {
+        return self.createResolvedModelWithVersion(resource, path, text, readonly, null);
+    }
+
+    fn createResolvedModelWithVersion(self: *TextModelResolverService, resource: std.Uri, path: []const u8, text: []const u8, readonly: bool, version: ?files.FileVersion) !resolver.ModelReference {
         if (try self.acquireExisting(resource)) |reference| return reference;
         const document = try EditorDocument.init(self.allocator, self.io, path, text, self.language_catalog, null, resource, try self.undoRedoStore());
         defer document.release();
+        document.disk_version = version;
         self.configureDocumentSave(document, readonly);
         const entry = try self.collection.register(document, readonly);
         return entry.acquire();
@@ -1176,12 +1181,13 @@ const FileContentRequest = struct {
         var resource: resolver.TextContentRequest.Result = .{ .uri = try std.Uri.parse(try a.dupe(u8, self.uri)), .path = try a.dupe(u8, self.path) };
         var disk = DiskFileService.init(a, self.io);
         defer disk.deinit();
-        var data = disk.readFile(self.path) catch |err| {
+        const data = disk.readFileWithVersion(self.path) catch |err| {
             if (err == error.OutOfMemory) return err;
             resource.failure = err;
             return resource;
         };
-        defer data.deinit(a);
+        defer a.free(data.bytes);
+        resource.disk_version = data.version;
         try decodeFileContents(a, &resource, data.bytes, true);
         return resource;
     }

@@ -494,7 +494,7 @@ def parse_script(path):
             if active or not closed:
                 raise step.error("command requires a confirmed app exit")
         elif cmd in SETUP:
-            if active:
+            if active and cmd != "file":
                 raise step.error("fixture setup requires a closed session")
         elif cmd not in FIXTURE_ASSERTIONS and not active:
             raise step.error("command requires an active session")

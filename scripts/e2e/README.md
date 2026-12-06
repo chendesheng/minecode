@@ -99,7 +99,7 @@ expect screen() "Python"
 
 | Command | Description |
 |---|---|
-| `file path "content"` | Create or overwrite a fixture while the application is closed. |
+| `file path "content"` | Create or overwrite a fixture file. During a session this writes to disk from outside the editor. |
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |

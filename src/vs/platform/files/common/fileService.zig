@@ -71,6 +71,20 @@ pub const DiskFileService = struct {
         return .{ .bytes = bytes };
     }
 
+    /// Read the metadata and bytes from the same open file. A concurrent
+    /// replacement must never pair old contents with the new file's version.
+    pub fn readFileWithVersion(self: *DiskFileService, path: []const u8) !struct { bytes: []u8, version: files.FileVersion } {
+        const file = try Io.Dir.cwd().openFile(self.io, path, .{});
+        defer file.close(self.io);
+        const stat_before_read = try file.stat(self.io);
+        var reader = file.reader(self.io, &.{});
+        const bytes = reader.interface.allocRemaining(self.allocator, .unlimited) catch |err| switch (err) {
+            error.ReadFailed => return reader.err.?,
+            else => return err,
+        };
+        return .{ .bytes = bytes, .version = files.FileVersion.fromContents(stat_before_read, bytes) };
+    }
+
     /// Writes a file, creating missing parent directories.
     pub fn writeFileEnsuringParents(self: *DiskFileService, path: []const u8, data: VSBuffer) !void {
         const parent = std.fs.path.dirname(path) orelse return self.writeFile(path, data);

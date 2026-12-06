@@ -54,6 +54,7 @@ pub const TextContentRequest = struct {
         path: []const u8,
         text: ?[]const u8 = null,
         encoding: ?[]const u8 = null,
+        disk_version: ?@import("../../../platform/files/common/files.zig").FileVersion = null,
         is_working_file: bool = false,
         failure: ?anyerror = null,
     };

@@ -325,6 +325,19 @@ test "FileType flags" {
     try std.testing.expect(!FileType.isFile(FileType.Unknown));
 }
 
+/// Native version of the raw bytes last resolved or saved by a working copy.
+/// A null timestamp represents a file that was missing at resolution time.
+pub const FileVersion = struct {
+    mtime: ?std.Io.Timestamp = null,
+    size: u64 = 0,
+
+    content_hash: u64 = 0,
+
+    pub fn fromContents(stat: std.Io.File.Stat, bytes: []const u8) FileVersion {
+        return .{ .mtime = stat.mtime, .size = bytes.len, .content_hash = std.hash.Wyhash.hash(0, bytes) };
+    }
+};
+
 /// Mirror of the metadata fields of upstream `IFileStat` used by the terminal
 /// file service.
 pub const FileStat = struct {

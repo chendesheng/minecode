@@ -5017,7 +5017,51 @@ test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
     try std.testing.expect(found_included);
 }
 
+test "Workbench: standalone file watches follow tab and workspace changes" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "first" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "second" });
+    const first = try tmp.dir.realPathFileAlloc(io, "first.txt", a);
+    defer a.free(first);
+    const second = try tmp.dir.realPathFileAlloc(io, "second.txt", a);
+    defer a.free(second);
+
+    const window = try TestWindow.init(a, io, &.{first}, 40, 9);
+    defer window.deinit();
+    const wb = window.workbench;
+    const Watch = struct {
+        fn has(workbench: *Workbench, path: []const u8) bool {
+            for (workbench.disk_resource_provider.watches.items) |entry| {
+                const request = entry.owned.requests[0];
+                if (!request.recursive and std.mem.eql(u8, request.path, path)) return true;
+            }
+            return false;
+        }
+    };
+    try std.testing.expect(Watch.has(wb, first));
+    try wb.openPath(second);
+    try std.testing.expect(!Watch.has(wb, first));
+    try std.testing.expect(Watch.has(wb, second));
+    try wb.setWorkspaceFolders(&.{std.fs.path.dirname(second).?});
+    try std.testing.expect(!Watch.has(wb, second));
+    try wb.setWorkspaceFolders(&.{});
+    try std.testing.expect(Watch.has(wb, second));
+    _ = try wb.closeActive();
+    try std.testing.expect(!Watch.has(wb, second));
+}
+
 test "Workbench: AfterRestored watcher reloads a clean editor" {
+    try expectWatcherReload(true);
+}
+
+test "Workbench: standalone file watcher reloads a clean editor" {
+    try expectWatcherReload(false);
+}
+
+fn expectWatcherReload(in_workspace: bool) !void {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5034,7 +5078,7 @@ test "Workbench: AfterRestored watcher reloads a clean editor" {
     defer workbench_window.deinit();
     const tab = workbench.activeTab().?;
 
-    try workbench.setWorkspaceFolders(&.{root});
+    if (in_workspace) try workbench.setWorkspaceFolders(&.{root});
     try workbench.lifecycle.setPhase(.Restored);
     const disk = &workbench.disk_resource_provider;
 
@@ -8613,9 +8657,11 @@ test "Workbench: external file changes reload clean editors only" {
     try std.testing.expectEqualStrings("local after", preserved.items);
     try std.testing.expect(tab.editor.hasConflict());
     try std.testing.expect(std.mem.indexOf(u8, tab.editor.message(), "Conflict") != null);
-    try tab.editor.save();
-    try std.testing.expect(!tab.editor.hasConflict());
-    try std.testing.expect(std.mem.indexOf(u8, tab.editor.message(), "Saved") != null);
+    try std.testing.expectError(error.FileModifiedSince, tab.editor.save());
+    try std.testing.expect(tab.editor.isDirty());
+    const disk_text = try tmp.dir.readFileAlloc(io, "external.txt", allocator, .unlimited);
+    defer allocator.free(disk_text);
+    try std.testing.expectEqualStrings("external", disk_text);
 }
 
 test "Workbench: terminal splits share one group and preserve panel geometry on resize" {

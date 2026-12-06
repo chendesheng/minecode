@@ -623,6 +623,7 @@ pub fn main(init: std.process.Init) !u8 {
             .text = loaded.text,
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
+            .disk_version = loaded.disk_version,
         };
         var preview_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
         defer preview_catalog.deinit();

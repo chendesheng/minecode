@@ -279,6 +279,7 @@ pub const Model = struct {
     repository_scan_task: dispatch.Task = .{},
     pending_repository_openings: std.ArrayList(*PendingRepositoryOpen) = .empty,
     workspace_binding: ?WorkspaceBinding = null,
+    configuration_service: ?*ConfigurationService = null,
     repository_count_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     git_missing_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
     operation_in_progress_key: ?@import("../../../vs/platform/contextkey/common/contextkey.zig").IContextKey = null,
@@ -379,6 +380,7 @@ pub const Model = struct {
         workspace: *workspace_context.WorkspaceContextService,
         editors: editor_service.IEditorService,
         host: WorkspaceHost,
+        visible_listener: @import("../../../vs/base/common/event.zig").SignalSubscription,
         listener: @import("../../../vs/base/common/event.zig").SignalSubscription,
     };
 
@@ -386,14 +388,48 @@ pub const Model = struct {
         if (self.workspace_binding) |binding| {
             if (binding.workspace == workspace) return;
             binding.listener.dispose();
+            binding.visible_listener.dispose();
             self.workspace_binding = null;
         }
+        const visible = try editors.on_did_visible_editors_change.listenSignal(self, onDidChangeVisibleTextEditors);
+        errdefer visible.dispose();
         self.workspace_binding = .{
+            .visible_listener = visible,
             .workspace = workspace,
             .editors = editors,
             .host = host,
             .listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onDidChangeWorkspaceFolders),
         };
+        errdefer {
+            self.workspace_binding.?.listener.dispose();
+            self.workspace_binding = null;
+        }
+        try self.onDidChangeVisibleTextEditors();
+    }
+
+    fn onDidChangeVisibleTextEditors(self: *Model) !void {
+        const binding = self.workspace_binding orelse return;
+        // Empty windows have no workspace folders to start repository discovery.
+        if (binding.workspace.hasWorkspaceData()) return;
+        if (self.configuration_service) |config| {
+            if (config.getValue("git.autoRepositoryDetection", .{})) |value| {
+                const detect = switch (value.*) {
+                    .bool => |enabled| enabled,
+                    .string => |mode| std.mem.eql(u8, mode, "openEditors"),
+                    else => false,
+                };
+                if (!detect) return;
+            }
+        }
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        for (try binding.editors.getVisibleTextResources(a)) |uri| {
+            if (!std.mem.eql(u8, uri.scheme, "file")) continue;
+            const path = try @import("../../../vs/base/common/stdUri.zig").fsPath(uri, a);
+            if (self.getRepository(path) != null) continue;
+            try binding.host.open_repository(binding.host.context, std.fs.path.dirname(path) orelse continue);
+        }
     }
 
     fn onDidChangeWorkspaceFolders(change: workspace_context.WorkspaceFoldersChangeEvent, self: *Model) !void {
@@ -768,10 +804,12 @@ pub const Model = struct {
     }
 
     pub fn detachConfiguration(self: *Model) void {
+        self.configuration_service = null;
         for (self.open_repositories.items) |provider| provider.detachConfiguration();
     }
 
     pub fn setConfiguration(self: *Model, config: ?*ConfigurationService) !void {
+        self.configuration_service = config;
         for (self.open_repositories.items) |provider| try provider.setConfiguration(config);
     }
 
@@ -889,7 +927,10 @@ pub const Model = struct {
     /// Reset makes the single-workspace extension reusable after a workspace
     /// or git.enabled change.
     pub fn deinit(self: *Model) void {
-        if (self.workspace_binding) |binding| binding.listener.dispose();
+        if (self.workspace_binding) |binding| {
+            binding.listener.dispose();
+            binding.visible_listener.dispose();
+        }
         if (self.repository_count_key) |key| key.reset();
         if (self.git_missing_key) |key| key.reset();
         if (self.operation_in_progress_key) |key| key.reset();

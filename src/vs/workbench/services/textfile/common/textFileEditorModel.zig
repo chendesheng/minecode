@@ -14,6 +14,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const editor_mod = @import("../../../../editor/common/services/editorDocument.zig");
 const EditorDocument = editor_mod.EditorDocument;
+const FileVersion = editor_mod.FileVersion;
 const text_file = @import("./textFileService.zig");
 const encoding_mod = @import("./encoding.zig");
 const TextFileService = text_file.TextFileService;
@@ -141,27 +142,73 @@ pub const TextFileEditorModel = struct {
         defer self.allocator.free(path);
         const encoded = try encoding_mod.encode(self.allocator, value.items, self.currentEncoding());
         defer self.allocator.free(encoded);
-        try window_dispatch.workerCall(executor, writeSnapshot, .{ window_dispatch.backingIo(executor), path, encoded });
+        self.document.disk_version = window_dispatch.workerCall(executor, writeSnapshot, .{
+            window_dispatch.backingIo(executor), path, encoded, self.document.disk_version, self.document.conflict,
+        }) catch |err| {
+            if (err == error.FileModifiedSince) {
+                self.document.markConflict();
+                if (self.text_files.notifications) |notifications| {
+                    const message = try std.fmt.allocPrint(self.allocator, "File changed on disk. Save blocked for '{s}'. Use Revert File to load the disk version.", .{std.fs.path.basename(path)});
+                    defer self.allocator.free(message);
+                    notifications.err(.{ .text = message });
+                }
+            }
+            return err;
+        };
 
         self.document.markSaved(version);
         self.document.didSave();
     }
 
-    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8) !void {
+    fn writeSnapshot(io: Io, path: []const u8, encoded: []const u8, expected: ?FileVersion, conflict: bool) !FileVersion {
         const cwd = Io.Dir.cwd();
-        var exists = true;
-        const maybe_file = cwd.openFile(io, path, .{}) catch |err| switch (err) {
-            error.FileNotFound => blk: {
-                exists = false;
-                break :blk null;
-            },
-            else => return err,
-        };
-        if (maybe_file) |file| file.close(io);
-        var atomic = try cwd.createFileAtomic(io, path, .{ .replace = exists });
+        var atomic = try cwd.createFileAtomic(io, path, .{ .replace = true });
         defer atomic.deinit(io);
         try atomic.file.writeStreamingAll(io, encoded);
-        if (exists) try atomic.replace(io) else try atomic.link(io);
+        const written = FileVersion.fromContents(try atomic.file.stat(io), encoded);
+
+        // Validate against the resolved version just before publishing. A save
+        // can precede delivery of the native change event.
+        const current = cwd.openFile(io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (current) |file| {
+            try validateWrite(io, file, expected, written, conflict);
+            try atomic.replace(io);
+        } else {
+            atomic.link(io) catch |err| switch (err) {
+                error.PathAlreadyExists => return error.FileModifiedSince,
+                else => return err,
+            };
+        }
+        return written;
+    }
+
+    fn validateWrite(io: Io, file: Io.File, expected: ?FileVersion, written: FileVersion, conflict: bool) !void {
+        defer file.close(io);
+        const stat = try file.stat(io);
+        if (!conflict) {
+            const base = expected orelse return;
+            if (base.size == stat.size and std.meta.eql(base.mtime, stat.mtime)) return;
+        }
+        // An external tool may only touch the file, or write exactly what the
+        // editor is saving. Compare raw bytes in those ambiguous cases.
+        const could_match_base = if (expected) |base| base.mtime != null and base.size == stat.size else false;
+        if (!could_match_base and stat.size != written.size) return error.FileModifiedSince;
+        var hash = std.hash.Wyhash.init(0);
+        var buffer: [8192]u8 = undefined;
+        var offset: u64 = 0;
+        while (offset < stat.size) {
+            const count: usize = @intCast(@min(stat.size - offset, buffer.len));
+            if (try file.readPositionalAll(io, buffer[0..count], offset) != count) return error.FileModifiedSince;
+            hash.update(buffer[0..count]);
+            offset += count;
+        }
+        const actual = hash.final();
+        if (could_match_base and expected.?.content_hash == actual) return;
+        if (stat.size == written.size and written.content_hash == actual) return;
+        return error.FileModifiedSince;
     }
 
     const SaveListeners = std.ArrayList(editor_mod.SaveCompletion);
@@ -302,15 +349,16 @@ pub const TextFileEditorModel = struct {
     fn forceResolveFromFile(self: *TextFileEditorModel) !void {
         var content = try self.text_files.readWithEncoding(self.document.path, self.allocator);
         defer content.deinit(self.allocator);
-        try self.resolveFromContent(content.text, content.encoding, false);
+        try self.resolveFromContent(content.text, content.encoding, content.disk_version, false);
     }
 
     /// Upstream resolveFromContent: the shared terminal text model already
     /// exists. Apply encoding, update it through ModelService, then set dirty
     /// independently, including when the content update is a no-op.
-    pub fn resolveFromContent(self: *TextFileEditorModel, text: []const u8, encoding: encoding_mod.Encoding, dirty: bool) !void {
+    pub fn resolveFromContent(self: *TextFileEditorModel, text: []const u8, encoding: encoding_mod.Encoding, disk_version: FileVersion, dirty: bool) !void {
         self.document.setEncoding(@tagName(encoding));
         try self.doUpdateTextModel(text);
+        self.document.disk_version = disk_version;
         self.setDirty(dirty);
     }
 

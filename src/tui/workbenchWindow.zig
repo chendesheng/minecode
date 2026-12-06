@@ -1446,6 +1446,9 @@ pub const TerminalWorkbench = struct {
                 }.reveal,
             },
         };
+        self.editors = .{ .part = self.part, .opening = &self.editor_opening };
+        try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
+        errdefer self.editors.disposeVisibleEditorWatches();
         self.files_change_listener = try self.file_service_api.on_did_files_change.listen(self, onWorkspaceFileChanges);
         return self;
     }
@@ -1648,7 +1651,6 @@ pub const TerminalWorkbench = struct {
         self.editor_groups_api = self.part.interface();
         _ = try self.services.set(editor_groups.editor_groups_service_id, &self.editor_groups_api);
         _ = try self.services.set(code_editor_service.code_editor_service_id, &self.code_editor_api);
-        self.editors = .{ .part = self.part, .opening = &self.editor_opening };
         self.code_editors.opening = .{ .context = &self.editor_opening, .open = editor_service_mod.EditorOpening.requestOpenCodeEditor };
         self.editor_opening.panes = &self.editor_panes;
         self.part.attachPaneRegistry(&self.editor_panes);
@@ -1855,6 +1857,7 @@ pub const TerminalWorkbench = struct {
         self.notification_service = try @import("../vs/workbench/services/notification/common/notificationService.zig").NotificationService.create(self.allocator, self.notification_storage);
         errdefer self.notification_service.deinit();
         self.notification_api = self.notification_service.interface();
+        self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
         self.statusbar = try StatusbarService.init(self.allocator);
         errdefer self.statusbar.deinit();
@@ -2325,6 +2328,7 @@ pub const TerminalWorkbench = struct {
 
     pub fn deinit(self: *TerminalWorkbench) void {
         self.window_events.joinHandlers();
+        self.editors.disposeVisibleEditorWatches();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
         if (self.list_search_surface) |*surface| surface.deinit();

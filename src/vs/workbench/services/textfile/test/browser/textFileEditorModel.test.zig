@@ -42,6 +42,7 @@ test "TextFileEditorModel tracks loaded content, dirty state and saves" {
         .text = resolved.text,
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
@@ -84,6 +85,28 @@ test "TextFileEditorModel tracks loaded content, dirty state and saves" {
     // A clean save does not publish another dirty transition.
     try model.save();
     try testing.expectEqual(dirty_events, dirty_before_save + 1);
+
+    // A watcher event for identical disk contents must still allow saving.
+    try editor.insertText("!");
+    try text_files.write(path, saved);
+    editor.document.markConflict();
+    try model.save();
+
+    // A same-length rewrite conflicts even if the buffer and disk are both
+    // dirty before the queued change notification is handled.
+    try editor.insertText("?");
+    try text_files.write(path, "changed");
+    {
+        const file = try tmp.dir.openFile(io, "tracked.txt", .{ .mode = .read_write });
+        defer file.close(io);
+        // Keep the changed stamp distinct even on coarse-resolution filesystems.
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_600_000_000 * std.time.ns_per_s } } });
+    }
+    try testing.expectError(error.FileModifiedSince, model.save());
+    try testing.expect(model.isDirty());
+    const preserved = try text_files.read(path, allocator);
+    defer allocator.free(preserved);
+    try testing.expectEqualStrings("changed", preserved);
 }
 
 test "TextFileEditorModel preserves CRLF and BOM encodings across save" {
@@ -106,6 +129,7 @@ test "TextFileEditorModel preserves CRLF and BOM encodings across save" {
         .text = resolved.text,
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
@@ -175,6 +199,7 @@ test "TextFileEditorModel reopening a missing file loads empty and creates it on
         .text = resolved.text,
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
@@ -228,6 +253,7 @@ test "TextFileEditorModel runs save participants before the snapshot" {
         .text = resolved.text,
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {
@@ -410,6 +436,7 @@ test "TextFileEditorModel supports soft and hard revert" {
         .text = resolved.text,
         .encoding_name = @tagName(resolved.encoding),
         .absolute_path = resolved.absolute_path,
+        .disk_version = resolved.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &loaded, path, 40, 8, .{});
     defer {

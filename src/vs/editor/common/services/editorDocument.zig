@@ -44,10 +44,13 @@ pub const ChangeListener = struct {
 
 const language_catalog = @import("languageCatalog.zig");
 
+pub const FileVersion = @import("../../../platform/files/common/files.zig").FileVersion;
+
 /// Decoded file contents resolved by the workbench for a file-backed
 /// document. The editor consumes text only; byte decoding, BOM detection and
 /// writing belong to the workbench text-file service.
 pub const LoadedText = struct {
+    disk_version: ?FileVersion = null,
     text: []const u8,
     /// Workbench encoding identity (`IResourceEncoding` name, e.g. `utf8`).
     encoding_name: []const u8 = "utf8",
@@ -135,6 +138,7 @@ pub const EditorDocument = struct {
     /// Alternative version id at the last successful save. Shared by every
     /// view so both split panes flip clean together.
     saved_version: u32,
+    disk_version: ?FileVersion = null,
     /// True when the file changed on disk while it had unsaved edits.
     conflict: bool = false,
     refs: usize,
@@ -226,6 +230,7 @@ pub const EditorDocument = struct {
             .content_listeners = .empty,
             .save_listeners = .empty,
             .saved_version = model.getAlternativeVersionId(),
+            .disk_version = if (loaded) |value| value.disk_version else null,
             .refs = 1,
             .views = std.array_list.Managed(DocumentViewObserver).init(allocator),
         };

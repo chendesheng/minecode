@@ -11,7 +11,10 @@ const encoding_mod = @import("./encoding.zig");
 const DiskFileService = file_service.DiskFileService;
 const VSBuffer = buffer_mod.VSBuffer;
 
+const FileVersion = @import("../../../../platform/files/common/files.zig").FileVersion;
+
 pub const ReadWithEncodingResult = struct {
+    disk_version: FileVersion = .{},
     text: []u8,
     encoding: encoding_mod.Encoding,
 
@@ -23,6 +26,7 @@ pub const ReadWithEncodingResult = struct {
 /// Resolved editor input. The terminal document uses a canonical filesystem
 /// path for its model URI. The caller owns the decoded text and the path.
 pub const ResolvedTextFile = struct {
+    disk_version: FileVersion,
     text: []u8,
     encoding: encoding_mod.Encoding,
     absolute_path: []u8,
@@ -83,6 +87,7 @@ pub const SaveCompletion = @import("../../workingCopy/common/workingCopy.zig").S
 pub const TextFileService = struct {
     allocator: Allocator,
     files: *DiskFileService,
+    notifications: ?@import("../../../../platform/notification/common/notification.zig").INotificationService = null,
     save_participants: std.array_list.Managed(SaveParticipant),
     document_save_participants: std.ArrayList(DocumentSaveParticipant) = .empty,
 
@@ -154,10 +159,11 @@ pub const TextFileService = struct {
     /// Reads text and detects its BOM encoding (UTF-8/UTF-16 LE/BE); content
     /// without a BOM is treated as UTF-8. The caller owns the returned text.
     pub fn readWithEncoding(self: *TextFileService, path: []const u8, allocator: Allocator) !ReadWithEncodingResult {
-        var data = try self.files.readFile(path);
-        defer data.deinit(self.allocator);
+        const data = try self.files.readFileWithVersion(path);
+        defer self.files.allocator.free(data.bytes);
         const encoding = if (encoding_mod.detectBOM(data.bytes)) |bom| bom.encoding else .utf8;
         return .{
+            .disk_version = data.version,
             .text = try encoding_mod.decode(allocator, data.bytes, encoding),
             .encoding = encoding,
         };
@@ -174,6 +180,7 @@ pub const TextFileService = struct {
         errdefer self.allocator.free(loaded.text);
         return .{
             .text = loaded.text,
+            .disk_version = loaded.disk_version,
             .encoding = loaded.encoding,
             .absolute_path = try absolutePath(self.allocator, self.files.io, path),
         };

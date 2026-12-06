@@ -53,6 +53,10 @@ path argument the current directory becomes the workspace folder, so a bare
 `minecode` starts in the directory it was launched from; upstream VS Code
 shows an empty window instead. Passing only files opens an empty workspace
 with the primary sidebar hidden by default, matching upstream VS Code.
+A visible file reloads external changes while clean. In a Git repository its
+gutter shows changes against the index. If an external edit conflicts with
+unsaved work, Save warns and preserves both versions. To accept the disk
+version and discard the buffer edits, run **File: Revert File**.
 `--session` restores the saved tab/group session
 and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and

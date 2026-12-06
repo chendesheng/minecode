@@ -444,7 +444,7 @@ class DSLTests(unittest.TestCase):
             ('type Enter\nlaunch\n', "active session"),
             ('launch\nlaunch\n', "wait for the active session"),
             ('quit\nlaunch\n', "unknown command"),
-            ('launch\nfile x "data"\n', "closed session"),
+            ('launch\nsettings {}\n', "closed session"),
             ('launch\nend\n', "unexpected end"),
             ('launch\nexpect-all\nend\n', "empty expect-all"),
             ('launch\nexpect-all\nexpect screen() x\n', "missing end"),

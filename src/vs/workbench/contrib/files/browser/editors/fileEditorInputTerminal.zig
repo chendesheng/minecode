@@ -89,7 +89,7 @@ pub const FileEditorSerializer = struct {
             defer service.deinit();
             var loaded = service.resolve(data, true) catch return null;
             defer loaded.deinit(self.allocator);
-            const resolved: document_mod.LoadedText = .{ .text = loaded.text, .encoding_name = @tagName(loaded.encoding), .absolute_path = loaded.absolute_path };
+            const resolved: document_mod.LoadedText = .{ .text = loaded.text, .encoding_name = @tagName(loaded.encoding), .absolute_path = loaded.absolute_path, .disk_version = loaded.disk_version };
             const created = document_mod.EditorDocument.init(self.allocator, self.io, data, null, null, &resolved, null, self.undo_store) catch return null;
             errdefer created.release();
             try self.resolved_documents.append(self.allocator, created);

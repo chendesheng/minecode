@@ -20,6 +20,9 @@ const IConfigurationService = @import("../../../../platform/configuration/common
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const IEditorService = @import("../common/editorService.zig").IEditorService;
 const IVisibleEditorPane = @import("../../../common/editor.zig").IVisibleEditorPane;
+const file_types = @import("../../../../platform/files/common/files.zig");
+const WorkspaceContextService = @import("../../workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Event = @import("../../../../base/common/event.zig").Emitter(void);
 
 pub const OpenOptions = @import("../common/editorService.zig").OpenOptions;
@@ -38,6 +41,98 @@ pub const OpenedTextEditor = struct {
 pub const EditorService = struct {
     part: *EditorPart,
     opening: ?*EditorOpening = null,
+
+    watches: ?*VisibleEditorWatches = null,
+
+    const VisibleEditorWatches = struct {
+        files: file_types.IFileService,
+        workspace: *WorkspaceContextService,
+        active: std.StringArrayHashMapUnmanaged(file_types.FileWatch) = .empty,
+        visible_listener: ?Subscription = null,
+        folders_listener: ?Subscription = null,
+    };
+
+    pub fn watchVisibleEditors(self: *EditorService, file_service: file_types.IFileService, workspace: *WorkspaceContextService) !void {
+        const state = try self.part.allocator.create(VisibleEditorWatches);
+        state.* = .{ .files = file_service, .workspace = workspace };
+        self.watches = state;
+        errdefer self.disposeVisibleEditorWatches();
+        state.visible_listener = try self.onDidVisibleEditorsChange().listenSignal(self, handleVisibleEditorsChange);
+        state.folders_listener = try workspace.on_did_change_workspace_folders.listenSignal(self, handleVisibleEditorsChange);
+        try self.handleVisibleEditorsChange();
+    }
+
+    pub fn disposeVisibleEditorWatches(self: *EditorService) void {
+        const state = self.watches orelse return;
+        if (state.visible_listener) |listener| listener.dispose();
+        if (state.folders_listener) |listener| listener.dispose();
+        const a = self.part.allocator;
+        for (state.active.keys(), state.active.values()) |key, watch| {
+            watch.dispose();
+            a.free(key);
+        }
+        state.active.deinit(a);
+        a.destroy(state);
+        self.watches = null;
+    }
+
+    fn handleVisibleEditorsChange(self: *EditorService) !void {
+        const state = self.watches.?;
+        const a = self.part.allocator;
+        var scratch = std.heap.ArenaAllocator.init(a);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        var visible: std.StringArrayHashMapUnmanaged(std.Uri) = .empty;
+        var panes = self.visibleEditorPanes();
+        while (panes.next()) |tab| {
+            const input = tab.editorInput();
+            const sides: [2]?*EditorInput = if (@import("../../../common/editor/diffEditorInput.zig").is(input)) |diff|
+                .{ diff.modified, diff.original }
+            else if (@import("../../../common/editor/sideBySideEditorInput.zig").is(input)) |side|
+                .{ side.primary, side.secondary }
+            else
+                .{ input, null };
+            for (sides) |side| {
+                const uri = (try self.canonicalResource(arena, side orelse continue, tab.imagePath())) orelse continue;
+                if (!state.files.hasProvider(uri)) continue;
+                if (std.mem.eql(u8, uri.scheme, "file") and state.workspace.isInsideWorkspace(try resource_uri.fsPath(uri, arena))) continue;
+                try visible.put(arena, try resource_uri.encodedResource(arena, uri), uri);
+            }
+        }
+        var i = state.active.count();
+        while (i > 0) {
+            i -= 1;
+            const key = state.active.keys()[i];
+            if (visible.contains(key)) continue;
+            const removed = state.active.fetchSwapRemove(key).?;
+            removed.value.dispose();
+            a.free(removed.key);
+        }
+        for (visible.keys(), visible.values()) |key, uri| {
+            if (state.active.contains(key)) continue;
+            try state.active.ensureUnusedCapacity(a, 1);
+            const owned = try a.dupe(u8, key);
+            errdefer a.free(owned);
+            state.active.putAssumeCapacity(owned, try state.files.watch(uri, .{}));
+        }
+    }
+
+    fn canonicalResource(self: *EditorService, arena: Allocator, input: *EditorInput, image_path: ?[]const u8) !?std.Uri {
+        if (std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) {
+            const file: *FileEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
+            return file.document.model.uri();
+        }
+        if (std.mem.eql(u8, input.type_id, text_diff_editor_mod.TextResourceEditorInput.ID)) {
+            const resource: *text_diff_editor_mod.TextResourceEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
+            return resource.resolve().model.uri();
+        }
+        const path = input.resource orelse return null;
+        if (std.fs.path.isAbsolute(path)) return .{ .scheme = "file", .path = .{ .raw = path } };
+        if (image_path) |image| {
+            return .{ .scheme = "file", .path = .{ .raw = try text_files.absolutePath(arena, self.opening.?.io, image) } };
+        }
+        return std.Uri.parse(path) catch null;
+    }
 
     /// Upstream saveAll saves the modified editors of all groups, once per
     /// actual document. Await each document's normal save-participant and
@@ -1523,7 +1618,7 @@ pub const EditorOpening = struct {
         } else {
             const TextFileEditorModel = @import("../../textfile/common/textFileEditorModel.zig").TextFileEditorModel;
             if (TextFileEditorModel.fromDocument(input.document)) |model| {
-                model.resolveFromContent(content.text, content.encoding, false) catch {};
+                model.resolveFromContent(content.text, content.encoding, content.disk_version, false) catch {};
             }
         }
         return true;
@@ -1539,6 +1634,7 @@ pub const EditorOpening = struct {
             .text = loaded.text,
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
+            .disk_version = loaded.disk_version,
         };
         const editor = try Editor.createWithLanguageCatalogFromLoadedText(
             self.allocator,

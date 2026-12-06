@@ -212,6 +212,7 @@ fn openOnce(allocator: Allocator, io: Io, path: []const u8, stages: *[6]Stage) !
         .text = loaded.text,
         .encoding_name = @tagName(loaded.encoding),
         .absolute_path = loaded.absolute_path,
+        .disk_version = loaded.disk_version,
     };
     const editor = try editor_all.createFromLoadedText(allocator, io, &resolved, path, 140, 44, .{ .reserve_scrollbar = true });
     errdefer {

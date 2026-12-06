@@ -309,6 +309,7 @@ pub const Tab = struct {
             .text = loaded.text,
             .encoding_name = @tagName(loaded.encoding),
             .absolute_path = loaded.absolute_path,
+            .disk_version = loaded.disk_version,
         };
         const editor = try Editor.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, path, width, height, catalog, .{ .reserve_scrollbar = true });
         errdefer {

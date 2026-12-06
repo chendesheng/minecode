@@ -1460,10 +1460,20 @@ in [terminal-ui.md](terminal-ui.md).
   upstream's watcher process; `WorkspaceWatcher` (port of
   `src/vs/workbench/contrib/files/browser/workspaceWatcher.ts`) owns the
   `files.watcherExclude`/`files.watcherInclude` requests and is instantiated in
-  the `AfterRestored` phase. The workspace watcher reloads clean open editors
+  the `AfterRestored` phase. `EditorService` watches visible out-of-workspace
+  resources, including both sides of a diff, and releases their watches when
+  they leave view. In an empty workspace the Git model discovers repositories
+  from visible file editors when `git.autoRepositoryDetection` allows it.
+  External changes reload clean open editors
   and marks SCM dirty; Explorer and Search still do not refresh on external
   changes. Settings and keybinding file watches use the same registered disk provider.
-  Their owners debounce reloads on the window dispatcher.
+  Their owners debounce reloads on the window dispatcher. A native text-file
+  save checks the resolved file's modification time and size immediately
+  before replacing it. The terminal detects same-length rewrites when the
+  timestamp changes. A raw-content hash distinguishes a harmless touch or
+  identical proposed content from an actual conflicting edit.
+  A conflict raises a notification and leaves both versions available.
+  The upstream Compare and Overwrite notification actions remain unported.
   `zig build test-watcher -Dwatcher-only=true` runs the watcher-only suite;
   `zig build check-watcher -Dwatcher-only=true -Dtarget=x86_64-windows` and
   `zig build check-watcher -Dwatcher-only=true -Dtarget=aarch64-macos` type-check the other
