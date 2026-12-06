@@ -41,7 +41,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/oracle/generate_cassette_index.py --check
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -255,7 +256,8 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -302,7 +304,8 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -464,7 +467,8 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -577,7 +581,8 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize libwcwidth submodule
-        run: git submodule update --init --depth 1 --jobs 8 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -602,7 +607,8 @@ jobs:
           # The recorded baseline's commit identifies the reference code.
           fetch-depth: 0
       - name: Initialize libwcwidth submodule
-        run: git submodule update --init --depth 1 --jobs 8 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -706,7 +712,8 @@ jobs:
         with:
           version: 0.17.1
       - name: Initialize Oniguruma submodule
-        run: git submodule update --init --depth 1 --jobs 8 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - name: Strict Helix cassette suite
         run: zig build test-oracle-helix -Dstrip=true
 
@@ -721,7 +728,8 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        shell: bash
+        run: git submodule update --init --depth 1 --jobs 4 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
