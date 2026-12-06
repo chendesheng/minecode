@@ -36,6 +36,10 @@
     // Once all dependencies are fetched, `zig build` no longer requires
     // internet connectivity.
     .dependencies = .{
+        .zlob = .{
+            .url = "https://github.com/dmtrKovalenko/zlob/archive/refs/tags/v1.8.1.tar.gz",
+            .hash = "zlob-1.8.1-zzE2lXdIDACRbkktU6jk-YcM-GDtXJ27V6xjM4g3YUfw",
+        },
         .ui = .{
             .path = "ui",
         },
@@ -116,6 +120,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "third_party/pcre2",
+        "third_party/zlob",
         "scripts/check-workbench.zig",
         "scripts/check-workbench-fixtures.zig",
         "scripts/configure-layer-test-runner.zig",

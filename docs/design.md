@@ -79,19 +79,13 @@ Native command owners use `vs/base/node/processes.zig`. As with Node,
 `spawn` returns a `ChildProcess` with piped streams when requested, and
 `kill()` reports whether the termination request succeeded. `wait(io)` reaps
 the child and returns its exit status. `killAndWait(io)` also handles cleanup
-on cancellation and error paths. On Windows, Git, ripgrep, Markdown rendering,
+on cancellation and error paths. On Windows, Git, Markdown rendering,
 the extension host, and ConPTY attach each launch to its own Job Object before
 resuming its primary thread. Explicit cancellation terminates the job,
 including descendants launched by wrappers. Normal completion releases the
 job handle so helpers with an independent lifetime can continue. Upstream's
 shared `vs/base/node/processes.ts` uses `taskkill /T` for Windows tree
 termination. The Zig implementation holds the job handle from launch.
-
-On POSIX, file and text searches launch ripgrep in a private process group.
-Ordinary `kill()` sends `SIGTERM`. Final teardown uses `SIGKILL` for that group
-before reaping its leader, matching the signal in upstream’s forceful
-`killTree` path. This closes inherited search pipes even when a wrapper exits
-and a descendant ignores `SIGTERM`.
 
 The pinned upstream tree is the specification. A similar-looking terminal UI,
 a passing test or a smaller shell file is not fidelity on its own. New feature
@@ -1991,24 +1985,22 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   expression, including `false` entries, `!` exceptions and `{ when: ... }`
   sibling clauses; `search.useIgnoreFiles`, `useParentIgnoreFiles`,
   `useGlobalIgnoreFiles` and `search.followSymlinks` are read by the query
-  builder. Workspace files are searched by `rg --json`
-  (`src/vs/workbench/services/search/node/ripgrepTextSearchEngine.zig` and
-  `textSearchWorker.zig`): one bounded worker streams matches from each
-  workspace folder and wakes the window for progress and completion. Open/dirty editor
-  buffers schedule per-file result updates on content changes. They are searched synchronously with the editor matcher and suppress the
-  stale on-disk result for the same path. `rg` must be installed and on `PATH`;
-  a missing binary is reported in the panel. `surroundingContext` /
-  `ITextSearchContext` rows are collected by the parser and stored on
-  `FileMatch` (the pinned upstream Search view also keeps them as file-match
-  data rather than separate tree rows). `.gitignore`/`.ignore`, binary files,
-  oversized files and symlinks are left to ripgrep (plus the same 10 MB guard
-  for open buffers). Not ported: explicit `files.encoding` conversion,
+  builder. The Zig workspace worker walks each root using zlob and compiles
+  each query once with the bundled PCRE2 library. It uses JIT where supported.
+  The window supplies immutable snapshots of open editors, which the worker
+  searches first. An open editor suppresses its disk result even when its
+  current content has no matches. The worker sends typed per-file matches,
+  preview ranges and context lines over the bounded result queue. Single-line
+  regexes search individual lines. Multiline regexes search the decoded file
+  and map byte offsets back to lines. Cancellation is checked between subjects
+  and inside regex matches using PCRE2 callouts. PCRE2 retains its default
+  match-work limit. The worker skips binary files and honors the query's file
+  size limit. Open buffers default to a 10 MB limit. Not ported: explicit `files.encoding` conversion,
   extension-provider/remote text search, AI/notebook results, Search Editor file persistence and peek,
   only-open-editors and SCM changed-files modes, multi-selection, context
   menus, drag/drop, clipboard actions, search history and view-state
   persistence, compressed folder chains, and `./`/absolute search-path
-  expansion or per-folder settings. PCRE2-specific patterns require an `rg`
-  built with PCRE2, and the AST-level `fixRegexNewline` rewrites are not
+  expansion or per-folder settings. The AST-level `fixRegexNewline` rewrites are not
   ported. Workspace folders are searched sequentially, not in parallel. The
   filesystem is not watched; edits to the active editor schedule a debounced
   re-search instead.
@@ -2163,7 +2155,7 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   groups are labeled on their first row. Selected and hovered files offer
   Open to the Side, and recent entries offer Remove from History. Commands
   display their resolved shortcut as keycaps. The gear opens the keyboard
-  shortcuts JSON file with Find set to the selected command ID. Go to File is backed by `rg --files`, like upstream's
+  shortcuts JSON file with Find set to the selected command ID. Go to File uses the Zig directory walker for the upstream
   `ISearchService.fileSearch`: opening the picker starts one listing per
   session, honors `files.exclude` and `search.exclude`, `.gitignore`/`.ignore`,
   `search.useIgnoreFiles`/`useParentIgnoreFiles`/`useGlobalIgnoreFiles`, and
@@ -2176,11 +2168,7 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   match-compactness boosts (Unicode words are scored per codepoint and word
   filters fold ASCII + Latin-1 case, so the emoji/UTF-8 highlight alignment from
   #113404 and the Japanese/Umlaut word cases match upstream); the scorer cache
-  is not used by the picker. `rg` must be installed and on `PATH`; a missing
-  binary is reported in the picker instead of hanging. macOS Unicode
-  normalization and the bundled `@vscode/ripgrep-universal` download are not
-  ported. Text search in the Search view is ripgrep-backed too; see the Search
-  panel paragraph above.
+  is not used by the picker. macOS Unicode normalization remains unported.
   Symbol (`@`), go-to-line
   (`:`), link and help providers, and absolute/relative path queries are not ported. Command
   history is in memory for the session.

@@ -47,34 +47,6 @@ const QueryResult = struct {
     }
 };
 
-fn rgAvailable(allocator: Allocator) bool {
-    const result = std.process.run(allocator, std.testing.io, .{
-        .argv = &.{ "rg", "--version" },
-    }) catch return false;
-    defer {
-        allocator.free(result.stdout);
-        allocator.free(result.stderr);
-    }
-    return switch (result.term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
-}
-
-fn rgSupportsPcre2(allocator: Allocator) bool {
-    const result = std.process.run(allocator, std.testing.io, .{
-        .argv = &.{ "rg", "--pcre2-version" },
-    }) catch return false;
-    defer {
-        allocator.free(result.stdout);
-        allocator.free(result.stderr);
-    }
-    return switch (result.term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
-}
-
 fn writeFile(tmp: *std.testing.TmpDir, io: Io, path: []const u8, contents: []const u8) !void {
     if (std.fs.path.dirname(path)) |directory| try tmp.dir.createDirPath(io, directory);
     var file = try tmp.dir.createFile(io, path, .{});
@@ -167,7 +139,6 @@ fn makeQuery(
 }
 
 test "TextSearch: plain, regex and word searches" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -203,8 +174,31 @@ test "TextSearch: plain, regex and word searches" {
     try std.testing.expectEqual(@as(usize, 4), word_result.match_count);
 }
 
+test "TextSearch: multiline PCRE2 matches map CRLF and UTF-8 to editor ranges" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "data.txt", "head\r\né2026-12-07\r\nOK\r\ntail\r\n");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+    var query = try makeQuery(allocator, "(?<=é)[0-9]{4}-[0-9]{2}-[0-9]{2}\\s+OK", &.{root}, .{});
+    defer query.deinit();
+    query.is_regex = true;
+    var single = try runQuery(allocator, &service, &query);
+    defer single.deinit();
+    try std.testing.expectEqual(0, single.match_count);
+    query.is_multiline = true;
+    var multi = try runQuery(allocator, &service, &query);
+    defer multi.deinit();
+    try std.testing.expectEqual(1, multi.match_count);
+    try std.testing.expectEqual(search.SearchRange.init(1, 2, 2, 2), multi.files[0].first_source.?);
+}
+
 test "TextSearch: includes, excludes and ignore files" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -248,7 +242,6 @@ test "TextSearch: includes, excludes and ignore files" {
 }
 
 test "TextSearch: surrounding contexts" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -274,8 +267,7 @@ test "TextSearch: surrounding contexts" {
     try std.testing.expectEqualStrings("after", result.files[0].contexts[1].text);
 }
 
-test "TextSearch: result limit and missing rg" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
+test "TextSearch: result limit" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -296,21 +288,9 @@ test "TextSearch: result limit and missing rg" {
     defer limited.deinit();
     try std.testing.expectEqual(@as(usize, 1), limited.match_count);
     try std.testing.expect(limited.limit_hit);
-
-    var missing = SearchService.initWithOptions(allocator, io, context, .{ .context = undefined, .read = null }, .{
-        .rg_path = "/nonexistent/ripgrep-for-text-search-tests",
-    });
-    var missing_query = try makeQuery(allocator, "alpha", &.{root}, .{});
-    defer missing_query.deinit();
-    var missing_result = try runQuery(allocator, &missing, &missing_query);
-    defer missing_result.deinit();
-    try std.testing.expectEqual(@as(usize, 0), missing_result.match_count);
-    try std.testing.expect(missing_result.messages.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, missing_result.messages[0].text, "ripgrep") != null);
 }
 
 test "TextSearch: open dirty buffers win over disk" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -371,7 +351,6 @@ fn replaceOwned(allocator: Allocator, field: *[]u8, value: []const u8) !void {
 }
 
 test "TextSearch: exclude exceptions and sibling clauses" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -439,7 +418,6 @@ test "TextSearch: exclude exceptions and sibling clauses" {
 }
 
 test "TextSearch: nested workspace roots are not searched twice" {
-    if (!rgAvailable(std.testing.allocator)) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -464,7 +442,6 @@ test "TextSearch: nested workspace roots are not searched twice" {
 }
 
 fn fixturesRoot(allocator: Allocator) !?[]u8 {
-    if (!rgAvailable(allocator)) return null;
     const resolved = Io.Dir.cwd().realPathFileAlloc(std.testing.io, "vscode/src/vs/workbench/services/search/test/node/fixtures", allocator) catch return null;
     defer allocator.free(resolved);
     return try allocator.dupe(u8, resolved);
@@ -507,28 +484,21 @@ test "TextSearch: invalid regex is rejected before starting" {
     try std.testing.expectError(error.InvalidSearchPattern, service.startTextSearch(&q));
 }
 
-test "TextSearch: cancellation kills a sleeping rg" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+test "TextSearch: cancellation stops a native search" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    var script_file = try tmp.dir.createFile(io, "sleep-rg.sh", .{});
-    try script_file.writeStreamingAll(io, "#!/bin/sh\nsleep 5\n");
-    try script_file.setPermissions(io, .executable_file);
-    script_file.close(io);
+    const data = try allocator.alloc(u8, 256 * 1024);
+    defer allocator.free(data);
+    @memset(data, 'a');
+    try writeFile(&tmp, io, "data.txt", data);
     var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(io, &root_buffer);
     const root = root_buffer[0..root_len];
-    const script_path = try std.fs.path.join(allocator, &.{ root, "sleep-rg.sh" });
-    defer allocator.free(script_path);
-
     const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
     defer context.deinit();
-    var service = SearchService.initWithOptions(allocator, io, context, .{ .context = undefined, .read = null }, .{
-        .rg_path = script_path,
-    });
-
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
     var q = try makeQuery(allocator, "needle", &.{root}, .{});
     defer q.deinit();
     var job = try service.startTextSearch(&q);
@@ -539,53 +509,27 @@ test "TextSearch: cancellation kills a sleeping rg" {
     try std.testing.expect(elapsed < 2000);
 }
 
-test "TextSearch: symlink loop retries without following" {
+test "TextSearch: symlink loop terminates and file links are searchable" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var script_file = try tmp.dir.createFile(io, "loop-rg.sh", .{});
-    try script_file.writeStreamingAll(io,
-        \\#!/bin/sh
-        \\case " $* " in
-        \\  *" --follow "*)
-        \\    i=0
-        \\    while [ $i -le 1000 ]; do
-        \\      echo "rg: File system loop found: ./loop points to an ancestor ." >&2
-        \\      i=$((i + 1))
-        \\    done
-        \\    exit 2
-        \\    ;;
-        \\esac
-        \\printf '%s\n' '{"type":"match","data":{"path":{"text":"a.txt"},"lines":{"text":"needle\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"needle"},"start":0,"end":6}]}}'
-        \\
-    );
-    try script_file.setPermissions(io, .executable_file);
-    script_file.close(io);
-
+    try writeFile(&tmp, io, "a.txt", "needle\n");
+    try tmp.dir.symLink(io, ".", "loop", .{ .is_directory = true });
+    try tmp.dir.symLink(io, "a.txt", "link.txt", .{});
     var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(io, &root_buffer);
     const root = root_buffer[0..root_len];
-    const script_path = try std.fs.path.join(allocator, &.{ root, "loop-rg.sh" });
-    defer allocator.free(script_path);
     const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
     defer context.deinit();
-    var service = SearchService.initWithOptions(allocator, io, context, .{ .context = undefined, .read = null }, .{
-        .rg_path = script_path,
-    });
-
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
     var q = try makeQuery(allocator, "needle", &.{root}, .{});
     defer q.deinit();
     var result = try runQuery(allocator, &service, &q);
     defer result.deinit();
-    try std.testing.expectEqual(@as(usize, 1), result.match_count);
-    var warning = false;
-    for (result.messages) |message| {
-        if (std.mem.indexOf(u8, message.text, "Symbolic links") != null) warning = true;
-    }
-    try std.testing.expect(warning);
+    try std.testing.expectEqual(@as(usize, 2), result.match_count);
 }
 
 test "TextSearch: upstream fixture result counts" {
@@ -604,14 +548,12 @@ test "TextSearch: upstream fixture result counts" {
         include: []const u8 = "",
         exclude: []const u8 = "",
         max: usize = search.DEFAULT_MAX_SEARCH_RESULTS,
-        requires_pcre2: bool = false,
     };
-    const pcre2 = rgSupportsPcre2(allocator);
     const cases = [_]Case{
         .{ .pattern = "GameOfLife", .count = 4 },
         .{ .pattern = "Game.?fL\\w?fe", .count = 4, .is_regex = true },
         .{ .pattern = "G\\u{0061}m\\u0065OfLife", .count = 4, .is_regex = true },
-        .{ .pattern = "Life(?!P)", .count = 8, .is_regex = true, .requires_pcre2 = true },
+        .{ .pattern = "Life(?!P)", .count = 8, .is_regex = true },
         .{ .pattern = "GameOfLife.*", .count = 4, .is_regex = true },
         .{ .pattern = "GameOfLife", .count = 4, .is_word = true },
         .{ .pattern = " GameOfLife ", .count = 1, .is_word = true },
@@ -626,7 +568,6 @@ test "TextSearch: upstream fixture result counts" {
         .{ .pattern = "-size", .count = 9 },
     };
     for (cases) |case| {
-        if (case.requires_pcre2 and !pcre2) continue;
         var q = try search.TextQuery.initWithOptions(allocator, case.pattern, &.{root_value}, case.include, case.exclude, &.{}, .{
             .max_results = case.max,
         });

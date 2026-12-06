@@ -1,17 +1,8 @@
-// Terminal adaptation of the ripgrep text-search process boundary for the
-// Search view. Upstream runs `RipgrepTextSearchEngine` in the search process
-// and streams results to the workbench. The TUI owns one `ui.Worker` here:
-// it spawns rg per workspace folder, streams JSON through
-// `ripgrepTextSearchEngine.Parser`, and sends raw per-file results with
-// bounded `postMessageBlocking` backpressure for the main thread to filter and
-// publish.
-//
-// Filtering, open-editor results and result trimming live in `SearchService`;
-// this worker only handles process lifetime, parsing, folder traversal and
-// symlink-loop retries.
+// Zig adaptation of the workspace text-search worker. It walks each root,
+// matches editor snapshots and disk files with PCRE2, and transfers owned
+// per-file matches through the bounded workbench result queue.
 
 const std = @import("std");
-const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
@@ -21,47 +12,18 @@ const glob = @import("../../../../base/common/glob.zig");
 const ripgrep = @import("./ripgrepFileSearch.zig");
 const engine = @import("./ripgrepTextSearchEngine.zig");
 
-const read_chunk_size = 64 * 1024;
 const queue_limit = 256;
 
-pub const MISSING_RIPGREP_MESSAGE = "Text search requires ripgrep (`rg`) on PATH";
+pub const Snapshot = struct { path: []u8, content: []u8 };
 
 pub const Item = struct {
+    open_buffer: bool = false,
     folder_index: usize,
     exception_run: bool = false,
     file: engine.ParsedFile,
 
     pub fn deinit(self: *Item) void {
         self.file.deinit();
-    }
-};
-
-const RunningChild = struct {
-    child: processes.ChildProcess,
-    io: Io,
-    killed: bool = false,
-    reaping: bool = false,
-};
-
-const StderrDrain = struct {
-    io: Io,
-    file: Io.File,
-    capture: ripgrep.StderrCapture,
-    detector: ripgrep.SymlinkLoopDetector,
-    loop_exceeded: std.atomic.Value(bool) = .init(false),
-
-    fn run(self: *StderrDrain) void {
-        var buffer: [read_chunk_size]u8 = undefined;
-        while (true) {
-            const n = self.file.readStreaming(self.io, &.{&buffer}) catch |err| switch (err) {
-                error.EndOfStream => break,
-                else => break,
-            };
-            if (n == 0) continue;
-            const data = buffer[0..n];
-            self.capture.append(data);
-            if (self.detector.handleStderr(data)) self.loop_exceeded.store(true, .release);
-        }
     }
 };
 
@@ -83,8 +45,8 @@ const TextSearch = ui.Worker(void, WorkerEvent, .{ .capacity = queue_limit });
 pub const TextSearchWorker = struct {
     allocator: Allocator,
     query: *const search.TextQuery,
-    rg_path: []u8,
-    threads: ?usize,
+    pattern: engine.Pattern,
+    snapshots: []const Snapshot,
 
     io_state: std.Io.Threaded,
     io: Io,
@@ -98,19 +60,14 @@ pub const TextSearchWorker = struct {
     pending_files: std.ArrayListUnmanaged(Item) = .empty,
     stash: ?WorkerEvent = null,
     cancelled: std.atomic.Value(bool) = .init(false),
-    child_mutex: Io.Mutex = .init,
-    active_child: ?*RunningChild = null,
-    failure: std.atomic.Value(bool) = .init(false),
-
-    pub fn init(allocator: Allocator, query: *const search.TextQuery, rg_path: []const u8) !*TextSearchWorker {
+    pub fn init(allocator: Allocator, query: *const search.TextQuery, pattern: engine.Pattern, snapshots: []const Snapshot) !*TextSearchWorker {
         const self = try allocator.create(TextSearchWorker);
         errdefer allocator.destroy(self);
         self.* = undefined;
         self.allocator = allocator;
         self.query = query;
-        self.rg_path = try allocator.dupe(u8, rg_path);
-        errdefer allocator.free(self.rg_path);
-        self.threads = null;
+        self.pattern = pattern;
+        self.snapshots = snapshots;
         self.io_state = std.Io.Threaded.init(std.heap.page_allocator, .{ .environ = processEnviron() });
         errdefer self.io_state.deinit();
         self.io = self.io_state.io();
@@ -120,9 +77,6 @@ pub const TextSearchWorker = struct {
         self.pending_files = .empty;
         self.stash = null;
         self.cancelled = .init(false);
-        self.child_mutex = .init;
-        self.active_child = null;
-        self.failure = .init(false);
         self.worker = TextSearch.start(WorkerHooks, allocator, self.io, self) catch {
             return error.ThreadSpawnFailed;
         };
@@ -140,7 +94,6 @@ pub const TextSearchWorker = struct {
         for (self.messages.items) |message| self.allocator.free(message.text);
         self.messages.deinit(self.allocator);
         self.io_state.deinit();
-        self.allocator.free(self.rg_path);
         self.allocator.destroy(self);
     }
 
@@ -155,7 +108,6 @@ pub const TextSearchWorker = struct {
 
     pub fn cancel(self: *TextSearchWorker) void {
         self.cancelled.store(true, .release);
-        self.killActive();
         // Closing the worker->main direction immediately wakes a worker
         // blocked in `postMessageBlocking` with `error.Closed`.
         var port = self.worker.port();
@@ -276,221 +228,108 @@ pub const TextSearchWorker = struct {
         self.work(port, serial) catch |err| {
             if (!self.cancelled.load(.acquire)) {
                 self.addMessageFmt("Text search failed: {s}", .{@errorName(err)}, port, serial);
-                self.failure.store(true, .release);
             }
         };
         self.finished.store(true, .release);
     }
 
     fn work(self: *TextSearchWorker, port: *TextSearch.ParentPort, serial: Io) !void {
+        self.pattern.prepare(&self.cancelled);
+        for (self.snapshots) |snapshot| {
+            if (self.cancelled.load(.acquire)) return;
+            if (try self.pattern.searchFile(self.allocator, self.query, snapshot.path, snapshot.content, &self.cancelled)) |file| {
+                try self.queueFile(file, 0, false, true, port, serial);
+            }
+        }
         for (self.query.folder_queries, 0..) |folder_query, folder_index| {
             if (self.cancelled.load(.acquire)) return;
             try self.runFolder(folder_query, folder_index, port, serial);
-            if (self.failure.load(.acquire)) return;
         }
     }
 
     fn runFolder(self: *TextSearchWorker, folder_query: search.FolderQuery, folder_index: usize, port: *TextSearch.ParentPort, serial: Io) !void {
-        var exclude_globs = try collectExcludeGlobs(self.allocator, self.query, folder_query);
-        defer freeStrings(self.allocator, exclude_globs);
-        const exceptions = try collectExceptionGlobs(self.allocator, self.query);
-        defer freeStrings(self.allocator, exceptions);
-
-        var reported = std.StringHashMap(usize).init(self.allocator);
-        defer {
-            var keys = reported.keyIterator();
-            while (keys.next()) |key| self.allocator.free(key.*);
-            reported.deinit();
-        }
-
-        const first = try self.runFolderMode(folder_query, folder_index, false, &exclude_globs, &reported, null, null, false, port, serial);
-        if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
-        if (first.retry) {
-            _ = self.runFolderMode(folder_query, folder_index, false, &exclude_globs, null, &reported, null, true, port, serial) catch .{};
-            if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
-        }
-        if (exceptions.len > 0) {
-            _ = self.runFolderMode(folder_query, folder_index, true, &exclude_globs, null, null, exceptions, false, port, serial) catch .{};
-            if (self.cancelled.load(.acquire) or self.failure.load(.acquire)) return;
-        }
-    }
-
-    const ModeResult = struct { retry: bool = false };
-
-    fn runFolderMode(
-        self: *TextSearchWorker,
-        folder_query: search.FolderQuery,
-        folder_index: usize,
-        exception_run: bool,
-        exclude_globs: *[][]u8,
-        track_paths: ?*std.StringHashMap(usize),
-        paths_to_skip: ?*const std.StringHashMap(usize),
-        exceptions: ?[]const []const u8,
-        ignore_symlinks: bool,
-        port: *TextSearch.ParentPort,
-        serial: Io,
-    ) !ModeResult {
-        var args = try engine.buildArgs(self.allocator, self.query, folder_query, .{
-            .threads = self.threads,
-            .exclude_exceptions = exceptions,
-            .exclude_globs = exclude_globs.*,
-            .include_pattern = self.query.include_pattern,
-            .ignore_symlinks = ignore_symlinks,
-        });
-        defer args.deinit();
-
-        const root_path = folder_query.folder;
-        const cwd = try self.allocator.dupe(u8, root_path);
-        defer self.allocator.free(cwd);
-
-        var argv: std.ArrayList([]const u8) = .empty;
-        defer argv.deinit(self.allocator);
-        try argv.append(self.allocator, self.rg_path);
-        try argv.appendSlice(self.allocator, args.args);
-
-        var child = processes.spawn(self.io, .{
-            .argv = argv.items,
-            .cwd = .{ .path = cwd },
-            .stdin = .ignore,
-            .stdout = .pipe,
-            .stderr = .pipe,
-            .pgid = ripgrep.child_process_group,
-            .create_no_window = builtin.os.tag == .windows,
-        }) catch |err| switch (err) {
-            error.FileNotFound => {
-                self.addMessage(MISSING_RIPGREP_MESSAGE, port, serial);
-                self.failure.store(true, .release);
-                return .{};
-            },
-            else => return err,
-        };
-        const running = self.allocator.create(RunningChild) catch |err| {
-            child.killAndWait(self.io);
-            return err;
-        };
-        // Both pipes were explicitly requested. The readers own them from
-        // here so cancellation can reap the child without closing their ends.
-        const stdout = child.stdout.?;
-        const stderr = child.stderr.?;
-        child.stdout = null;
-        child.stderr = null;
-        running.* = .{ .child = child, .io = self.io };
-        self.child_mutex.lockUncancelable(self.io);
-        self.active_child = running;
-        self.child_mutex.unlock(self.io);
-
-        var drain = StderrDrain{
-            .io = self.io,
-            .file = stderr,
-            .capture = ripgrep.StderrCapture.init(self.allocator),
-            .detector = ripgrep.SymlinkLoopDetector.init(self.allocator),
-        };
-        const stderr_thread = std.Thread.spawn(.{}, StderrDrain.run, .{&drain}) catch null;
-
-        var sink = RunSink{
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const temp = arena.allocator();
+        const options = glob.Options{ .ignore_case = self.query.ignore_glob_case or folder_query.ignore_glob_case };
+        const exceptions = try collectExceptionGlobs(temp, self.query);
+        const includes = try ripgrep.splitGlobList(temp, folder_query.include_pattern orelse self.query.include_pattern);
+        const follow = !(folder_query.ignore_symlinks orelse !self.query.settings.follow_symlinks);
+        var visitor = NativeVisitor{
+            .follow = follow,
             .worker = self,
             .port = port,
-            .serial = serial,
+            .io = serial,
             .folder_index = folder_index,
-            .exception_run = exception_run,
-            .track_paths = track_paths,
-            .paths_to_skip = paths_to_skip,
+            .includes = try glob.Expression.init(temp, includes, options),
+            .excludes = try glob.Expression.init(temp, try collectExcludeGlobs(temp, self.query, folder_query), options),
+            .exceptions = try glob.Expression.init(temp, exceptions, options),
         };
-        var parser = engine.Parser.init(
-            self.allocator,
-            folder_query.folder,
-            self.query.preview,
-            std.math.maxInt(usize),
-            .{ .context = &sink, .on_file = RunSink.onFile },
-        );
-        defer parser.deinit();
-
-        var buffer: [read_chunk_size]u8 = undefined;
-        var read_error: ?anyerror = null;
-        read_loop: while (true) {
-            if (self.cancelled.load(.acquire)) {
-                self.kill(running);
-                break;
-            }
-            if (drain.loop_exceeded.load(.acquire)) {
-                self.kill(running);
-                break;
-            }
-            const n = stdout.readStreaming(self.io, &.{&buffer}) catch |err| switch (err) {
-                error.EndOfStream => break,
-                else => {
-                    read_error = err;
-                    self.kill(running);
-                    break;
-                },
-            };
-            if (n == 0) continue;
-            parser.handleData(buffer[0..n]) catch |err| {
-                read_error = err;
-                self.kill(running);
-                break :read_loop;
-            };
-            if (self.cancelled.load(.acquire)) {
-                self.kill(running);
-                break;
-            }
+        const callback = ripgrep.disk_walk.Visitor{ .context = &visitor, .visit = NativeVisitor.visit };
+        try ripgrep.walkFolder(self.allocator, serial, folder_query, self.query.settings, false, follow, callback);
+        if (visitor.failure) |err| return err;
+        if (exceptions.len > 0 and !self.cancelled.load(.acquire)) {
+            visitor.exception_run = true;
+            try ripgrep.walkFolder(self.allocator, serial, folder_query, self.query.settings, true, follow, callback);
+            if (visitor.failure) |err| return err;
         }
-        if (!self.cancelled.load(.acquire) and read_error == null) {
-            parser.flush() catch |err| {
-                read_error = err;
-            };
-        }
-
-        if (stderr_thread) |thread| thread.join();
-        const loop_exceeded = drain.loop_exceeded.load(.acquire);
-        const term = self.finish(running);
-        stdout.close(self.io);
-        stderr.close(self.io);
-        defer {
-            drain.capture.deinit();
-            drain.detector.deinit();
-        }
-
-        if (parser.malformed and !exception_run) {
-            self.addMessageFmt("Text search returned malformed ripgrep output", .{}, port, serial);
-        }
-        if (self.cancelled.load(.acquire)) return .{};
-        if (read_error) |err| return err;
-
-        if (loop_exceeded and !exception_run) {
-            self.addMessageFmt(
-                "Symbolic links in '{s}' were not followed because they form too many loops, so results may be incomplete.",
-                .{root_path},
-                port,
-                serial,
-            );
-            return .{ .retry = true };
-        }
-
-        const exit_code: u8 = switch (term) {
-            .exited => |code| code,
-            else => 0,
-        };
-        if (exit_code > 1) {
-            if (engine.errorMessageForDisplay(self.allocator, drain.capture.value())) |display| {
-                const text = display.text;
-                const is_loop_warning = std.mem.indexOf(u8, text, "File system loop found") != null;
-                self.sendOwnedMessage(text, if (is_loop_warning) .warning else display.kind, port, serial);
-                if (!is_loop_warning and display.kind == .err) self.failure.store(true, .release);
-            }
-        }
-        return .{};
     }
+
+    const NativeVisitor = struct {
+        worker: *TextSearchWorker,
+        port: *TextSearch.ParentPort,
+        io: Io,
+        folder_index: usize,
+        exception_run: bool = false,
+        follow: bool,
+        failure: ?anyerror = null,
+        includes: glob.Expression,
+        excludes: glob.Expression,
+        exceptions: glob.Expression,
+
+        fn visit(context: ?*anyopaque, entry: *const ripgrep.disk_walk.Entry) ripgrep.disk_walk.VisitAction {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (self.worker.cancelled.load(.acquire)) return .stop;
+            const relative = entry.relativePath();
+            if (!self.exception_run and self.excludes.matches(relative)) return .skip_dir;
+            if (!ripgrep.isSearchableFile(self.io, entry, self.follow)) return .cont;
+            if (self.exception_run) {
+                var path = relative;
+                while (!self.exceptions.matches(path)) path = std.fs.path.dirname(path) orelse return .cont;
+            }
+            if (!self.includes.isEmpty() and !self.includes.matches(relative)) return .cont;
+            self.searchEntry(entry) catch |err| {
+                self.failure = err;
+                return .stop;
+            };
+            return .cont;
+        }
+
+        fn searchEntry(self: *@This(), entry: *const ripgrep.disk_walk.Entry) !void {
+            const worker = self.worker;
+            const limit: Io.Limit = if (worker.query.max_file_size) |size| .limited(size) else .unlimited;
+            const bytes = Io.Dir.cwd().readFileAlloc(self.io, entry.path, worker.allocator, limit) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return,
+            };
+            defer worker.allocator.free(bytes);
+            if (try worker.pattern.searchFile(worker.allocator, worker.query, entry.relativePath(), bytes, &worker.cancelled)) |file| {
+                try worker.queueFile(file, self.folder_index, self.exception_run, false, self.port, self.io);
+            }
+        }
+    };
 
     fn queueFile(
         self: *TextSearchWorker,
         file: engine.ParsedFile,
         folder_index: usize,
         exception_run: bool,
+        open_buffer: bool,
         port: *TextSearch.ParentPort,
         serial: Io,
     ) !void {
         var item = Item{
+            .open_buffer = open_buffer,
             .folder_index = folder_index,
             .exception_run = exception_run,
             .file = file,
@@ -500,53 +339,6 @@ pub const TextSearchWorker = struct {
             if (err == error.Closed and self.cancelled.load(.acquire)) return;
             return err;
         };
-    }
-
-    fn kill(self: *TextSearchWorker, running: *RunningChild) void {
-        self.child_mutex.lockUncancelable(self.io);
-        defer self.child_mutex.unlock(self.io);
-        if (!running.killed and !running.reaping) {
-            running.child.killAndWait(running.io);
-            running.killed = true;
-        }
-    }
-
-    fn killActive(self: *TextSearchWorker) void {
-        self.child_mutex.lockUncancelable(self.io);
-        defer self.child_mutex.unlock(self.io);
-        if (self.active_child) |running| {
-            if (!running.killed and !running.reaping) {
-                running.child.killAndWait(running.io);
-                running.killed = true;
-            }
-        }
-    }
-
-    fn finish(self: *TextSearchWorker, running: *RunningChild) std.process.Child.Term {
-        self.child_mutex.lockUncancelable(self.io);
-        if (running.killed) {
-            self.active_child = null;
-            self.child_mutex.unlock(self.io);
-            self.allocator.destroy(running);
-            return .{ .unknown = 0 };
-        }
-        running.reaping = true;
-        self.active_child = null;
-        self.child_mutex.unlock(self.io);
-        const term = running.child.wait(running.io) catch blk: {
-            running.child.killAndWait(running.io);
-            break :blk std.process.Child.Term{ .unknown = 0 };
-        };
-        self.child_mutex.lockUncancelable(self.io);
-        running.reaping = false;
-        self.child_mutex.unlock(self.io);
-        self.allocator.destroy(running);
-        return term;
-    }
-
-    fn addMessage(self: *TextSearchWorker, text: []const u8, port: *TextSearch.ParentPort, serial: Io) void {
-        const copy = self.allocator.dupe(u8, text) catch return;
-        self.sendOwnedMessage(copy, .err, port, serial);
     }
 
     fn addMessageFmt(self: *TextSearchWorker, comptime fmt: []const u8, args: anytype, port: *TextSearch.ParentPort, serial: Io) void {
@@ -574,39 +366,6 @@ const WorkerHooks = struct {
     pub fn run(state: *State) void {
         var port = state.port;
         state.client.runWorker(&port, state.io);
-    }
-};
-
-const RunSink = struct {
-    worker: *TextSearchWorker,
-    port: *TextSearch.ParentPort,
-    serial: Io,
-    folder_index: usize,
-    exception_run: bool,
-    track_paths: ?*std.StringHashMap(usize),
-    paths_to_skip: ?*const std.StringHashMap(usize),
-
-    fn onFile(context: *anyopaque, file: engine.ParsedFile) anyerror!void {
-        const self: *RunSink = @ptrCast(@alignCast(context));
-        var owned = file;
-        if (self.paths_to_skip) |skip| {
-            if (skip.get(owned.path)) |count| {
-                if (count > 0) {
-                    owned.deinit();
-                    return;
-                }
-            }
-        }
-        if (self.track_paths) |track| {
-            if (track.getPtr(owned.path)) |count| {
-                count.* += 1;
-            } else {
-                const key = try owned.allocator.dupe(u8, owned.path);
-                errdefer owned.allocator.free(key);
-                try track.put(key, 1);
-            }
-        }
-        try self.worker.queueFile(owned, self.folder_index, self.exception_run, self.port, self.serial);
     }
 };
 

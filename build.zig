@@ -242,6 +242,7 @@ pub fn build(b: *std.Build) void {
         app_build_options.addOption(bool, "allocator_stack_traces", b.option(bool, "allocator-stack-traces", "Record allocation stack traces in Debug editor builds") orelse false);
         exe.root_module.addOptions("build_options", app_build_options);
         exe.root_module.addImport("oniguruma", onig);
+        addWorkspaceSearch(b, exe.root_module, target, optimize);
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
         exe.root_module.addImport("minimist", minimist);
@@ -1059,6 +1060,55 @@ fn sqliteModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     return module;
 }
 
+fn addWorkspaceSearch(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) void {
+    const generated = b.addWriteFiles();
+    _ = generated.addCopyFile(b.path("third_party/pcre2/src/pcre2.h.generic"), "pcre2.h");
+    _ = generated.addCopyFile(b.path("third_party/pcre2/src/config.h.generic"), "config.h");
+    const tables = generated.addCopyFile(b.path("third_party/pcre2/src/pcre2_chartables.c.dist"), "pcre2_chartables.c");
+    const header = b.addTranslateC(.{ .root_source_file = b.path("src/support/pcre2.h"), .target = target, .optimize = optimize, .link_libc = true });
+    header.addIncludePath(generated.getDirectory());
+    const bindings = header.createModule();
+    bindings.addIncludePath(generated.getDirectory());
+    bindings.addIncludePath(b.path("third_party/pcre2/src"));
+    for ([_][]const u8{ "HAVE_CONFIG_H", "PCRE2_STATIC", "SUPPORT_UNICODE", "SUPPORT_JIT", "SUPPORT_PCRE2_8" }) |name| bindings.addCMacro(name, "1");
+    bindings.addCMacro("PCRE2_CODE_UNIT_WIDTH", "8");
+    bindings.addCSourceFile(.{ .file = tables });
+    bindings.addCSourceFiles(.{ .root = b.path("third_party/pcre2"), .files = &.{
+        "src/pcre2_auto_possess.c",
+        "src/pcre2_chkdint.c",
+        "src/pcre2_compile.c",
+        "src/pcre2_compile_cgroup.c",
+        "src/pcre2_compile_class.c",
+        "src/pcre2_config.c",
+        "src/pcre2_context.c",
+        "src/pcre2_convert.c",
+        "src/pcre2_dfa_match.c",
+        "src/pcre2_error.c",
+        "src/pcre2_extuni.c",
+        "src/pcre2_find_bracket.c",
+        "src/pcre2_jit_compile.c",
+        "src/pcre2_maketables.c",
+        "src/pcre2_match.c",
+        "src/pcre2_match_data.c",
+        "src/pcre2_match_next.c",
+        "src/pcre2_newline.c",
+        "src/pcre2_ord2utf.c",
+        "src/pcre2_pattern_info.c",
+        "src/pcre2_script_run.c",
+        "src/pcre2_serialize.c",
+        "src/pcre2_string_utils.c",
+        "src/pcre2_study.c",
+        "src/pcre2_substitute.c",
+        "src/pcre2_substring.c",
+        "src/pcre2_tables.c",
+        "src/pcre2_ucd.c",
+        "src/pcre2_valid_utf.c",
+        "src/pcre2_xclass.c",
+    } });
+    module.addImport("pcre2", bindings);
+    module.addImport("zlob", b.dependency("zlob", .{ .target = target, .optimize = optimize }).module("zlob"));
+}
+
 fn createTestRootModule(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -1085,6 +1135,7 @@ fn createTestRootModule(
         .optimize = optimize,
     });
     module.addImport("oniguruma", onig);
+    addWorkspaceSearch(b, module, target, optimize);
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
     module.addImport("minimist", minimist);

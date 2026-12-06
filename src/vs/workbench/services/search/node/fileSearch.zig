@@ -1,19 +1,9 @@
 // Port of the normal file-traversal path in
 // `src/vs/workbench/services/search/node/fileSearch.ts`.
 //
-// Terminal adaptations:
-// * Workspace resources are canonical path strings instead of URIs.
-// * Folder traversals run sequentially instead of through `parallel`; the TUI
-//   has a single search worker and this keeps the child-process lifetime and
-//   cancellation simple.
-// * The JavaScript child-process callbacks become a chunked read loop plus one
-//   stderr drainer thread, so a full stderr pipe cannot block ripgrep.
-// * macOS NFC normalization and the browser-only `find` fallback are not
-//   ported (the upstream file search no longer uses the fallback).
-//
-// The walker owns every returned string. Cancellation sets the flag and kills
-// the active child's process group through `child_mutex`; the walker discards
-// partial output before returning `error.Canceled`.
+// Workspace paths are canonical strings. Each search worker traverses its
+// workspace roots sequentially with zlob and observes its cancellation flag.
+// The injected process adapter is used only by scripted worker tests.
 
 const std = @import("std");
 const processes = @import("../../../../base/node/processes.zig");
@@ -278,6 +268,19 @@ pub const FileWalker = struct {
     ) !void {
         var ignore_symlinks = folder_query.ignore_symlinks orelse
             (self.query.ignore_symlinks or !self.query.settings.follow_symlinks);
+        if (!@import("builtin").is_test or std.mem.eql(u8, self.rg_path, "rg")) {
+            var visit = NativeVisit{ .follow = !ignore_symlinks, .walker = self, .folder = folder_query, .excludes = excludes, .include = include, .options = options };
+            const started = time_compat.milliTimestamp(self.io);
+            defer self.cmd_time_ms += time_compat.milliTimestamp(self.io) - started;
+            ripgrep.walkFolder(self.allocator, self.io, folder_query, self.query.settings, options.exclude_exceptions != null, !ignore_symlinks, .{ .context = &visit, .visit = NativeVisit.visit }) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                try self.errors.ensureUnusedCapacity(self.allocator, 1);
+                self.errors.appendAssumeCapacity(try std.fmt.allocPrint(self.allocator, "{s}: {s}", .{ folder_query.folder, @errorName(err) }));
+            };
+            if (visit.failure) |err| return err;
+            return;
+        }
+        // Explicit process fixtures exercise the upstream process adapter in tests.
         var paths_to_skip = options.paths_to_skip;
         var retries: usize = 0;
 
@@ -314,6 +317,34 @@ pub const FileWalker = struct {
             paths_to_skip = set;
         }
     }
+
+    const NativeVisit = struct {
+        walker: *FileWalker,
+        folder: search.FolderQuery,
+        excludes: *FolderExcludes,
+        include: ?glob.Expression,
+        options: TraversalOptions,
+        follow: bool,
+        failure: ?anyerror = null,
+
+        fn visit(context: ?*anyopaque, entry: *const ripgrep.disk_walk.Entry) ripgrep.disk_walk.VisitAction {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (self.walker.cancelled.load(.acquire) or self.walker.is_limit_hit) return .stop;
+            const relative = entry.relativePath();
+            const exception = self.options.exclude_exceptions != null;
+            if (self.excludes.isNestedRoot(relative)) return .skip_dir;
+            if (exception) {
+                if (entry.kind == .directory and !self.excludes.relative.couldExceptionMatchBeneath(relative) and !self.excludes.isExcepted(relative, entry.basename())) return .skip_dir;
+            } else if (self.excludes.relative.matchesExclude(relative, entry.basename()) or
+                self.excludes.relative.matchesExclude(entry.path, entry.basename())) return .skip_dir;
+            if (!ripgrep.isSearchableFile(self.walker.io, entry, self.follow)) return .cont;
+            self.walker.handleRelativePath(self.folder, self.excludes, self.include, self.options, null, null, relative) catch |err| {
+                self.failure = err;
+                return .stop;
+            };
+            return if (self.walker.is_limit_hit) .stop else .cont;
+        }
+    };
 
     fn runTraversal(
         self: *FileWalker,
@@ -520,7 +551,7 @@ pub const FileWalker = struct {
         include: ?glob.Expression,
         options: TraversalOptions,
         paths_to_skip: ?*const std.StringHashMap(void),
-        reported: *std.ArrayList([]u8),
+        reported: ?*std.ArrayList([]u8),
         relative_path: []const u8,
     ) !void {
         if (paths_to_skip) |set| {
@@ -545,8 +576,10 @@ pub const FileWalker = struct {
         }
 
         self.cmd_result_count += 1;
-        try reported.ensureUnusedCapacity(self.allocator, 1);
-        reported.appendAssumeCapacity(try self.allocator.dupe(u8, relative_path));
+        if (reported) |paths| {
+            try paths.ensureUnusedCapacity(self.allocator, 1);
+            paths.appendAssumeCapacity(try self.allocator.dupe(u8, relative_path));
+        }
 
         if (options.tree) |tree| {
             try tree.add(relative_path);

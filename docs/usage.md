@@ -284,6 +284,8 @@ moving the editor. A release archive already has this layout.
 
 ## Building and testing
 
+Workspace search uses the bundled PCRE2 library and the Zig directory walker. Building and running it requires neither a Rust toolchain nor a ripgrep executable.
+
 Run package commands from the repository root. Their names start with
 `ui-`, `textmate-` or `minimist-`; `zig build -l` lists them. They use
 the checkout's `.zig-cache/`, including in a fresh worktree.

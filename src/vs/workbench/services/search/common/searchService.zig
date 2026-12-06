@@ -1,11 +1,6 @@
-// Port of the terminal workspace text-search engine used by the Search view.
-//
-// Upstream `ISearchService.textSearch` is backed by ripgrep and streams
-// `IFileMatch` values, with a synchronous pass over open editor buffers. This
-// port keeps that split: open/dirty editors are searched with the ported editor
-// regex matcher on the main thread, while workspace files are searched by
-// `TextSearchWorker` (`rg --json`) on a background thread. Results are filtered,
-// limited and published through the existing incremental `ISearchJob`.
+// Zig adaptation of the workspace text-search service. The editor supplies
+// snapshots before the search worker starts. Open editors take precedence
+// over disk results, including when their current text has no matches.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -15,8 +10,6 @@ const Io = std.Io;
 const search = @import("search.zig");
 const TextQuery = search.TextQuery;
 const TextSearchMatch = search.TextSearchMatch;
-const TextSearchContext = search.TextSearchContext;
-const SearchRange = search.SearchRange;
 const RangeLocation = search.RangeLocation;
 const SearchFileResult = search.SearchFileResult;
 const SearchStep = search.SearchStep;
@@ -29,29 +22,17 @@ const glob = glob_module.GlobList;
 const ParsedExcludeExpression = glob_module.ParsedExcludeExpression;
 const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
-const text_model_search = @import("../../../../editor/common/model/textModelSearch.zig");
-const SearchParams = text_model_search.SearchParams;
-const Searcher = text_model_search.Searcher;
-const SearchData = @import("../../../../editor/common/model.zig").SearchData;
-const DefaultWordSeparators = @import("../../../../editor/common/core/wordCharacterClassifier.zig").DefaultWordSeparators;
-const WordCharacterClassifier = @import("../../../../editor/common/core/wordCharacterClassifier.zig").WordCharacterClassifier;
 const text_worker = @import("../node/textSearchWorker.zig");
 const text_engine = @import("../node/ripgrepTextSearchEngine.zig");
 const TextSearchWorker = text_worker.TextSearchWorker;
 
 pub const MAX_FILE_SIZE: usize = 10 * 1024 * 1024;
 
-pub const Options = struct {
-    /// Ripgrep executable. Tests inject a fake `rg` here.
-    rg_path: []const u8 = "rg",
-};
-
 pub const SearchService = struct {
     allocator: Allocator,
     io: Io,
     workspace: *WorkspaceContextService,
     provider: FileContentProvider,
-    rg_path: []const u8,
 
     pub fn init(
         allocator: Allocator,
@@ -59,22 +40,11 @@ pub const SearchService = struct {
         workspace: *WorkspaceContextService,
         provider: FileContentProvider,
     ) SearchService {
-        return initWithOptions(allocator, io, workspace, provider, .{});
-    }
-
-    pub fn initWithOptions(
-        allocator: Allocator,
-        io: Io,
-        workspace: *WorkspaceContextService,
-        provider: FileContentProvider,
-        options: Options,
-    ) SearchService {
         return .{
             .allocator = allocator,
             .io = io,
             .workspace = workspace,
             .provider = provider,
-            .rg_path = options.rg_path,
         };
     }
 
@@ -101,11 +71,8 @@ const TextSearchJob = struct {
     include_list: glob,
     exclude_list: glob,
     exclude_expression: ?ParsedExcludeExpression = null,
-    search_data: SearchData,
-    word_classifier: ?WordCharacterClassifier = null,
-
-    open_results: []SearchFileResult = &.{},
-    open_index: usize = 0,
+    pattern: text_engine.Pattern,
+    snapshots: std.ArrayList(text_worker.Snapshot) = .empty,
     progress: ?search.SearchProgressListener = null,
     open_paths: std.StringHashMap(void),
     seen_paths: std.StringHashMap(void),
@@ -119,64 +86,33 @@ const TextSearchJob = struct {
 
     fn init(service: *SearchService, query: *const TextQuery) !*TextSearchJob {
         const self = try service.allocator.create(TextSearchJob);
-        errdefer service.allocator.destroy(self);
-
-        var converted_pattern: ?[]u8 = null;
-        defer if (converted_pattern) |pattern| service.allocator.free(pattern);
-        var search_pattern = query.pattern;
-        if (query.is_regex) {
-            converted_pattern = try text_engine.unicodeEscapesToPCRE2(service.allocator, query.pattern);
-            search_pattern = converted_pattern.?;
+        {
+            errdefer service.allocator.destroy(self);
+            var include_list = try glob.init(service.allocator, query.include_pattern);
+            errdefer include_list.deinit();
+            var exclude_list = try glob.init(service.allocator, query.exclude_pattern);
+            errdefer exclude_list.deinit();
+            self.* = .{
+                .allocator = service.allocator,
+                .io = service.io,
+                .provider = service.provider,
+                .query = query,
+                .include_list = include_list,
+                .exclude_list = exclude_list,
+                .pattern = try text_engine.Pattern.init(service.allocator, query),
+                .open_paths = std.StringHashMap(void).init(service.allocator),
+                .seen_paths = std.StringHashMap(void).init(service.allocator),
+            };
         }
-        var params = SearchParams.init(
-            search_pattern,
-            query.is_regex,
-            query.is_case_sensitive,
-            null,
-        );
-        const search_data = (try params.parseSearchRequest(service.allocator)) orelse
-            return error.InvalidSearchPattern;
-
-        self.* = .{
-            .allocator = service.allocator,
-            .io = service.io,
-            .provider = service.provider,
-            .query = query,
-            .include_list = try glob.init(service.allocator, query.include_pattern),
-            .exclude_list = try glob.init(service.allocator, query.exclude_pattern),
-            .search_data = search_data,
-            .open_paths = std.StringHashMap(void).init(service.allocator),
-            .seen_paths = std.StringHashMap(void).init(service.allocator),
-        };
-        errdefer {
-            self.include_list.deinit();
-            self.exclude_list.deinit();
-            if (self.exclude_expression) |*expression| expression.deinit();
-            self.search_data.regex.deinit();
-            if (self.word_classifier) |*classifier| classifier.deinit();
-            const emitted = @min(self.open_index, self.open_results.len);
-            for (self.open_results[emitted..]) |*result| result.deinit();
-            if (self.open_results.len > 0) self.allocator.free(self.open_results);
-            freeMapKeys(self.allocator, &self.open_paths);
-            freeMapKeys(self.allocator, &self.seen_paths);
-            self.open_paths.deinit();
-            self.seen_paths.deinit();
-        }
+        errdefer self.deinit();
 
         if (query.exclude_entries.len > 0) {
             self.exclude_expression = try ParsedExcludeExpression.init(service.allocator, query.exclude_entries, .{
                 .ignore_case = query.ignore_glob_case,
             });
         }
-        if (query.is_word_match) {
-            self.word_classifier = try WordCharacterClassifier.init(service.allocator, DefaultWordSeparators);
-            self.search_data.wordSeparators = &self.word_classifier.?;
-        }
-
-        try self.searchOpenBuffers();
-        if (!self.limit_hit and self.total_matches < query.max_results) {
-            self.worker = try TextSearchWorker.init(service.allocator, query, service.rg_path);
-        }
+        try self.snapshotOpenBuffers();
+        self.worker = try TextSearchWorker.init(service.allocator, query, self.pattern, self.snapshots.items);
         return self;
     }
 
@@ -194,7 +130,6 @@ const TextSearchJob = struct {
         const self: *TextSearchJob = @ptrCast(@alignCast(context));
         self.progress = listener;
         if (self.worker) |worker| worker.setProgressListener(listener);
-        if (self.open_results.len > 0 or self.worker == null) listener.notify(listener.context);
     }
 
     fn stepCallback(context: *anyopaque, allocator: Allocator, max_files: usize) anyerror!SearchStep {
@@ -213,15 +148,16 @@ const TextSearchJob = struct {
     }
 
     fn deinit(self: *TextSearchJob) void {
-        const emitted = @min(self.open_index, self.open_results.len);
-        for (self.open_results[emitted..]) |*result| result.deinit();
-        if (self.open_results.len > 0) self.allocator.free(self.open_results);
         if (self.worker) |worker| worker.deinit();
+        self.pattern.deinit();
+        for (self.snapshots.items) |snapshot| {
+            self.allocator.free(snapshot.content);
+            self.allocator.free(snapshot.path);
+        }
+        self.snapshots.deinit(self.allocator);
         self.include_list.deinit();
         self.exclude_list.deinit();
         if (self.exclude_expression) |*expression| expression.deinit();
-        self.search_data.regex.deinit();
-        if (self.word_classifier) |*classifier| classifier.deinit();
         freeMapKeys(self.allocator, &self.open_paths);
         freeMapKeys(self.allocator, &self.seen_paths);
         self.open_paths.deinit();
@@ -256,12 +192,6 @@ const TextSearchJob = struct {
             };
         }
 
-        // Open editor results are already filtered and limited.
-        while (self.open_index < self.open_results.len and results.items.len < max_files) {
-            try results.append(self.open_results[self.open_index]);
-            self.open_index += 1;
-        }
-
         if (self.worker) |worker| {
             if (self.progress == null) _ = worker.waitForWork(1);
             const items = try worker.takeBatch(allocator, max_files -| results.items.len);
@@ -274,7 +204,7 @@ const TextSearchJob = struct {
                 if (self.limit_hit) worker.cancel();
             }
             if (self.limit_hit) self.done = true;
-            if (!self.done and self.open_index == self.open_results.len and worker.isFinished() and !worker.hasQueued()) {
+            if (!self.done and worker.isFinished() and !worker.hasQueued()) {
                 self.done = true;
             }
             if (self.done) {
@@ -282,11 +212,11 @@ const TextSearchJob = struct {
                 defer self.allocator.free(worker_messages);
                 for (worker_messages) |message| try messages.append(message);
             }
-        } else if (self.open_index >= self.open_results.len) {
+        } else {
             self.done = true;
         }
 
-        if (!self.done and (self.open_index < self.open_results.len or (self.worker != null and self.worker.?.hasQueued()))) {
+        if (!self.done and self.worker != null and self.worker.?.hasQueued()) {
             if (self.progress) |listener| listener.notify(listener.context);
         }
         return .{
@@ -303,41 +233,39 @@ const TextSearchJob = struct {
         results: *std.array_list.Managed(SearchFileResult),
     ) !bool {
         const folder_index = item.folder_index;
-        if (folder_index >= self.query.folder_paths.len) return false;
-        const root = self.query.folder_paths[folder_index];
+        if (!item.open_buffer and folder_index >= self.query.folder_paths.len) return false;
+        const root = if (item.open_buffer) "" else self.query.folder_paths[folder_index];
         const relative = item.file.path;
-        const basename = baseName(relative);
-        const resource = try std.fs.path.join(self.allocator, &.{ root, relative });
+        const resource = if (item.open_buffer) try self.allocator.dupe(u8, relative) else try std.fs.path.join(self.allocator, &.{ root, relative });
         defer self.allocator.free(resource);
 
-        const resource_key = try openPathKey(self.allocator, resource);
-        defer self.allocator.free(resource_key);
-        if (self.open_paths.contains(resource_key)) return false;
-        if (item.exception_run) {
-            if (self.seen_paths.contains(resource)) return false;
-            var excepted = self.excludeListExcepted(relative);
-            if (self.exclude_expression) |*expression| {
-                if (self.isExceptedPath(expression, root, relative)) excepted = true;
-            }
-            if (!excepted) return false;
-            if (!self.matchesInclude(relative)) return false;
-            if (self.isNestedRoot(folder_index, relative)) return false;
-            const key = try self.allocator.dupe(u8, resource);
-            errdefer self.allocator.free(key);
-            try self.seen_paths.put(key, {});
-        } else {
-            if (!self.matchesFilter(root, relative)) return false;
-            if (self.exclude_expression) |*expression| {
-                if (expression.isExcepted(relative, basename)) {
-                    if (!self.seen_paths.contains(resource)) {
-                        const key = try self.allocator.dupe(u8, resource);
-                        errdefer self.allocator.free(key);
-                        try self.seen_paths.put(key, {});
-                    }
+        if (!item.open_buffer) {
+            const resource_key = try openPathKey(self.allocator, resource);
+            defer self.allocator.free(resource_key);
+            if (self.open_paths.contains(resource_key)) return false;
+            if (item.exception_run) {
+                if (self.seen_paths.contains(resource)) return false;
+                var excepted = self.excludeListExcepted(relative);
+                if (self.exclude_expression) |*expression| {
+                    if (self.isExceptedPath(expression, root, relative)) excepted = true;
+                }
+                if (!excepted) return false;
+                if (!self.matchesInclude(relative)) return false;
+                if (self.isNestedRoot(folder_index, relative)) return false;
+                const key = try self.allocator.dupe(u8, resource);
+                errdefer self.allocator.free(key);
+                try self.seen_paths.put(key, {});
+            } else {
+                if (!self.matchesFilter(root, relative)) return false;
+                const excepted = self.excludeListExcepted(relative) or
+                    (if (self.exclude_expression) |*expression| self.isExceptedPath(expression, root, relative) else false);
+                if (excepted and !self.seen_paths.contains(resource)) {
+                    const key = try self.allocator.dupe(u8, resource);
+                    errdefer self.allocator.free(key);
+                    try self.seen_paths.put(key, {});
                 }
             }
         }
-
         const range_count = countRanges(item.file.matches);
         if (range_count == 0) return false;
         const remaining = if (self.query.max_results > self.total_matches)
@@ -521,7 +449,7 @@ const TextSearchJob = struct {
         return false;
     }
 
-    fn searchOpenBuffers(self: *TextSearchJob) !void {
+    fn snapshotOpenBuffers(self: *TextSearchJob) !void {
         const open_files = self.collectOpenPaths() catch return;
         defer if (self.provider.free_paths) |free_paths| {
             free_paths(self.provider.context, self.allocator, open_files);
@@ -530,33 +458,25 @@ const TextSearchJob = struct {
             self.allocator.free(open_files);
         };
 
-        var results = std.array_list.Managed(SearchFileResult).init(self.allocator);
-        errdefer {
-            for (results.items) |*result| result.deinit();
-            results.deinit();
-        }
         for (open_files) |path| {
-            if (self.total_matches >= self.query.max_results) {
-                self.limit_hit = true;
-                break;
-            }
             const open_key = try openPathKey(self.allocator, path);
             defer self.allocator.free(open_key);
             if (self.open_paths.contains(open_key)) continue;
             const read = self.provider.read orelse continue;
             const content = (read(self.provider.context, self.allocator, path) catch null) orelse continue;
-            defer self.allocator.free(content);
-            const key = try openPathKey(self.allocator, path);
-            errdefer self.allocator.free(key);
-            try self.open_paths.put(key, {});
-            const root = self.workspaceFolderFor(path) orelse std.fs.path.dirname(path) orelse path;
-            const relative = relativePathFor(root, path);
-            if (!self.matchesFilter(root, relative)) continue;
-            if (try self.searchContent(path, root, relative, content)) |file| {
-                try results.append(file);
+            var transferred = false;
+            defer if (!transferred) self.allocator.free(content);
+            {
+                const key = try openPathKey(self.allocator, path);
+                errdefer self.allocator.free(key);
+                try self.open_paths.put(key, {});
             }
+            const root = self.workspaceFolderFor(path) orelse std.fs.path.dirname(path) orelse path;
+            if (content.len > (self.query.max_file_size orelse MAX_FILE_SIZE) or !self.matchesFilter(root, relativePathFor(root, path))) continue;
+            try self.snapshots.ensureUnusedCapacity(self.allocator, 1);
+            self.snapshots.appendAssumeCapacity(.{ .path = try self.allocator.dupe(u8, path), .content = content });
+            transferred = true;
         }
-        self.open_results = try results.toOwnedSlice();
     }
 
     fn collectOpenPaths(self: *TextSearchJob) ![][]u8 {
@@ -577,212 +497,7 @@ const TextSearchJob = struct {
         }
         return best;
     }
-
-    fn searchContent(
-        self: *TextSearchJob,
-        path: []const u8,
-        root: []const u8,
-        relative: []const u8,
-        content: []const u8,
-    ) !?SearchFileResult {
-        _ = root;
-        if (content.len > (self.query.max_file_size orelse MAX_FILE_SIZE)) return null;
-        if (hasNulByte(content)) return null;
-        const text = try normalizeContent(self.allocator, content);
-        defer self.allocator.free(text);
-        if (text.len == 0 or !std.unicode.utf8ValidateSlice(text)) return null;
-
-        const line_starts = try collectLineStarts(self.allocator, text);
-        defer self.allocator.free(line_starts);
-
-        var results = std.array_list.Managed(TextSearchMatch).init(self.allocator);
-        errdefer {
-            for (results.items) |*match| match.deinit();
-            results.deinit();
-        }
-        var contexts = std.array_list.Managed(TextSearchContext).init(self.allocator);
-        errdefer {
-            for (contexts.items) |*context| context.deinit(self.allocator);
-            contexts.deinit();
-        }
-
-        var ranges = std.array_list.Managed(SearchRange).init(self.allocator);
-        defer ranges.deinit();
-        var current_line: ?usize = null;
-        var searcher = Searcher.init(self.search_data.wordSeparators, &self.search_data.regex, text, 0);
-        while (searcher.next()) |found| {
-            defer found.deinit();
-            const start = found.index();
-            const end = start + found.length();
-            const start_pos = positionAt(line_starts, start);
-            const end_pos = positionAt(line_starts, end);
-            if (start_pos.line != end_pos.line) {
-                if (current_line != null) {
-                    try self.flushLine(text, line_starts, current_line.?, &ranges, &results);
-                    ranges.clearRetainingCapacity();
-                    current_line = null;
-                }
-                const start_line = lineStart(line_starts, start_pos.line);
-                const end_line_end = lineEnd(text, line_starts, end_pos.line);
-                if (end_line_end >= start_line) {
-                    const source = SearchRange.init(
-                        start_pos.line,
-                        start - start_line,
-                        end_pos.line,
-                        end - lineStart(line_starts, end_pos.line),
-                    );
-                    const one = [_]SearchRange{source};
-                    try results.append(try TextSearchMatch.init(self.allocator, text[start_line..end_line_end], &one, self.query.preview));
-                    self.total_matches += 1;
-                }
-            } else {
-                if (current_line == null or current_line.? != start_pos.line) {
-                    if (current_line != null) {
-                        try self.flushLine(text, line_starts, current_line.?, &ranges, &results);
-                        ranges.clearRetainingCapacity();
-                    }
-                    current_line = start_pos.line;
-                }
-                try ranges.append(SearchRange.init(
-                    start_pos.line,
-                    start - lineStart(line_starts, start_pos.line),
-                    end_pos.line,
-                    end - lineStart(line_starts, end_pos.line),
-                ));
-                self.total_matches += 1;
-            }
-            if (self.total_matches >= self.query.max_results) {
-                self.limit_hit = true;
-                break;
-            }
-        }
-        if (current_line != null) try self.flushLine(text, line_starts, current_line.?, &ranges, &results);
-
-        if (self.query.surrounding_context > 0 and results.items.len > 0) {
-            try self.appendContexts(text, line_starts, results.items, &contexts);
-        }
-
-        if (results.items.len == 0) {
-            results.deinit();
-            contexts.deinit();
-            return null;
-        }
-        const resource = try self.allocator.dupe(u8, path);
-        errdefer self.allocator.free(resource);
-        _ = relative;
-        return .{
-            .allocator = self.allocator,
-            .resource = resource,
-            .results = try results.toOwnedSlice(),
-            .contexts = try contexts.toOwnedSlice(),
-        };
-    }
-
-    fn flushLine(
-        self: *TextSearchJob,
-        text: []const u8,
-        line_starts: []const usize,
-        line_index: usize,
-        ranges: *std.array_list.Managed(SearchRange),
-        results: *std.array_list.Managed(TextSearchMatch),
-    ) !void {
-        if (ranges.items.len == 0) return;
-        const start = lineStart(line_starts, line_index);
-        const end = lineEnd(text, line_starts, line_index);
-        try results.append(try TextSearchMatch.init(self.allocator, text[start..end], ranges.items, self.query.preview));
-    }
-
-    fn appendContexts(
-        self: *TextSearchJob,
-        text: []const u8,
-        line_starts: []const usize,
-        matches: []const TextSearchMatch,
-        contexts: *std.array_list.Managed(TextSearchContext),
-    ) !void {
-        var lines = std.AutoHashMap(usize, void).init(self.allocator);
-        defer lines.deinit();
-        const count = self.query.surrounding_context;
-        for (matches) |match| {
-            for (match.range_locations) |location| {
-                const start_line = location.source.start_line_number;
-                const end_line = location.source.end_line_number;
-                var line = start_line -| count;
-                while (line <= end_line + count) : (line += 1) {
-                    if (line >= line_starts.len) break;
-                    if (line >= start_line and line <= end_line) continue;
-                    if (lines.contains(line)) continue;
-                    try lines.put(line, {});
-                    const start = lineStart(line_starts, line);
-                    const end = lineEnd(text, line_starts, line);
-                    try contexts.append(.{
-                        .text = try self.allocator.dupe(u8, text[start..end]),
-                        .line_number = line + 1,
-                    });
-                }
-            }
-        }
-        std.mem.sort(TextSearchContext, contexts.items, {}, struct {
-            fn lessThan(_: void, a: TextSearchContext, b: TextSearchContext) bool {
-                return a.line_number < b.line_number;
-            }
-        }.lessThan);
-    }
 };
-
-const Position = struct { line: usize, column: usize };
-
-fn positionAt(line_starts: []const usize, offset: usize) Position {
-    var low: usize = 0;
-    var high: usize = line_starts.len;
-    while (low + 1 < high) {
-        const mid = (low + high) / 2;
-        if (line_starts[mid] <= offset) low = mid else high = mid;
-    }
-    return .{ .line = low, .column = offset - line_starts[low] };
-}
-
-fn lineStart(line_starts: []const usize, line: usize) usize {
-    if (line >= line_starts.len) return line_starts[line_starts.len - 1];
-    return line_starts[line];
-}
-
-fn lineEnd(text: []const u8, line_starts: []const usize, line: usize) usize {
-    if (line + 1 < line_starts.len) return line_starts[line + 1] - 1;
-    return text.len;
-}
-
-fn collectLineStarts(allocator: Allocator, text: []const u8) ![]usize {
-    var starts: std.ArrayList(usize) = .empty;
-    errdefer starts.deinit(allocator);
-    try starts.append(allocator, 0);
-    for (text, 0..) |ch, index| {
-        if (ch == '\n') try starts.append(allocator, index + 1);
-    }
-    return starts.toOwnedSlice(allocator);
-}
-
-fn normalizeContent(allocator: Allocator, content: []const u8) ![]u8 {
-    var start: usize = 0;
-    if (content.len >= 3 and content[0] == 0xef and content[1] == 0xbb and content[2] == 0xbf) start = 3;
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var index = start;
-    while (index < content.len) : (index += 1) {
-        const ch = content[index];
-        if (ch == '\r') {
-            if (index + 1 < content.len and content[index + 1] == '\n') index += 1;
-            try out.append(allocator, '\n');
-        } else {
-            try out.append(allocator, ch);
-        }
-    }
-    return out.toOwnedSlice(allocator);
-}
-
-fn hasNulByte(content: []const u8) bool {
-    const limit = @min(content.len, 8192);
-    return std.mem.indexOfScalar(u8, content[0..limit], 0) != null;
-}
 
 fn parentPath(path: []const u8) ?[]const u8 {
     var end = path.len;

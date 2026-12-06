@@ -1,9 +1,7 @@
 // Port of `src/vs/workbench/services/search/test/node/fileSearch.integrationTest.ts`
 // and the walker cancellation cases from `fileSearch.test.ts`.
 //
-// The tests use the pinned VS Code checkout's search fixtures. They skip when
-// the `vscode/` submodule is absent or `rg` is not installed; CI installs
-// ripgrep on every platform.
+// Fixture-based cases use the pinned VS Code checkout.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -19,22 +17,7 @@ const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const fixtures_path = "vscode/src/vs/workbench/services/search/test/node/fixtures";
 const fixtures2_path = "vscode/src/vs/workbench/services/search/test/node/fixtures2";
 
-fn rgAvailable(allocator: Allocator) bool {
-    const result = std.process.run(allocator, std.testing.io, .{
-        .argv = &.{ "rg", "--version" },
-    }) catch return false;
-    defer {
-        allocator.free(result.stdout);
-        allocator.free(result.stderr);
-    }
-    return switch (result.term) {
-        .exited => |code| code == 0,
-        else => false,
-    };
-}
-
 fn requireFixtures(allocator: Allocator) !struct { fixtures: []u8, fixtures2: []u8 } {
-    if (!rgAvailable(allocator)) return error.SkipZigTest;
     const fixtures = realPathAlloc(allocator, std.testing.io, fixtures_path) catch return error.SkipZigTest;
     errdefer allocator.free(fixtures);
     const fixtures2 = realPathAlloc(allocator, std.testing.io, fixtures2_path) catch return error.SkipZigTest;
@@ -266,7 +249,6 @@ test "FileSearch: exclude exception re-includes a folder below an excluded folde
 
 test "FileSearch: exclude exception re-includes a gitignored file" {
     const allocator = std.testing.allocator;
-    if (!rgAvailable(allocator)) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -407,7 +389,6 @@ test "FileSearch: exclude exceptions keep the on-disk casing" {
 
 test "FileSearch: exception with a parent segment does not search outside the folder" {
     const allocator = std.testing.allocator;
-    if (!rgAvailable(allocator)) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -433,7 +414,6 @@ test "FileSearch: exception with a parent segment does not search outside the fo
 test "FileSearch: ignored symlinks are not followed by exception runs" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;
-    if (!rgAvailable(allocator)) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

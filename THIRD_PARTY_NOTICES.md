@@ -71,6 +71,17 @@ provides them.
   `9991855`. Initialize with
   `git submodule update --init --depth 1 ui/third_party/libwcwidth`.
 
+## PCRE2
+
+Workspace text search embeds PCRE2 10.49 and its SLJIT compiler. The
+distribution terms and component notices are in `licenses/pcre2-LICENCE.md`.
+[PCRE2 project](https://github.com/PCRE2Project/pcre2)
+
+## zlob
+
+File and text search use the zlob 1.8.1 Zig directory walker. Its license
+is included in `licenses/zlob-LICENSE`. [zlob project](https://github.com/dmtrKovalenko/zlob)
+
 ## Oniguruma
 
 - Project: <https://github.com/kkos/oniguruma>

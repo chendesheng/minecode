@@ -1,21 +1,9 @@
 // Port of `src/vs/workbench/services/search/node/ripgrepFileSearch.ts` and the
 // file-search half of `ripgrepSearchUtils.ts`.
 //
-// The TUI assumes `rg` is installed and on `PATH` instead of resolving the
-// bundled `@vscode/ripgrep-universal` binary through `rgDiskPath()`. Callers
-// may inject a different executable path for tests. Argument construction,
-// include/exclude anchoring, exclude-exception globs, drive-letter rewriting
-// and the symlink-loop limit follow upstream.
-//
-// The process is spawned with pipes so the walker can stream stdout. The
-// walker takes ownership of the two pipe handles and clears the fields on the
-// child struct, which lets a cancelling thread kill the child without closing
-// a pipe that the walker is still draining.
-//
-// On POSIX the child leads its own process group so cancellation kills the
-// whole ripgrep process tree. Killing only the direct child lets a wrapper
-// script's foreground command keep the stdout/stderr pipes open, and the
-// reader then waits for the rest of the wrapper instead of cancelling.
+// The product adapts the traversal boundary to zlob.walk on the caller's
+// search thread. Argument construction and the subprocess adapter are kept
+// for the upstream parity and scripted lifecycle tests.
 
 const std = @import("std");
 const processes = @import("../../../../base/node/processes.zig");
@@ -692,4 +680,30 @@ fn containsString(values: []const []const u8, wanted: []const u8) bool {
         if (std.mem.eql(u8, value, wanted)) return true;
     }
     return false;
+}
+
+// Native equivalent of one upstream folder traversal. The caller already
+// runs on its search worker, so callbacks and query state stay on that thread.
+pub const disk_walk = @import("zlob").walk;
+pub fn walkFolder(allocator: Allocator, io: Io, folder: search.FolderQuery, settings: search.FileSearchSettings, exceptions: bool, follow: bool, visitor: disk_walk.Visitor) !void {
+    var root = Io.Dir.cwd().openDir(io, folder.folder, .{ .iterate = true }) catch |err| return err;
+    root.close(io);
+    try disk_walk.visit(allocator, folder.folder, .{
+        .io = io,
+        .threads = 1,
+        .respect_git = !exceptions and !(folder.disregard_ignore_files orelse !settings.use_ignore_files),
+        .gitignore_parents = !(folder.disregard_parent_ignore_files orelse !settings.use_parent_ignore_files),
+        .git_global = !(folder.disregard_global_ignore_files orelse !settings.use_global_ignore_files),
+        .skip_git_dir = false,
+        .follow_symlinks = follow,
+        .include_hidden = true,
+        .report_dirs = true,
+    }, visitor);
+}
+
+pub fn isSearchableFile(io: Io, entry: *const disk_walk.Entry, follow: bool) bool {
+    if (entry.kind == .file) return true;
+    if (!follow or entry.kind != .sym_link) return false;
+    const stat = Io.Dir.cwd().statFile(io, entry.path, .{}) catch return false;
+    return stat.kind == .file;
 }

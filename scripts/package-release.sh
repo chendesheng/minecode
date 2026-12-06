@@ -133,6 +133,8 @@ copy_license() {
 }
 copy_license "$root/vscode/LICENSE.txt" "vscode-LICENSE.txt"
 copy_license "$root/vscode-textmate/LICENSE.md" "vscode-textmate-LICENSE.md"
+copy_license "$root/third_party/pcre2/LICENCE.md" "pcre2-LICENCE.md"
+copy_license "$root/third_party/zlob/LICENSE" "zlob-LICENSE"
 copy_license "$root/third_party/oniguruma/COPYING" "oniguruma-COPYING"
 copy_license "$root/ui/third_party/ImageMagick/LICENSE" "ImageMagick-LICENSE"
 copy_license "$root/ui/third_party/libjpeg-turbo/LICENSE.md" "libjpeg-turbo-LICENSE.md"

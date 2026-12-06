@@ -5,7 +5,7 @@
 // Upstream quick open calls `ISearchService.fileSearch`; the search process
 // runs `rg --files` once and the browser filters the cached listing for each
 // keystroke. The terminal has no separate search process, so this worker owns
-// one `ui.Worker` thread: `beginSession` runs one `rg --files` listing per
+// one `ui.Worker` thread: `beginSession` runs one native directory walk per
 // picker session, and `request` filters and scores the cached raw paths with
 // the shared fuzzy scorer. Commands and results cross the non-blocking message
 // channel; only the walker pointer and generation counters are shared.

@@ -1,12 +1,9 @@
 // Port of `src/vs/workbench/services/search/node/ripgrepTextSearchEngine.ts`
 // for the local file-scheme text search used by the Search view.
 //
-// The TUI resolves `rg` from `PATH` (with an injectable path for tests) instead
-// of `rgDiskPath()`. Argument construction, JSON parsing, preview ranges,
-// surrounding-context rows, exclude-exception runs, symlink-loop retry and
-// stderr error mapping follow upstream. Match columns use native UTF-8 byte
-// offsets, as do open-buffer matches and preview slices. Extension-provider routing, remote
-// folders and explicit file-encoding conversion are outside this module.
+// The native worker uses Pattern to produce owned file matches directly.
+// The upstream argument and JSON helpers remain available to parity tests.
+// Match columns and previews use UTF-8 byte offsets in decoded content.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -584,7 +581,7 @@ fn escapeRegexLiteral(allocator: Allocator, pattern: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (pattern) |ch| {
-        if (std.mem.indexOfScalar(u8, ".^$|?*+()[]{}", ch) != null) try out.append(allocator, '\\');
+        if (std.mem.indexOfScalar(u8, "\\.^$|?*+()[]{}", ch) != null) try out.append(allocator, '\\');
         try out.append(allocator, ch);
     }
     return out.toOwnedSlice(allocator);
@@ -723,3 +720,158 @@ fn uppercaseFirst(allocator: Allocator, value: []const u8) ![]u8 {
     if (result.len > 0) result[0] = std.ascii.toUpper(result[0]);
     return result;
 }
+
+// Native adaptation of the search provider. The worker sends owned ranges
+// directly to the workbench. Columns are UTF-8 byte offsets in decoded text.
+const pcre = @import("pcre2");
+pub const Pattern = struct {
+    code: *pcre.pcre2_code_8,
+    data: *pcre.pcre2_match_data_8,
+    context: *pcre.pcre2_match_context_8,
+
+    pub fn init(allocator: Allocator, query: *const search.TextQuery) !Pattern {
+        if (query.pattern.len == 0) return error.InvalidSearchPattern;
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const temp = arena.allocator();
+        var pattern: []const u8 = query.pattern;
+        var flags: u32 = pcre.PCRE2_UTF;
+        if (!query.is_case_sensitive) flags |= pcre.PCRE2_CASELESS;
+        if (query.is_regex) pattern = try unicodeEscapesToPCRE2(temp, pattern);
+        if (query.is_word_match) pattern = try wholeWordPattern(temp, pattern, query.is_regex);
+        if (query.is_regex or query.is_word_match) {
+            flags |= pcre.PCRE2_UCP | pcre.PCRE2_MULTILINE | pcre.PCRE2_AUTO_CALLOUT;
+        } else flags |= pcre.PCRE2_LITERAL;
+        var err: c_int = 0;
+        var offset: usize = 0;
+        const code = pcre.pcre2_compile_8(pattern.ptr, pattern.len, flags, &err, &offset, null) orelse return error.InvalidSearchPattern;
+        errdefer pcre.pcre2_code_free_8(code);
+        const data = pcre.pcre2_match_data_create_from_pattern_8(code, null) orelse return error.OutOfMemory;
+        errdefer pcre.pcre2_match_data_free_8(data);
+        return .{ .code = code, .data = data, .context = pcre.pcre2_match_context_create_8(null) orelse return error.OutOfMemory };
+    }
+
+    pub fn deinit(self: Pattern) void {
+        pcre.pcre2_match_context_free_8(self.context);
+        pcre.pcre2_match_data_free_8(self.data);
+        pcre.pcre2_code_free_8(self.code);
+    }
+
+    pub fn prepare(self: Pattern, cancelled: *std.atomic.Value(bool)) void {
+        // pcre2_match uses JIT when available and handles valid patterns the
+        // JIT compiler cannot compile through its interpreter.
+        _ = pcre.pcre2_jit_compile_8(self.code, pcre.PCRE2_JIT_COMPLETE);
+        _ = pcre.pcre2_set_callout_8(self.context, cancelCallout, cancelled);
+    }
+
+    fn cancelCallout(_: [*c]pcre.pcre2_callout_block_8, context: ?*anyopaque) callconv(.c) c_int {
+        const cancelled: *std.atomic.Value(bool) = @ptrCast(@alignCast(context.?));
+        return if (cancelled.load(.acquire)) pcre.PCRE2_ERROR_CALLOUT else 0;
+    }
+
+    const Span = struct { start: usize, end: usize };
+
+    fn scan(self: Pattern, temp: Allocator, subject: []const u8, base: usize, spans: *std.ArrayList(Span), limit: usize, cancelled: *std.atomic.Value(bool)) !void {
+        var offset: usize = 0;
+        while (offset <= subject.len and spans.items.len < limit) {
+            if (cancelled.load(.acquire)) return error.Canceled;
+            const rc = pcre.pcre2_match_8(self.code, subject.ptr, subject.len, offset, pcre.PCRE2_NO_UTF_CHECK, self.data, self.context);
+            if (rc == pcre.PCRE2_ERROR_NOMATCH) break;
+            if (rc == pcre.PCRE2_ERROR_CALLOUT) return error.Canceled;
+            if (rc == pcre.PCRE2_ERROR_MATCHLIMIT) return error.MatchLimitExceeded;
+            if (rc < 0) return error.RegexMatchFailed;
+            const pair = pcre.pcre2_get_ovector_pointer_8(self.data);
+            try spans.append(temp, .{ .start = base + pair[0], .end = base + pair[1] });
+            offset = pair[1];
+            if (pair[0] == pair[1]) {
+                if (offset == subject.len) break;
+                offset += std.unicode.utf8ByteSequenceLength(subject[offset]) catch return error.InvalidUtf8;
+            }
+        }
+    }
+
+    pub fn searchFile(self: Pattern, allocator: Allocator, query: *const search.TextQuery, path: []const u8, bytes: []const u8, cancelled: *std.atomic.Value(bool)) !?ParsedFile {
+        if (bytes.len == 0 or query.pattern.len == 0) return null;
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        const temp = arena.allocator();
+        const encoding = @import("../../textfile/common/encoding.zig");
+        const text: []const u8 = if (encoding.detectBOM(bytes) != null or !std.unicode.utf8ValidateSlice(bytes))
+            (try encoding.decodeText(temp, bytes) orelse return null).text
+        else
+            bytes;
+        if (std.mem.indexOfScalar(u8, text, 0) != null) return null;
+        const normalized = if (std.mem.indexOfScalar(u8, text, '\r') != null) try std.mem.replaceOwned(u8, temp, text, "\r\n", "\n") else text;
+        var spans: std.ArrayList(Span) = .empty;
+        const limit = query.max_results +| 1;
+        if (query.is_multiline or (!query.is_regex and !query.is_word_match and std.mem.indexOfScalar(u8, query.pattern, '\n') == null)) {
+            try self.scan(temp, normalized, 0, &spans, limit, cancelled);
+        } else {
+            var lines = std.mem.splitScalar(u8, normalized, '\n');
+            while (lines.index) |start| {
+                if (start == normalized.len or spans.items.len >= limit) break;
+                try self.scan(temp, lines.next().?, start, &spans, limit, cancelled);
+            }
+        }
+        if (spans.items.len == 0) return null;
+        var starts: std.ArrayList(usize) = .empty;
+        try starts.append(temp, 0);
+        for (normalized, 0..) |ch, i| if (ch == '\n') {
+            try starts.append(temp, i + 1);
+        };
+        var ranges: std.ArrayList(SearchRange) = .empty;
+        var first_line: usize = 0;
+        var last_line: usize = 0;
+        var matches: std.ArrayList(TextSearchMatch) = .empty;
+        errdefer {
+            for (matches.items) |*m| m.deinit();
+            matches.deinit(allocator);
+        }
+        var contexts: std.ArrayList(TextSearchContext) = .empty;
+        errdefer {
+            for (contexts.items) |*c| c.deinit(allocator);
+            contexts.deinit(allocator);
+        }
+        var next_context: usize = 0;
+        for (spans.items, 0..) |span, index| {
+            if (cancelled.load(.acquire)) return error.Canceled;
+            const lo = std.sort.upperBound(usize, starts.items, span.start, orderOffset) - 1;
+            const hi = std.sort.upperBound(usize, starts.items, span.end, orderOffset) - 1;
+            if (ranges.items.len == 0) first_line = lo;
+            last_line = hi;
+            try ranges.append(temp, SearchRange.init(lo, span.start - starts.items[lo], hi, span.end - starts.items[hi]));
+            const after_line = if (hi + 1 < starts.items.len) starts.items[hi + 1] else normalized.len;
+            if (index + 1 < spans.items.len and spans.items[index + 1].start < after_line) continue;
+            const preview = normalized[starts.items[first_line]..after_line];
+            try matches.ensureUnusedCapacity(allocator, 1);
+            matches.appendAssumeCapacity(try TextSearchMatch.init(allocator, preview, ranges.items, query.preview));
+            ranges.clearRetainingCapacity();
+            if (query.surrounding_context == 0) continue;
+            var line = @max(next_context, first_line -| query.surrounding_context);
+            while (line < first_line) : (line += 1) try appendContext(allocator, &contexts, normalized, starts.items, line);
+            next_context = last_line + 1;
+            const next_hit = if (index + 1 < spans.items.len) std.sort.upperBound(usize, starts.items, spans.items[index + 1].start, orderOffset) - 1 else starts.items.len;
+            const end_context = @min(next_hit, next_context +| query.surrounding_context);
+            while (next_context < end_context) : (next_context += 1) try appendContext(allocator, &contexts, normalized, starts.items, next_context);
+        }
+        const owned_path = try allocator.dupe(u8, path);
+        errdefer allocator.free(owned_path);
+        const owned_contexts = try contexts.toOwnedSlice(allocator);
+        errdefer {
+            for (owned_contexts) |*c| c.deinit(allocator);
+            allocator.free(owned_contexts);
+        }
+        return .{ .allocator = allocator, .path = owned_path, .matches = try matches.toOwnedSlice(allocator), .contexts = owned_contexts };
+    }
+
+    fn orderOffset(key: usize, offset: usize) std.math.Order {
+        return std.math.order(key, offset);
+    }
+
+    fn appendContext(allocator: Allocator, contexts: *std.ArrayList(TextSearchContext), text: []const u8, starts: []const usize, line: usize) !void {
+        if (starts[line] == text.len) return;
+        const end = if (line + 1 < starts.len) starts[line + 1] - 1 else text.len;
+        try contexts.ensureUnusedCapacity(allocator, 1);
+        contexts.appendAssumeCapacity(.{ .line_number = line + 1, .text = try allocator.dupe(u8, text[starts[line]..end]) });
+    }
+};
