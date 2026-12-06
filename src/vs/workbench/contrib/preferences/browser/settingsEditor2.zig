@@ -15,6 +15,7 @@ const preferencesModels = @import("../../../services/preferences/common/preferen
 const preferencesEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig");
 const treeModels = @import("./settingsTreeModels.zig");
 const TOCTree = @import("./tocTree.zig").TOCTree;
+const row_colors = @import("../common/settingsEditorColorRegistry.zig");
 const settingsCss = @import("media/settingsEditor2_css.zig");
 const Toggle = @import("../../../../base/browser/ui/toggle/toggle.zig").Toggle;
 const settingsTree = @import("./settingsTree.zig");
@@ -414,11 +415,11 @@ pub const SettingsEditor2 = struct {
         const doc = (try body.begin(w, h, bg)) orelse return;
         if (doc.classStyle(settingsCss.base) == null) _ = try doc.registerSheet(settingsCss.sheet);
         self.search_box.focused = self.focus == .search;
-        self.search_box.color = fg;
-        const input_bg = if (palette) |p| p.color("settings.textInputBackground", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+        self.search_box.color = if (palette) |p| p.colorOr("input.foreground", fg) else fg;
+        const input_bg = self.themeColor("input.background", .{ 60, 60, 60 });
         self.search_box.background = input_bg;
         self.search_box.focus_background = input_bg;
-        self.search_box.placeholder_color = dim;
+        self.search_box.placeholder_color = if (palette) |p| p.colorOr("input.placeholderForeground", dim) else dim;
         if (self.show_defaults) {
             try self.renderDefaultSettings(doc, fg, dim, selection, border);
             try body.finish(&frame.next, x, y, w, h);
@@ -619,7 +620,7 @@ pub const SettingsEditor2 = struct {
                     }
                 } else if (line == row.control_line and row.element.setting != null) {
                     if (self.editing_row == index) {
-                        try renderInput(parent, &self.edit_box, x, y, width, fg, selection);
+                        try self.renderInput(parent, &self.edit_box, x, y, fieldWidth(row, width), fg, isNumber(row));
                     } else try self.renderControl(parent, index, row, y, x, width, fg, accent);
                 }
             }
@@ -630,6 +631,16 @@ pub const SettingsEditor2 = struct {
         const doc = parent.document;
         const kind = row.element.setting.?.value_type;
         const value = try valueText(doc.arena.allocator(), row.element.value);
+        switch (kind) {
+            .string, .multiline_string, .integer, .number, .nullable_integer, .nullable_number => {
+                const input = try doc.arena.allocator().create(ui.InputBox);
+                input.* = ui.InputBox.init(doc.arena.allocator());
+                try input.setValue(value);
+                try self.renderInput(parent, input, x, y, fieldWidth(row, width), fg, isNumber(row));
+                return;
+            },
+            else => {},
+        }
         const text = switch (kind) {
             .boolean => {
                 const toggle = try settingsTree.SettingBoolRenderer.render(parent, row, x, y, accent, .{ .context = self, .update = onSettingChange });
@@ -656,7 +667,7 @@ pub const SettingsEditor2 = struct {
             if (self.list_widget) |*widget| {
                 if (widget.selected == item) {
                     if (widget.activeInput()) |input| {
-                        try renderInput(parent, input, x, y, width, fg, selection);
+                        try self.renderInput(parent, input, x, y, width, fg, false);
                         return;
                     }
                     try addBox(parent, x, y, width, 1, selection);
@@ -669,11 +680,28 @@ pub const SettingsEditor2 = struct {
         if (can_remove) try addText(parent, x + width - 8, y, 8, "[Remove]", .{ .color = accent });
     }
 
-    fn renderInput(parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, selection: ui.Color) !void {
+    fn themeColor(self: *const SettingsEditor2, id: []const u8, fallback: [3]u8) ui.Color {
+        return if (self.palette) |p| p.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    }
+
+    fn isNumber(row: Row) bool {
+        return switch (row.element.setting.?.value_type) {
+            .integer, .number, .nullable_integer, .nullable_number => true,
+            else => false,
+        };
+    }
+
+    fn fieldWidth(row: Row, width: usize) usize {
+        return @min(width, if (isNumber(row)) @as(usize, 25) else 52);
+    }
+
+    fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
         const doc = parent.document;
-        input.focused = true;
-        input.color = fg;
-        input.background = selection;
+        input.focused = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
+        const bg = self.themeColor("input.background", .{ 60, 60, 60 });
+        input.color = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputForeground else row_colors.settingsTextInputForeground, p.colorOr("input.foreground", fg)) else fg;
+        input.background = if (self.palette) |p| p.colorOr(if (number) row_colors.settingsNumberInputBackground else row_colors.settingsTextInputBackground, bg) else bg;
+        input.focus_background = input.background;
         input.borderless = true;
         const container = try doc.createElement(.div);
         container.setStyle(.{
@@ -1363,6 +1391,9 @@ pub const SettingsEditor2 = struct {
     fn isControlHit(self: *SettingsEditor2, row: Row, line: usize, x: usize) bool {
         if (row.kind == .group or x < self.listX() + 1) return false;
         if (row.element.setting.?.value_type == .enum_value and x >= self.listX() + 1 + settingsTree.SettingEnumRenderer.max_width) return false;
+        if (isNumber(row) or row.element.setting.?.value_type == .string or row.element.setting.?.value_type == .multiline_string) {
+            if (x >= self.listX() + 1 + fieldWidth(row, self.width -| (self.listX() + 2))) return false;
+        }
         return if (row.boolean or row.items != null) line >= row.control_line and line < row.height - 1 else line == row.control_line;
     }
 

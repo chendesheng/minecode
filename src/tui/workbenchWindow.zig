@@ -5728,6 +5728,7 @@ pub const TerminalWorkbench = struct {
         if (self.theme_service) |service| return service;
         const service = try theme_service_mod.ThemeService.createDefault(self.allocator, self.worker_io, null);
         errdefer service.deinit();
+        try @import("../vs/workbench/contrib/preferences/common/settingsEditorColorRegistry.zig").register(service.colors);
         service.attachWindow(.{ .io = self.async_io, .window = &self.window_events, .scheme = self.theme_scheme_host.interface() });
         try service.registerExtensionPoints(&self.extension_points);
         service.setFileIconThemeRegistry(self.declarative);
