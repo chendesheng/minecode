@@ -89,6 +89,20 @@ test "languageCatalog: contributed markdown-basics configuration reaches the edi
     try testing.expect(config.brackets != null and config.brackets.?.len >= 3);
 }
 
+test "languageCatalog: retained documents detach before their catalog is disposed" {
+    const allocator = testing.allocator;
+    const catalog = try WorkbenchLanguageCatalog.create(allocator, testing.io);
+    const document = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument.init(allocator, testing.io, "retained.txt", "retained document", catalog.interface(), null, null, null) catch |err| {
+        catalog.deinit();
+        return err;
+    };
+    defer document.release();
+    catalog.deinit();
+    try testing.expect(document.catalog == null);
+    try testing.expect(document.catalog_listener == null);
+    try testing.expect(document.catalog_dispose_listener == null);
+}
+
 test "languageCatalog: a late contribution configures file detection and manual language changes" {
     const allocator = testing.allocator;
     std.Io.Dir.cwd().access(testing.io, "vscode/extensions/lua/package.json", .{}) catch return error.SkipZigTest;

@@ -107,6 +107,7 @@ pub const EditorDocument = struct {
     /// documents leave it null and use the model's plaintext defaults.
     catalog: ?*const language_catalog.LanguageCatalog = null,
     catalog_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
+    catalog_dispose_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     /// Encoding identity of the loaded text. The workbench file lifecycle
     /// detects it while resolving the file and applies it when saving; the
     /// document only exposes it to the editor and workbench status adapter.
@@ -334,14 +335,22 @@ pub const EditorDocument = struct {
     }
 
     fn listenCatalog(self: *EditorDocument) !void {
-        if (self.catalog) |catalog| if (catalog.on_did_change) |event| {
-            self.catalog_listener = try event.listenSignal(self, reloadLanguageCatalog);
-        };
+        const catalog = self.catalog orelse return;
+        errdefer self.unlistenCatalog();
+        if (catalog.on_did_change) |event| self.catalog_listener = try event.listenSignal(self, reloadLanguageCatalog);
+        if (catalog.on_will_dispose) |event| self.catalog_dispose_listener = try event.listenSignal(self, catalogWillDispose);
     }
 
     fn unlistenCatalog(self: *EditorDocument) void {
         if (self.catalog_listener) |listener| listener.dispose();
         self.catalog_listener = null;
+        if (self.catalog_dispose_listener) |listener| listener.dispose();
+        self.catalog_dispose_listener = null;
+    }
+
+    fn catalogWillDispose(self: *EditorDocument) !void {
+        self.unlistenCatalog();
+        self.catalog = null;
     }
 
     pub fn setLanguageCatalog(self: *EditorDocument, catalog: *const language_catalog.LanguageCatalog) !void {

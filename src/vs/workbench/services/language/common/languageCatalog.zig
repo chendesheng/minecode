@@ -40,6 +40,7 @@ pub const WorkbenchLanguageCatalog = struct {
     installed_arena: std.heap.ArenaAllocator,
     languages_handler: @import("../../../../base/common/lifecycle.zig").IDisposable = .none,
     on_did_change: @import("../../../../base/common/event.zig").Emitter(void),
+    on_will_dispose: @import("../../../../base/common/event.zig").Emitter(void),
     grammar_point: text_mate.GrammarExtensionPoint,
     bundled_languages: []const ILanguageExtensionPoint = &.{},
     contributed_languages: []const ILanguageExtensionPoint = &.{},
@@ -69,11 +70,13 @@ pub const WorkbenchLanguageCatalog = struct {
             .arena = std.heap.ArenaAllocator.init(allocator),
             .installed_arena = .init(allocator),
             .on_did_change = .init(allocator),
+            .on_will_dispose = .init(allocator),
             .grammar_point = .init(allocator, io),
         };
         errdefer self.arena.deinit();
         errdefer self.installed_arena.deinit();
         errdefer self.on_did_change.deinit();
+        errdefer self.on_will_dispose.deinit();
         errdefer self.grammar_point.deinit();
         const arena = self.arena.allocator();
         const registrations = try arena.alloc(ILanguageExtensionPoint, bundled.bundled_languages.len);
@@ -89,6 +92,7 @@ pub const WorkbenchLanguageCatalog = struct {
         self.interface_value = .{
             .context = self,
             .on_did_change = &self.on_did_change,
+            .on_will_dispose = &self.on_will_dispose,
             .register_languages = registerLanguages,
             .configure_language = configureLanguage,
         };
@@ -97,6 +101,8 @@ pub const WorkbenchLanguageCatalog = struct {
 
     pub fn deinit(self: *WorkbenchLanguageCatalog) void {
         self.languages_handler.dispose();
+        self.on_will_dispose.fire({}) catch {};
+        self.on_will_dispose.deinit();
         self.grammar_point.deinit();
         self.on_did_change.deinit();
         self.installed_arena.deinit();
