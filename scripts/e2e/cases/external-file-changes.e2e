@@ -37,7 +37,7 @@ end
 
 # Accept the disk version, then restore the Git baseline from outside.
 type Ctrl+P ">Revert File"
-click .picker "Revert File"
+click .picker, text="Revert File"
 expect-all
     expect screen(.editor, on-row="second external edit on disk") "~"
     expect-not screen(.editor) "local unchanged heading"
