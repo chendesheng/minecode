@@ -17920,6 +17920,42 @@ test "Workbench: markdown validation publishes and clears markers" {
     try std.testing.expectEqual(@as(usize, 0), cleared.errors + cleared.warnings);
 }
 
+test "Workbench: deinit with active markdown diagnostics unregisters marker listener before disposing panel" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const path = try seedFile(allocator, io, &tmp, "validate_deinit.md", "[bad][missing]\n\n# Head\n");
+    defer allocator.free(path);
+
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    workbench.ensureConfigurationReady();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{}\n" });
+    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const settings_length = try tmp.dir.realPathFile(io, "settings.json", &settings_buffer);
+    try workbench.setUserSettingsPaths(&.{settings_buffer[0..settings_length]});
+    try workbench.enableLanguageFeatures();
+
+    const tab = workbench.activeTab().?;
+    try tab.ensureControllers();
+
+    const configuration = @import("../vs/platform/configuration/common/configuration.zig");
+    try workbench.configuration_api.updateValue("markdown.validate.enabled", .{ .bool = true }, configuration.ConfigurationTarget.USER);
+
+    const deadline = time_compat.milliTimestamp(io) + 10000;
+    while (time_compat.milliTimestamp(io) < deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        const stats = workbench.marker_service.?.getStatistics();
+        if (stats.errors + stats.warnings > 0) break;
+        time_compat.sleepMillis(io, 1);
+    }
+    const stats = workbench.marker_service.?.getStatistics();
+    try std.testing.expect(stats.errors + stats.warnings > 0);
+}
+
 test "Workbench: watched markdown target change revalidates open document diagnostics" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

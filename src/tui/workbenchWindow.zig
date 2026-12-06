@@ -1984,6 +1984,12 @@ pub const TerminalWorkbench = struct {
         self.deinitBulkEditPreview();
         self.lists.deinit();
         self.core.disposeListeners();
+        // Unregister before the panel and Problems views are disposed: later
+        // owners (e.g. Markdown features) clear their markers during deinit.
+        if (self.marker_listener) |listener| {
+            if (self.marker_service) |service| service.on_marker_changed.unlisten(listener);
+            self.marker_listener = null;
+        }
         self.dialog_handler.destroy();
         self.dialog_service.deinit();
         if (self.problems_view) |*view| {
@@ -2469,10 +2475,6 @@ pub const TerminalWorkbench = struct {
         if (self.word_completion_provider) |provider| self.allocator.destroy(provider);
         if (self.marker_decorations) |service| service.deinit();
         if (self.marker_navigation) |*service| service.deinit();
-        if (self.marker_listener) |listener| {
-            if (self.marker_service) |service| service.on_marker_changed.unlisten(listener);
-            self.marker_listener = null;
-        }
         if (self.marker_service) |service| {
             service.deinit();
             self.allocator.destroy(service);
