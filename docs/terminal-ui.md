@@ -2053,29 +2053,30 @@ Library constraints:
   so comments, key order and indentation survive (the former whole-file
   `std.json.Stringify` rewrite is gone).
   The Settings editor is an editor tab rendered from the ported catalog:
-  - header rows hold the search `ui.InputBox`, the result count and the
-    `User`/`Workspace`/`Folder` target label (click or `Tab` focus cycles the
-    target; folder targets write the first workspace folder's
-    `.vscode/settings.json`);
-  - the TOC is 24 cells on the left and hides below 88 cells (the terminal
-    equivalent of upstream's 700px narrow threshold);
-  - groups occupy one row; settings occupy two (label/control, then a clipped
-    description); `*` marks a value configured in the selected target;
-  - bool settings toggle with `Enter`/`Space`; enums cycle; string/number rows
-    open a one-row `ui.InputBox`; arrays open a centered list editor
-    (`Enter` edits/adds, `Delete` removes, `Ctrl+Enter` saves, `Escape`
-    closes); flat object rows open the same overlay with key/value editing
-    (`Space` toggles boolean values; exclude/include maps show "+ Add pattern"),
-    while nested objects/complex values edit their JSON inline (`Enter`, then
-    `Enter` commits or `Escape` cancels), and `Ctrl+J` opens the target
-    settings file. The upstream inline chips and object cells are still
-    unported;
+  - the search input owns the single visible caret. A Settings tab has no
+    code-editor control. The header shows the query count during search and
+    the available User, Workspace and Folder targets;
+  - the TOC is 24 cells wide and hides below 88 cells. It initially selects
+    Commonly Used. Each category shows its total beside the label. Search expands
+    matching categories and shows their match counts independently of selection. Expandable categories use the Explorer’s themed disclosure arrows.
+    The TOC and results each use a clipped `ui.ScrollView`. When content
+    overflows, its vertical thumb supports track clicks and captured drags;
+  - group titles, setting names and descriptions use measured cell heights.
+    Boolean checkboxes (☑ and ☐) share a line with their description. Other
+    controls follow the wrapped description. Enum rows mount a `ui.Select`
+    whose option labels can differ from the stored values. The terminal
+    dropdown currently shows labels only. Upstream also renders an option
+    details pane and marks the default option;
+  - lists and scalar objects show their entries and add button inline. Enter
+    accepts an item edit, Delete removes an item and Escape discards the
+    current draft. Include and exclude patterns support a sibling condition.
+    Complex values use JSON editing, and Ctrl+J opens the target settings file;
   - `Shift+F9` or a right-click opens the row menu (Reset Setting, Copy
     Setting ID, Copy Setting as JSON, Copy Setting as URL); reset removes the
     value from the selected target and keeps unrelated JSONC comments;
   - invalid values are rejected before writing and the schema message is shown
     in the status line;
-  - a right-aligned text suffix shows `Preview`/`Experimental`, `Advanced`,
+  - a suffix on the setting name shows `Preview`/`Experimental`, `Advanced`,
     `Modified`, scope/language overrides and `Deprecated`; trust/sync/policy
     indicators are absent with their services;
   - the local search filters with `@modified`, `@tag:`, `@id:`, `@lang:` and
@@ -2087,10 +2088,8 @@ Library constraints:
     setting-indicator badge or `@` completion yet.
   Still not ported: policy, application, remote and profile scopes (their
   services do not exist in the terminal workbench), workspace-trust filtering
-  and restricted settings, the JSON settings cog/links/markers and schema
-  registration, and the painted activity-bar gear that hosts
-  `workbench.actions.manage`. The Settings editor opens from `Ctrl+,` and the
-  command palette.
+  and restricted settings. The Settings editor also opens from `Ctrl+,` and
+  the command palette.
 
 - User keybindings live in `src/vs/workbench/services/keybinding/browser/userKeybindings.zig`,
   over the ported `base/common/keybindingParser.zig` and

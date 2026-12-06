@@ -1313,6 +1313,18 @@ in [terminal-ui.md](terminal-ui.md).
   key order and indentation in the target settings file survive. Language
   override blocks resolve through `override_identifier` and can be selected
   with `@lang:`.
+  Independent `ui.ScrollView` viewports clip the category and settings trees.
+  The settings enum renderer builds a DOM `Select` with separate option labels
+  and values. The boolean renderer uses the upstream checkbox role and keyboard
+  behavior with Unicode ballot boxes for the terminal glyphs.
+  With a horizontal activity bar, the registered main-window TitlebarPart owns
+  the Manage action. Both gear locations open the same workbench menu.
+  The category tree retains the counts for every group matching the query and
+  target. Selecting a category filters the results and keeps its siblings
+  available. The initial selection is Commonly Used. The settings list uses
+  plain group headings, formatted setting names and wrapped descriptions.
+  Arrays and scalar maps render their items in the row and apply an accepted
+  edit through the same configuration service as scalar controls.
   Remaining configuration-editor gaps:
   - the built-in schema catalog covers the editor model/whitespace/eol options,
     Workbench activity bar/status bar/tips/notifications/editor tabs/panels/
@@ -1320,14 +1332,12 @@ in [terminal-ui.md](terminal-ui.md).
     search and SCM/Git; it is still far from the full upstream catalog, though
     extension-contributed descriptions/enums are preserved by the extension
     point;
-  - array and object rows preview item/entry counts; arrays use a centered list
-    editor and flat objects a key/value editor, while nested objects and
-    complex values edit JSON inline or through `Ctrl+J`. The upstream inline
-    chips/object cells are not ported; multiline text uses a single-line field
-    (no registered multiline setting currently needs `ui.TextArea`);
+  - complex values use a JSON editor. Multiline strings still use the
+    single-line terminal input. Browser list drag-and-drop and enum-valued
+    object property dropdowns are still missing;
   - settings JSON editors get a gutter cog for registered top-level keys and a
     warning marker for unknown keys, refreshed on edit; clickable cogs,
-    `#setting#` links unsupported-setting code actions and the default-settings
+    unsupported-setting code actions and the default-settings
     filesystem provider are not ported. The cursor command
     `workbench.action.openSettingsFromJson` substitutes for the cog;
   - `workbench.action.openDefaultSettings` renders the registry defaults as

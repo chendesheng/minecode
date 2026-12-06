@@ -15,7 +15,17 @@ the keybindings editor, which is a separate UI contribution.
 Upstream paths are relative to `vscode/src/vs/` unless they start with
 `vscode/`. Port paths are relative to the repository root.
 
-**Implementation status (2026-12-03):** the vertical slice is implemented and
+**Pane update (2026-12-06)**
+
+The terminal pane has separate category and result trees, a single search
+caret, non-collapsible group headings, wrapped setting descriptions and
+target tabs. Enum, array, scalar-object and pattern edits stay in the list.
+Selecting a category preserves its siblings and search counts. The catalog
+covers registered Minecode settings and contributed extension settings.
+Multiline input, object-property dropdowns and browser list drag-and-drop
+remain open.
+
+**Earlier implementation status (2026-12-03):** the vertical slice is implemented and
 the full `zig build test --summary all` suite is green. P0 (schema metadata,
 ordered registry, `inspect`/`keys` on the interface, extension-point metadata),
 P1 (JSONC-preserving configuration editing), P2's catalog/layout/tree models
@@ -38,10 +48,9 @@ manage menu and the row context menu also landed.
 
 **Deferred terminal adaptations** (implemented substitute in parentheses):
 
-- Clickable JSON cogs, `#setting#` links, unsupported-setting code actions and
-  the browser's inline array/object cells. (Gutter cog/warning markers,
+- Clickable JSON cogs and unsupported-setting code actions. (Gutter cog/warning markers,
   the `workbench.action.openSettingsFromJson` cursor command, cursor-key
-  navigation, and the terminal list/object editors.)
+  navigation.)
 - The side-by-side split default-settings editor and the
   `vscode://schemas/settings/default` filesystem provider.
   (`workbench.action.openDefaultSettings` renders the same generated JSONC in a
@@ -792,7 +801,7 @@ usable.
 Work:
 
 1. Controls:
-   - bool: `[x]`/`[ ]` toggle on the label row; Space/Enter and click;
+   - bool: `☑`/`☐` checkbox beside the description; Space/Enter and click;
    - enum: `ui.Select` with the default entry and enum descriptions; cycling
      with arrow keys when focused;
    - number: `ui.InputBox` with numeric validation, `step`, nullable handling;
