@@ -81,13 +81,14 @@ const jsToTs = {
 const result = await esbuild.build({
 	entryPoints: [path.join(here, 'extensionHost.ts')],
 	bundle: true,
+	minify: true,
 	platform: 'node',
 	format: 'esm',
 	target: 'node24',
 	outfile: path.join(here, 'dist/extensionHost.mjs'),
 	plugins: [pinnedVscode, jsToTs],
 	nodePaths: [path.join(here, 'node_modules')],
-	external: ['vscode', '@vscode/*', 'kerberos'],
+	external: ['vscode', '@vscode/*', 'kerberos', 'undici'],
 	tsconfigRaw: {
 		compilerOptions: {
 			experimentalDecorators: true,
