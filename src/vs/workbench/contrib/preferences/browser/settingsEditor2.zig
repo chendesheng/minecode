@@ -691,7 +691,7 @@ pub const SettingsEditor2 = struct {
         }
         const text = switch (kind) {
             .boolean => {
-                const toggle = try settingsTree.SettingBoolRenderer.render(parent, row, x, y, accent, .{ .context = self, .update = onSettingChange });
+                const toggle = try settingsTree.SettingBoolRenderer.render(parent, row, x, y, accent, self.palette, .{ .context = self, .update = onSettingChange });
                 try self.checkboxes.put(self.allocator, index, toggle);
                 return;
             },
@@ -1362,6 +1362,13 @@ pub const SettingsEditor2 = struct {
 
     fn onSettingChange(context: *anyopaque, key: []const u8, value: std.json.Value) void {
         const self: *SettingsEditor2 = @ptrCast(@alignCast(context));
+        for (self.rows.items, 0..) |row, index| {
+            if (row.kind == .setting and std.mem.eql(u8, row.element.id, key)) {
+                self.selected_row = index;
+                self.focus = .tree;
+                break;
+            }
+        }
         self.updateValue(key, value) catch {};
     }
 

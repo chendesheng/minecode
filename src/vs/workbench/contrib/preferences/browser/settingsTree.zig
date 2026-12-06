@@ -4,6 +4,7 @@
 // control placement, pointer hit testing and scroll bounds.
 const ui = @import("ui");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Toggle = @import("../../../../base/browser/ui/toggle/toggle.zig").Toggle;
 const std = @import("std");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
@@ -149,11 +150,16 @@ pub const SettingBoolRenderer = struct {
     change: SettingChange,
     key: []const u8,
 
-    pub fn render(parent: *ui.Node, row: Row, x: usize, y: usize, color: ui.Color, change: SettingChange) !*Toggle {
+    pub fn render(parent: *ui.Node, row: Row, x: usize, y: usize, color: ui.Color, palette: ?*const ThemeColors, change: SettingChange) !*Toggle {
         const binding = try parent.document.arena.allocator().create(SettingBoolRenderer);
         binding.* = .{ .change = change, .key = row.element.setting.?.key };
         const value = row.element.value;
-        return Toggle.create(parent, binding.key, value != null and value.?.* == .bool and value.?.bool, .{
+        const checked = icon_presentation.checkboxIcon(true);
+        const unchecked = icon_presentation.checkboxIcon(false);
+        const toggle = try Toggle.create(parent, binding.key, value != null and value.?.* == .bool and value.?.bool, .{
+            .checked = if (palette) |p| p.icon(checked) else checked.fallback,
+            .unchecked = if (palette) |p| p.icon(unchecked) else unchecked.fallback,
+        }, .{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -161,12 +167,14 @@ pub const SettingBoolRenderer = struct {
             .height = .{ .cells = 1 },
             .color = color,
             .pointer = .pointer,
-        }, binding, onChange);
+        }, .{ .context = binding, .change = onChange });
+        try toggle.node.setAttribute("id", binding.key);
+        return toggle;
     }
 
-    fn onChange(context: *anyopaque, checked: bool) void {
-        const self: *SettingBoolRenderer = @ptrCast(@alignCast(context));
-        self.change.update(self.change.context, self.key, .{ .bool = checked });
+    fn onChange(context: ?*anyopaque, event: *ui.UiEvent) void {
+        const self: *SettingBoolRenderer = @ptrCast(@alignCast(context.?));
+        self.change.update(self.change.context, self.key, .{ .bool = event.target.?.isChecked() });
     }
 };
 
