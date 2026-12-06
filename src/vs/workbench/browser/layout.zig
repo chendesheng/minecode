@@ -305,11 +305,16 @@ pub const Layout = struct {
         try self.centerMainEditorLayout(self.isMainEditorCentered(), false);
     }
 
-    pub fn deinit(self: *Layout) void {
+    pub fn dispose(self: *Layout) void {
         if (self.editor_listeners) |listeners| listeners.dispose(self);
+        self.editor_listeners = null;
+        for (&self.parts.values) |*entry| if (entry.*) |*binding| Binding.dispose(binding);
+    }
+
+    pub fn deinit(self: *Layout) void {
+        self.dispose();
         self.when_ready.deinit(self.allocator);
         self.when_restored.deinit(self.allocator);
-        for (&self.parts.values) |*entry| if (entry.*) |*binding| Binding.dispose(binding);
         self.on_did_change_part_visibility.deinit();
         self.on_did_change.deinit();
         self.on_did_change_zen_mode.deinit();

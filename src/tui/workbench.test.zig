@@ -10358,12 +10358,13 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     try workbench.setUserSettingsPaths(&.{settings_path});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
+    try workbench.lifecycle.setPhase(.Restored);
     try workbench.initGit();
 
     try std.testing.expect(workbench.git_model.repository != null);
     try std.testing.expect(workbench.scm.changes != null);
-    try std.testing.expect(workbench.scm.quick_diff_controller != null);
-    const quick_diff = workbench.scm.quick_diff_controller.?;
+    try std.testing.expect(workbench.quick_diff.instance != null);
+    const quick_diff = &workbench.quick_diff.instance.?;
     try std.testing.expectEqual(@as(usize, 1), quick_diff.count());
     try std.testing.expect(!quick_diff.ignore_trim_whitespace);
     try std.testing.expect(!quick_diff.config.gutter_pattern.added);
@@ -13568,9 +13569,10 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
     try workbench.setUserSettingsPaths(&.{settings});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
+    try workbench.lifecycle.setPhase(.Restored);
     try workbench.initGit();
     const provider = workbench.git_model.repository.?;
-    const entry = workbench.scm.quick_diff_controller.?.entries.items[0];
+    const entry = workbench.quick_diff.instance.?.entries.items[0];
     const primary = provider.quickDiffProviders()[0].id;
     const controller = entry.peek_controller.?;
     const tab = workbench.activeTab().?;
@@ -18906,4 +18908,79 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
     try std.testing.expect(side_pane != pane);
     try std.testing.expect(side_pane.activeTab().?.markdown_preview != null);
     try std.testing.expect(second_tab.markdown_preview == null);
+}
+
+test "Workbench: shutdown disposes Quick Diff while the decorated editor is alive" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+    if (!try runGitTest(a, root, &.{"init"})) return error.SkipZigTest;
+    try tmp.dir.writeFile(io, .{ .sub_path = "main.zig", .data = "pub fn main() void {}\n" });
+    const path = try std.fs.path.join(a, &.{ root, "main.zig" });
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    const editor = wb.activeTab().?.editor;
+    try std.testing.expect(wb.quick_diff.instance == null);
+    try wb.lifecycle.setPhase(.Restored);
+    try std.testing.expect(wb.quick_diff.instance != null);
+    try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
+    try wb.initGit();
+    try std.testing.expect(editor.lineDecorationsWidth() > 0);
+    wb.lifecycle.shutdown(.quit);
+    try std.testing.expectEqual(@as(usize, 0), editor.lineDecorationsWidth());
+    try std.testing.expect(wb.quick_diff.instance == null);
+    try std.testing.expect(wb.core.instantiation_ready);
+}
+
+test "Workbench: viewport semantic tokens defer configuration reads on scroll" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "viewport.txt", .data = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "viewport.txt", a);
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 12);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    const editor = wb.activeTab().?.editor;
+    const viewport = editor.getContribution(@import("../vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.zig").ViewportSemanticTokensContribution).?;
+    const feature = wb.document_semantic_tokens.?;
+    const previous = feature.configuration.?;
+    try std.testing.expect(viewport.model == editor.model);
+    const config = @import("../vs/platform/configuration/common/configuration.zig");
+    const Model = @import("../vs/editor/common/model/textModel.zig").TextModel;
+    const Probe = struct {
+        delegate: @TypeOf(previous),
+        calls: usize = 0,
+        fn get(context: *anyopaque, model: *Model, key: []const u8) ?*const config.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            return self.delegate.getValue(model, key);
+        }
+        fn update(context: *anyopaque, model: *Model, key: []const u8, value: ?config.Value, target: ?config.ConfigurationTarget) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try self.delegate.updateValue(model, key, value, target);
+        }
+    };
+    var probe = Probe{ .delegate = previous };
+    feature.configuration = .{ .context = &probe, .get_value = Probe.get, .update_value = Probe.update };
+    defer feature.configuration = previous;
+    viewport.timer.cancel();
+    try std.testing.expect(editor.setScrollTop(5));
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    const deadline = viewport.timer.at orelse return error.ExpectedViewportDeadline;
+    for (0..1000) |_| {
+        if (viewport.timer.at == null) break;
+        _ = wb.window_events.dispatch(deadline);
+    }
+    try std.testing.expect(viewport.timer.at == null);
+    try std.testing.expect(probe.calls > 0);
 }

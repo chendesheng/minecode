@@ -142,6 +142,7 @@ pub const LifecycleService = struct {
             .phase_fn = phaseContext,
             .set_phase = setPhaseContext,
             .when_fn = whenContext,
+            .cancel_when_fn = cancelWhenContext,
             .will_shutdown_fn = willShutdownContext,
             .on_before_shutdown = &self.on_before_shutdown,
             .on_before_shutdown_error = &self.on_before_shutdown_error,
@@ -365,6 +366,16 @@ pub const LifecycleService = struct {
     fn whenContext(context: *anyopaque, value: Phase, continuation: Continuation) !void {
         const self: *LifecycleService = @ptrCast(@alignCast(context));
         try self.when(value, continuation);
+    }
+    fn cancelWhenContext(context: *anyopaque, phase: Phase, continuation: Continuation) void {
+        const self: *LifecycleService = @ptrCast(@alignCast(context));
+        const queue = self.phase_when.getPtr(phase);
+        for (queue.items, 0..) |item, i| {
+            if (item.context == continuation.context and item.run == continuation.run) {
+                _ = queue.orderedRemove(i);
+                return;
+            }
+        }
     }
     fn willShutdownContext(context: *anyopaque) bool {
         const self: *LifecycleService = @ptrCast(@alignCast(context));

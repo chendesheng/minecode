@@ -2038,6 +2038,12 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   `onWillShutdown` joiners, then `onDidShutdown`; the host leaves its input loop
   only after that sequence completes. The window saves its session, history and
   layout before it delivers the did-shutdown event and releases the terminal.
+  The workbench contribution registry creates Quick Diff at `Restored` and
+  disposes it on `onDidShutdown` while editors and their services are live.
+  Direct native teardown disposes the same instances. The window releases
+  root singleton services after the editor panes, then releases their storage.
+  Viewport semantic tokens schedule work on scroll and read configuration at
+  the scheduled deadline. Scrolling preserves outstanding range requests.
   The terminal joins pending file saves before the final veto reads dirty state.
   A failed write or a newer unsaved edit still prompts for confirmation.
   Hot-exit backups, backup restore and auto-save-on-shutdown are not ported, so

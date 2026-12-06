@@ -129,8 +129,8 @@ const DiffRequest = struct {
 };
 
 /// SCM has its own default. Only the explicit inherit setting reads the diff editor option.
-pub fn ignoreTrimWhitespace(service: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) bool {
-    const value = service.getValue("scm.diffDecorationsIgnoreTrimWhitespace", .{}) orelse return false;
+pub fn ignoreTrimWhitespace(service: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService) bool {
+    const value = service.getValue("scm.diffDecorationsIgnoreTrimWhitespace") orelse return false;
     return switch (value.*) {
         .bool => value.bool, // Legacy terminal settings accepted booleans.
         .string => if (std.mem.eql(u8, value.string, "inherit"))

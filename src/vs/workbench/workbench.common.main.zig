@@ -13,6 +13,10 @@ pub fn createServices(allocator: std.mem.Allocator) !ServiceCollection {
     return services;
 }
 
+pub fn registerWorkbenchContributions(registry: *@import("common/contributions.zig").WorkbenchContributions, quick_diff: *@import("contrib/scm/browser/quickDiff.contribution.zig").Registration) !void {
+    try quick_diff.register(registry);
+}
+
 pub fn registerAccessibleViews(registry: *@import("../platform/accessibility/browser/accessibleViewRegistry.zig").AccessibleViewRegistry) !void {
     try registry.register(@import("contrib/codeEditor/browser/diffEditorAccessibilityHelp.zig").DiffEditorAccessibilityHelp.registration);
     try registry.register(@import("contrib/multiDiffEditor/browser/multiDiffEditorAccessibilityHelp.zig").MultiDiffEditorFileListAccessibilityHelp.registration);

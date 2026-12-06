@@ -601,6 +601,7 @@ pub const TerminalWorkbench = struct {
     github_publish: @import("../extensions/github/src/commands.zig").PublishCommand,
     git_commands: @import("../extensions/git/src/commands.zig").CommandContribution,
     scm: SCMContribution,
+    quick_diff: @import("../vs/workbench/contrib/scm/browser/quickDiff.contribution.zig").Registration,
     /// The modal save confirmation, if one is open.
     dialog_service: @import("../vs/workbench/services/dialogs/common/dialogService.zig").DialogService,
     dialog_handler: *@import("../vs/workbench/browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution,
@@ -788,6 +789,8 @@ pub const TerminalWorkbench = struct {
         self.search_window.view = null;
         self.search_window.service = null;
         try self.initShellModels(parent, options, previous_editor_state != null);
+        errdefer self.notification_storage.deinit();
+        errdefer self.core.deinit();
         errdefer self.deinitShellModels();
         self.outline_service = OutlineService.init(allocator);
         errdefer self.outline_service.deinit();
@@ -1451,6 +1454,18 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
+        self.quick_diff = .{
+            .allocator = allocator,
+            .providers = self.scm.quick_diff_api.?.*,
+            .models = self.scm.quick_diff_model_service.?,
+            .editors = .{ .part = self.part },
+            .configuration = self.configuration_api,
+            .view_factory = self.view_factory,
+            .quick_input = self.quick_access.inputService(),
+            .menus = &self.menu_service,
+            .context_keys = &self.core.context_keys,
+        };
+        try @import("../vs/workbench/workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, &self.quick_diff);
         try self.editors.watchVisibleEditors(self.file_service_api, self.workspace);
         errdefer self.editors.disposeVisibleEditorWatches();
         self.files_change_listener = try self.file_service_api.on_did_files_change.listen(self, onWorkspaceFileChanges);
@@ -2080,7 +2095,6 @@ pub const TerminalWorkbench = struct {
         self.progress_service.deinit();
         self.statusbar.deinit();
         self.notification_service.deinit();
-        self.notification_storage.deinit();
         self.secrets_service.deinit();
         if (self.secret_backend) |*backend| backend.deinit();
         self.testing_service.deinit();
@@ -2093,7 +2107,7 @@ pub const TerminalWorkbench = struct {
         self.view_containers_registry.deinit();
         self.activity_bar_part.deinit();
         self.titlebar_part.base.deinit();
-        self.core.deinit();
+        self.core.dispose();
     }
 
     fn initQuickAccess(self: *TerminalWorkbench) !void {
@@ -2337,6 +2351,8 @@ pub const TerminalWorkbench = struct {
 
     pub fn deinit(self: *TerminalWorkbench) void {
         self.window_events.joinHandlers();
+        // Direct teardown (including a failed startup) has no did-shutdown event.
+        self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
@@ -2418,8 +2434,6 @@ pub const TerminalWorkbench = struct {
             self.outline_view = null;
         }
         self.outline_service.deinit();
-        self.core.disposeInstantiation();
-        self.services.deinit();
         if (self.media_status) |status| {
             status.deinit();
             self.media_status = null;
@@ -2489,6 +2503,11 @@ pub const TerminalWorkbench = struct {
         if (self.markdown_features) |features| features.detach();
         // The part owns the group views; disposing it disposes the tab views.
         self.part.deinit();
+        // Editor contributions borrow root singletons. CodeLensCache, in
+        // turn, removes its storage subscription when that root is released.
+        self.core.deinit();
+        self.services.deinit();
+        self.notification_storage.deinit();
         if (self.paste_drop) |paste_drop| {
             paste_drop.deinit();
             self.allocator.destroy(paste_drop);
@@ -4578,10 +4597,7 @@ pub const TerminalWorkbench = struct {
             return;
         }
         try self.scm.attachProvider(provider.interface(), &quick_providers, .{
-            .editors = .{ .part = self.part },
             .text_model_service = self.text_model_api,
-            .view_factory = self.view_factory,
-            .quick_diff_menu = .{ .menus = &self.menu_service, .parent_context = self.core.context_keys.getContext() },
             .activity_service = &self.activity_service,
             .statusbar_service = &self.statusbar,
             .window = &self.window_events,

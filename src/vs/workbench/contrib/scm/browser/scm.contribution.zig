@@ -14,13 +14,11 @@ const terminal_icon = @import("../../../../platform/theme/common/iconPresentatio
 const SCMService = @import("../common/scmService.zig").SCMService;
 const SCMViewService = @import("scmViewService.zig").SCMViewService;
 const quick_diff = @import("../common/quickDiffService.zig");
-const QuickDiffWorkbenchController = @import("quickDiffDecorator.zig").QuickDiffWorkbenchController;
 const scm_view = @import("scmViewPane.zig");
 const scm_history = @import("scmHistoryViewPane.zig");
 const Storage = @import("../../../../platform/storage/common/storage.zig").StorageService;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
-const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const SCMActiveRepositoryController = @import("activity.zig").SCMActiveRepositoryController;
 const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
@@ -54,7 +52,6 @@ pub const SCMContribution = struct {
     provider_bindings: std.ArrayList(ProviderBinding) = .empty,
     resource_events: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
 
-    quick_diff_controller: ?*QuickDiffWorkbenchController = null,
     changes: ?*scm_view.SCMViewPane = null,
     history: ?*scm_history.SCMHistoryViewPane = null,
     activity: ?*SCMActiveRepositoryController = null,
@@ -131,10 +128,7 @@ pub const SCMContribution = struct {
     }
 
     pub const Options = struct {
-        editors: EditorService,
         text_model_service: @import("../../../../editor/common/services/resolverService.zig").ITextModelService,
-        view_factory: ?@import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").EditorViewFactory = null,
-        quick_diff_menu: ?@import("quickDiffWidget.zig").MenuHost = null,
         activity_service: *ActivityService,
         statusbar_service: *@import("../../../browser/parts/statusbar/statusbarPart.zig").StatusbarService,
         window: *WindowQueue,
@@ -179,7 +173,6 @@ pub const SCMContribution = struct {
         const scm_views = self.view_service_api orelse if (options.changes_host.editor_service) |editors| try self.ensureViewService(editors) else return error.SCMViewServiceUnavailable;
         self.storage = try Storage.init(allocator);
         _ = try self.ensureQuickDiffServices(options.window, options.text_model_service, null);
-        const quick_service = self.quick_diff_service.?;
         const models = self.quick_diff_model_service.?;
         const resource_events = try allocator.create(@import("../../../../base/common/event.zig").Emitter(void));
         resource_events.* = .init(allocator);
@@ -187,14 +180,6 @@ pub const SCMContribution = struct {
         self.activity = try SCMActiveRepositoryController.create(allocator, api.*, scm_views.*, resource_events, options.activity_service, options.statusbar_service, options.configuration, options.context_keys);
         try models.setRepositoryResources(resource_events);
         try self.registerProvider(provider, quick_providers);
-
-        const controller = try allocator.create(QuickDiffWorkbenchController);
-        controller.* = QuickDiffWorkbenchController.init(allocator, quick_service.interface(), models);
-        self.quick_diff_controller = controller;
-        controller.view_factory = options.view_factory;
-        controller.quick_input = options.quick_input;
-        controller.menu_host = options.quick_diff_menu;
-        try controller.start(options.editors, options.configuration);
 
         const view = try allocator.create(scm_view.SCMViewPane);
         view.* = scm_view.SCMViewPane.init(allocator, api, options.changes_host);
@@ -250,13 +235,11 @@ pub const SCMContribution = struct {
         self.configuration_listener = null;
         self.configuration_service = null;
         if (self.activity) |activity| activity.detachConfiguration();
-        if (self.quick_diff_controller) |controller| controller.detachConfiguration();
         if (self.changes) |view| view.detachConfiguration();
     }
 
     pub fn setConfiguration(self: *SCMContribution, service: ?*ConfigurationService) !void {
         if (self.activity) |activity| try activity.setConfiguration(service);
-        if (self.quick_diff_controller) |controller| try controller.setConfiguration(service);
         try self.setViewConfiguration(service);
     }
 
@@ -368,10 +351,6 @@ pub const SCMContribution = struct {
         if (self.history) |view| {
             view.deinit();
             allocator.destroy(view);
-        }
-        if (self.quick_diff_controller) |controller| {
-            controller.deinit();
-            allocator.destroy(controller);
         }
         if (self.changes) |view| {
             view.deinit();

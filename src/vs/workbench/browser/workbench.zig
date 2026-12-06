@@ -49,6 +49,7 @@ pub const Workbench = struct {
     startup_window: ?struct { parent: *ui.Node, options: IWorkbenchOptions, has_previous_state: bool },
     instantiation: InstantiationService = undefined,
     instantiation_ready: bool = false,
+    disposed: bool = false,
     host: Host = undefined,
     layout_api: layout_service.IWorkbenchLayoutService = undefined,
     lifecycle_api: lifecycle_mod.ILifecycleService = undefined,
@@ -142,6 +143,7 @@ pub const Workbench = struct {
     }
 
     fn onDidShutdown(_: void, self: *Workbench) !void {
+        defer self.dispose();
         try self.on_did_shutdown.fire({});
     }
 
@@ -297,9 +299,16 @@ pub const Workbench = struct {
         self.instantiation.deinit();
     }
 
-    pub fn deinit(self: *Workbench) void {
+    pub fn dispose(self: *Workbench) void {
+        if (self.disposed) return;
+        self.disposed = true;
         self.disposeListeners();
         self.disposeNotifications();
+        self.layout.dispose();
+    }
+
+    pub fn deinit(self: *Workbench) void {
+        self.dispose();
         self.disposeInstantiation();
         self.editor_factory_registry.deinit();
         self.restore_state_ready.deinit(self.allocator);

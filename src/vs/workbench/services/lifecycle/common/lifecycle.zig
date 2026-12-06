@@ -157,6 +157,7 @@ pub const ILifecycleService = struct {
     phase_fn: *const fn (*anyopaque) LifecyclePhase,
     set_phase: *const fn (*anyopaque, LifecyclePhase) anyerror!void,
     when_fn: *const fn (*anyopaque, LifecyclePhase, Continuation) anyerror!void,
+    cancel_when_fn: *const fn (*anyopaque, LifecyclePhase, Continuation) void,
     will_shutdown_fn: *const fn (*anyopaque) bool,
     on_before_shutdown: *Emitter(BeforeShutdownEvent),
     on_before_shutdown_error: *Emitter(BeforeShutdownErrorEvent),
@@ -172,6 +173,9 @@ pub const ILifecycleService = struct {
     }
     pub fn when(self: ILifecycleService, phase_value: LifecyclePhase, continuation: Continuation) !void {
         try self.when_fn(self.context, phase_value, continuation);
+    }
+    pub fn cancelWhen(self: ILifecycleService, phase_value: LifecyclePhase, continuation: Continuation) void {
+        self.cancel_when_fn(self.context, phase_value, continuation);
     }
     pub fn willShutdown(self: ILifecycleService) bool {
         return self.will_shutdown_fn(self.context);

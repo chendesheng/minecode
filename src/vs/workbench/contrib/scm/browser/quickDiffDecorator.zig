@@ -10,6 +10,7 @@
 //   `scm.diffDecorations=minimap` enablement check (documented in README).
 // - A deletion decoration uses the line's max column instead of upstream's
 //   `Number.MAX_VALUE`, because ranges are validated integers.
+// - A terminal gutter cell is reserved only while a Quick Diff provider is registered.
 // - Model debounce and worker replies are dispatched on the terminal UI thread.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -19,7 +20,7 @@ const ResourceEvent = @import("../../../../base/common/event.zig").Emitter(void)
 const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
+const IConfigurationService = configuration.IConfigurationService;
 
 const quick_diff = @import("../common/quickDiff.zig");
 const quick_diff_model_mod = @import("./quickDiffModel.zig");
@@ -400,7 +401,8 @@ pub const QuickDiffWorkbenchController = struct {
     gutter_action: bool = true,
     editors: ?EditorService = null,
     visible_listener: ?usize = null,
-    configuration_service: ?*ConfigurationService = null,
+    providers_listener: ?usize = null,
+    configuration_service: ?IConfigurationService = null,
     configuration_listener: ?usize = null,
 
     pub fn init(allocator: Allocator, service: IQuickDiffService, models: *quick_diff_model_mod.QuickDiffModelService) QuickDiffWorkbenchController {
@@ -415,6 +417,7 @@ pub const QuickDiffWorkbenchController = struct {
 
     pub fn deinit(self: *QuickDiffWorkbenchController) void {
         self.detachConfiguration();
+        if (self.providers_listener) |id| self.service.on_did_change_providers.unlisten(id);
         if (self.visible_listener) |id| self.editors.?.onDidVisibleEditorsChange().unlisten(id);
         for (self.entries.items) |entry| self.destroyEntry(entry);
         self.entries.deinit(self.allocator);
@@ -473,8 +476,9 @@ pub const QuickDiffWorkbenchController = struct {
         }
     }
 
-    pub fn start(self: *QuickDiffWorkbenchController, editors: EditorService, config: ?*ConfigurationService) !void {
+    pub fn start(self: *QuickDiffWorkbenchController, editors: EditorService, config: ?IConfigurationService) !void {
         self.editors = editors;
+        self.providers_listener = try self.service.on_did_change_providers.listen(self, onProvidersChanged);
         if (config != null) try self.setConfiguration(config) else try self.setConfig(.{});
     }
 
@@ -518,16 +522,16 @@ pub const QuickDiffWorkbenchController = struct {
     }
 
     pub fn detachConfiguration(self: *QuickDiffWorkbenchController) void {
-        if (self.configuration_listener) |id| self.configuration_service.?.unlistenConfigurationChange(id);
+        if (self.configuration_listener) |id| self.configuration_service.?.on_did_change_configuration.?.unlisten(id);
         self.configuration_listener = null;
         self.configuration_service = null;
     }
 
-    pub fn setConfiguration(self: *QuickDiffWorkbenchController, service: ?*ConfigurationService) !void {
+    pub fn setConfiguration(self: *QuickDiffWorkbenchController, service: ?IConfigurationService) !void {
         self.detachConfiguration();
         self.configuration_service = service;
         if (service) |config| {
-            self.configuration_listener = try config.listenConfigurationChange(self, onDidChangeConfiguration);
+            if (config.on_did_change_configuration) |event| self.configuration_listener = try event.listen(self, onDidChangeConfiguration);
             self.applyGutterAction(config);
             try self.applyDecorationSettings(config);
             self.setIgnoreTrimWhitespace(quick_diff_model_mod.ignoreTrimWhitespace(config));
@@ -536,18 +540,19 @@ pub const QuickDiffWorkbenchController = struct {
 
     fn onDidChangeConfiguration(change: configuration.Change, self: *QuickDiffWorkbenchController) !void {
         const config = self.configuration_service.?;
-        if (configuration.affectsConfiguration(change, "scm.diffDecorationsGutterAction")) self.applyGutterAction(config);
-        if (configuration.affectsConfiguration(change, "scm.diffDecorations") or
+        const reset = change.source == .DEFAULT and change.keys.len == 0;
+        if (reset or configuration.affectsConfiguration(change, "scm.diffDecorationsGutterAction")) self.applyGutterAction(config);
+        if (reset or configuration.affectsConfiguration(change, "scm.diffDecorations") or
             configuration.affectsConfiguration(change, "scm.diffDecorationsGutterPattern"))
             try self.applyDecorationSettings(config);
-        if (configuration.affectsConfiguration(change, "scm.diffDecorationsIgnoreTrimWhitespace") or
+        if (reset or configuration.affectsConfiguration(change, "scm.diffDecorationsIgnoreTrimWhitespace") or
             configuration.affectsConfiguration(change, "diffEditor.ignoreTrimWhitespace"))
             self.setIgnoreTrimWhitespace(quick_diff_model_mod.ignoreTrimWhitespace(config));
     }
 
-    fn applyGutterAction(self: *QuickDiffWorkbenchController, config: *ConfigurationService) void {
+    fn applyGutterAction(self: *QuickDiffWorkbenchController, config: IConfigurationService) void {
         self.gutter_action = true;
-        if (config.getValue("scm.diffDecorationsGutterAction", .{})) |value| {
+        if (config.getValue("scm.diffDecorationsGutterAction")) |value| {
             if (value.* == .string) self.gutter_action = !std.mem.eql(u8, value.string, "none");
         }
         for (self.entries.items) |entry| if (entry.peek_controller) |controller| {
@@ -555,9 +560,9 @@ pub const QuickDiffWorkbenchController = struct {
         };
     }
 
-    fn applyDecorationSettings(self: *QuickDiffWorkbenchController, service: *ConfigurationService) !void {
+    fn applyDecorationSettings(self: *QuickDiffWorkbenchController, service: IConfigurationService) !void {
         var config = Config{};
-        if (service.getValue("scm.diffDecorations", .{})) |v| {
+        if (service.getValue("scm.diffDecorations")) |v| {
             if (v.* == .string) config.decorations = std.meta.stringToEnum(DecorationsMode, v.string) orelse .all;
         }
         config.gutter_pattern.added = service.getBool("scm.diffDecorationsGutterPattern.added", false);
@@ -589,9 +594,12 @@ pub const QuickDiffWorkbenchController = struct {
         self.model_service.setIgnoreTrimWhitespace(ignore);
     }
 
+    fn onProvidersChanged(_: void, self: *QuickDiffWorkbenchController) !void {
+        for (self.entries.items) |entry| self.applyEditorState(entry);
+    }
+
     fn applyEditorState(self: *QuickDiffWorkbenchController, entry: *Entry) void {
-        _ = self;
-        const width: usize = if (entry.decorator.gutterWidth() > 0) 1 else 0;
+        const width: usize = @intFromBool(entry.decorator.gutterWidth() > 0 and self.service.providers().len > 0);
         entry.editor.setLineDecorationsWidth(width);
     }
 
