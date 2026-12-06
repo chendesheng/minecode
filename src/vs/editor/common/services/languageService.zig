@@ -48,6 +48,7 @@ pub const LanguageService = struct {
     /// Path/first-line language associations, created on the first language
     /// registration (upstream keeps a module-level registry).
     associations: ?*languages_associations.LanguageAssociations,
+    updating_languages: bool = false,
 
     // An event emitted when basic language features are requested for the first time.
     // This event is emitted when embedded languages are encountered (e.g. JS code block inside Markdown)
@@ -142,6 +143,40 @@ pub const LanguageService = struct {
         self.notifyLanguagesChanged();
     }
 
+    /// LanguageRegistry._initializeFromRegistry: rebuild platform language
+    /// associations from the complete contribution set, keeping configured
+    /// associations and the document's numeric language codec intact.
+    pub fn setDynamicLanguages(self: *LanguageService, bundled: []const ILanguageExtensionPoint, contributed: []const ILanguageExtensionPoint) !void {
+        self.updating_languages = true;
+        defer {
+            self.updating_languages = false;
+            self.notifyLanguagesChanged();
+        }
+        self.languages.clearRetainingCapacity();
+        self.language_names.clearRetainingCapacity();
+        self.mime_types.clearRetainingCapacity();
+        if (self.associations) |associations| associations.clearPlatform();
+        for ([_][]const ILanguageExtensionPoint{ bundled, contributed }) |definitions| for (definitions) |definition| {
+            const a = self.arena.allocator();
+            var copy = definition;
+            copy.id = try a.dupe(u8, definition.id);
+            copy.aliases = try cloneLanguageStrings(a, definition.aliases);
+            copy.extensions = try cloneLanguageStrings(a, definition.extensions);
+            copy.filenames = try cloneLanguageStrings(a, definition.filenames);
+            copy.filenamePatterns = try cloneLanguageStrings(a, definition.filenamePatterns);
+            copy.mimetypes = try cloneLanguageStrings(a, definition.mimetypes);
+            copy.firstLine = if (definition.firstLine) |pattern| try a.dupe(u8, pattern) else null;
+            try self.registerLanguage(copy);
+        };
+    }
+
+    fn cloneLanguageStrings(a: Allocator, values: ?[]const []const u8) !?[]const []const u8 {
+        const strings = values orelse return null;
+        const owned = try a.alloc([]const u8, strings.len);
+        for (strings, owned) |value, *copy| copy.* = try a.dupe(u8, value);
+        return owned;
+    }
+
     fn appendSlices(arena: Allocator, existing: ?[]const []const u8, extra: []const []const u8) ![]const []const u8 {
         const old = existing orelse &.{};
         const result = try arena.alloc([]const u8, old.len + extra.len);
@@ -198,7 +233,9 @@ pub const LanguageService = struct {
     }
 
     fn notifyLanguagesChanged(self: *LanguageService) void {
+        if (self.updating_languages) return;
         if (self.languages_changed) |signal| signal.trigger(null, null);
+        self.onDidChange.fire({}) catch {};
     }
 
     fn ensureLanguagesChanged(self: *LanguageService) !*observableSignalModule.ObservableSignal(void) {
@@ -372,6 +409,15 @@ pub const LanguageService = struct {
 
     pub fn getLanguageConfiguration(self: *LanguageService, languageId: []const u8) ?LanguageConfiguration {
         return self._languageConfigurations.get(languageId);
+    }
+
+    pub fn unregisterLanguageConfiguration(self: *LanguageService, language_id: []const u8) void {
+        if (self._languageConfigurations.fetchRemove(language_id)) |removed| {
+            var configuration = removed.value;
+            configuration.deinit();
+            self.onDidChangeLanguageConfiguration.fire(.{ .languageId = removed.key }) catch {};
+            self.allocator.free(removed.key);
+        }
     }
 
     pub fn deinit(self: *LanguageService) void {

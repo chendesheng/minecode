@@ -39,9 +39,10 @@ python scripts/e2e/run.py --check
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e --test editor --test 'terminal*'
 
-# Open VSX qualification: one installed TypeScript workflow, including shutdown.
+# Open VSX qualification: TypeScript language workflows and live sidebar install.
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e scripts/e2e/gallery/typescript-server.e2e
-# Or build the staged package and run the same case in one step.
+python scripts/e2e/run.py --install-dir /tmp/minecode-e2e scripts/e2e/gallery/typescript-sidebar-install.e2e
+# Or build the staged slim package and run both cases in one step.
 zig build test-gallery-typescript --prefix /tmp/minecode-slim
 
 # The offline diagnostics regression uses the pinned full fixture.
@@ -52,8 +53,13 @@ python scripts/e2e/run.py --package-dir /tmp/minecode-pinned scripts/e2e/pinned/
 python scripts/e2e/run.py --install-dir /tmp/minecode-e2e ./my-test.e2e
 ```
 
-The runner validates all selected scripts before starting anything. The POSIX `zig build test-gallery-extensions` target includes the TypeScript gallery case and requires the Python dependencies above. Each
-script gets a fresh workspace, HOME, profile, and extensions directory.
+The runner validates all selected scripts before starting anything. The POSIX
+`zig build test-gallery-extensions` target includes both TypeScript gallery
+cases and requires the Python dependencies above. Each script gets a fresh
+workspace, HOME, profile, and extensions directory.
+The sidebar-install case downloads the compatible TypeScript extension through
+the Extensions view and checks server startup and cross-file type hover after
+opening a TypeScript file from Explorer, without reloading the window.
 Multiple launches in the same script reuse those directories. A test closes
 the application automatically at completion, even on failure. Failure
 reports include the script filename and line, the last screen, terminal

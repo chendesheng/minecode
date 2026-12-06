@@ -61,6 +61,7 @@ pub const ExtensionHostError = error{
 pub const ExtensionDescription = struct {
     /// Absolute extension directory.
     path: []const u8,
+    contribution_path: ?[]const u8 = null,
     parsed: std.json.Parsed(std.json.Value),
     manifest: std.json.Value,
     identifier: []const u8,
@@ -77,6 +78,7 @@ pub const ExtensionDescription = struct {
         self.parsed.deinit();
         allocator.free(self.identifier);
         allocator.free(self.path);
+        if (self.contribution_path) |path| allocator.free(path);
     }
 };
 

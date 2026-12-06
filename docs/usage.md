@@ -629,9 +629,13 @@ and delayed unattended installation; unattended updates require verification
 and the upstream automatic-update eligibility policy (enabled and unpinned by
 default, with explicit selection when global automatic updates are off). Host inventory changes use
 extension-host deltas where supported; activated extensions that cannot be
-removed live expose Restart Extensions. Changes to startup-owned declarative
-contributions (languages, grammars, themes, configuration and snippets) still
-require restarting the editor.
+removed live expose Restart Extensions. Newly installed language services
+such as TypeScript can activate without a restart, including their new
+configuration defaults. Languages, grammars, snippets, color and file-icon
+themes, contributed native views, terminal profiles and command declarations
+update in the existing window when an inactive extension is installed,
+removed or replaced. Active extensions still require a host restart when
+removed or updated.
 
 Proposed API names are validated against the pinned host. Installed user
 extensions do not automatically receive the proposals they list in their

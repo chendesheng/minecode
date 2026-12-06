@@ -43,6 +43,10 @@ pub const Overrides = configuration.Overrides;
 pub const Change = configuration.Change;
 
 pub const Options = struct {
+    /// A window-owned registry outlives replacement configuration models.
+    /// When supplied, its defaults and extension registrations are already
+    /// initialized by the caller; the service borrows it.
+    registry: ?*ConfigurationRegistry = null,
     /// Absolute paths to the user settings files, in precedence order (later
     /// files override earlier ones). The first layer is typically the VS Code
     /// profile's `User/settings.json`, the last the terminal's own file. When
@@ -66,6 +70,7 @@ pub const ConfigurationService = struct {
     user_settings_paths: []const []u8,
 
     registry: *ConfigurationRegistry,
+    owns_registry: bool,
     defaults: ConfigurationModel,
     user: ConfigurationModel,
     workspace_model: ConfigurationModel,
@@ -92,17 +97,20 @@ pub const ConfigurationService = struct {
         options: Options,
     ) !*ConfigurationService {
         const self = try allocator.create(ConfigurationService);
-        errdefer allocator.destroy(self);
+        var initialized = false;
+        errdefer if (!initialized) allocator.destroy(self);
 
-        const registry = try ConfigurationRegistry.init(allocator);
-        errdefer registry.deinit();
-        if (options.register_configuration) |register| try register(registry);
-        try registry.registerDefaultsJson(registry_mod.tui_defaults_json);
-        for (options.defaults_json) |defaults| {
-            try registry.registerDefaultsJson(defaults);
-        }
-        if (options.extra_register) |register| {
-            if (options.extra_register_context) |ctx| try register(ctx, registry);
+        const registry = options.registry orelse try ConfigurationRegistry.init(allocator);
+        errdefer if (!initialized and options.registry == null) registry.deinit();
+        if (options.registry == null) {
+            if (options.register_configuration) |register| try register(registry);
+            try registry.registerDefaultsJson(registry_mod.tui_defaults_json);
+            for (options.defaults_json) |defaults| {
+                try registry.registerDefaultsJson(defaults);
+            }
+            if (options.extra_register) |register| {
+                if (options.extra_register_context) |ctx| try register(ctx, registry);
+            }
         }
 
         self.* = .{
@@ -111,6 +119,7 @@ pub const ConfigurationService = struct {
             .workspace = workspace,
             .user_settings_paths = &.{},
             .registry = registry,
+            .owns_registry = options.registry == null,
             .defaults = try ConfigurationModel.initEmpty(allocator),
             .user = try ConfigurationModel.initEmpty(allocator),
             .workspace_model = try ConfigurationModel.initEmpty(allocator),
@@ -121,6 +130,7 @@ pub const ConfigurationService = struct {
             .folder_consolidated = std.StringHashMap(*ConfigurationModel).init(allocator),
             .change_emitter = Emitter(configuration.Change).init(allocator),
         };
+        initialized = true;
         errdefer self.deinit();
 
         // Own the path list before the fallible load. The helper's errdefers
@@ -143,7 +153,7 @@ pub const ConfigurationService = struct {
         self.workspace_model.deinit();
         self.user.deinit();
         self.defaults.deinit();
-        self.registry.deinit();
+        if (self.owns_registry) self.registry.deinit();
         freePaths(self.allocator, self.user_settings_paths);
         self.allocator.destroy(self);
     }

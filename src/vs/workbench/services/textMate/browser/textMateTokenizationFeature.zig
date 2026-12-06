@@ -74,8 +74,9 @@ var loader_context: LoaderContext = .{ .allocator = registry_allocator };
 /// Bind the immutable installed catalog before creating any models or workers.
 /// The composition root releases it after those workers stop.
 pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
-    // The caller binds a new catalog only after the old models and workers
-    // are disposed. A registry caches grammars by scope, so retaining it
+    // The caller stops workers before replacing definitions. Synchronous
+    // registry change events detach open model tokenizers before releasing
+    // compiled grammars. A registry caches grammars by scope, so retaining it
     // would also retain the previous profile's grammar implementations.
     // The editor's process-wide language registry also caches the
     // TextMateSupport wrappers. They borrow the grammar and must be
@@ -87,6 +88,88 @@ pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
     loader_context.clear();
     loader_context.grammars = grammars;
 }
+
+const extension_points = @import("../../extensions/common/extensionsRegistry.zig");
+
+/// Port of TextMateTokenizationFeature._handleGrammarsExtPoint. The native
+/// worker borrows the grammar catalog, so stop it before releasing the old
+/// factory and resume lazy worker creation before recreating requested modes.
+pub const GrammarExtensionPoint = struct {
+    allocator: Allocator,
+    io: std.Io,
+    arena: std.heap.ArenaAllocator,
+    base_catalog: ?*const extension_points.Registry = null,
+    live_grammars: ?[]const scopes.Grammar = null,
+    created_modes: std.StringHashMapUnmanaged(void) = .empty,
+    registration: @import("../../../../base/common/lifecycle.zig").IDisposable = .none,
+    worker: ?WorkerLifecycle = null,
+
+    pub const WorkerLifecycle = struct {
+        context: *anyopaque,
+        stop: *const fn (*anyopaque) void,
+        resume_worker: *const fn (*anyopaque) void,
+    };
+
+    pub fn init(allocator: Allocator, io: std.Io) GrammarExtensionPoint {
+        return .{ .allocator = allocator, .io = io, .arena = .init(allocator) };
+    }
+
+    pub fn deinit(self: *GrammarExtensionPoint) void {
+        self.registration.dispose();
+        if (self.live_grammars != null) setGrammarCatalog(&.{});
+        self.arena.deinit();
+        var iterator = self.created_modes.keyIterator();
+        while (iterator.next()) |key| self.allocator.free(key.*);
+        self.created_modes.deinit(self.allocator);
+    }
+
+    pub fn setBaseCatalog(self: *GrammarExtensionPoint, catalog: *const extension_points.Registry) void {
+        self.base_catalog = catalog;
+    }
+
+    pub fn hasLiveCatalog(self: *const GrammarExtensionPoint) bool {
+        return self.live_grammars != null;
+    }
+
+    pub fn recordLanguage(self: *GrammarExtensionPoint, language: []const u8) !void {
+        if (self.created_modes.contains(language)) return;
+        const key = try self.allocator.dupe(u8, language);
+        errdefer self.allocator.free(key);
+        try self.created_modes.put(self.allocator, key, {});
+    }
+
+    pub fn registerExtensionPoint(self: *GrammarExtensionPoint, registry_: *extension_points.ExtensionsRegistry) !void {
+        const point = try registry_.registerExtensionPoint("grammars");
+        self.registration = try point.setHandler(.{ .context = self, .handle = acceptUsers });
+    }
+
+    fn acceptUsers(context: *anyopaque, users: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+        const self: *GrammarExtensionPoint = @ptrCast(@alignCast(context));
+        if (delta.added.len == 0 and delta.removed.len == 0) return;
+        var next = std.heap.ArenaAllocator.init(self.allocator);
+        errdefer next.deinit();
+        const a = next.allocator();
+        var definitions: std.ArrayList(scopes.Grammar) = .empty;
+        for (users) |user| try definitions.appendSlice(a, try extension_points.collectGrammars(a, user.description.location, user.value));
+        if (self.base_catalog) |catalog| {
+            for (catalog.grammars) |grammar| {
+                const extension = catalog.extensionForRoot(grammar.root) orelse continue;
+                if (extension.is_workspace) try definitions.append(a, grammar);
+            }
+        }
+        try scopes.resolveInjections(a, definitions.items);
+        const modes = try @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.matchingLanguageIds(a, isTextMate);
+        for (modes) |mode| try self.recordLanguage(mode);
+        if (self.worker) |worker| worker.stop(worker.context);
+        setGrammarCatalog(definitions.items);
+        self.arena.deinit();
+        self.arena = next;
+        self.live_grammars = definitions.items;
+        if (self.worker) |worker| worker.resume_worker(worker.context);
+        var iterator = self.created_modes.keyIterator();
+        while (iterator.next()) |mode| ensureTokenizer(self.io, mode.*);
+    }
+};
 
 pub fn hasCatalogGrammar(location: []const u8, scope: []const u8) bool {
     const grammar = scopes.forScope(loader_context.grammars, scope) orelse return false;

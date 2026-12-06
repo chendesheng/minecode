@@ -80,7 +80,10 @@ services install via [Open VSX](docs/extension-gallery-plan.md) into
 `~/.minecode/extensions`. For TypeScript and JavaScript intelligence, run
 `minecode --install-extension vscode.typescript-language-features`. TypeScript,
 HTML and CSS syntax highlighting works before installing their language servers. Build the optional Node extension host with
-`zig build host`. See [docs/usage.md](docs/usage.md) for keybindings, CLI flags
+`zig build host`. The Extensions sidebar can install language services and
+register their contributed settings, languages, grammars, snippets, themes,
+commands, views and terminal profiles in the running window. See
+[docs/usage.md](docs/usage.md) for keybindings, CLI flags
 and extension setup, and [the command audit](docs/missing-commands.md) for
 implemented and remaining user-facing commands.
 

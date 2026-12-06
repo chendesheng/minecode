@@ -20,6 +20,7 @@ const language_configuration = @import("../languages/languageConfiguration.zig")
 
 pub const LanguageCatalog = struct {
     context: *anyopaque,
+    on_did_change: ?*@import("../../../base/common/event.zig").Emitter(void) = null,
     /// Registers the bundled and contributed language extension points.
     /// Called when a document is created and when a late extension scan
     /// replaces the catalog.

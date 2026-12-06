@@ -818,7 +818,6 @@ pub const ExtensionsListView = struct {
             if (enable) "enabled" else "disabled",
             if (service.runtimeState(identifier)) |action| switch (action) {
                 .RestartExtensions => " Restart Extensions to apply the change.",
-                .ReloadWindow => " Restart the editor to apply the change.",
             } else "",
         }) catch "Extension enablement changed.";
         if (self.host.notifications) |notifications| notifications.info(.{ .text = message });

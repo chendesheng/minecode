@@ -3,6 +3,7 @@
 //! of unrelated unit-test layers from `src/tests.zig`.
 
 comptime {
+    _ = @import("./tui/extensionHostRuntime.test.zig");
     _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(
         @import("./tui/workbench.zig").TerminalWorkbench,
         @import("./tui/editorView.zig").View.createHandle,

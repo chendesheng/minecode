@@ -1,8 +1,9 @@
 // Port of the default/scope subset of
 // `src/vs/workbench/api/common/configurationExtensionPoint.ts`.
 //
-// Extension contributions are parsed before the extension host starts so the
-// host's `workspace.getConfiguration()` sees the same defaults as VS Code.
+// Extension contributions are applied before the extension host starts or
+// accepts a live description delta so `workspace.getConfiguration()` sees
+// contributed defaults on first activation.
 // Schema validation, NLS translations, policy metadata and the Settings editor
 // projection are not ported; a value keeps its literal manifest default.
 const std = @import("std");
@@ -14,6 +15,88 @@ const ConfigurationRegistry = configurationRegistry.ConfigurationRegistry;
 const ConfigurationScope = configuration.ConfigurationScope;
 const PropertySchema = configurationRegistry.PropertySchema;
 const DefaultOverride = configurationRegistry.DefaultOverride;
+const extension_points = @import("../../services/extensions/common/extensionsRegistry.zig");
+
+/// The two upstream extension points share one configuration registry. Their
+/// handlers run in declaration order; the extension service reloads the
+/// effective configuration once after the batch.
+pub fn registerExtensionPoints(points: *extension_points.ExtensionsRegistry, registry: *ConfigurationRegistry) ![2]@import("../../../base/common/lifecycle.zig").IDisposable {
+    const defaults = try points.registerExtensionPoint("configurationDefaults");
+    const defaults_handler = try defaults.setHandler(.{ .context = registry, .handle = handleDefaults });
+    errdefer defaults_handler.dispose();
+    const configurations = try points.registerExtensionPoint("configuration");
+    return .{ defaults_handler, try configurations.setHandler(.{ .context = registry, .handle = handleConfigurations }) };
+}
+
+fn handleDefaults(context: *anyopaque, _: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+    const registry: *ConfigurationRegistry = @ptrCast(@alignCast(context));
+    for (delta.removed) |user| try changeExtensionDefaults(registry, user.value, user.description.identifier, user.description.display_name, .remove);
+    for (delta.added) |user| try changeExtensionDefaults(registry, user.value, user.description.identifier, user.description.display_name, .add);
+}
+
+fn handleConfigurations(context: *anyopaque, _: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+    const registry: *ConfigurationRegistry = @ptrCast(@alignCast(context));
+    for (delta.removed) |user| registry.deregisterConfigurations(user.description.identifier);
+    for (delta.added) |user| try registerConfigurationValue(registry, user.value, user.description.identifier);
+    try registry.refreshDefaultOverrides();
+}
+
+pub fn registerExtensionDefaults(registry: *ConfigurationRegistry, value: std.json.Value, identifier: []const u8) !void {
+    try changeExtensionDefaults(registry, value, identifier, null, .add);
+}
+
+test "Configuration extension points: add, replace and remove sourced defaults and schemas" {
+    const a = std.testing.allocator;
+    var points = extension_points.ExtensionsRegistry.init(a);
+    defer points.deinit();
+    const registry = try ConfigurationRegistry.init(a);
+    defer registry.deinit();
+    try registry.registerConfiguration("builtin", &.{.{ .key = "builtin.shared", .value_type = "boolean", .default = .{ .bool = true } }});
+    const handlers = try registerExtensionPoints(&points, registry);
+    defer for (handlers) |handler| handler.dispose();
+    const defaults = points.getExtensionPoint("configurationDefaults").?;
+    const configs = points.getExtensionPoint("configuration").?;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const properties = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"properties\":{\"fixture.enabled\":{\"type\":\"boolean\",\"default\":false},\"builtin.shared\":{\"type\":\"boolean\",\"default\":false}}}", .{});
+    const overrides = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"fixture.enabled\":true,\"builtin.shared\":false}", .{});
+    var config_user: extension_points.ExtensionPointUser = .{ .description = .{ .identifier = "pub.fixture", .location = "/fixture", .version = "1" }, .value = properties };
+    var defaults_user = config_user;
+    defaults_user.value = overrides;
+    try defaults.acceptUsers(&.{defaults_user});
+    try configs.acceptUsers(&.{config_user});
+    try std.testing.expect(registry.getConfigurationProperties().get("fixture.enabled").?.default.bool);
+    try std.testing.expectEqualStrings("boolean", registry.getConfigurationProperties().get("fixture.enabled").?.value_type);
+    try std.testing.expect(!registry.getConfigurationProperties().get("builtin.shared").?.default.bool);
+
+    config_user.description.version = "2";
+    defaults_user.description.version = "2";
+    defaults_user.value = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"fixture.enabled\":false}", .{});
+    try defaults.acceptUsers(&.{defaults_user});
+    try configs.acceptUsers(&.{config_user});
+    try std.testing.expect(!registry.getConfigurationProperties().get("fixture.enabled").?.default.bool);
+    try std.testing.expect(registry.getConfigurationProperties().get("builtin.shared").?.default.bool);
+
+    try defaults.acceptUsers(&.{});
+    try configs.acceptUsers(&.{});
+    try std.testing.expect(registry.getConfigurationProperties().get("fixture.enabled") == null);
+    try std.testing.expect(registry.getConfigurationProperties().get("builtin.shared").?.default.bool);
+}
+
+fn changeExtensionDefaults(registry: *ConfigurationRegistry, value: std.json.Value, identifier: []const u8, display_name: ?[]const u8, operation: enum { add, remove }) !void {
+    if (value != .object or value.object.count() == 0) return;
+    var arena = std.heap.ArenaAllocator.init(registry.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const overrides = try a.alloc(DefaultOverride, value.object.count());
+    for (value.object.keys(), value.object.values(), overrides) |key, item, *entry| entry.* = .{ .key = key, .value = item };
+    const source: configurationRegistry.ConfigurationDefaultSource = .{ .extension = .{ .id = try std.ascii.allocLowerString(a, identifier), .display_name = display_name } };
+    switch (operation) {
+        .add => if (!registry.hasDefaultConfigurations(overrides, source)) try registry.registerDefaultConfigurationsWithSource(overrides, source),
+        .remove => try registry.deregisterDefaultConfigurations(overrides, source),
+    }
+}
 
 /// Registers `contributes.configuration` and `contributes.configurationDefaults`
 /// from one extension manifest. Invalid nodes are skipped, like upstream's

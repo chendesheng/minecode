@@ -1,8 +1,8 @@
 // Port of the active-theme subset of
 // `src/vs/workbench/services/themes/browser/workbenchThemeService.ts`.
 //
-// Terminal adaptations: themes are registered explicitly (no extension point),
-// file icon definitions use terminal glyphs. The
+// Terminal adaptations: color and file-icon theme extension points use
+// native resource paths, and file icon definitions use terminal glyphs. The
 // active color theme is persisted by id in the storage service.
 //
 // Async terminal adaptation: `prepareTheme` reads/parses a theme and its
@@ -28,6 +28,9 @@ const FileIconThemeData = @import("fileIconThemeData.zig").FileIconThemeData;
 const ProductIconThemeData = @import("productIconThemeData.zig").ProductIconThemeData;
 const ConfigurationService = @import("../../configuration/browser/configurationService.zig").ConfigurationService;
 const ExtensionRegistry = @import("../../extensions/common/extensionsRegistry.zig").Registry;
+const extension_points = @import("../../extensions/common/extensionsRegistry.zig");
+const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const WorkbenchLanguageCatalog = @import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 
 const Value = configuration_mod.Value;
@@ -106,6 +109,13 @@ pub const ThemeService = struct {
     owns_colors: bool = false,
     storage: ?*StorageService,
     themes: std.StringHashMap(ThemeEntry),
+    theme_sources: std.heap.ArenaAllocator,
+    source_overrides: std.StringHashMapUnmanaged(?OriginalTheme) = .empty,
+    point_handlers: [2]Disposable = .{ .none, .none },
+    base_file_icon_registry: ?*const ExtensionRegistry = null,
+    live_file_icon_registry: ?*ExtensionRegistry = null,
+    language_catalog: ?*WorkbenchLanguageCatalog = null,
+    language_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     active_id: []const u8,
     active: *ColorThemeData,
     onDidColorThemeChange: Emitter(void),
@@ -123,6 +133,8 @@ pub const ThemeService = struct {
     theme_job: ?*ThemeLoadJob = null,
     theme_candidates: [3]?[]u8 = .{ null, null, null },
     theme_candidate_index: usize = 0,
+
+    const OriginalTheme = struct { id: []const u8, entry: ThemeEntry };
 
     pub const Runtime = struct {
         io: Io,
@@ -178,6 +190,7 @@ pub const ThemeService = struct {
             .colors = colors,
             .storage = storage,
             .themes = std.StringHashMap(ThemeEntry).init(allocator),
+            .theme_sources = .init(allocator),
             .active_id = try allocator.dupe(u8, "vs-dark"),
             .active = active,
             .onDidColorThemeChange = Emitter(void).init(allocator),
@@ -199,9 +212,16 @@ pub const ThemeService = struct {
     }
 
     pub fn deinit(self: *ThemeService) void {
+        for (self.point_handlers) |handler| handler.dispose();
+        if (self.language_listener) |listener| listener.dispose();
         self.cancelColorThemeLoad();
         self.active.deinit();
         self.themes.deinit();
+        self.theme_sources.deinit();
+        if (self.live_file_icon_registry) |catalog| {
+            catalog.deinit();
+            self.allocator.destroy(catalog);
+        }
         self.allocator.free(self.active_id);
         self.detachConfiguration();
         self.onDidFileIconThemeChange.deinit();
@@ -232,9 +252,30 @@ pub const ThemeService = struct {
     }
 
     pub fn setFileIconThemeRegistry(self: *ThemeService, registry: ?*const ExtensionRegistry) void {
+        self.base_file_icon_registry = registry;
+        if (self.live_file_icon_registry) |live| {
+            live.languages = if (self.language_catalog) |catalog| catalog.languageDefinitions() else if (registry) |catalog| catalog.languages else &.{};
+            return;
+        }
         if (self.file_icon_registry == registry) return;
         self.file_icon_registry = registry;
         self.restoreFileIconTheme();
+    }
+
+    pub fn attachLanguageCatalog(self: *ThemeService, catalog: *WorkbenchLanguageCatalog) !void {
+        if (self.language_listener) |listener| listener.dispose();
+        self.language_listener = null;
+        self.language_catalog = catalog;
+        self.language_listener = try catalog.on_did_change.listenSignal(self, onLanguagesChanged);
+        try self.onLanguagesChanged();
+    }
+
+    fn onLanguagesChanged(self: *ThemeService) !void {
+        const catalog = self.language_catalog orelse return;
+        const definitions = catalog.languageDefinitions();
+        if (self.live_file_icon_registry) |icons| icons.languages = definitions;
+        self.current_file_icon_theme.language_definitions = definitions;
+        try self.onDidFileIconThemeChange.fire(self.current_file_icon_theme);
     }
 
     pub fn setConfiguration(self: *ThemeService, configuration: *ConfigurationService) !void {
@@ -308,6 +349,7 @@ pub const ThemeService = struct {
         if (id != null and data.settings_id == null) {
             data = FileIconThemeData.init(self.file_icon_registry, "vs-seti", previous.variant, previous.foreground);
         }
+        if (self.language_catalog) |catalog| data.language_definitions = catalog.languageDefinitions();
         self.current_file_icon_theme = data;
         self.updateFileIconColors();
         if (previous.catalog != data.catalog or previous.disabled != data.disabled or !std.mem.eql(u8, previous.settings_id orelse "", data.settings_id orelse "")) {
@@ -393,7 +435,7 @@ pub const ThemeService = struct {
         theme.theme_type = entry.theme_type;
         theme.label = try theme.arena.allocator().dupe(u8, entry.label);
         if (entry.path) |location| {
-            theme.location = location;
+            theme.location = try theme.arena.allocator().dupe(u8, location);
             const root = entry.root orelse return error.MissingThemeRoot;
             var reader = FileResourceReader{
                 .root = root,
@@ -496,8 +538,85 @@ pub const ThemeService = struct {
     }
 
     pub fn registerThemeSources(self: *ThemeService, themes: []const @import("../../extensions/common/extensionsRegistry.zig").Theme) !void {
+        const a = self.theme_sources.allocator();
         for (themes) |theme| {
-            try self.registerThemeFile(theme.settings_id, theme.label, colorSchemeForUiTheme(theme.ui_theme), theme.root, theme.path);
+            const id = try a.dupe(u8, theme.settings_id);
+            if (!self.source_overrides.contains(id)) {
+                const original = if (self.themes.getEntry(id)) |entry| OriginalTheme{ .id = entry.key_ptr.*, .entry = entry.value_ptr.* } else null;
+                try self.source_overrides.put(a, id, original);
+            }
+            try self.registerThemeFile(id, try a.dupe(u8, theme.label), colorSchemeForUiTheme(theme.ui_theme), try a.dupe(u8, theme.root), try a.dupe(u8, theme.path));
+        }
+    }
+
+    pub fn registerExtensionPoints(self: *ThemeService, points: *extension_points.ExtensionsRegistry) !void {
+        const color = try points.registerExtensionPoint("themes");
+        self.point_handlers[0] = try color.setHandler(.{ .context = self, .handle = acceptColorThemes });
+        const icons = try points.registerExtensionPoint("iconThemes");
+        self.point_handlers[1] = try icons.setHandler(.{ .context = self, .handle = acceptFileIconThemes });
+    }
+
+    fn acceptColorThemes(context: *anyopaque, users: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+        const self: *ThemeService = @ptrCast(@alignCast(context));
+        if (delta.added.len == 0 and delta.removed.len == 0) return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        var themes: std.ArrayList(extension_points.Theme) = .empty;
+        for (users) |user| try themes.appendSlice(a, try extension_points.collectThemes(a, self.io, user.description.location, user.value));
+        if (self.base_file_icon_registry) |catalog| {
+            for (catalog.themes) |theme| {
+                const extension = catalog.extensionForRoot(theme.root) orelse continue;
+                if (extension.is_workspace) try themes.append(a, theme);
+            }
+        }
+        // Restore the non-extension registrations, including the fallback,
+        // before replacing the extension's theme registry.
+        var iterator = self.source_overrides.iterator();
+        while (iterator.next()) |entry| {
+            _ = self.themes.remove(entry.key_ptr.*);
+            if (entry.value_ptr.*) |original| try self.themes.put(original.id, original.entry);
+        }
+        self.source_overrides = .empty;
+        _ = self.theme_sources.reset(.free_all);
+        try self.registerThemeSources(themes.items);
+        if (self.configuredThemeValues() != null) self.restoreColorThemeAsync() else if (!self.themes.contains(self.active_id)) try self.activate("vs-dark");
+    }
+
+    fn acceptFileIconThemes(context: *anyopaque, users: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+        const self: *ThemeService = @ptrCast(@alignCast(context));
+        if (delta.added.len == 0 and delta.removed.len == 0) return;
+        const next = try self.allocator.create(ExtensionRegistry);
+        errdefer self.allocator.destroy(next);
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        var themes: std.ArrayList(extension_points.IconTheme) = .empty;
+        for (users) |user| try themes.appendSlice(a, try extension_points.collectIconThemes(a, self.io, user.description.location, user.value));
+        if (self.base_file_icon_registry) |catalog| {
+            for (catalog.icon_themes) |theme| {
+                const extension = catalog.extensionForRoot(theme.root) orelse continue;
+                if (extension.is_workspace) try themes.append(a, theme);
+            }
+        }
+        const owned_themes = try themes.toOwnedSlice(a);
+        next.* = .{
+            .allocator = self.allocator,
+            .arena = arena,
+            .extensions = &.{},
+            .languages = if (self.language_catalog) |catalog| catalog.languageDefinitions() else if (self.base_file_icon_registry) |catalog| catalog.languages else &.{},
+            .grammars = &.{},
+            .themes = &.{},
+            .icon_themes = owned_themes,
+            .snippets = &.{},
+        };
+        const previous = self.live_file_icon_registry;
+        self.live_file_icon_registry = next;
+        self.file_icon_registry = next;
+        self.restoreFileIconTheme();
+        if (previous) |catalog| {
+            catalog.deinit();
+            self.allocator.destroy(catalog);
         }
     }
 

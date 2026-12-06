@@ -96,6 +96,17 @@ pub const TokenizationRegistry = struct {
         }
     }
 
+    /// Capture owned mode IDs before unregistering supports. Feature owners
+    /// use these to reinstall tokenizers after their grammar factory changes.
+    pub fn matchingLanguageIds(self: *const TokenizationRegistry, a: Allocator, predicate: *const fn (ITokenizationSupport) bool) ![]const []const u8 {
+        var ids: std.ArrayList([]const u8) = .empty;
+        var iterator = self._tokenizationSupports.iterator();
+        while (iterator.next()) |entry| {
+            if (predicate(entry.value_ptr.*)) try ids.append(a, try a.dupe(u8, entry.key_ptr.*));
+        }
+        return ids.toOwnedSlice(a);
+    }
+
     pub fn get(self: *TokenizationRegistry, languageId: []const u8) ?ITokenizationSupport {
         return self._tokenizationSupports.get(languageId);
     }

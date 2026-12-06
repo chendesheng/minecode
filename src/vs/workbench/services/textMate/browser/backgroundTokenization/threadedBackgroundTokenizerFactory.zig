@@ -121,6 +121,21 @@ pub const Factory = struct {
         self.delivery.schedule(null);
     }
 
+    pub fn grammarLifecycle(self: *Factory) textMateTokenizer.GrammarExtensionPoint.WorkerLifecycle {
+        return .{ .context = self, .stop = stopForGrammarChange, .resume_worker = resumeAfterGrammarChange };
+    }
+
+    fn stopForGrammarChange(context: *anyopaque) void {
+        const self: *Factory = @ptrCast(@alignCast(context));
+        self.shutdown();
+        self.working.store(false, .release);
+    }
+
+    fn resumeAfterGrammarChange(context: *anyopaque) void {
+        const self: *Factory = @ptrCast(@alignCast(context));
+        self.disabled = false;
+    }
+
     pub fn deinit(self: *Factory) void {
         textMateTokenizer.removeThemeListener(self);
         textMateTokenizer.removeLineLimitListener(self);

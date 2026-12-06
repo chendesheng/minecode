@@ -311,6 +311,7 @@ const Color = @import("../../../../base/common/color.zig").Color;
 
 pub const FileIconThemeData = struct {
     catalog: ?*const registry.Registry = null,
+    language_definitions: ?[]const registry.Language = null,
     settings_id: ?[]const u8 = null,
     theme: ?std.json.Value = null,
     variant: []const u8 = "",
@@ -378,10 +379,10 @@ pub const FileIconThemeData = struct {
     }
 
     fn languageForName(self: FileIconThemeData, name: []const u8) ?[]const u8 {
-        const catalog = self.catalog orelse return null;
         var language: ?[]const u8 = null;
         var length: usize = 0;
-        for (catalog.languages) |contribution| {
+        const definitions = self.language_definitions orelse if (self.catalog) |catalog| catalog.languages else &.{};
+        for (definitions) |contribution| {
             for (contribution.filenames) |filename| {
                 if (std.ascii.eqlIgnoreCase(name, filename)) return contribution.id;
             }

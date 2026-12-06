@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Window = @import("../../../../base/common/windowDispatch.zig").Queue;
+const extension_points = @import("../../../services/extensions/common/extensionsRegistry.zig");
 
 pub const Profile = struct { extension_id: []const u8, id: []const u8, title: []const u8 };
 pub const Host = struct {
@@ -45,6 +46,30 @@ pub const TerminalProfileService = struct {
     pub fn declare(self: *TerminalProfileService, extension_id: []const u8, id: []const u8, title: []const u8) !void {
         const a = self.storage.allocator();
         try self.profiles.append(a, .{ .extension_id = try a.dupe(u8, extension_id), .id = try a.dupe(u8, id), .title = try a.dupe(u8, title) });
+    }
+
+    /// The terminal extension point supplies the full set of contributed
+    /// profiles on every change, independently of registered providers.
+    pub fn registerExtensionPoint(self: *TerminalProfileService, registry: *extension_points.ExtensionsRegistry) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const point = registry.getExtensionPoint("terminal") orelse try registry.registerExtensionPoint("terminal");
+        return point.setHandler(.{ .context = self, .handle = acceptExtensionPointUsers });
+    }
+
+    fn acceptExtensionPointUsers(context: *anyopaque, users: []const extension_points.ExtensionPointUser, _: extension_points.ExtensionPointUserDelta) !void {
+        const self: *TerminalProfileService = @ptrCast(@alignCast(context));
+        self.profiles.clearRetainingCapacity();
+        for (users) |user| {
+            if (user.value != .object) continue;
+            const profiles = user.value.object.get("profiles") orelse continue;
+            if (profiles != .array) continue;
+            for (profiles.array.items) |profile| {
+                if (profile != .object) continue;
+                const id = profile.object.get("id") orelse continue;
+                const title = profile.object.get("title") orelse continue;
+                if (id != .string or title != .string) continue;
+                try self.declare(user.description.identifier, id.string, title.string);
+            }
+        }
     }
 
     pub fn registerProvider(self: *TerminalProfileService, extension_id: []const u8, id: []const u8) !void {

@@ -161,8 +161,8 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         fn get(context: *anyopaque) *Host {
             return @ptrCast(@alignCast(context));
         }
-        fn registerExtensionConfigurations(context: *anyopaque, descriptions: []const @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription) void {
-            get(context).registerExtensionConfigurations(descriptions);
+        fn ensureConfigurationReady(context: *anyopaque) void {
+            get(context).ensureConfigurationReady();
         }
         fn contextKeys(context: *anyopaque) !*ContextKeyService {
             return get(context).ensureContextKeys();
@@ -246,7 +246,8 @@ pub fn extensionHostServices(host: *TerminalWorkbench) ExtensionServices {
         .bulk_edit = host.bulk_edit_api,
         .model_service = host.model_service_api,
         .simple_browser = &host.simple_browser,
-        .register_extension_configurations = Adapter.registerExtensionConfigurations,
+        .extension_points = &host.extension_points,
+        .ensure_configuration_ready = Adapter.ensureConfigurationReady,
         .context_keys = Adapter.contextKeys,
         .configuration = host.configuration_api,
         .configuration_data = Adapter.configurationData,

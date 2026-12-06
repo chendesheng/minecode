@@ -102,7 +102,7 @@ pub const ExtensionHostRuntime = struct {
         }
         const host = self.host.* orelse return false;
         const runtime = self.service.runtime orelse return false;
-        if (!runtime.hasChanges(self.service.enabledDescriptions()) or runtime.requiresReload(self.service.enabledDescriptions())) return false;
+        if (!runtime.hasChanges(self.service.enabledDescriptions())) return false;
         const allocator = self.workbench.allocator;
         const paths = abstract.resolveEnabledPaths(allocator, self.workbench.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
         defer abstract.freePaths(allocator, paths);
@@ -153,7 +153,14 @@ pub const ExtensionHostRuntime = struct {
         try self.service.setRuntimeStatusService(null);
         if (self.host.*) |host| host.deinit();
         self.host.* = null;
-        if (paths.len > 0) self.host.* = try Extensions.initWithProposalPolicy(allocator, io, self.workbench.extensionHostServices(), paths, self.user_data_dir, self.runtime_dir, self.proposal_policy);
+        if (paths.len > 0) {
+            self.host.* = try Extensions.initWithProposalPolicy(allocator, io, self.workbench.extensionHostServices(), paths, self.user_data_dir, self.runtime_dir, self.proposal_policy);
+        } else {
+            // The native host is optional when no descriptions remain. The
+            // window-owned contribution handlers still receive the empty set.
+            try abstract.doHandleExtensionPoints(&self.workbench.extension_points, null, &.{});
+            if (self.workbench.configuration) |configuration| try configuration.reload();
+        }
         try self.service.setRuntimeStatusService(if (self.host.*) |host| host.interface() else null);
         self.workbench.requestFrame();
     }

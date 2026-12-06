@@ -626,7 +626,8 @@ test "Workbench: extension configuration contributions reload as one delta" {
     };
     var listener = Listener{};
     const id = try config.listenConfigurationChange(&listener, Listener.changed);
-    defer config.unlistenConfigurationChange(id);
+    var listening = true;
+    defer if (listening) config.unlistenConfigurationChange(id);
     const first = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.first\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
     defer first.deinit();
     const second = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.second\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
@@ -636,10 +637,31 @@ test "Workbench: extension configuration contributions reload as one delta" {
         .{ .path = "", .parsed = first, .manifest = first.value, .identifier = "test.one", .activation_events = &.{} },
         .{ .path = "", .parsed = second, .manifest = second.value, .identifier = "test.two", .activation_events = &.{} },
     };
-    workbench.registerExtensionConfigurations(&descriptions);
+    try @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, null, &descriptions);
+    try config.reload();
     try std.testing.expectEqual(@as(usize, 1), listener.count);
     try std.testing.expect(config.getBool("test.first", false));
     try std.testing.expect(config.getBool("test.second", false));
+    // The same extension-point handler removes the first extension's
+    // properties without disturbing the other extension.
+    try @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, &descriptions, descriptions[1..]);
+    try config.reload();
+    try std.testing.expectEqual(@as(usize, 2), listener.count);
+    try std.testing.expect(!config.getBool("test.first", false));
+    try std.testing.expect(config.getBool("test.second", false));
+
+    // Rebuilding the configuration models for a different settings path or
+    // workspace does not recreate the window's extension-point registry.
+    config.unlistenConfigurationChange(id);
+    listening = false;
+    const registry = config.registry;
+    try workbench.setUserSettingsPaths(&.{});
+    try std.testing.expect(workbench.configuration.?.registry == registry);
+    try std.testing.expect(!workbench.configuration.?.getBool("test.first", false));
+    try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
+    try workbench.setWorkspaceFolders(&.{});
+    try std.testing.expect(workbench.configuration.?.registry == registry);
+    try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
 }
 
 test "Workbench: resource tab focus option is ORed with the global toggle" {
@@ -15920,62 +15942,6 @@ test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM 
     tree.markFullRebuild();
     try renderFrame(wb, &output.writer);
     try expectLine(model, 2, "line 1");
-}
-
-test "Workbench: Restart Extensions applies active removal without closing editors" {
-    if (!@import("build_options").e2e) return error.SkipZigTest;
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, "extensions/fixture-active");
-    try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-active/package.json", .data = "{\"name\":\"active\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"activationEvents\":[\"*\"]}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-active/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.active.command', () => {}));" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "editor.txt", .data = "retain this editor" });
-    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(root);
-    const extension_dir = try std.fs.path.join(allocator, &.{ root, "extensions" });
-    defer allocator.free(extension_dir);
-    const editor_path = try std.fs.path.join(allocator, &.{ root, "editor.txt" });
-    defer allocator.free(editor_path);
-    const enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
-    defer enablement.deinit();
-    const service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{ .user_location = extension_dir, .enablement = enablement });
-    defer service.deinit();
-    const window = try TestWindow.init(allocator, io, &.{editor_path}, 80, 24);
-    defer window.deinit();
-    const workbench = window.workbench;
-    workbench.setExtensionsService(service);
-    const abstract = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
-    const paths = try abstract.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), "host/dist");
-    defer abstract.freePaths(allocator, paths);
-    const Extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig").Extensions;
-    var host: ?*Extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), paths, root, "host/dist");
-    defer if (host) |ext| ext.deinit();
-    var runtime: @import("extensionHostRuntime.zig").ExtensionHostRuntime = .{ .workbench = workbench, .service = service, .host = &host, .user_data_dir = root, .runtime_dir = "host/dist" };
-    try runtime.attach();
-    defer runtime.detach();
-    const deadline = time_compat.milliTimestamp(io) + 10_000;
-    while ((workbench.commands.get("fixture.active.command") == null or service.getRuntimeStatus("fixture.active").?.activation_times == null) and time_compat.milliTimestamp(io) < deadline) {
-        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-        time_compat.sleepMillis(io, 10);
-    }
-    try std.testing.expect(workbench.commands.get("fixture.active.command") != null);
-    const activation = service.getRuntimeStatus("FIXTURE.ACTIVE").?.activation_times orelse return error.ExpectedActivationStatus;
-    try std.testing.expect(activation.startup);
-    try std.testing.expectEqualStrings("*", activation.activation_event);
-    try std.testing.expect(activation.activate_call_time >= 0);
-    const tab = workbench.activeTab().?;
-    try std.testing.expect(try service.setEnablement("fixture.active", .DisabledGlobally));
-    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-    try std.testing.expectEqual(abstract.RuntimeInventory.Action.RestartExtensions, service.runtimeState("fixture.active").?);
-    try workbench.commands.execute("workbench.action.restartExtensionHost");
-    try std.testing.expect(host == null);
-    try std.testing.expect(service.getRuntimeStatus("fixture.active") == null);
-    try std.testing.expect(workbench.commands.get("fixture.active.command") == null);
-    try std.testing.expect(workbench.activeTab().? == tab);
-    try std.testing.expect(service.runtimeState("fixture.active") == null);
 }
 
 test "Workbench: initGitAsync discovers repository without blocking and attaches SCM on dispatch" {

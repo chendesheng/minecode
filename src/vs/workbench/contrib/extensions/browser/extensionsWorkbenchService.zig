@@ -511,14 +511,11 @@ pub const ExtensionsWorkbenchService = struct {
 
     pub fn runtimeState(self: *const ExtensionsWorkbenchService, identifier: []const u8) ?RuntimeInventory.Action {
         const runtime = self.runtime orelse return null;
-        const action = runtime.getRuntimeState(identifier, self.enabledDescriptions()) orelse return null;
-        if (action == .RestartExtensions and runtime.requiresReload(self.enabledDescriptions())) return .ReloadWindow;
-        return action;
+        return runtime.getRuntimeState(identifier, self.enabledDescriptions());
     }
 
     pub fn restartExtensions(self: *ExtensionsWorkbenchService) !void {
-        const runtime = self.runtime orelse return error.ExtensionHostUnavailable;
-        if (runtime.requiresReload(self.enabledDescriptions())) return error.ReloadWindowRequired;
+        if (self.runtime == null) return error.ExtensionHostUnavailable;
         const host = self.restart_host orelse return error.ExtensionHostUnavailable;
         try host.restart(host.context);
         try self.recordRuntime();

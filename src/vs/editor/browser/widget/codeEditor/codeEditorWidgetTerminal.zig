@@ -1613,15 +1613,7 @@ pub const Editor = struct {
     }
 
     fn applyCatalog(self: *Editor, catalog: *const language_catalog.LanguageCatalog) !void {
-        self.document.catalog = catalog;
-        try catalog.register_languages(catalog.context, self.language_service);
-        const guessed = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try document_mod.guessFromFirstLine(self.language_service, self.model)) orelse self.languageId();
-        if (std.mem.eql(u8, guessed, self.languageId())) {
-            try self.document.applyLanguageConfiguration(guessed);
-            try self.document.applyLanguageToViews(guessed);
-        } else {
-            try self.setLanguage(guessed);
-        }
+        try self.document.setLanguageCatalog(catalog);
     }
 
     pub fn deinit(self: *Editor) void {

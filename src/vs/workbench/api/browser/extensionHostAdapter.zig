@@ -143,6 +143,7 @@ pub const Extensions = struct {
 
     runtime_version: u32 = 1,
     pending_delta: ?*PendingDescriptionDelta = null,
+    terminal_point_handler: @import("../../../base/common/lifecycle.zig").IDisposable = .none,
     needs_render: bool = false,
     editor_service: EditorService,
     active_editor_listener: ?usize = null,
@@ -311,12 +312,15 @@ pub const Extensions = struct {
             const owned_paths = try allocator.alloc(ExtensionPath, extension_paths.len);
             var copied_paths: usize = 0;
             errdefer {
-                for (owned_paths[0..copied_paths]) |entry| allocator.free(entry.path);
+                for (owned_paths[0..copied_paths]) |entry| extension_service.freePath(allocator, entry);
                 allocator.free(owned_paths);
             }
             for (extension_paths, 0..) |entry, i| {
+                const path = try allocator.dupe(u8, entry.path);
+                errdefer allocator.free(path);
                 owned_paths[i] = .{
-                    .path = try allocator.dupe(u8, entry.path),
+                    .path = path,
+                    .contribution_path = if (entry.contribution_path) |location| try allocator.dupe(u8, location) else null,
                     .is_builtin = entry.is_builtin,
                     .is_under_development = entry.is_under_development,
                     .explicit_proposed_api = entry.explicit_proposed_api,
@@ -580,8 +584,7 @@ pub const Extensions = struct {
             // intrusive tasks only after their producers have stopped.
             self.worker_completion.cancel();
             self.boot_completion.cancel();
-            for (self.paths) |entry| self.allocator.free(entry.path);
-            self.allocator.free(self.paths);
+            extension_service.freePaths(self.allocator, self.paths);
             self.allocator.free(self.user_data_dir);
             self.allocator.free(self.runtime_dir);
             for (self.enabled_proposals) |id| self.allocator.free(id);
@@ -670,10 +673,7 @@ pub const Extensions = struct {
         const self = try allocator.create(Extensions);
         errdefer allocator.destroy(self);
 
-        // Upstream configurationExtensionPoint applies one registry delta for
-        // all added extensions. Rebuild the effective configuration once,
-        // before `$initializeConfiguration`, not after each manifest.
-        services.register_extension_configurations(services.common.context, owned_descriptions);
+        services.ensure_configuration_ready(services.common.context);
 
         self.* = .{
             .allocator = allocator,
@@ -744,6 +744,7 @@ pub const Extensions = struct {
         }, services.common.commands, self.descriptions, try services.context_keys(services.common.context));
         errdefer self.commands_actor.?.deinit();
         try self.commands_actor.?.attachDeclarations(services.window);
+        try self.commands_actor.?.registerExtensionPoints(services.extension_points);
         self.configuration_actor = MainThreadConfiguration.init(
             allocator,
             .{ .context = self, .data = configurationDataHost },
@@ -836,7 +837,7 @@ pub const Extensions = struct {
         self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, try services.context_keys(services.common.context), services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
         errdefer self.views_extension_point.?.deinit();
         self.tree_views_actor = .{ .allocator = allocator, .extension_point = &self.views_extension_point.?, .views = services.views, .proxy = .{ .context = self, .request = treeViewsRequestAsync, .notify = treeViewsNotify, .execute = executeTreeCommand } };
-        try self.views_extension_point.?.register(self.descriptions);
+        try self.views_extension_point.?.registerExtensionPoints(services.extension_points);
         self.terminal_actor = .{
             .allocator = allocator,
             .service = try services.ensure_terminal_service(services.common.context),
@@ -845,16 +846,8 @@ pub const Extensions = struct {
         errdefer self.terminal_actor.?.deinit();
         const profiles = &self.terminal_actor.?.service.profile_service;
         profiles.attach(.{ .context = self, .activate = activateTaskType, .create = createContributedTerminalProfile });
-        const task_types = @import("../../contrib/tasks/common/tasks.zig");
-        for (self.descriptions) |description| {
-            const contributions = task_types.field(task_types.field(task_types.field(description.manifest, "contributes"), "terminal"), "profiles");
-            if (contributions != .array) continue;
-            for (contributions.array.items) |profile| {
-                const id = task_types.string(profile, "id") orelse continue;
-                const title = task_types.string(profile, "title") orelse continue;
-                try profiles.declare(description.identifier, id, title);
-            }
-        }
+        self.terminal_point_handler = try profiles.registerExtensionPoint(services.extension_points);
+        errdefer self.terminal_point_handler.dispose();
         self.debug_actor = .{ .allocator = allocator, .window = services.window, .service = services.debug_service, .host = .{ .context = self, .request = debugRequest, .notify = debugNotify, .activate = activateTaskType } };
         errdefer self.debug_actor.?.deinit();
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
@@ -864,6 +857,9 @@ pub const Extensions = struct {
         errdefer self.scm_actor.?.deinit();
         try self.scm_actor.?.attach();
         self.registerActors();
+        // The same extension-point dispatch handles startup and live deltas.
+        // Configuration is available before $initializeConfiguration.
+        try self.handleExtensionPoints(null, self.descriptions);
         self.initLanguageActors() catch |err| {
             std.log.warn("language feature actors unavailable: {s}", .{@errorName(err)});
         };
@@ -904,6 +900,7 @@ pub const Extensions = struct {
         if (self.quick_diff_actor) |*actor| actor.deinit();
         if (self.quick_open_actor) |*actor| actor.deinit();
         if (self.views_extension_point) |*point| point.deinit();
+        self.terminal_point_handler.dispose();
         if (self.terminal_actor) |*actor| actor.deinit();
         if (self.testing_actor) |*actor| actor.deinit();
         if (self.debug_actor) |*actor| actor.deinit();
@@ -959,6 +956,16 @@ pub const Extensions = struct {
 
     pub const DeltaResult = enum { unchanged, pending, restart_required };
     pub const DeltaCompletion = struct { context: *anyopaque, complete: *const fn (*anyopaque, bool) void };
+
+    fn handleExtensionPoints(self: *Extensions, previous: ?[]const manager.ExtensionDescription, current: []const manager.ExtensionDescription) !void {
+        if (self.commands_actor) |*actor| actor.point_descriptions = current;
+        defer if (self.commands_actor) |*actor| {
+            actor.point_descriptions = null;
+        };
+        try extension_service.doHandleExtensionPoints(self.services.extension_points, previous, current);
+        if (self.services.common.configuration(self.services.common.context)) |config| try config.reload();
+    }
+
     const PendingDescriptionDelta = struct {
         owner: *Extensions,
         delta: extension_service.DescriptionDelta,
@@ -979,6 +986,7 @@ pub const Extensions = struct {
             owner.pending_delta = null;
             defer self.destroy();
             if (reply == .err) {
+                owner.handleExtensionPoints(self.delta.next, owner.descriptions) catch {};
                 self.completion.complete(self.completion.context, false);
                 return;
             }
@@ -988,9 +996,7 @@ pub const Extensions = struct {
             owner.extension_ptrs = self.pointers;
             self.pointers = &.{};
             owner.runtime_version += 1;
-            if (owner.commands_actor) |*actor| actor.syncDeclarations(owner.descriptions) catch |err| {
-                std.log.warn("Extension command declarations unavailable: {s}", .{@errorName(err)});
-            };
+            if (owner.commands_actor) |*actor| actor.extensions = owner.descriptions;
             owner.accounts.extensions = owner.descriptions;
             owner.accounts.action.extensions = owner.descriptions;
             owner.task_service.extensions = owner.descriptions;
@@ -1021,6 +1027,10 @@ pub const Extensions = struct {
         defer arena.deinit();
         const data = try manager.buildExtensionsDeltaWithPolicy(arena.allocator(), self.runtime_version + 1, delta.removed, delta.added, self.proposal_policy);
         pending.* = .{ .owner = self, .delta = delta, .pointers = pointers, .completion = completion };
+        // AbstractExtensionService updates affected extension points before
+        // sending the host delta. Roll that change back if the RPC fails.
+        errdefer self.handleExtensionPoints(delta.next, self.descriptions) catch {};
+        try self.handleExtensionPoints(self.descriptions, delta.next);
         pending.request = try self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$deltaExtensions", &.{.{ .json = data }}, null, .{ .context = pending, .callback = PendingDescriptionDelta.complete });
         self.pending_delta = pending;
         owned = false;
@@ -1031,6 +1041,7 @@ pub const Extensions = struct {
         const pending = self.pending_delta orelse return;
         self.pending_delta = null;
         self.host.rpc.cancel(pending.request);
+        self.handleExtensionPoints(pending.delta.next, self.descriptions) catch {};
         if (notify) pending.completion.complete(pending.completion.context, false);
         pending.destroy();
     }
@@ -1226,7 +1237,7 @@ pub const Extensions = struct {
         const self: *Extensions = @ptrCast(@alignCast(context));
         const event = std.fmt.allocPrint(self.allocator, "onView:{s}", .{id}) catch return;
         defer self.allocator.free(event);
-        self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }) catch {};
+        self.host.activateByEvent(event, 0) catch {};
     }
 
     fn treeViewsRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
@@ -6008,19 +6019,85 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer tmp.cleanup();
             try tmp.dir.createDir(io, "old", .default_dir);
             try tmp.dir.createDir(io, "new", .default_dir);
+            try tmp.dir.createDir(io, "inactive", .default_dir);
+            try tmp.dir.createDir(io, "inactive-v2", .default_dir);
             try tmp.dir.writeFile(io, .{ .sub_path = "old/package.json", .data = "{\"name\":\"old\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"activationEvents\":[\"onCommand:fixture.inert\"]}" });
             try tmp.dir.writeFile(io, .{ .sub_path = "old/main.js", .data = "exports.activate = () => {};" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "new/package.json", .data = "{\"name\":\"new\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"activationEvents\":[\"onStartupFinished\"],\"contributes\":{\"commands\":[{\"command\":\"fixture.delta.hello\",\"title\":\"Delta Hello\"}]}}" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "new/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.delta.hello', () => 'hello'));" });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "inactive/package.json",
+                .data =
+                \\{"name":"inactive","publisher":"fixture","version":"1.0.0","engines":{"vscode":"*"},"main":"./main.js",
+                \\"activationEvents":["onCommand:fixture.inactive.run"],"contributes":{
+                \\"commands":[{"command":"fixture.inactive.run","title":"Inactive Command"}],
+                \\"configuration":{"properties":{"fixture.inactive.enabled":{"type":"boolean","default":true}}},
+                \\"configurationDefaults":{"fixture.inactive.enabled":false},
+                \\"viewsContainers":{"activitybar":[{"id":"inactive","title":"Inactive"}]},
+                \\"views":{"inactive":[{"id":"fixture.inactive.tree","name":"Inactive Tree","visibility":"hidden"}]},
+                \\"terminal":{"profiles":[{"id":"fixture.inactive.profile","title":"Inactive Profile"}]},
+                \\"languages":[{"id":"fixture-live","aliases":["Fixture Live"],"extensions":[".livex"]}],
+                \\"grammars":[{"language":"fixture-live","scopeName":"source.fixture-live","path":"./grammar.json"}],
+                \\"snippets":[{"language":"fixture-live","path":"./snippets.json"}],
+                \\"themes":[{"id":"fixture-live-theme","label":"Fixture Theme","uiTheme":"vs-dark","path":"./theme.json"}],
+                \\"iconThemes":[{"id":"fixture-live-icons","label":"Fixture Icons","path":"./icons.json"}],
+                \\"unportedMetadata":{}}}
+                ,
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive/main.js", .data = "exports.activate = () => {};" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive/grammar.json", .data = "{\"scopeName\":\"source.fixture-live\",\"patterns\":[{\"match\":\"//.*$\",\"name\":\"comment.line.fixture-live\"}]}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive/snippets.json", .data = "{\"Fixture\":{\"prefix\":\"fixture-prefix\",\"body\":\"fixture-body\"}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive/theme.json", .data = "{\"colors\":{},\"tokenColors\":[]}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive/icons.json", .data = "{\"iconDefinitions\":{\"fixture\":{\"fontColor\":\"#123456\"}},\"languageIds\":{\"fixture-live\":\"fixture\"}}" });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "inactive-v2/package.json",
+                .data =
+                \\{"name":"inactive","publisher":"fixture","version":"2.0.0","engines":{"vscode":"*"},"main":"./main.js",
+                \\"activationEvents":["onCommand:fixture.inactive.run"],"contributes":{
+                \\"configuration":{"properties":{"fixture.inactive.enabled":{"type":"boolean","default":true}}},
+                \\"languages":[{"id":"fixture-live","aliases":["Fixture Live"],"extensions":[".livex"]}],
+                \\"grammars":[{"language":"fixture-live","scopeName":"source.fixture-live","path":"./grammar.json"}]}}
+                ,
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive-v2/main.js", .data = "exports.activate = () => {};" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "inactive-v2/grammar.json", .data = "{\"scopeName\":\"source.fixture-live\",\"patterns\":[{\"match\":\"word\",\"name\":\"keyword.fixture-live\"}]}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "sample.livex", .data = "word // comment\n" });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "new/package.json",
+                .data =
+                \\{"name":"new","publisher":"fixture","version":"1.0.0","engines":{"vscode":"*"},"main":"./main.js",
+                \\"activationEvents":["onStartupFinished"],"contributes":{
+                \\"commands":[{"command":"fixture.delta.hello","title":"Delta Hello"}],
+                \\"configuration":{"properties":{"fixture.delta.greeting":{"type":"string","default":"initial"}}},
+                \\"configurationDefaults":{"fixture.delta.greeting":"from installed defaults"}}}
+                ,
+            });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "new/main.js",
+                .data =
+                \\exports.activate = async context => {
+                \\  const vscode = require('vscode');
+                \\  const greeting = vscode.workspace.getConfiguration('fixture.delta').get('greeting');
+                \\  await vscode.commands.executeCommand('setContext', 'fixture.delta.greeting', greeting);
+                \\  context.subscriptions.push(vscode.commands.registerCommand('fixture.delta.hello', () => greeting));
+                \\};
+                ,
+            });
             const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
             defer allocator.free(root);
             const old_path = try std.fs.path.join(allocator, &.{ root, "old" });
             defer allocator.free(old_path);
             const new_path = try std.fs.path.join(allocator, &.{ root, "new" });
             defer allocator.free(new_path);
-            const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+            const inactive_path = try std.fs.path.join(allocator, &.{ root, "inactive" });
+            defer allocator.free(inactive_path);
+            const updated_path = try std.fs.path.join(allocator, &.{ root, "inactive-v2" });
+            defer allocator.free(updated_path);
+            const sample_path = try std.fs.path.join(allocator, &.{ root, "sample.livex" });
+            defer allocator.free(sample_path);
+            const window = try TestWindow.init(allocator, io, &.{sample_path}, 80, 24);
             defer window.deinit();
             const workbench = window.workbench;
+            workbench.enableAsyncTokenization();
+            try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
             const host = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{.{ .path = old_path }}, root, "host/dist");
             defer host.deinit();
             const deadline = time_compat.milliTimestamp(io) + 10_000;
@@ -6040,6 +6117,70 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             var result: Result = .{};
             const completion: Extensions.DeltaCompletion = .{ .context = &result, .complete = Result.complete };
+            try std.testing.expectEqual(Extensions.DeltaResult.pending, try host.applyDescriptionDelta(&.{ .{ .path = old_path }, .{ .path = inactive_path } }, completion));
+            const inactive_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!result.done and time_compat.milliTimestamp(io) < inactive_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.done and result.accepted);
+            try std.testing.expect(!host.activation_started.contains("fixture.inactive"));
+            try std.testing.expect(workbench.commands.get("fixture.inactive.run") != null);
+            try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") != null);
+            try std.testing.expectEqual(@as(usize, 1), workbench.terminal_service.?.profile_service.profiles.items.len);
+            try std.testing.expect(!workbench.configuration.?.getBool("fixture.inactive.enabled", true));
+            try std.testing.expectEqualStrings("fixture-live", workbench.activeTab().?.editor.languageId());
+            const model = workbench.activeTab().?.editor.model;
+            model.forceTokenization(1);
+            {
+                var tokens = try model.tokenization().getLineTokens(1);
+                defer tokens.deinit();
+                var found_comment = false;
+                for (0..tokens.getCount()) |index| {
+                    if (tokens.getStandardTokenType(index) == .Comment) found_comment = true;
+                }
+                try std.testing.expect(found_comment);
+            }
+            try std.testing.expect(workbench.theme_service.?.findThemeSettingsId("fixture-live-theme") != null);
+            try std.testing.expectEqualStrings("fixture-live-icons", workbench.theme_service.?.file_icon_registry.?.icon_themes[0].id);
+            {
+                const FileIconTheme = @import("../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
+                const icons = FileIconTheme.init(workbench.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
+                const icon = icons.forFile("sample.livex", null);
+                try std.testing.expectEqual(@as(u8, 0x12), icon.color.r);
+                try std.testing.expectEqual(@as(u8, 0x34), icon.color.g);
+                try std.testing.expectEqual(@as(u8, 0x56), icon.color.b);
+            }
+            {
+                var scratch = std.heap.ArenaAllocator.init(allocator);
+                defer scratch.deinit();
+                const provider = workbench.snippet_provider.interface();
+                const snippets = try provider.provide_completion_items(provider.context, scratch.allocator(), model.interface(), .{ .lineNumber = 1, .column = 1 }, .{}, @import("../../../base/common/cancellation.zig").CancellationToken.None);
+                try std.testing.expectEqualStrings("fixture-prefix", snippets.items[0].label);
+            }
+            // Replace the inactive extension in place. Its removed extension
+            // points must disappear and the existing model must retokenize
+            // with the replacement grammar rather than the cached scope.
+            result = .{};
+            try std.testing.expectEqual(Extensions.DeltaResult.pending, try host.applyDescriptionDelta(&.{ .{ .path = old_path }, .{ .path = updated_path } }, completion));
+            const update_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (!result.done and time_compat.milliTimestamp(io) < update_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(result.done and result.accepted);
+            try std.testing.expectEqualStrings("fixture-live", workbench.activeTab().?.editor.languageId());
+            try std.testing.expect(workbench.configuration.?.getBool("fixture.inactive.enabled", false));
+            try std.testing.expect(workbench.commands.get("fixture.inactive.run") == null);
+            try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") == null);
+            try std.testing.expect(workbench.terminal_service.?.profile_service.profiles.items.len == 0);
+            model.forceTokenization(1);
+            {
+                var tokens = try model.tokenization().getLineTokens(1);
+                defer tokens.deinit();
+                for (0..tokens.getCount()) |index| try std.testing.expect(tokens.getStandardTokenType(index) != .Comment);
+            }
+            result = .{};
             try std.testing.expectEqual(Extensions.DeltaResult.pending, try host.applyDescriptionDelta(&.{.{ .path = new_path }}, completion));
             // Acknowledgement precedes the added extension's activation.
             const delta_deadline = time_compat.milliTimestamp(io) + 10_000;
@@ -6051,6 +6192,16 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), host.descriptions.len);
             try std.testing.expectEqualStrings("fixture.new", host.descriptions[0].identifier);
             try std.testing.expect(workbench.commands.get("fixture.delta.hello") != null);
+            try std.testing.expect(workbench.commands.get("fixture.inactive.run") == null);
+            try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") == null);
+            try std.testing.expect(workbench.terminal_service.?.profile_service.profiles.items.len == 0);
+            try std.testing.expect(workbench.configuration.?.registry.getConfigurationProperties().get("fixture.inactive.enabled") == null);
+            try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
+            try std.testing.expect(workbench.theme_service.?.findThemeSettingsId("fixture-live-theme") == null);
+            try std.testing.expect(workbench.theme_service.?.file_icon_registry.?.icon_themes.len == 0);
+            try std.testing.expect(@import("../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.get("fixture-live") == null);
+            const keys = try host.services.context_keys(host.services.common.context);
+            try std.testing.expectEqualStrings("from installed defaults", keys.getValue("fixture.delta.greeting").string);
             try std.testing.expect(host.activation_started.contains("fixture.new"));
             try std.testing.expectEqual(Extensions.DeltaResult.restart_required, try host.applyDescriptionDelta(&.{}, completion));
         }
@@ -9503,7 +9654,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer workbench_window.deinit();
             workbench.setDeclarativeExtensions(&catalog);
             try workbench.enableLanguageFeatures();
-            var extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{extension}, ".cache-ext/test-" ++ name, "host/dist");
+            // The declarative-only Lua extension participates in the same
+            // description registry as the executable completion provider.
+            var extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), &.{ extension, .{ .path = "vscode/extensions/lua", .is_builtin = true } }, ".cache-ext/test-" ++ name, "host/dist");
             defer extensions.deinit();
             const model = workbench.activeTab().?.editor.model;
             const deadline = time_compat.milliTimestamp(std.testing.io) + 15_000;

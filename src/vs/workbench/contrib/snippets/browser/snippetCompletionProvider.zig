@@ -15,15 +15,40 @@ const wordStartColumn = @import("../../../../editor/contrib/suggest/browser/sugg
 pub const SnippetCompletionProvider = struct {
     io: std.Io,
     arena: std.heap.ArenaAllocator,
+    contributions: std.heap.ArenaAllocator,
+    installed_files: ?[]const registry.Snippet = null,
+    handler: @import("../../../../base/common/lifecycle.zig").IDisposable = .none,
     catalog: ?*const registry.Registry = null,
     languages: std.StringHashMapUnmanaged([]const completion.CompletionItem) = .empty,
 
     pub fn init(allocator: Allocator, io: std.Io) SnippetCompletionProvider {
-        return .{ .io = io, .arena = .init(allocator) };
+        return .{ .io = io, .arena = .init(allocator), .contributions = .init(allocator) };
     }
 
     pub fn deinit(self: *SnippetCompletionProvider) void {
+        self.handler.dispose();
+        self.contributions.deinit();
         self.arena.deinit();
+    }
+
+    pub fn registerExtensionPoint(self: *SnippetCompletionProvider, points: *registry.ExtensionsRegistry) !void {
+        const point = try points.registerExtensionPoint("snippets");
+        self.handler = try point.setHandler(.{ .context = self, .handle = acceptUsers });
+    }
+
+    fn acceptUsers(context: *anyopaque, users: []const registry.ExtensionPointUser, _: registry.ExtensionPointUserDelta) !void {
+        const self: *SnippetCompletionProvider = @ptrCast(@alignCast(context));
+        var next = std.heap.ArenaAllocator.init(self.contributions.child_allocator);
+        errdefer next.deinit();
+        const a = next.allocator();
+        var files: std.ArrayList(registry.Snippet) = .empty;
+        for (users) |user| try files.appendSlice(a, try registry.collectSnippets(a, user.description.location, user.value));
+        const next_files = try files.toOwnedSlice(a);
+        self.contributions.deinit();
+        self.contributions = next;
+        self.installed_files = next_files;
+        _ = self.arena.reset(.free_all);
+        self.languages = .empty;
     }
 
     pub fn setCatalog(self: *SnippetCompletionProvider, catalog: *const registry.Registry) void {
@@ -38,11 +63,17 @@ pub const SnippetCompletionProvider = struct {
     }
 
     fn forLanguage(self: *SnippetCompletionProvider, language: []const u8) ![]const completion.CompletionItem {
-        const catalog = self.catalog orelse return &.{};
         if (self.languages.get(language)) |items| return items;
         const arena = self.arena.allocator();
         var items: std.ArrayList(completion.CompletionItem) = .empty;
-        for (catalog.snippets) |file| {
+        const catalog_files = if (self.catalog) |catalog| catalog.snippets else &.{};
+        for ([_][]const registry.Snippet{ catalog_files, self.installed_files orelse &.{} }, 0..) |files, index| for (files) |file| {
+            // Workspace-only declarative packages are not loaded into Node's
+            // description registry. Keep their startup contributions.
+            if (index == 0 and self.installed_files != null) {
+                const extension = self.catalog.?.extensionForRoot(file.root) orelse continue;
+                if (!extension.is_workspace) continue;
+            }
             if (!std.mem.eql(u8, language, file.language)) continue;
             const path = try std.fs.path.join(arena, &.{ file.root, file.path });
             const data = std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .unlimited) catch continue;
@@ -59,7 +90,7 @@ pub const SnippetCompletionProvider = struct {
                     while (nested.next()) |child| try addSnippet(arena, &items, child.key_ptr.*, child.value_ptr.*);
                 }
             }
-        }
+        };
         const result = try items.toOwnedSlice(arena);
         try self.languages.put(arena, try arena.dupe(u8, language), result);
         return result;
@@ -90,6 +121,12 @@ pub const SnippetCompletionProvider = struct {
                 if (std.ascii.startsWithIgnoreCase(line.items[cursor..], rest)) end += rest.len;
             }
             var item = snippet;
+            // Suggest sessions outlive extension-point cache replacement.
+            item.label = try allocator.dupe(u8, snippet.label);
+            item.insert_text = try allocator.dupe(u8, snippet.insert_text);
+            item.detail = if (snippet.detail) |value| try allocator.dupe(u8, value) else null;
+            item.documentation = if (snippet.documentation) |value| try allocator.dupe(u8, value) else null;
+            item.sort_text = if (snippet.sort_text) |value| try allocator.dupe(u8, value) else null;
             item.range = Range.init(position.lineNumber, start + 1, position.lineNumber, end + 1);
             try items.append(allocator, item);
         }

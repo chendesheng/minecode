@@ -13,10 +13,10 @@
 // the editor never reads extension manifests, grammar files or language
 // configuration files.
 //
-// Lifetime: every string handed to a document is owned by this catalog's
-// arena. Rebuilding the catalog after a late extension scan appends to the
-// same arena, so configurations that are still referenced by open documents
-// stay valid for the lifetime of the catalog.
+// Lifetime: configurations live in the window catalog arena. Installed
+// language definitions are replaced through the extension point; consumers
+// copy their registrations during the synchronous change event before the
+// previous definition arena is released.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -36,6 +36,11 @@ pub const WorkbenchLanguageCatalog = struct {
     io: std.Io,
     arena: std.heap.ArenaAllocator,
     registry: ?*const extensions_registry.Registry = null,
+    installed_languages: ?[]const extensions_registry.Language = null,
+    installed_arena: std.heap.ArenaAllocator,
+    languages_handler: @import("../../../../base/common/lifecycle.zig").IDisposable = .none,
+    on_did_change: @import("../../../../base/common/event.zig").Emitter(void),
+    grammar_point: text_mate.GrammarExtensionPoint,
     bundled_languages: []const ILanguageExtensionPoint = &.{},
     contributed_languages: []const ILanguageExtensionPoint = &.{},
     configurations: []const ConfigurationEntry = &.{},
@@ -62,8 +67,14 @@ pub const WorkbenchLanguageCatalog = struct {
             .allocator = allocator,
             .io = io,
             .arena = std.heap.ArenaAllocator.init(allocator),
+            .installed_arena = .init(allocator),
+            .on_did_change = .init(allocator),
+            .grammar_point = .init(allocator, io),
         };
         errdefer self.arena.deinit();
+        errdefer self.installed_arena.deinit();
+        errdefer self.on_did_change.deinit();
+        errdefer self.grammar_point.deinit();
         const arena = self.arena.allocator();
         const registrations = try arena.alloc(ILanguageExtensionPoint, bundled.bundled_languages.len);
         for (bundled.bundled_languages, registrations) |language, *registration| {
@@ -77,6 +88,7 @@ pub const WorkbenchLanguageCatalog = struct {
         try self.rebuildConfigurations();
         self.interface_value = .{
             .context = self,
+            .on_did_change = &self.on_did_change,
             .register_languages = registerLanguages,
             .configure_language = configureLanguage,
         };
@@ -84,6 +96,10 @@ pub const WorkbenchLanguageCatalog = struct {
     }
 
     pub fn deinit(self: *WorkbenchLanguageCatalog) void {
+        self.languages_handler.dispose();
+        self.grammar_point.deinit();
+        self.on_did_change.deinit();
+        self.installed_arena.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -94,14 +110,56 @@ pub const WorkbenchLanguageCatalog = struct {
         return &self.interface_value;
     }
 
+    pub fn languageDefinitions(self: *const WorkbenchLanguageCatalog) []const extensions_registry.Language {
+        return self.installed_languages orelse if (self.registry) |registry| registry.languages else &.{};
+    }
+
     /// Applies a declarative extension scan. The catalog keeps every string in
     /// its arena because open documents may still reference the previous
     /// entries.
     pub fn setDeclarative(self: *WorkbenchLanguageCatalog, registry: *const extensions_registry.Registry) !void {
         self.registry = registry;
+        self.grammar_point.setBaseCatalog(registry);
+        try self.applyLanguages(self.installed_languages orelse registry.languages);
+    }
+
+    pub fn registerExtensionPoints(self: *WorkbenchLanguageCatalog, points: *extensions_registry.ExtensionsRegistry) !void {
+        const languages_point = try points.registerExtensionPoint("languages");
+        self.languages_handler = try languages_point.setHandler(.{ .context = self, .handle = acceptLanguages });
+        try self.grammar_point.registerExtensionPoint(points);
+    }
+
+    fn acceptLanguages(context: *anyopaque, users: []const extensions_registry.ExtensionPointUser, _: extensions_registry.ExtensionPointUserDelta) !void {
+        const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
+        var next = std.heap.ArenaAllocator.init(self.allocator);
+        errdefer next.deinit();
+        const a = next.allocator();
+        var definitions: std.ArrayList(extensions_registry.Language) = .empty;
+        for (users) |user| try definitions.appendSlice(a, try extensions_registry.collectLanguages(a, user.description.location, user.value));
+        if (self.registry) |registry| {
+            for (registry.languages) |language| {
+                const extension = registry.extensionForRoot(language.root) orelse continue;
+                if (extension.is_workspace) try definitions.append(a, language);
+            }
+        }
+        const previous_definitions = self.installed_languages;
+        const previous_languages = self.contributed_languages;
+        const previous_configurations = self.configurations;
+        errdefer {
+            self.installed_languages = previous_definitions;
+            self.contributed_languages = previous_languages;
+            self.configurations = previous_configurations;
+        }
+        self.installed_languages = definitions.items;
+        try self.applyLanguages(definitions.items);
+        self.installed_arena.deinit();
+        self.installed_arena = next;
+    }
+
+    fn applyLanguages(self: *WorkbenchLanguageCatalog, definitions: []const extensions_registry.Language) !void {
         const arena = self.arena.allocator();
-        const contributions = try arena.alloc(ILanguageExtensionPoint, registry.languages.len);
-        for (registry.languages, contributions) |contribution, *registration| {
+        const contributions = try arena.alloc(ILanguageExtensionPoint, definitions.len);
+        for (definitions, contributions) |contribution, *registration| {
             registration.* = .{
                 .id = contribution.id,
                 .aliases = if (contribution.aliases.len > 0) contribution.aliases else null,
@@ -114,6 +172,7 @@ pub const WorkbenchLanguageCatalog = struct {
         }
         self.contributed_languages = contributions;
         try self.rebuildConfigurations();
+        self.on_did_change.fire({}) catch {};
     }
 
     fn rebuildConfigurations(self: *WorkbenchLanguageCatalog) !void {
@@ -141,7 +200,16 @@ pub const WorkbenchLanguageCatalog = struct {
     /// then the synthesized terminal fallback.
     fn configurationEntry(self: *WorkbenchLanguageCatalog, language_id: []const u8) !?ConfigurationEntry {
         const arena = self.arena.allocator();
-        if (self.registry) |registry| {
+        if (self.installed_languages) |definitions| {
+            for (definitions) |definition| {
+                if (!std.mem.eql(u8, definition.id, language_id)) continue;
+                if (definition.configuration) |path| {
+                    if (try self.readConfiguration(definition.root, path)) |text| {
+                        return .{ .language_id = try arena.dupe(u8, language_id), .source = .{ .text = text } };
+                    }
+                }
+            }
+        } else if (self.registry) |registry| {
             if (registry.language(language_id)) |definition| {
                 if (definition.configuration) |path| {
                     if (try self.readConfiguration(definition.root, path)) |text| {
@@ -175,13 +243,15 @@ pub const WorkbenchLanguageCatalog = struct {
 
     fn registerLanguages(context: *anyopaque, language_service: *LanguageService) anyerror!void {
         const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
-        for (self.bundled_languages) |language| try language_service.registerLanguage(language);
-        for (self.contributed_languages) |language| try language_service.registerLanguage(language);
+        try language_service.setDynamicLanguages(self.bundled_languages, self.contributed_languages);
     }
 
     fn configureLanguage(context: *anyopaque, arena: Allocator, language_id: []const u8) anyerror!?LanguageConfiguration {
         const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
-        if (self.registry) |registry| {
+        try self.grammar_point.recordLanguage(language_id);
+        if (self.grammar_point.hasLiveCatalog()) {
+            text_mate.ensureTokenizer(self.io, language_id);
+        } else if (self.registry) |registry| {
             if (registry.grammarForLanguage(language_id)) |grammar| self.registerGrammar(grammar);
         }
         const entry = self.configurationFor(language_id) orelse return null;

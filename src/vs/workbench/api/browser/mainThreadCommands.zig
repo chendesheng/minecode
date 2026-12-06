@@ -17,6 +17,8 @@ const Window = @import("../../../base/common/windowDispatch.zig").Queue;
 const proxyIdentifier = @import("../../services/extensions/common/proxyIdentifier.zig");
 const keys = @import("../../../platform/contextkey/common/contextkey.zig");
 const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
+const extension_points = @import("../../services/extensions/common/extensionsRegistry.zig");
+const Disposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 
 const ContributedCommand = struct {
     host: *manager.HostManager,
@@ -55,6 +57,8 @@ pub const MainThreadCommands = struct {
     extensions: []const manager.ExtensionDescription,
     registrations: std.StringHashMap(?*ContributedCommand),
     declarations: ?menus_extension_point.CommandsExtensionPoint = null,
+    point_handlers: [2]Disposable = .{ .none, .none },
+    point_descriptions: ?[]const manager.ExtensionDescription = null,
     window: ?*Window = null,
     activations: std.Io.Group = .init,
 
@@ -78,6 +82,7 @@ pub const MainThreadCommands = struct {
     }
 
     pub fn deinit(self: *MainThreadCommands) void {
+        for (self.point_handlers) |handler| handler.dispose();
         if (self.window) |window| self.activations.cancel(window.io);
         if (self.declarations) |*declarations| declarations.deinit();
         var iterator = self.registrations.iterator();
@@ -97,12 +102,26 @@ pub const MainThreadCommands = struct {
             self.declarations.?.deinit();
             self.declarations = null;
         }
-        try self.syncDeclarations(self.extensions);
     }
 
     pub fn syncDeclarations(self: *MainThreadCommands, extensions: []const manager.ExtensionDescription) !void {
         self.extensions = extensions;
         if (self.declarations) |*declarations| try declarations.reconcile(extensions);
+    }
+
+    pub fn registerExtensionPoints(self: *MainThreadCommands, registry: *extension_points.ExtensionsRegistry) !void {
+        // The existing terminal CommandsExtensionPoint consumes command and
+        // commandPalette menu metadata together. Both upstream point
+        // notifications reconcile that same owned declaration registry.
+        for ([_][]const u8{ "commands", "menus" }, &self.point_handlers) |name, *registration| {
+            const point = registry.getExtensionPoint(name) orelse try registry.registerExtensionPoint(name);
+            registration.* = try point.setHandler(.{ .context = self, .handle = extensionPointChanged });
+        }
+    }
+
+    fn extensionPointChanged(context: *anyopaque, _: []const extension_points.ExtensionPointUser, _: extension_points.ExtensionPointUserDelta) !void {
+        const self: *MainThreadCommands = @ptrCast(@alignCast(context));
+        if (self.declarations) |*declarations| try declarations.reconcile(self.point_descriptions orelse self.extensions);
     }
 
     fn executeDeclared(context: *anyopaque, id: []const u8, values: []const std.json.Value) !void {
@@ -297,6 +316,7 @@ test "MainThreadCommands: tracks registrations and dispatches" {
     var actor = try MainThreadCommands.init(allocator, undefined, .{ .context = undefined, .execute = Fake.execute }, &registry, &.{description}, null);
     defer actor.deinit();
     try actor.attachDeclarations(null);
+    try actor.syncDeclarations(actor.extensions);
     try std.testing.expectEqualStrings("Fixture Echo", registry.getRegistration("echo").?.descriptor.title);
     try std.testing.expect(!actor.registrations.contains("echo"));
     var arena = std.heap.ArenaAllocator.init(allocator);

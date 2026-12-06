@@ -239,7 +239,10 @@ pub const ConfigurationRegistry = struct {
         const extension_id = if (node.extension_info) |info| try arena.dupe(u8, info.id) else null;
         const extension_display_name = if (node.extension_info) |info| try cloneOptString(arena, info.display_name) else null;
         for (node.properties) |schema| {
-            try node_entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
+            // A default-only placeholder does not own the property schema.
+            // Reject a duplicate real property before recording its owner:
+            // an extension point removal must never deregister another node.
+            if (self.base_defaults.contains(schema.key) or self.excluded_properties.contains(schema.key)) continue;
             if (schema.policy != null and schema.policy_reference != null) continue;
             if (schema.policy) |policy| {
                 if (self.policies.contains(policy)) continue;
@@ -251,6 +254,7 @@ pub const ConfigurationRegistry = struct {
                 if (!entry.found_existing) entry.value_ptr.* = .empty;
                 try entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
             }
+            try node_entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
             const base_value = if (schema.default) |value| try cloneValue(arena, value) else getDefaultValue(arena, if (schema.value_types) |types| if (types.len > 0) types[0] else null else schema.value_type);
             const default_value = try cloneValue(arena, base_value);
             const property = Property{
@@ -298,11 +302,9 @@ pub const ConfigurationRegistry = struct {
                 .extension_display_name = extension_display_name,
             };
             if (schema.included) {
-                if (!self.properties.contains(schema.key)) {
-                    try self.property_order.append(self.allocator, try arena.dupe(u8, schema.key));
-                    try self.base_defaults.put(try arena.dupe(u8, schema.key), try cloneValue(arena, base_value));
-                    try self.properties.put(try arena.dupe(u8, schema.key), property);
-                }
+                try self.property_order.append(self.allocator, try arena.dupe(u8, schema.key));
+                try self.base_defaults.put(try arena.dupe(u8, schema.key), try cloneValue(arena, base_value));
+                try self.properties.put(try arena.dupe(u8, schema.key), property);
             } else if (!self.excluded_properties.contains(schema.key)) {
                 try self.excluded_properties.put(try arena.dupe(u8, schema.key), property);
             }
@@ -325,19 +327,33 @@ pub const ConfigurationRegistry = struct {
 
     pub fn registerDefaultConfigurationsWithSource(self: *ConfigurationRegistry, overrides: []const DefaultOverride, source: ?ConfigurationDefaultSource) !void {
         const arena = self.arena.allocator();
+        const owned_source = try cloneSource(arena, source);
         var entries = std.array_list.Managed(DefaultOverride).init(arena);
         for (overrides) |override_value| {
             try entries.append(.{
                 .key = try arena.dupe(u8, override_value.key),
                 .value = try cloneValue(arena, override_value.value),
-                .source = source,
+                .source = owned_source,
             });
         }
-        try self.contributions.append(.{ .source = source, .entries = try entries.toOwnedSlice() });
+        try self.contributions.append(.{ .source = owned_source, .entries = try entries.toOwnedSlice() });
         try self.rebuildDefaults();
         var keys: std.ArrayList([]const u8) = .empty;
         for (overrides) |override_value| try keys.append(arena, override_value.key);
         self.on_did_update_configuration.fire(keys.items) catch {};
+    }
+
+    pub fn hasDefaultConfigurations(self: *const ConfigurationRegistry, overrides: []const DefaultOverride, source: ?ConfigurationDefaultSource) bool {
+        for (self.contributions.items) |contribution| {
+            if (isConfigurationDefaultSourceEquals(contribution.source, source) and sameOverrides(contribution.entries, overrides)) return true;
+        }
+        return false;
+    }
+
+    /// The configuration extension point applies defaults before schemas in
+    /// the same delta. Reapply the contributed overrides after schema changes.
+    pub fn refreshDefaultOverrides(self: *ConfigurationRegistry) !void {
+        try self.rebuildDefaults();
     }
 
     /// Removes the first contribution matching `overrides` (and source when

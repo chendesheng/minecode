@@ -308,6 +308,7 @@ pub fn build(b: *std.Build) void {
         const gallery_pty = b.addSystemCommand(&.{ "python3", "scripts/e2e/run.py", "--package-dir" });
         gallery_pty.addDirectoryArg(b.graph.path(.install_prefix, ""));
         gallery_pty.addArg("scripts/e2e/gallery/typescript-server.e2e");
+        gallery_pty.addArg("scripts/e2e/gallery/typescript-sidebar-install.e2e");
         gallery_pty.stdio = .inherit;
         gallery_pty.step.dependOn(b.getInstallStep());
         gallery_pty.step.dependOn(host);

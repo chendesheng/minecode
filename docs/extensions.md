@@ -81,14 +81,40 @@ inventory, gallery, management and update changes to subscribers, schedules
 signed delayed automatic updates with application-scope preferences, and publishes the desired enabled extension
 descriptions. The window-owned extension-host runtime reconciles these
 descriptions through the pinned host delta RPC; active removal requires a
-host restart. The startup registry remains the owner of static contribution
-points and changes to those points require restarting the editor.
+host restart. `ExtensionsRegistry`, `ExtensionPoint`,
+`ExtensionPointUserDelta` and AbstractExtensionService's
+`doHandleExtensionPoints` follow the pinned upstream lifecycle. The registry
+owns each point's current/previous user payloads; handlers register in owner
+order, receive the full current set and added/removed users, and dispose their
+subscriptions. The native description identity includes version and location
+so a replacement at the same extension ID removes the previous contribution
+and registers the new one without borrowing freed manifest storage.
+
+Startup and live description changes dispatch through the same handlers:
+configuration/defaults, commands and command-palette menus, native tree views
+and view containers, terminal profiles, languages, TextMate grammars,
+snippets, color themes and file-icon themes. Configuration changes are
+published before the host delta, then the acknowledged host description set
+is used for activation. The configuration registry has window lifetime, so
+rebuilding the workspace or user settings models retains contributed schemas
+and defaults. The grammar owner stops the native background worker
+before replacing the grammar factory, unregisters tokenization supports,
+and recreates requested modes. Language catalog events reach each shared
+editor document. The native release's split executable/declarative
+locations remain distinct when resolving contributed resources. None of
+these mounted points needs a window reload; there is no manifest-point
+allowlist in the host delta planner.
 
 The port does not yet have all upstream management services and renderers:
 additional recommendation providers, full profile switching and multiple
 extension servers, trust/policy integration, runtime error/access telemetry and chat/MCP-specific
-feature renderers, and live replacement
-of startup declarative contributions remain portable gaps. Browser webview
+feature renderers, full menu handling, product-icon theme loading, and
+unported extension-point schemas and validation remain portable gaps.
+Manifest-only JSON validation, breakpoint, problem matcher/pattern and
+code-action metadata do not block executable activation. The existing
+terminal-suggest native bridge and workspaceContains activation checks
+still require host restart for live changes; mixed deltas containing a
+blocked active removal remain all-or-nothing. Browser webview
 rendering, image artwork and native browser multi-file selection are terminal
 adaptations/limitations, not evidence that the portable functionality is
 complete. See [usage](usage.md#extensions-side-panel) for user-facing commands

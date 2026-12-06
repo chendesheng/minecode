@@ -10,6 +10,8 @@ const manager = @import("extensionHostManager.zig");
 
 pub const ExtensionPath = struct {
     path: []const u8,
+    /// Minecode splits executable bundles from declarative assets.
+    contribution_path: ?[]const u8 = null,
     is_builtin: bool = false,
     is_under_development: bool = false,
     explicit_proposed_api: bool = false,
@@ -18,20 +20,66 @@ pub const ExtensionPath = struct {
 const scanner = @import("../../../../platform/extensionManagement/common/extensionsScannerService.zig");
 const catalog = @import("extensionsRegistry.zig");
 
+/// AbstractExtensionService._doHandleExtensionPoints: only affected points
+/// receive the full set of available users, in registration order.
+pub fn doHandleExtensionPoints(registry: *catalog.ExtensionsRegistry, previous: ?[]const manager.ExtensionDescription, current: []const manager.ExtensionDescription) !void {
+    var scratch = std.heap.ArenaAllocator.init(registry.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var affected: std.StringHashMapUnmanaged(void) = .empty;
+    for (previous orelse &.{}) |old| {
+        for (current) |next| {
+            if (DescriptionDelta.equivalent(old, next)) break;
+        } else try collectAffected(a, &affected, old.manifest);
+    }
+    for (current) |next| {
+        for (previous orelse &.{}) |old| {
+            if (DescriptionDelta.equivalent(old, next)) break;
+        } else try collectAffected(a, &affected, next.manifest);
+    }
+    for (registry.getExtensionPoints()) |point| {
+        if (!affected.contains(point.name) and (previous != null or point.users == null)) continue;
+        var users: std.ArrayList(catalog.ExtensionPointUser) = .empty;
+        for (current) |extension| {
+            const contributes = contributionObject(extension.manifest) orelse continue;
+            const value = contributes.get(point.name) orelse continue;
+            const display_name = extension.manifest.object.get("displayName");
+            try users.append(a, .{
+                .description = .{
+                    .identifier = extension.identifier,
+                    .location = extension.contribution_path orelse extension.path,
+                    .version = DescriptionDelta.version(extension),
+                    .display_name = if (display_name) |name| if (name == .string) name.string else null else null,
+                },
+                .value = value,
+            });
+        }
+        try point.acceptUsers(users.items);
+    }
+}
+
+fn contributionObject(manifest: std.json.Value) ?std.json.ObjectMap {
+    if (manifest != .object) return null;
+    const contributes = manifest.object.get("contributes") orelse return null;
+    return if (contributes == .object) contributes.object else null;
+}
+
+fn collectAffected(a: Allocator, affected: *std.StringHashMapUnmanaged(void), manifest: std.json.Value) !void {
+    const contributions = contributionObject(manifest) orelse return;
+    for (contributions.keys()) |name| try affected.put(a, name, {});
+}
+
 /// The scanner has already deduplicated the installed extensions and applied
 /// enablement. Pass every effective description, including declarative-only
 /// entries, to the local extension host. The host decides what to activate.
 pub fn resolveEnabledPaths(allocator: Allocator, io: Io, enabled: []const *const scanner.ScannedExtension, runtime_dir: []const u8) ![]ExtensionPath {
     var paths: std.ArrayList(ExtensionPath) = .empty;
     errdefer {
-        for (paths.items) |entry| allocator.free(entry.path);
+        for (paths.items) |entry| freePath(allocator, entry);
         paths.deinit(allocator);
     }
     try paths.ensureTotalCapacity(allocator, enabled.len);
-    for (enabled) |extension| paths.appendAssumeCapacity(.{
-        .path = try resolvePath(allocator, io, extension.location, extension.isBuiltin(), runtime_dir),
-        .is_builtin = extension.isBuiltin(),
-    });
+    for (enabled) |extension| paths.appendAssumeCapacity(try resolveExtensionPath(allocator, io, extension.location, extension.isBuiltin(), runtime_dir));
     return paths.toOwnedSlice(allocator);
 }
 
@@ -40,15 +88,22 @@ pub fn resolveEnabledPaths(allocator: Allocator, io: Io, enabled: []const *const
 pub fn resolveCatalogPaths(allocator: Allocator, io: Io, extensions: []const catalog.Extension, runtime_dir: []const u8) ![]ExtensionPath {
     var paths: std.ArrayList(ExtensionPath) = .empty;
     errdefer {
-        for (paths.items) |entry| allocator.free(entry.path);
+        for (paths.items) |entry| freePath(allocator, entry);
         paths.deinit(allocator);
     }
     try paths.ensureTotalCapacity(allocator, extensions.len);
-    for (extensions) |extension| paths.appendAssumeCapacity(.{
-        .path = try resolvePath(allocator, io, extension.root, extension.is_builtin, runtime_dir),
-        .is_builtin = extension.is_builtin,
-    });
+    for (extensions) |extension| paths.appendAssumeCapacity(try resolveExtensionPath(allocator, io, extension.root, extension.is_builtin, runtime_dir));
     return paths.toOwnedSlice(allocator);
+}
+
+fn resolveExtensionPath(allocator: Allocator, io: Io, location: []const u8, is_builtin: bool, runtime_dir: []const u8) !ExtensionPath {
+    const path = try resolvePath(allocator, io, location, is_builtin, runtime_dir);
+    errdefer allocator.free(path);
+    return .{
+        .path = path,
+        .contribution_path = if (std.mem.eql(u8, path, location)) null else try allocator.dupe(u8, location),
+        .is_builtin = is_builtin,
+    };
 }
 
 fn resolvePath(allocator: Allocator, io: Io, location: []const u8, is_builtin: bool, runtime_dir: []const u8) ![]u8 {
@@ -64,8 +119,13 @@ fn resolvePath(allocator: Allocator, io: Io, location: []const u8, is_builtin: b
 }
 
 pub fn freePaths(allocator: Allocator, paths: []ExtensionPath) void {
-    for (paths) |entry| allocator.free(entry.path);
+    for (paths) |entry| freePath(allocator, entry);
     allocator.free(paths);
+}
+
+pub fn freePath(allocator: Allocator, path: ExtensionPath) void {
+    allocator.free(path.path);
+    if (path.contribution_path) |location| allocator.free(location);
 }
 
 /// Reads every extension path and prepares the host descriptions. The caller
@@ -84,10 +144,11 @@ pub fn readExtensions(
         const absolute_path = try std.Io.Dir.cwd().realPathFileAlloc(io, entry.path, allocator);
         defer allocator.free(absolute_path);
         var description = try manager.readExtensionDescription(allocator, io, absolute_path);
+        errdefer description.deinit(allocator);
+        description.contribution_path = if (entry.contribution_path) |location| try allocator.dupe(u8, location) else null;
         description.is_builtin = entry.is_builtin;
         description.is_under_development = entry.is_under_development;
         description.explicit_proposed_api = entry.explicit_proposed_api;
-        errdefer description.deinit(allocator);
         try descriptions.append(description);
     }
     if (descriptions.items.len == 0) return error.NoExtensions;
@@ -143,12 +204,11 @@ test "ActivationTracker deduplicates languages" {
 
 /// The effective extension registry accepted by the local runtime. Keep an
 /// owned description identity after the installed inventory has been replaced.
-/// The terminal currently mounts declarative extension points at window startup;
-/// those changes require a window restart rather than only a host restart.
+/// Extension-point updates are handled by the registered window owners.
 pub const RuntimeInventory = struct {
     const util = @import("../../../../platform/extensionManagement/common/extensionManagementUtil.zig");
-    pub const Action = enum { RestartExtensions, ReloadWindow };
-    const Entry = struct { identifier: []const u8, version: []const u8, location: []const u8, declarative: bool };
+    pub const Action = enum { RestartExtensions };
+    const Entry = struct { identifier: []const u8, version: []const u8, location: []const u8 };
     arena: std.heap.ArenaAllocator,
     entries: []Entry,
 
@@ -161,27 +221,12 @@ pub const RuntimeInventory = struct {
             .identifier = try scratch.dupe(u8, description.identifier),
             .version = try scratch.dupe(u8, description.version),
             .location = try scratch.dupe(u8, description.location),
-            .declarative = hasWindowContributions(description.*),
         };
         return .{ .arena = arena, .entries = entries };
     }
 
     pub fn deinit(self: *RuntimeInventory) void {
         self.arena.deinit();
-    }
-
-    fn hasWindowContributions(description: scanner.ScannedExtension) bool {
-        const manifest = description.manifest.value;
-        if (manifest != .object) return false;
-        const contributes = manifest.object.get("contributes") orelse return false;
-        if (contributes != .object) return false;
-        // These extension points are mounted in the startup registry and have
-        // no removal/replacement contract yet. Do not report a host-only
-        // restart as sufficient for changes to their definitions.
-        for ([_][]const u8{ "languages", "grammars", "themes", "iconThemes", "productIconThemes", "snippets", "configuration", "configurationDefaults" }) |key| {
-            if (contributes.object.contains(key)) return true;
-        }
-        return false;
     }
 
     pub fn getRuntimeState(self: *const RuntimeInventory, identifier: []const u8, desired: []const *const scanner.ScannedExtension) ?Action {
@@ -199,9 +244,7 @@ pub const RuntimeInventory = struct {
             if (next) |description| {
                 if (std.mem.eql(u8, entry.version, description.version) and std.mem.eql(u8, entry.location, description.location)) return null;
             }
-            if (entry.declarative) return .ReloadWindow;
         } else if (next == null) return null;
-        if (next) |description| if (hasWindowContributions(description.*)) return .ReloadWindow;
         return .RestartExtensions;
     }
 
@@ -210,15 +253,9 @@ pub const RuntimeInventory = struct {
         for (desired) |entry| if (self.getRuntimeState(entry.identifier, desired) != null) return true;
         return false;
     }
-
-    pub fn requiresReload(self: *const RuntimeInventory, desired: []const *const scanner.ScannedExtension) bool {
-        for (self.entries) |entry| if (self.getRuntimeState(entry.identifier, desired) == .ReloadWindow) return true;
-        for (desired) |entry| if (self.getRuntimeState(entry.identifier, desired) == .ReloadWindow) return true;
-        return false;
-    }
 };
 
-test "RuntimeInventory: distinguishes host-only changes from mounted extension points" {
+test "RuntimeInventory: manifest contributions do not require a window reload" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -237,9 +274,30 @@ test "RuntimeInventory: distinguishes host-only changes from mounted extension p
     defer runtime.deinit();
     try std.testing.expectEqual(@as(?RuntimeInventory.Action, null), runtime.getRuntimeState("pub.code", inventory.all));
     try std.testing.expectEqual(RuntimeInventory.Action.RestartExtensions, runtime.getRuntimeState("pub.code", &.{theme}).?);
-    try std.testing.expectEqual(RuntimeInventory.Action.ReloadWindow, runtime.getRuntimeState("pub.theme", &.{code}).?);
-    try std.testing.expect(!runtime.requiresReload(&.{theme}));
-    try std.testing.expect(runtime.requiresReload(&.{code}));
+    try std.testing.expectEqual(RuntimeInventory.Action.RestartExtensions, runtime.getRuntimeState("pub.theme", &.{code}).?);
+}
+
+test "RuntimeInventory: configuration changes can run without window reload" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "language-server", .default_dir);
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "language-server/package.json",
+        .data = "{\"name\":\"language-server\",\"publisher\":\"pub\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"configuration\":{\"properties\":{\"server.enabled\":{\"type\":\"boolean\",\"default\":true}}},\"configurationDefaults\":{\"server.enabled\":false}}}",
+    });
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &buffer);
+    var inventory = try scanner.scanAllExtensions(allocator, io, null, buffer[0..len]);
+    defer inventory.deinit(allocator);
+    var empty = try RuntimeInventory.init(allocator, &.{});
+    defer empty.deinit();
+    const extension = inventory.find("pub.language-server") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(RuntimeInventory.Action.RestartExtensions, empty.getRuntimeState(extension.identifier, inventory.all).?);
+    var running = try RuntimeInventory.init(allocator, inventory.all);
+    defer running.deinit();
+    try std.testing.expectEqual(RuntimeInventory.Action.RestartExtensions, running.getRuntimeState(extension.identifier, &.{}).?);
 }
 
 /// Registry delta planned before sending IExtensionDescriptionDelta to the
@@ -263,21 +321,17 @@ pub const DescriptionDelta = struct {
     }
 
     fn equivalent(left: manager.ExtensionDescription, right: manager.ExtensionDescription) bool {
-        return std.ascii.eqlIgnoreCase(left.identifier, right.identifier) and std.mem.eql(u8, left.path, right.path) and std.mem.eql(u8, version(left), version(right)) and left.explicit_proposed_api == right.explicit_proposed_api;
+        return std.ascii.eqlIgnoreCase(left.identifier, right.identifier) and
+            std.mem.eql(u8, left.path, right.path) and
+            std.mem.eql(u8, left.contribution_path orelse left.path, right.contribution_path orelse right.path) and
+            std.mem.eql(u8, version(left), version(right)) and left.explicit_proposed_api == right.explicit_proposed_api;
     }
 
     fn supportsDelta(description: manager.ExtensionDescription) bool {
+        // Manifest contribution types no longer gate executable activation.
+        // The special native terminal-suggest startup binding and workspace
+        // activation checks still need their independent lifecycle ports.
         if (std.ascii.eqlIgnoreCase(description.identifier, "vscode.terminal-suggest")) return false;
-        if (description.manifest == .object) if (description.manifest.object.get("contributes")) |contributes| {
-            if (contributes == .object) {
-                for (contributes.object.keys()) |key| {
-                    // Commands are registered through MainThreadCommands and
-                    // become visible when the extension activates. Other
-                    // extension points still need a registry-delta port.
-                    if (!std.mem.eql(u8, key, "commands") and !std.mem.eql(u8, key, "menus")) return false;
-                }
-            }
-        };
         for (description.activation_events) |event| if (std.mem.startsWith(u8, event, "workspaceContains")) return false;
         return true;
     }
@@ -352,7 +406,10 @@ test "DescriptionDelta: keeps unchanged manifests and rejects activated removals
     try tmp.dir.createDir(io, "old", .default_dir);
     try tmp.dir.createDir(io, "new", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "old/package.json", .data = "{\"name\":\"old\",\"publisher\":\"pub\",\"version\":\"1.0.0\",\"main\":\"./main.js\"}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "new/package.json", .data = "{\"name\":\"new\",\"publisher\":\"pub\",\"version\":\"1.0.0\",\"main\":\"./main.js\",\"activationEvents\":[\"onLanguage:zig\"]}" });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "new/package.json",
+        .data = "{\"name\":\"new\",\"publisher\":\"pub\",\"version\":\"1.0.0\",\"main\":\"./main.js\",\"activationEvents\":[\"onLanguage:zig\"],\"contributes\":{\"configuration\":{},\"configurationDefaults\":{},\"commands\":[],\"menus\":{},\"taskDefinitions\":[],\"jsonValidation\":[],\"breakpoints\":[],\"problemPatterns\":[],\"problemMatchers\":[],\"codeActions\":[]}}",
+    });
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const len = try tmp.dir.realPath(io, &buffer);
     const old_path = try std.fs.path.join(allocator, &.{ buffer[0..len], "old" });
@@ -383,6 +440,12 @@ test "DescriptionDelta: keeps unchanged manifests and rejects activated removals
     current = delta.commit(current);
     try std.testing.expect(current[0].identifier.ptr == original_manifest);
     try std.testing.expectEqual(@as(usize, 2), current.len);
+    // Removing an inactive extension with configuration contributions is
+    // a normal registry delta, not a window reload.
+    var removal = try DescriptionDelta.plan(allocator, io, current, &.{.{ .path = old_path }}, &activated);
+    defer removal.deinit();
+    try std.testing.expectEqual(@as(usize, 1), removal.removed.len);
+    try std.testing.expectEqualStrings("pub.new", removal.removed[0]);
 }
 
 const feature_registry = @import("../../extensionManagement/common/extensionFeatures.zig");

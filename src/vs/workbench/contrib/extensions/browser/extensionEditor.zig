@@ -688,7 +688,6 @@ pub const ExtensionEditor = struct {
         }
         if (height > 4) _ = try appendEllipsizedText(doc, header, 1, 4, width -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
             .RestartExtensions => "Restart Extensions to apply the change.",
-            .ReloadWindow => "Restart the editor to apply the change.",
         } else self.status, dim);
         if (height > 5) {
             var col: usize = 1;

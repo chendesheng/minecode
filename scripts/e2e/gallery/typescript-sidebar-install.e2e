@@ -1,0 +1,54 @@
+# Start with an empty extension inventory in a TypeScript Git workspace.
+file tsconfig.json "{\"compilerOptions\":{\"strict\":true}}"
+file catalog.ts "export const catalog = { availableUnits: 42 };\n"
+file app.ts <<TS
+import { catalog } from "./catalog";
+export const available = catalog.availableUnits;
+TS
+git-init
+settings {"extensions.autoUpdate": "off"}
+launch
+expect extension-host() ready
+expect screen() "EXPLORER"
+expect screen() "app.ts"
+expect-not process("tsserver.js") running --timeout 2
+
+# Install through the actual Extensions sidebar, not the CLI or a restart.
+type Ctrl+P ">Show Extensions"
+expect screen(.picker) "Show Extensions"
+type Enter
+click "Search Extensions"
+type "@"
+type "id:"
+expect screen(.picker) "@id:"
+type Enter
+click "@id:"
+type End "vscode.typescript-language-features"
+click on-row="vscode" "Install" --timeout 60
+expect screen(on-row="vscode") "⚙" --timeout 180
+expect-not process("tsserver.js") running --timeout 2
+
+# Return to Explorer and open the document in the same window.
+type Ctrl+P ">Show Explorer"
+expect screen(.picker) "Show Explorer"
+type Enter
+expect screen() "EXPLORER"
+click "app.ts"
+type Enter
+expect screen(.status) "TypeScript"
+expect screen() "export const available = catalog.availableUnits;"
+expect process("deps/typescript/lib/tsserver.js") running --timeout 60
+
+# The imported symbol's inferred property type must come from the server.
+click on-row="export const available" "availableUnits;"
+type Ctrl+P ">Show or Focus Hover"
+expect screen(.picker) "Show or focus the editor hover"
+type Enter
+expect screen() "(property) availableUnits: number" --timeout 60
+
+type Escape
+expect-not screen() "(property) availableUnits: number"
+type Alt+Q
+expect app() stopped
+expect-not process("tsserver.js") running
+expect children() stopped

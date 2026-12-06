@@ -473,6 +473,19 @@ RPC dispatch are shared. Windows CI includes a pinned Node-host startup and
 extension activation/RPC interop test. The integrated terminal's Windows
 ConPTY backend delivers readiness and exit through the window dispatcher;
 its native runtime tests still require Windows verification. The local
+extension-description delta dispatches affected points through the registered
+ExtensionsRegistry handlers shared by startup and live changes. Configuration
+defaults and schemas are registered/deregistered by extension identity before
+the host registry delta. Commands, contributed native views and terminal
+profiles reconcile their owned registrations. The workbench language catalog
+publishes changes to shared editor documents; the TextMate grammar handler
+stops the native worker before replacing its definitions and recreates modes
+through the tokenization registry's change events. Snippet completion results
+own their strings so replacing the snippet cache cannot invalidate a pending
+suggestion session. Color/file-icon theme handlers replace their contributed
+registries and apply the configured theme through the existing theme service.
+The remaining extension-point and activation gaps are recorded in
+[`extensions.md`](extensions.md). The local
 MainThreadTerminalService owns extension terminal API subscriptions to shared
 TerminalService and TerminalInstance events. Extension-owned pseudoterminals
 use TerminalProcessExtHostProxy rather than a native process; contributed

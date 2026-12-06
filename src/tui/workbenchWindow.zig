@@ -439,6 +439,7 @@ pub const TerminalWorkbench = struct {
     label_service: @import("../vs/workbench/services/label/common/labelService.zig").LabelService,
     label_api: @import("../vs/platform/label/common/label.zig").ILabelService,
     configuration: ?*ConfigurationService,
+    configuration_registry: ?*@import("../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry = null,
     configuration_migrations: @import("../vs/workbench/common/configuration.zig").ConfigurationMigrationWorkbenchContribution,
     configuration_binding: configuration_mod.ConfigurationServiceBinding,
     editor_configuration: @import("../vs/workbench/browser/parts/editor/textEditor.zig").TextEditorConfiguration,
@@ -538,6 +539,8 @@ pub const TerminalWorkbench = struct {
     /// Pointer capture for the side-bar divider drag.
     hovered_sash: ?union(enum) { workbench: WorkbenchGrid.Sash, editor: *LayoutNode } = null,
     declarative: ?*const extensions_registry.Registry = null,
+    extension_points: extensions_registry.ExtensionsRegistry,
+    configuration_point_handlers: [2]IDisposable = .{ .none, .none },
     /// Workbench-owned bundled/contributed language catalog consumed by every
     /// editor document.
     language_catalog: ?*@import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
@@ -797,8 +800,12 @@ pub const TerminalWorkbench = struct {
         self.hovered_tab = null;
         self.hovered_pane = null;
         self.declarative = options.initial_declarative;
+        self.extension_points = .init(allocator);
+        self.configuration_point_handlers = .{ .none, .none };
+        errdefer self.extension_points.deinit();
         self.language_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
         errdefer if (self.language_catalog) |catalog| catalog.deinit();
+        try self.language_catalog.?.registerExtensionPoints(&self.extension_points);
         if (self.declarative) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
@@ -823,6 +830,8 @@ pub const TerminalWorkbench = struct {
         self.marker_navigation = null;
         self.marker_navigation_api = null;
         self.snippet_provider = SnippetCompletionProvider.init(allocator, io);
+        errdefer self.snippet_provider.deinit();
+        try self.snippet_provider.registerExtensionPoint(&self.extension_points);
         if (self.declarative) |catalog| self.snippet_provider.setCatalog(catalog);
         self.snippet_registration = null;
         self.word_completion_provider = null;
@@ -838,6 +847,7 @@ pub const TerminalWorkbench = struct {
         self.label_service = .{ .workspace = self.workspace };
         self.label_api = self.label_service.interface();
         self.configuration = null;
+        self.configuration_registry = null;
         self.configuration_migrations = .init(allocator);
         errdefer self.configuration_migrations.deinit();
         try @import("../vs/workbench/workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
@@ -2242,6 +2252,7 @@ pub const TerminalWorkbench = struct {
         const factory = textmate_background_mod.Factory.init(self.allocator) catch return;
         factory.attachWindow(&self.window_events);
         self.textmate_background = factory;
+        if (self.language_catalog) |catalog| catalog.grammar_point.worker = factory.grammarLifecycle();
         TokenizationRegistry.instance.setBackgroundTokenizerFactory(factory.interface());
 
         for (self.part.group_views.items) |pane| {
@@ -2389,6 +2400,7 @@ pub const TerminalWorkbench = struct {
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
         self.configuration_binding.deinit();
+        for (self.configuration_point_handlers) |handler| handler.dispose();
         if (self.configuration) |configuration| configuration.deinit();
         freeOwnedPaths(self.allocator, self.user_settings_paths);
         self.workspace.deinit();
@@ -2412,6 +2424,7 @@ pub const TerminalWorkbench = struct {
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
         self.preferences.deinit();
+        if (self.configuration_registry) |registry| registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.dispose();
         self.document_semantic_tokens = null;
         self.tab_focus.deinit();
@@ -2446,6 +2459,7 @@ pub const TerminalWorkbench = struct {
         self.images.deinit();
         if (self.snippet_registration) |registration| registration.dispose();
         self.snippet_provider.deinit();
+        self.extension_points.deinit();
         if (self.word_completion_registration) |registration| registration.dispose();
         if (self.textual_highlight_feature) |feature| feature.dispose();
         if (self.word_completion_provider) |provider| self.allocator.destroy(provider);
@@ -2687,6 +2701,7 @@ pub const TerminalWorkbench = struct {
             self.io,
             self.workspace,
             .{
+                .registry = self.configuration_registry,
                 .user_settings_paths = self.user_settings_paths,
                 .register_configuration = @import("../vs/workbench/workbench.common.main.zig").registerConfigurations,
                 .defaults_json = &.{
@@ -2701,6 +2716,13 @@ pub const TerminalWorkbench = struct {
                 .extra_register = if (self.declarative != null) registerDeclarativeDefaults else null,
             },
         );
+        if (self.configuration_registry == null) {
+            // Like upstream's configuration registry, the extension schema
+            // and default registrations outlive workspace/profile models.
+            self.configuration_registry = self.configuration.?.registry;
+            self.configuration.?.owns_registry = false;
+            self.configuration_point_handlers = try configuration_extension_point.registerExtensionPoints(&self.extension_points, self.configuration_registry.?);
+        }
         self.configuration.?.attachWindow(&self.window_events);
         // The preferences service is constructed before the configuration
         // service; attach the settings-editor dependencies once they exist.
@@ -4236,14 +4258,13 @@ pub const TerminalWorkbench = struct {
         if (self.language_catalog) |catalog| catalog.setDeclarative(registry) catch {};
         if (self.ensureThemeService()) |service| service.setFileIconThemeRegistry(registry) else |_| {}
         self.applyExtensionDefaults(registry) catch {};
-        for (self.code_editor_api.listCodeEditors()) |editor| editor.reloadLanguageCatalog() catch {};
     }
 
     fn registerDeclarativeDefaults(context: *const anyopaque, registry: *@import("../vs/platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
         const catalog: *const extensions_registry.Registry = @ptrCast(@alignCast(context));
         for (catalog.extensions) |extension| {
             if (extension.configuration_defaults) |defaults| {
-                try configuration_extension_point.registerConfigurationDefaults(registry, defaults);
+                try configuration_extension_point.registerExtensionDefaults(registry, defaults, extension.id());
             }
         }
     }
@@ -4259,31 +4280,6 @@ pub const TerminalWorkbench = struct {
     /// before the first settings path/workspace folder is installed.
     pub fn ensureConfigurationReady(self: *TerminalWorkbench) void {
         self.ensureConfiguration() catch {};
-    }
-
-    /// Apply the extension-point delta before rebuilding the effective model.
-    pub fn registerExtensionConfigurations(self: *TerminalWorkbench, descriptions: []const @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription) void {
-        self.ensureConfigurationReady();
-        const config = self.configuration orelse return;
-        for (descriptions) |description| self.registerExtensionConfiguration(description.manifest, description.identifier);
-        config.reload() catch {};
-    }
-
-    fn registerExtensionConfiguration(self: *TerminalWorkbench, manifest: std.json.Value, extension_id: []const u8) void {
-        const config = self.configuration orelse return;
-        if (self.declarative) |catalog| {
-            for (catalog.extensions) |extension| {
-                if (!std.ascii.eqlIgnoreCase(extension.id(), extension_id) or extension.configuration_defaults == null) continue;
-                // Language overrides were already loaded from the installed manifest.
-                if (manifest != .object) return;
-                const points = manifest.object.get("contributes") orelse return;
-                if (points != .object) return;
-                const properties = points.object.get("configuration") orelse return;
-                configuration_extension_point.registerConfigurationValue(config.registry, properties, extension_id) catch return;
-                return;
-            }
-        }
-        configuration_extension_point.registerManifest(config.registry, manifest, extension_id) catch return;
     }
 
     /// Effective configuration data for the extension host's
@@ -5724,11 +5720,13 @@ pub const TerminalWorkbench = struct {
         const service = try theme_service_mod.ThemeService.createDefault(self.allocator, self.worker_io, null);
         errdefer service.deinit();
         service.attachWindow(.{ .io = self.async_io, .window = &self.window_events, .scheme = self.theme_scheme_host.interface() });
+        try service.registerExtensionPoints(&self.extension_points);
         service.setFileIconThemeRegistry(self.declarative);
         _ = try service.onDidColorThemeChange.listen(self, onColorThemeChanged);
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
+        if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};
         self.syncIconPresentation();
         return service;
     }

@@ -11,7 +11,8 @@ const terminal_icon = @import("../../../platform/theme/common/iconPresentation.z
 const keys = @import("../../../platform/contextkey/common/contextkey.zig");
 const ViewsService = @import("../../services/views/browser/viewsService.zig").ViewsService;
 const CustomTreeView = @import("../../browser/parts/views/treeView.zig").CustomTreeView;
-const host_manager = @import("../../services/extensions/common/extensionHostManager.zig");
+const extension_points = @import("../../services/extensions/common/extensionsRegistry.zig");
+const Disposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 const Allocator = std.mem.Allocator;
 const Commands = @import("../../browser/commands.zig").CommandRegistry;
 const actions = @import("../../../platform/actions/common/actions.zig");
@@ -25,20 +26,24 @@ pub const ViewsExtensionPoint = struct {
     context_keys: *keys.ContextKeyService,
     commands: *Commands,
     host: @import("../../browser/parts/views/treeView.zig").Host,
-    containers: std.ArrayList([]const u8) = .empty,
+    containers: std.ArrayList(ContainerRegistration) = .empty,
+    handlers: [2]Disposable = .{ .none, .none },
     tree_views: std.StringHashMapUnmanaged(Registration) = .empty,
     listener: ?usize = null,
     activation_enabled: bool = false,
 
     const Registration = struct {
         tree: *CustomTreeView,
+        extension_id: []const u8,
         container: []const u8,
+        requested_container: []const u8,
         when: ?*const keys.Expr,
         focus_command: ?[]const u8,
         title: []const u8,
         description: []const u8 = "",
         badge: ?i64 = null,
     };
+    const ContainerRegistration = struct { id: []const u8, extension_id: []const u8 };
 
     const FocusAction = struct {
         service: IViewsService,
@@ -54,6 +59,7 @@ pub const ViewsExtensionPoint = struct {
     }
 
     pub fn deinit(self: *ViewsExtensionPoint) void {
+        for (self.handlers) |handler| handler.dispose();
         if (self.listener) |listener| self.context_keys.onDidChangeContext.unlisten(listener);
         var iterator = self.tree_views.valueIterator();
         while (iterator.next()) |entry| {
@@ -64,7 +70,7 @@ pub const ViewsExtensionPoint = struct {
             entry.tree.deinit();
         }
         self.tree_views.deinit(self.allocator);
-        for (self.containers.items) |id| self.service.view_descriptor_service.registry.deregister(id) catch {};
+        for (self.containers.items) |entry| self.service.view_descriptor_service.registry.deregister(entry.id) catch {};
         self.containers.deinit(self.allocator);
         self.storage.deinit();
     }
@@ -73,11 +79,76 @@ pub const ViewsExtensionPoint = struct {
         return if (self.tree_views.get(id)) |entry| entry.tree else null;
     }
 
-    pub fn register(self: *ViewsExtensionPoint, extensions: []const host_manager.ExtensionDescription) !void {
+    pub fn registerExtensionPoints(self: *ViewsExtensionPoint, registry: *extension_points.ExtensionsRegistry) !void {
         if (self.listener == null) self.listener = try self.context_keys.onDidChangeContext.listen(self, contextChanged);
         // Upstream registers all containers before resolving any view targets.
-        for (extensions) |extension| try self.registerContainers(field(field(extension.manifest, "contributes"), "viewsContainers"));
-        for (extensions) |extension| try self.registerViews(field(field(extension.manifest, "contributes"), "views"));
+        const containers = registry.getExtensionPoint("viewsContainers") orelse try registry.registerExtensionPoint("viewsContainers");
+        self.handlers[0] = try containers.setHandler(.{ .context = self, .handle = handleContainers });
+        const contributed_views = registry.getExtensionPoint("views") orelse try registry.registerExtensionPoint("views");
+        self.handlers[1] = try contributed_views.setHandler(.{ .context = self, .handle = handleViews });
+    }
+
+    fn handleContainers(context: *anyopaque, users: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+        const self: *ViewsExtensionPoint = @ptrCast(@alignCast(context));
+        // Move surviving views to Explorer before deregistering their container.
+        // Upstream's view-container registry does this before handling views.
+        var index = self.containers.items.len;
+        while (index > 0) {
+            index -= 1;
+            const registration = self.containers.items[index];
+            for (delta.removed) |user| {
+                if (!std.ascii.eqlIgnoreCase(registration.extension_id, user.description.identifier)) continue;
+                var iterator = self.tree_views.valueIterator();
+                while (iterator.next()) |entry| {
+                    if (eq(entry.container, registration.id)) try self.moveView(entry, "explorer");
+                }
+                try self.service.view_descriptor_service.registry.deregister(registration.id);
+                _ = self.containers.orderedRemove(index);
+                break;
+            }
+        }
+        for (users) |user| try self.registerContainers(user.description.identifier, user.value);
+        // An extension can contribute a container after a view targeting it.
+        var iterator = self.tree_views.valueIterator();
+        while (iterator.next()) |entry| {
+            if (!eq(entry.container, entry.requested_container) and self.service.view_descriptor_service.registry.get(entry.requested_container) != null)
+                try self.moveView(entry, entry.requested_container);
+        }
+    }
+
+    fn handleViews(context: *anyopaque, users: []const extension_points.ExtensionPointUser, delta: extension_points.ExtensionPointUserDelta) !void {
+        const self: *ViewsExtensionPoint = @ptrCast(@alignCast(context));
+        var removed: std.ArrayList([]const u8) = .empty;
+        defer removed.deinit(self.allocator);
+        var iterator = self.tree_views.iterator();
+        while (iterator.next()) |entry| {
+            for (delta.removed) |user| {
+                if (std.ascii.eqlIgnoreCase(user.description.identifier, entry.value_ptr.extension_id)) {
+                    try removed.append(self.allocator, entry.key_ptr.*);
+                    break;
+                }
+            }
+        }
+        for (removed.items) |id| {
+            const entry = self.tree_views.fetchRemove(id).?.value;
+            if (entry.focus_command) |command| self.commands.unregister(command);
+            try self.service.view_descriptor_service.views_registry.?.deregisterViews(&.{id}, entry.container);
+            self.service.unmountContributedPane(entry.container, id);
+            entry.tree.deinit();
+        }
+        for (users) |user| try self.registerViews(user.description.identifier, user.value);
+    }
+
+    fn moveView(self: *ViewsExtensionPoint, entry: *Registration, destination: []const u8) !void {
+        const registry = self.service.view_descriptor_service.views_registry.?;
+        const container = self.service.view_descriptor_service.registry.get(destination) orelse return;
+        const id = entry.tree.id;
+        const descriptor = registry.getView(id) orelse return;
+        try registry.deregisterViews(&.{id}, entry.container);
+        self.service.unmountContributedPane(entry.container, id);
+        try registry.registerViews(&.{descriptor}, container.id);
+        try self.service.mountContributedPane(container.id, entry.tree.pane());
+        entry.container = container.id;
     }
 
     pub fn enableActivation(self: *ViewsExtensionPoint) void {
@@ -86,12 +157,12 @@ pub const ViewsExtensionPoint = struct {
         while (iterator.next()) |entry| entry.tree.enableActivation();
     }
 
-    fn registerContainers(self: *ViewsExtensionPoint, contributions: Value) !void {
-        try self.registerContainersInLocation(field(contributions, "activitybar"), .sidebar);
-        try self.registerContainersInLocation(field(contributions, "panel"), .panel);
+    fn registerContainers(self: *ViewsExtensionPoint, extension_id: []const u8, contributions: Value) !void {
+        try self.registerContainersInLocation(extension_id, field(contributions, "activitybar"), .sidebar);
+        try self.registerContainersInLocation(extension_id, field(contributions, "panel"), .panel);
     }
 
-    fn registerContainersInLocation(self: *ViewsExtensionPoint, contributions: Value, location: views.ViewContainerLocation) !void {
+    fn registerContainersInLocation(self: *ViewsExtensionPoint, extension_id: []const u8, contributions: Value, location: views.ViewContainerLocation) !void {
         if (contributions != .array) return;
         const a = self.storage.allocator();
         const registry = self.service.view_descriptor_service.registry;
@@ -106,6 +177,7 @@ pub const ViewsExtensionPoint = struct {
             if (!valid) continue;
             const id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{name});
             if (registry.get(id) != null) continue;
+            const owner = try a.dupe(u8, extension_id);
             try self.containers.ensureUnusedCapacity(self.allocator, 1);
             _ = try registry.register(.{
                 .id = id,
@@ -114,11 +186,11 @@ pub const ViewsExtensionPoint = struct {
                 .hide_if_empty = true,
                 .order = 20 + self.containers.items.len,
             }, location, .{});
-            self.containers.appendAssumeCapacity(id);
+            self.containers.appendAssumeCapacity(.{ .id = id, .extension_id = owner });
         }
     }
 
-    fn registerViews(self: *ViewsExtensionPoint, contribution: Value) !void {
+    fn registerViews(self: *ViewsExtensionPoint, extension_id: []const u8, contribution: Value) !void {
         if (contribution != .object) return;
         const a = self.storage.allocator();
         const registry = self.service.view_descriptor_service.views_registry.?;
@@ -127,7 +199,7 @@ pub const ViewsExtensionPoint = struct {
             // The native built-in view container IDs are their existing aliases.
             const custom_id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{container_key});
             const container_id: []const u8 = if (eq(container_key, "explorer") or eq(container_key, "scm")) container_key else custom_id;
-            const container = self.service.view_descriptor_service.registry.get(container_id) orelse continue;
+            const container = self.service.view_descriptor_service.registry.get(container_id) orelse self.service.view_descriptor_service.registry.get("explorer") orelse continue;
             if (container.location == .auxiliary_bar) continue;
             for (value.array.items, 0..) |item, index| {
                 const kind = string(field(item, "type")) orelse "tree";
@@ -137,6 +209,8 @@ pub const ViewsExtensionPoint = struct {
                 if (id.len == 0 or registry.getView(id) != null) continue;
                 const owned_id = try a.dupe(u8, id);
                 const owned_name = try a.dupe(u8, name);
+                const owner = try a.dupe(u8, extension_id);
+                const requested_container = try a.dupe(u8, container_id);
                 const visibility = string(field(item, "visibility")) orelse "visible";
                 var when: ?*const keys.Expr = null;
                 if (string(field(item, "when"))) |expression| {
@@ -174,7 +248,7 @@ pub const ViewsExtensionPoint = struct {
                 }
                 const focus_command = try self.registerFocusCommand(owned_id, owned_name, container.title, when);
                 if (self.activation_enabled) tree.enableActivation();
-                self.tree_views.putAssumeCapacityNoClobber(owned_id, .{ .tree = tree, .container = container.id, .when = when, .focus_command = focus_command, .title = owned_name });
+                self.tree_views.putAssumeCapacityNoClobber(owned_id, .{ .tree = tree, .extension_id = owner, .container = container.id, .requested_container = requested_container, .when = when, .focus_command = focus_command, .title = owned_name });
             }
         }
     }

@@ -106,6 +106,7 @@ pub const EditorDocument = struct {
     /// Workbench-owned bundled and contributed language catalog. Editor-only
     /// documents leave it null and use the model's plaintext defaults.
     catalog: ?*const language_catalog.LanguageCatalog = null,
+    catalog_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     /// Encoding identity of the loaded text. The workbench file lifecycle
     /// detects it while resolving the file and applies it when saving; the
     /// document only exposes it to the editor and workbench status adapter.
@@ -229,6 +230,7 @@ pub const EditorDocument = struct {
         };
         try model.onDidChangeLanguage(self, languageChanged);
         try model.onDidChangeContentWithContext(self, contentChanged);
+        try self.listenCatalog();
         if (undo_store) |store| {
             store.retain();
             store.onModelCreated(model) catch {};
@@ -281,6 +283,7 @@ pub const EditorDocument = struct {
         // still reference it here. The workbench file model detaches from
         // `on_will_dispose`.
         self.on_will_dispose.fire({}) catch {};
+        self.unlistenCatalog();
         self.on_will_dispose.deinit();
         self.views.deinit();
         self.on_did_change_encoding.deinit();
@@ -328,6 +331,39 @@ pub const EditorDocument = struct {
     /// document language service.
     pub fn applyLanguageConfiguration(self: *EditorDocument, language_id: []const u8) !void {
         try registerLanguageConfigurationFromCatalog(self.catalog, self.language_arena.allocator(), self.language_service, language_id);
+    }
+
+    fn listenCatalog(self: *EditorDocument) !void {
+        if (self.catalog) |catalog| if (catalog.on_did_change) |event| {
+            self.catalog_listener = try event.listenSignal(self, reloadLanguageCatalog);
+        };
+    }
+
+    fn unlistenCatalog(self: *EditorDocument) void {
+        if (self.catalog_listener) |listener| listener.dispose();
+        self.catalog_listener = null;
+    }
+
+    pub fn setLanguageCatalog(self: *EditorDocument, catalog: *const language_catalog.LanguageCatalog) !void {
+        if (self.catalog != catalog) {
+            self.unlistenCatalog();
+            self.catalog = catalog;
+            try self.listenCatalog();
+        }
+        try self.reloadLanguageCatalog();
+    }
+
+    fn reloadLanguageCatalog(self: *EditorDocument) !void {
+        const catalog = self.catalog orelse return;
+        try catalog.register_languages(catalog.context, self.language_service);
+        const current = self.model.getLanguageId();
+        const guessed = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse
+            (try guessFromFirstLine(self.language_service, self.model)) orelse
+            if (self.language_service.isRegisteredLanguageId(current)) current else "plaintext";
+        if (std.mem.eql(u8, guessed, current)) {
+            try self.applyLanguageConfiguration(guessed);
+            try self.applyLanguageToViews(guessed);
+        } else try self.setLanguage(guessed);
     }
 
     pub fn isDirty(self: *const EditorDocument) bool {
@@ -618,7 +654,10 @@ fn registerLanguageConfigurationFromCatalog(
     language_id: []const u8,
 ) !void {
     const value = catalog orelse return;
-    const config = (try value.configure_language(value.context, arena, language_id)) orelse return;
+    const config = (try value.configure_language(value.context, arena, language_id)) orelse {
+        service.unregisterLanguageConfiguration(language_id);
+        return;
+    };
     var owned = config;
     errdefer owned.deinit();
     try service.registerLanguageConfiguration(language_id, owned);
