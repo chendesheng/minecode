@@ -379,7 +379,8 @@ case-insensitively; there is no timer for a typeahead buffer). The bordered
 control is three terminal rows (one content row plus the frame); `borderless`
 draws a single-row control with no frame and uses `focus_background` as its
 focus cue. The popup flips above the control when there is no room below and
-windows tall option lists with the wheel. `<optgroup>`, multiple selection and the `size > 1` list box
+windows tall option lists with the wheel. Hovering an enabled option moves the
+highlight, and a left click commits its value. `<optgroup>`, multiple selection and the `size > 1` list box
 are represented in the DOM model but not rendered by the widget.
 
 ## 5. Layout tree
@@ -2061,13 +2062,18 @@ Library constraints:
     matching categories and shows their match counts independently of selection. Expandable categories use the Explorer’s themed disclosure arrows.
     The TOC and results each use a clipped `ui.ScrollView`. When content
     overflows, its vertical thumb supports track clicks and captured drags;
-  - group titles, setting names and descriptions use measured cell heights.
-    Boolean checkboxes (☑ and ☐) share a line with their description. Other
+  - group titles use the header foreground and one row of bottom padding.
+    Each setting’s title, description and control share a DOM row whose hover
+    background follows the theme. Focus takes precedence over hover.
+    Boolean settings use a DOM `input` of type `checkbox`. The control emits bubbling `input` and `change` events on activation. The terminal handles Space on key-down and the VS Code toggle also accepts Enter. Nerd Font mode draws the same marked and blank outlines as Quick Pick. Plain mode draws ☑ and ☐. Both modes leave one space before the description. Wrapped lines align with the description text. Other
     controls follow the wrapped description. Enum rows mount a `ui.Select`
     whose option labels can differ from the stored values. The terminal
     dropdown currently shows labels only. Upstream also renders an option
     details pane and marks the default option;
-  - lists and scalar objects show their entries and add button inline. Enter
+  - text and number fields use the Settings input background even before focus.
+    Lists and scalar objects use themed primary buttons for their add actions.
+    Object maps have Item and Value headers. Pattern lists show enabled
+    defaults and optional sibling conditions. Enter
     accepts an item edit, Delete removes an item and Escape discards the
     current draft. Include and exclude patterns support a sibling condition.
     Complex values use JSON editing, and Ctrl+J opens the target settings file;
@@ -2076,9 +2082,10 @@ Library constraints:
     value from the selected target and keeps unrelated JSONC comments;
   - invalid values are rejected before writing and the schema message is shown
     in the status line;
-  - a suffix on the setting name shows `Preview`/`Experimental`, `Advanced`,
-    `Modified`, scope/language overrides and `Deprecated`; trust/sync/policy
-    indicators are absent with their services;
+  - a one-cell left border in `settings.modifiedItemIndicator` marks settings
+    configured in the current target, including a selected language override.
+    Indicators next to the title describe preview/experimental status and
+    other overrides. A deprecation message appears below the control;
   - the local search filters with `@modified`, `@tag:`, `@id:`, `@lang:` and
     `@ext:`; typing a token beginning with `@` opens a suggestion list
     (arrows select, Enter/Tab inserts); the 200 ms upstream search debounce runs

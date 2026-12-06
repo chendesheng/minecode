@@ -1315,16 +1315,22 @@ in [terminal-ui.md](terminal-ui.md).
   with `@lang:`.
   Independent `ui.ScrollView` viewports clip the category and settings trees.
   The settings enum renderer builds a DOM `Select` with separate option labels
-  and values. The boolean renderer uses the upstream checkbox role and keyboard
-  behavior with Unicode ballot boxes for the terminal glyphs.
+  and values. The registered pane exposes its input surface so the host can
+  dispatch pointer events directly to DOM controls. The boolean renderer uses a terminal DOM checkbox input with the upstream
+  Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
+  icons through the theme, with Unicode ballot boxes in plain mode.
   With a horizontal activity bar, the registered main-window TitlebarPart owns
   the Manage action. Both gear locations open the same workbench menu.
   The category tree retains the counts for every group matching the query and
   target. Selecting a category filters the results and keeps its siblings
-  available. The initial selection is Commonly Used. The settings list uses
-  plain group headings, formatted setting names and wrapped descriptions.
-  Arrays and scalar maps render their items in the row and apply an accepted
-  edit through the same configuration service as scalar controls.
+  available. The initial selection is Commonly Used. Section headings use the theme’s header foreground and one blank row underneath
+  to distinguish them at a fixed terminal font size. Hovering a setting highlights
+  its row. A focused row keeps its own background.
+  Configured settings use the current target’s modified indicator along the
+  left edge. Text and numeric inputs resolve their Settings-specific theme
+  colors. Scalar maps have Item and Value columns. Arrays and file patterns
+  use lists, with a shared primary button for adding entries. Pattern edits
+  write the selected scope’s overrides and preserve inherited defaults.
   Remaining configuration-editor gaps:
   - the built-in schema catalog covers the editor model/whitespace/eol options,
     Workbench activity bar/status bar/tips/notifications/editor tabs/panels/

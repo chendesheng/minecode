@@ -485,10 +485,13 @@ matching settings during a search. The header tabs select user, workspace or, in
 multi-root workspace, a specific folder; each edit is written through the
 JSONC-preserving configuration-editing path, so comments and formatting stay
 intact. Boolean, enum, number and string settings are editable in the list;
-click a checkbox (☑ or ☐) to toggle it. Click a single-choice dropdown or
-press Enter on its row. Use the arrow keys to highlight an option, Enter to
-save it, or Escape to cancel. Arrays and flat objects show their entries
-inline. Select **Add Item** or **Add Pattern** to add an entry. Enter accepts
+click a checkbox or press Space on its row to toggle it. Checkboxes use Nerd Font outlines by default and ☑ / ☐ with `workbench.iconMode` set to `plain`. Click a single-choice dropdown or
+press Enter on its row. Hover or use the arrow keys to highlight an option, Enter to
+save it, or Escape to cancel. A colored line along the left edge marks a
+setting configured in the selected target. Text and number fields have their
+own input background. Flat object settings show **Item** and **Value**
+columns. Arrays and file patterns use lists. Click **Add Item** or **Add
+Pattern** to add an entry. Enter accepts
 the field, Escape cancels, and Delete removes a selected item. `Shift+F9` or a right-click opens the row menu (Reset
 Setting, Copy Setting ID/JSON/URL, Edit in settings.json). With a
 `settings.json` editor active, **Open Setting Under Cursor in Settings UI**
