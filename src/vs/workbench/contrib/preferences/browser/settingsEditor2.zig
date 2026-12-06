@@ -50,7 +50,6 @@ pub const SettingsEditor2 = struct {
     drag: ?struct { toc: bool, grab: usize } = null,
     enum_controls: std.AutoHashMapUnmanaged(usize, *ui.Select) = .empty,
     checkboxes: std.AutoHashMapUnmanaged(usize, *Toggle) = .empty,
-    active_select: ?*ui.Select = null,
     open_enum_on_paint: bool = false,
     selected_row: usize = 0,
     scroll_top: usize = 0,
@@ -168,7 +167,7 @@ pub const SettingsEditor2 = struct {
     }
 
     pub fn focusPane(self: *SettingsEditor2) void {
-        self.active_select = null;
+        if (self.activeSelect()) |control| control.closePopup();
         self.open_enum_on_paint = false;
         self.closeListWidget();
         if (self.editing_row != null) self.cancelEdit();
@@ -288,7 +287,6 @@ pub const SettingsEditor2 = struct {
     }
 
     fn refreshRows(self: *SettingsEditor2) !void {
-        self.active_select = null;
         self.open_enum_on_paint = false;
         self.enum_controls.clearRetainingCapacity();
         self.checkboxes.clearRetainingCapacity();
@@ -385,15 +383,12 @@ pub const SettingsEditor2 = struct {
 
     pub fn paint(self: *SettingsEditor2, frame: *ui.Frame, x: usize, y: usize, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
-        if (self.active_select) |control| {
-            if (control.isOpen() and self.width == w and self.height == h) {
-                self.origin_x = x;
-                self.origin_y = y;
-                try self.bodySurface().finish(&frame.next, x, y, w, h);
-                return;
-            }
+        if (self.width == w and self.height == h and self.activeSelect() != null) {
+            self.origin_x = x;
+            self.origin_y = y;
+            try self.bodySurface().finish(&frame.next, x, y, w, h);
+            return;
         }
-        self.active_select = null;
         self.enum_controls.clearRetainingCapacity();
         self.checkboxes.clearRetainingCapacity();
         self.results_view = null;
@@ -436,7 +431,7 @@ pub const SettingsEditor2 = struct {
             self.open_enum_on_paint = false;
             if (self.enum_controls.get(self.selected_row)) |control| {
                 try body.surface.?.paintFrame();
-                self.openSelect(control);
+                openSelect(control);
             }
         }
         try body.finish(&frame.next, x, y, w, h);
@@ -450,8 +445,8 @@ pub const SettingsEditor2 = struct {
     /// Enters the read-only default-settings view generated from the
     /// `DefaultSettings` model. Passing null returns to the Settings UI.
     pub fn setDefaultSettings(self: *SettingsEditor2, defaults: ?*@import("../../../services/preferences/common/preferencesModels.zig").DefaultSettings) void {
-        self.active_select = null;
         self.open_enum_on_paint = false;
+        if (self.activeSelect()) |control| control.closePopup();
         if (defaults) |model| {
             self.closeListWidget();
             if (self.defaults_text) |text| self.allocator.free(text);
@@ -713,9 +708,8 @@ pub const SettingsEditor2 = struct {
         var key = event.*;
         const mutable = &key;
         if (self.show_defaults) return self.handleDefaultSettingsKey(event);
-        if (self.active_select) |control| {
+        if (self.activeSelect()) |control| {
             const handled = control.handleKey(mutable);
-            if (!control.isOpen()) self.active_select = null;
             if (handled or control.isOpen()) return true;
         }
         if (self.list_widget) |*widget| {
@@ -1064,7 +1058,7 @@ pub const SettingsEditor2 = struct {
             .boolean => try self.toggleCurrent(),
             .enum_value => {
                 if (self.enum_controls.get(self.selected_row)) |control| {
-                    self.openSelect(control);
+                    openSelect(control);
                 } else {
                     const line = row.top + row.control_line;
                     self.scroll_top = @min(line, @max(self.scroll_top, line + 1 -| self.listHeight()));
@@ -1248,9 +1242,14 @@ pub const SettingsEditor2 = struct {
         try self.updateValue(row.element.setting.?.key, .{ .bool = !current });
     }
 
-    fn openSelect(self: *SettingsEditor2, control: *ui.Select) void {
+    fn activeSelect(self: *SettingsEditor2) ?*ui.Select {
+        const control = self.enum_controls.get(self.selected_row) orelse return null;
+        return if (control.isOpen()) control else null;
+    }
+
+    fn openSelect(control: *ui.Select) void {
         if (control.element) |node| _ = node.focus();
-        if (control.openPopup()) self.active_select = control;
+        _ = control.openPopup();
     }
 
     fn rowAnchor(self: *SettingsEditor2, row: Row) contextMenuHandler.Anchor {
@@ -1340,6 +1339,11 @@ pub const SettingsEditor2 = struct {
         }
     }
 
+    pub fn inputSurface(self: *SettingsEditor2) ?*ui.Surface {
+        const body = if (self.dom_body) |*body| body else return null;
+        return if (body.surface) |*surface| surface else null;
+    }
+
     pub fn pointerAt(self: *SettingsEditor2, x: usize, y: usize) !?ui.Pointer {
         if (y == 0) return if (x >= self.width -| 9) .pointer else .text;
         if (y == 1 or x < self.tocWidth()) return .pointer;
@@ -1422,21 +1426,6 @@ pub const SettingsEditor2 = struct {
 
     pub fn handleMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
         const toc_width = self.tocWidth();
-        if (self.active_select) |control| {
-            const surface = &self.dom_body.?.surface.?;
-            if (event.kind == .move) return surface.updateHoverAt(event.x, event.y);
-            if (event.kind == .down or event.kind == .wheel) {
-                const target = (try surface.elementFromPoint(event.x, event.y)) orelse return false;
-                if (control.containsTarget(target)) {
-                    var mouse = event.*;
-                    surface.document().dispatchMouse(target, &mouse);
-                    if (!control.isOpen()) self.active_select = null;
-                    return true;
-                }
-                control.closePopup();
-                self.active_select = null;
-            }
-        }
         if (self.handleScrollMouse(event)) return true;
         if (self.show_defaults) return false;
         if (event.kind != .down) return false;
@@ -1451,11 +1440,7 @@ pub const SettingsEditor2 = struct {
                 const row = self.rows.items[hit.index];
                 const widget = &self.list_widget.?;
                 if (hit.index == self.selected_row and self.isControlHit(row, hit.line, event.x) and hit.line - row.control_line == widget.selected) {
-                    if (widget.activeInput()) |input| {
-                        var mouse = event.*;
-                        _ = input.handleMouse(&mouse);
-                        return true;
-                    }
+                    if (widget.activeInput() != null) return true;
                 }
             }
             self.closeListWidget();
@@ -1463,8 +1448,6 @@ pub const SettingsEditor2 = struct {
         if (self.editing_row) |index| {
             if (self.rowAt(event.y)) |hit| {
                 if (hit.index == index and self.isControlHit(self.rows.items[index], hit.line, event.x)) {
-                    var mouse = event.*;
-                    _ = self.edit_box.handleMouse(&mouse);
                     return true;
                 }
             }
@@ -1476,8 +1459,6 @@ pub const SettingsEditor2 = struct {
                 self.showFilterMenu(anchor);
             } else {
                 self.focusPane();
-                var mouse = event.*;
-                _ = self.search_box.handleMouse(&mouse);
             }
             return true;
         }
@@ -1518,6 +1499,7 @@ pub const SettingsEditor2 = struct {
         } else if (self.settingLinkAt(row, hit.line, event.x)) |key| {
             try self.revealSetting(key);
         } else if (self.isControlHit(row, hit.line, event.x)) {
+            if (row.element.setting.?.value_type == .enum_value) return true;
             try self.beginEdit();
             if (self.list_widget) |*widget| {
                 const item = hit.line - row.control_line;

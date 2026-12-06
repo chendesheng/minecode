@@ -181,7 +181,14 @@ pub const SettingEnumRenderer = struct {
         control.popup_background = control.background;
         control.popup_color = control.color;
         control.popup_border_color = if (palette) |pal| pal.color("settings.dropdownListBorder", .{ 110, 110, 110 }) else fg;
-        control.popup_active_background = if (palette) |pal| pal.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else .{ .r = 4, .g = 57, .b = 94 };
+        control.popup_active_background = if (palette) |pal|
+            pal.colorOr("quickInputList.focusBackground", pal.color("list.activeSelectionBackground", .{ 4, 57, 94 }))
+        else
+            .{ .r = 4, .g = 57, .b = 94 };
+        control.popup_active_color = if (palette) |pal|
+            pal.colorOr("quickInputList.focusForeground", pal.colorOr("list.activeSelectionForeground", fg))
+        else
+            fg;
         try control.setOptions(options.items);
         _ = control.select(selected);
         const node = try control.build(doc, @max(1, @min(width, max_width) -| 2));

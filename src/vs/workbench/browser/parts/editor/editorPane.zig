@@ -197,6 +197,8 @@ pub const RegisteredPane = struct {
     key: *const fn (*anyopaque, *const ui.KeyEvent) anyerror!bool,
     mouse: *const fn (*anyopaque, *const ui.MouseEvent) anyerror!bool,
 
+    input_surface: ?*const fn (*anyopaque) ?*ui.Surface = null,
+
     pub fn init(pane: anytype) RegisteredPane {
         const T = @TypeOf(pane);
         const Adapter = struct {
@@ -218,11 +220,23 @@ pub const RegisteredPane = struct {
             fn key(context: *anyopaque, event: *const ui.KeyEvent) !bool {
                 return get(context).handleKey(event);
             }
+            fn inputSurface(context: *anyopaque) ?*ui.Surface {
+                return get(context).inputSurface();
+            }
             fn mouse(context: *anyopaque, event: *const ui.MouseEvent) !bool {
-                return get(context).handleMouse(event);
+                const view = get(context);
+                var changed = false;
+                if (@hasDecl(@typeInfo(T).pointer.child, "inputSurface")) {
+                    if (view.inputSurface()) |surface| {
+                        var mouse_event = event.*;
+                        changed = try surface.dispatchMouseAt(&mouse_event);
+                        if (mouse_event.default_prevented or mouse_event.propagation_stopped) return true;
+                    }
+                }
+                return try view.handleMouse(event) or changed;
             }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse };
+        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .key = Adapter.key, .mouse = Adapter.mouse, .input_surface = if (@hasDecl(@typeInfo(T).pointer.child, "inputSurface")) Adapter.inputSurface else null };
     }
 };
 

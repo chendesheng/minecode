@@ -399,6 +399,7 @@ test "Select widget: clicking a popup row commits and clicking outside dismisses
         .{ .label = "Auto", .value = "auto" },
         .{ .label = "Light", .value = "light" },
         .{ .label = "Dark", .value = "dark" },
+        .{ .label = "Unavailable", .disabled = true },
     });
 
     const element = try buildScene(&surface, &select, 18);
@@ -415,6 +416,14 @@ test "Select widget: clicking a popup row commits and clicking outside dismisses
     const x = @as(usize, @intFromFloat(rect.x)) + 3;
     const y = @as(usize, @intFromFloat(rect.y)) + 1 + 1;
     const target = (try surface.elementFromPoint(x, y)) orelse return error.NoHitTarget;
+    var hover = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+    doc.dispatchMouse(target, &hover);
+    try std.testing.expectEqual(@as(?usize, 1), select.active);
+    try std.testing.expectEqual(@as(?usize, 0), select.selectedIndex());
+    hover.y += 2;
+    const disabled = (try surface.elementFromPoint(x, hover.y)) orelse return error.NoHitTarget;
+    doc.dispatchMouse(disabled, &hover);
+    try std.testing.expectEqual(@as(?usize, 1), select.active);
     var press = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     doc.dispatchMouse(target, &press);
     try std.testing.expect(!select.isOpen());

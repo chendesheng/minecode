@@ -108,7 +108,7 @@ pub const Select = struct {
     /// Background of the option that is currently selected.
     popup_selected_background: ?Color = null,
     popup_selected_color: ?Color = null,
-    /// Background of the option highlighted by the keyboard while open.
+    /// Background of the option highlighted by keyboard or pointer while open.
     popup_active_background: ?Color = null,
     popup_active_color: ?Color = null,
     /// Background applied while the pointer is over an option row.
@@ -702,6 +702,7 @@ pub const Select = struct {
         popup.addEventListener(.{
             .context = self,
             .mouse_down = onPopupMouseDown,
+            .mouse_move = onPopupMouseMove,
             .wheel = onPopupWheel,
         }) catch {
             doc.destroy(popup);
@@ -724,7 +725,8 @@ pub const Select = struct {
         root.addEventListener(.{
             .context = self,
             .capture = true,
-            .mouse_down = onRootMouseDown,
+            .mouse_down = dismissOutside,
+            .wheel = dismissOutside,
         }) catch {
             doc.destroy(popup);
             self.popup = null;
@@ -751,7 +753,8 @@ pub const Select = struct {
             _ = root.removeEventListener(.{
                 .context = self,
                 .capture = true,
-                .mouse_down = onRootMouseDown,
+                .mouse_down = dismissOutside,
+                .wheel = dismissOutside,
             });
         }
         if (self.livePopup()) |popup| popup.document.destroy(popup);
@@ -901,6 +904,15 @@ fn onPopupMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
     if (!disabled) _ = self.commitUser(index);
 }
 
+fn onPopupMouseMove(context: ?*anyopaque, event: *MouseEvent) void {
+    const self: *Select = @ptrCast(@alignCast(context orelse return));
+    const index = self.popupOptionAt(event.x, event.y) orelse return;
+    if (self.items.items[index].disabled or self.active == index) return;
+    self.active = index;
+    self.styleRows();
+    event.stopPropagation();
+}
+
 fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
     if (!self.open or event.delta_y == 0) return;
@@ -921,7 +933,7 @@ fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
     event.preventDefault();
 }
 
-fn onRootMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
+fn dismissOutside(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
     if (!self.open) return;
     const target = event.target orelse return;

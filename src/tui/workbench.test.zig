@@ -3837,6 +3837,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try wb.setUserSettingsPaths(&.{path});
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    const registered = wb.activeTab().?.registered_pane.?;
     pane.setOptions("@id:editor.tabSize", .user);
     try pane.paint(&wb.frame, 0, 0, 46, 36);
     const row = pane.rows.items[0];
@@ -3845,7 +3846,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
         var col: usize = 1;
         for (line) |span| {
             if (std.mem.eql(u8, span.link orelse "", "#editor.detectIndentation")) {
-                try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }));
+                try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .x = col, .y = 2 + row.title.len + i }));
                 break :outer;
             }
             col += @import("../vs/editor/common/markdown/markdownTerminalRenderer.zig").textWidth(span.text);
@@ -3855,24 +3856,53 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     pane.setOptions("@id:editor.renderWhitespace", .user);
     try pane.paint(&wb.frame, 0, 0, 46, 36);
     const ctrl = pane.rows.items[0].control_line;
-    try std.testing.expect(try pane.handleMouse(&.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 5, .y = 2 + ctrl }));
     // The terminal read loop refreshes the active tab after each input batch.
     try wb.activeTab().?.refresh();
-    const select = pane.active_select orelse return error.TestUnexpectedResult;
+    const select = pane.enum_controls.get(pane.selected_row) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(ui.dom.Tag.select, select.element.?.asElement().tag);
     try std.testing.expectEqual(@as(usize, 5), select.optionCount());
     try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
     try pane.paint(&wb.frame, 0, 0, 46, 36);
     try std.testing.expect(select.isOpen());
+    // Moving to another option transfers the highlight without saving it.
+    const last = select.popup_rows.items[4].asElement().rect;
+    const hovered = select.popup_rows.items[2].asElement().rect;
+    const x = ui.cell.snap(hovered.x) + 1;
+    const y = ui.cell.snap(hovered.y);
+    const last_cell = wb.frame.next.index(x, ui.cell.snap(last.y));
+    const hovered_cell = wb.frame.next.index(x, y);
+    const highlight = wb.frame.next.bg[last_cell];
+    const background = wb.frame.next.bg[hovered_cell];
+    try std.testing.expect(highlight != background);
+    const selected = select.selectedIndex();
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = x, .y = y }));
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    try std.testing.expectEqual(@as(?usize, 2), select.active);
+    try std.testing.expectEqual(selected, select.selectedIndex());
+    try std.testing.expectEqual(highlight, wb.frame.next.bg[hovered_cell]);
+    try std.testing.expectEqual(background, wb.frame.next.bg[last_cell]);
     const before = try wb.text_file_service.read(path, allocator);
     defer allocator.free(before);
     try std.testing.expectEqualStrings("{}", before);
     try std.testing.expect(try pane.handleKey(&.{ .key = .escape }));
-    try std.testing.expect(pane.active_select == null);
+    try std.testing.expect(!select.isOpen());
     try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
     try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
     try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
     try std.testing.expectEqualStrings("all", wb.configuration_api.getString("editor.renderWhitespace").?);
+
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    const press = ui.MouseEvent{ .kind = .down, .button = .left, .x = 5, .y = 2 + pane.rows.items[0].control_line };
+    try std.testing.expect(try registered.mouse(registered.context, &press));
+    const reopened = pane.enum_controls.get(pane.selected_row).?;
+    try std.testing.expect(reopened.isOpen());
+    try pane.paint(&wb.frame, 0, 0, 46, 36);
+    const option = reopened.popup_rows.items[2].asElement().rect;
+    const choice = try allocator.dupe(u8, reopened.items.items[2].value.?);
+    defer allocator.free(choice);
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = ui.cell.snap(option.x) + 1, .y = ui.cell.snap(option.y) }));
+    try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
 
 test "Workbench: Settings trees scroll independently and clamp to their content" {

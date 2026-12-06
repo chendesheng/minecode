@@ -1422,6 +1422,13 @@ pub fn beginMousePointer(self: *Workbench) void {
     self.pointer = .default;
     self.hovered_sash = null;
     _ = self.editor_surface.clearHover();
+    if (self.activeTab()) |tab| {
+        if (tab.registered_pane) |pane| {
+            if (pane.input_surface) |getSurface| {
+                if (getSurface(pane.context)) |surface| _ = surface.clearHover();
+            }
+        }
+    }
 }
 
 /// Resolves the pointer for the editor pane under a mouse cell. The tab
