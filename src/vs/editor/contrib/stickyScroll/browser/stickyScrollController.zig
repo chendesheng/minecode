@@ -577,6 +577,7 @@ pub const StickyScrollController = struct {
     }
 
     fn onDocumentSymbolsChanged(_: usize, context: *StickyScrollController) !void {
+        context.provider.onProvidersChanged();
         context.scheduleUpdate();
     }
 
@@ -585,6 +586,7 @@ pub const StickyScrollController = struct {
     }
 
     fn onFoldingProvidersChanged(_: usize, context: *StickyScrollController) !void {
+        context.provider.onProvidersChanged();
         context.scheduleUpdate();
     }
 

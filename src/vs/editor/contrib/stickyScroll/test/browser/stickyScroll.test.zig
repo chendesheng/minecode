@@ -39,6 +39,7 @@ pub fn Tests(comptime ViewType: type) type {
         const Range = @import("../../../../common/core/range.zig").Range;
         const Position = @import("../../../../common/core/position.zig").Position;
         const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+        const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 
         const text =
             \\function foo() {
@@ -604,6 +605,43 @@ pub fn Tests(comptime ViewType: type) type {
             var folded_state = try fixture.stateForTopLine(2);
             defer folded_state.deinit();
             try expectLines(folded_state, &.{1});
+        }
+
+        test "sticky controller detaches folding provider listeners before emitter disposal" {
+            const allocator = testing.allocator;
+            var fixture: Fixture = undefined;
+            try fixture.init(allocator, flat_text, &empty_symbols);
+            defer fixture.deinit();
+            try fixture.createView();
+
+            const changed = try allocator.create(Emitter(void));
+            changed.* = Emitter(void).init(allocator);
+            var changed_owned = true;
+            defer if (changed_owned) {
+                changed.deinit();
+                allocator.destroy(changed);
+            };
+
+            var folds = TestFolds{ .ranges = &.{.{ .start = 1, .end = 3 }} };
+            var provider = folds.interface();
+            provider.on_did_change = changed;
+            const registration = try fixture.features.folding_range_provider.register(
+                .{ .language = "*" },
+                provider,
+            );
+            var registered = true;
+            defer if (registered) registration.dispose();
+
+            _ = fixture.controller.?.onTick(std.math.maxInt(i64));
+            try testing.expectEqual(@as(usize, 1), fixture.controller.?.provider.fold_provider_listeners.items.len);
+
+            registration.dispose();
+            registered = false;
+            changed.deinit();
+            allocator.destroy(changed);
+            changed_owned = false;
+
+            try testing.expectEqual(@as(usize, 0), fixture.controller.?.provider.fold_provider_listeners.items.len);
         }
 
         test "issue #157180: Render the correct line corresponding to the scope definition" {

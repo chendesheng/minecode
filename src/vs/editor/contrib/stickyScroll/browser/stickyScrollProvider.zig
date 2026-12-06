@@ -107,6 +107,14 @@ pub const StickyLineCandidateProvider = struct {
         self.update_serial +%= 1;
     }
 
+    /// Synchronously detach pending requests and provider change listeners when
+    /// the language-feature registry changes, before an unregistered provider
+    /// frees its emitter (matching upstream `StickyModelFromCandidateSyntaxFoldingProvider`).
+    pub fn onProvidersChanged(self: *StickyLineCandidateProvider) void {
+        self.cancelPending();
+        self.update_serial +%= 1;
+    }
+
     pub fn dispose(self: *StickyLineCandidateProvider) void {
         self.reset();
         self.model_provider.deinit();
