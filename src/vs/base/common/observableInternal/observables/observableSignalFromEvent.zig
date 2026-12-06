@@ -25,7 +25,6 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
         base: BaseObservable,
         emitter: *Emitter(TArgs),
         subscription: ?SignalSubscription = null,
-        debug_name_value: []const u8,
         destroyed: bool = false,
 
         pub fn init(
@@ -49,7 +48,6 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
                     },
                 ),
                 .emitter = emitter,
-                .debug_name_value = name,
             };
             self.base.self_handle = self.erased();
             logging.handleObservableCreated(self.erased(), location);
@@ -74,7 +72,7 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            return self.debug_name_value;
+            return self.base.debugName("Observable Signal From Event");
         }
 
         fn onFirstObserverAdded(self: *Self) void {
@@ -87,18 +85,23 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
         }
 
         fn handleEvent(_: TArgs, self: *Self) anyerror!void {
-            var tx = transaction.TransactionImpl.init(self.allocator, self.debug_name_value);
+            var tx = transaction.TransactionImpl.init(self.allocator, self.debugName());
             defer tx.deinit();
             defer tx.finish();
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), null);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            const Ctx = struct {
+                observable: ErasedObservable,
+                tx: base.ITransaction,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, null);
                 }
-            }
+            };
+            baseObservable.forEachObserver(
+                self.allocator,
+                &self.base.observers,
+                Ctx{ .observable = self.erased(), .tx = tx.interface() },
+                Ctx.visit,
+            );
         }
 
         fn onLastObserverRemoved(self: *Self) void {
@@ -122,6 +125,7 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
             .debug_name = debugNameThunk,
             .debug_kind = debugKind,
             .debug_state = debugState,
+            .debug_observers = debugObserversThunk,
             .destroy = destroyThunk,
         };
 
@@ -151,6 +155,10 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
 
         fn debugState(_: *anyopaque) []const u8 {
             return "upToDate";
+        }
+
+        fn debugObserversThunk(context: *anyopaque, allocator: Allocator) ?[]*const IObserver {
+            return cast(context).base.debugGetObservers(allocator);
         }
 
         fn destroyThunk(context: *anyopaque) void {

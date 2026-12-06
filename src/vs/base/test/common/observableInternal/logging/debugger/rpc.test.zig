@@ -18,7 +18,10 @@ test "SimpleTypedRpcConnection dispatches requests and notifications explicitly"
             try std.testing.expectEqual(@as(usize, 1), args.len);
         }
 
-        fn onRequest(_: *anyopaque, _: []const Value) anyerror!Value {
+        fn onRequest(_: *anyopaque, args: []const Value) anyerror!Value {
+            if (args.len > 0 and args[0] == .integer) {
+                return .{ .integer = args[0].integer * 2 };
+            }
             return error.Boom;
         }
     };
@@ -28,11 +31,18 @@ test "SimpleTypedRpcConnection dispatches requests and notifications explicitly"
         .context = &probe,
         .callback = Probe.onNotification,
     }};
-    const request_handlers = [_]rpc.RequestHandler{.{
-        .name = "fail",
-        .context = &probe,
-        .callback = Probe.onRequest,
-    }};
+    const request_handlers = [_]rpc.RequestHandler{
+        .{
+            .name = "double",
+            .context = &probe,
+            .callback = Probe.onRequest,
+        },
+        .{
+            .name = "fail",
+            .context = &probe,
+            .callback = Probe.onRequest,
+        },
+    };
 
     const ChannelImpl = struct {
         connection: ?*rpc.SimpleTypedRpcConnection = null,
@@ -54,7 +64,7 @@ test "SimpleTypedRpcConnection dispatches requests and notifications explicitly"
         .sendRequest = ChannelImpl.sendRequest,
     };
 
-    var connection = rpc.SimpleTypedRpcConnection.init(
+    var host = rpc.SimpleTypedRpcConnection.createHost(
         std.testing.allocator,
         channel,
         .{
@@ -62,16 +72,25 @@ test "SimpleTypedRpcConnection dispatches requests and notifications explicitly"
             .requests = &request_handlers,
         },
     );
-    defer connection.deinit();
-    channel_impl.connection = &connection;
+    defer host.deinit();
+    var client = rpc.SimpleTypedRpcConnection.createClient(
+        std.testing.allocator,
+        channel,
+        .{},
+    );
+    defer client.deinit();
+    channel_impl.connection = &host;
 
-    try connection.notify("notify", &.{.{ .integer = 1 }});
+    try client.notify("notify", &.{.{ .integer = 1 }});
     try std.testing.expectEqual(@as(usize, 1), probe.notifications);
 
-    try std.testing.expectError(rpc.RpcError.RequestFailed, connection.request("fail", &.{}));
+    const doubled = try client.request("double", &.{.{ .integer = 21 }});
+    try std.testing.expectEqual(@as(i64, 42), doubled.integer);
+
+    try std.testing.expectError(rpc.RpcError.RequestFailed, client.request("fail", &.{}));
     try std.testing.expectError(
         rpc.RpcError.InvalidMessage,
-        connection.handleNotification(.{ .string = "bad" }),
+        host.handleNotification(.{ .string = "bad" }),
     );
     var unknown_message = std.json.Array.init(std.testing.allocator);
     defer unknown_message.deinit();
@@ -81,7 +100,6 @@ test "SimpleTypedRpcConnection dispatches requests and notifications explicitly"
     try unknown_message.append(.{ .array = unknown_args });
     try std.testing.expectError(
         rpc.RpcError.UnknownNotification,
-        connection.handleNotification(.{ .array = unknown_message }),
+        host.handleNotification(.{ .array = unknown_message }),
     );
-    unknown_message.items[1].array.deinit();
 }

@@ -1,5 +1,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const lifecycle = @import("lifecycle.zig");
+const observable_base = @import("observableInternal/base.zig");
+const observable_deps = @import("observableInternal/commonFacade/deps.zig");
 
 /// Disposable subscription to an emitter.
 pub const SignalSubscription = struct {
@@ -170,6 +173,225 @@ pub fn Emitter(comptime T: type) type {
             _ = try self.raw.add(.{ .call = invoke, .context = @ptrCast(@alignCast(@constCast(callback))) });
         }
     };
+}
+
+/// Port of `Event.fromObservable` (`EmitterObserver` in `src/vs/base/common/event.ts`).
+/// Subscribes to `obs` when the first listener is added and unsubscribes when
+/// the last listener is removed, coalescing updates per transaction.
+pub fn ObservableEvent(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        allocator: Allocator,
+        obs: observable_base.Observable(T),
+        emitter: Emitter(T),
+        observer: observable_base.IObserver = undefined,
+        counter: usize = 0,
+        has_changed: bool = false,
+        listening: bool = false,
+        destroyed: bool = false,
+
+        pub fn init(allocator: Allocator, obs: observable_base.Observable(T)) !*Self {
+            const self = try allocator.create(Self);
+            self.* = .{
+                .allocator = allocator,
+                .obs = obs,
+                .emitter = Emitter(T).init(allocator),
+            };
+            self.observer = .{ .context = self, .vtable = &observer_vtable };
+            return self;
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            if (self.listening) {
+                self.listening = false;
+                self.obs.removeObserver(&self.observer);
+            }
+            self.emitter.deinit();
+            self.allocator.destroy(self);
+        }
+
+        pub fn listen(
+            self: *Self,
+            ctx: anytype,
+            comptime callback: fn (e: T, ctx: @TypeOf(ctx)) anyerror!void,
+        ) !Emitter(T).ListenerId {
+            if (!self.listening) {
+                self.listening = true;
+                self.obs.addObserver(&self.observer);
+                self.obs.reportChanges();
+            }
+            return self.emitter.listen(ctx, callback);
+        }
+
+        pub fn listenDisposable(
+            self: *Self,
+            ctx: anytype,
+            comptime callback: fn (T, @TypeOf(ctx)) anyerror!void,
+        ) !SignalSubscription {
+            const Adapter = struct {
+                fn remove(source: *anyopaque, id: usize) void {
+                    const typed: *Self = @ptrCast(@alignCast(source));
+                    typed.unlisten(id);
+                }
+            };
+            const id = try self.listen(ctx, callback);
+            return .{ .emitter = self, .listener_id = id, .remove = Adapter.remove };
+        }
+
+        pub fn unlisten(self: *Self, id: Emitter(T).ListenerId) void {
+            self.emitter.unlisten(id);
+            if (self.listening and !self.emitter.hasListeners()) {
+                self.listening = false;
+                self.obs.removeObserver(&self.observer);
+            }
+        }
+
+        const observer_vtable = observable_base.IObserver.VTable{
+            .begin_update = beginUpdate,
+            .end_update = endUpdate,
+            .handle_possible_change = handlePossibleChange,
+            .handle_change = handleChange,
+        };
+
+        fn cast(context: *anyopaque) *Self {
+            return @ptrCast(@alignCast(context));
+        }
+
+        fn beginUpdate(context: *anyopaque, _: observable_base.ErasedObservable) void {
+            cast(context).counter += 1;
+        }
+
+        fn handlePossibleChange(_: *anyopaque, _: observable_base.ErasedObservable) void {}
+
+        fn handleChange(context: *anyopaque, _: observable_base.ErasedObservable, _: ?*const anyopaque) void {
+            cast(context).has_changed = true;
+        }
+
+        fn endUpdate(context: *anyopaque, _: observable_base.ErasedObservable) void {
+            const self = cast(context);
+            if (self.counter > 0) self.counter -= 1;
+            if (self.counter == 0) {
+                self.obs.reportChanges();
+                if (self.has_changed) {
+                    self.has_changed = false;
+                    self.emitter.fire(self.obs.get()) catch |err| {
+                        observable_deps.onUnexpectedError(err, "Event.fromObservable listener");
+                    };
+                }
+            }
+        }
+    };
+}
+
+/// Port of `Event.fromObservable`. When `store` is supplied, the returned
+/// `ObservableEvent(T)` is automatically destroyed with the store.
+pub fn fromObservable(
+    comptime T: type,
+    allocator: Allocator,
+    obs: observable_base.Observable(T),
+    store: ?*lifecycle.DisposableStore,
+) !*ObservableEvent(T) {
+    const evt = try ObservableEvent(T).init(allocator, obs);
+    if (store) |s| {
+        const Helper = struct {
+            fn dispose(target: *ObservableEvent(T)) void {
+                target.destroy();
+            }
+        };
+        s.add(lifecycle.IDisposable.from(ObservableEvent(T), evt, Helper.dispose));
+    }
+    return evt;
+}
+
+/// Port of `Event.fromObservableLight`. Attaches an observer directly to `obs`,
+/// calls `reportChanges()` immediately, and coalesces notifications per
+/// transaction.
+pub fn fromObservableLight(
+    comptime T: type,
+    allocator: Allocator,
+    obs: observable_base.Observable(T),
+    listener_ctx: anytype,
+    comptime listener: fn (@TypeOf(listener_ctx)) anyerror!void,
+) !lifecycle.IDisposable {
+    const Context = @TypeOf(listener_ctx);
+    const Bridge = struct {
+        allocator: Allocator,
+        obs: observable_base.Observable(T),
+        listener_ctx: ?*anyopaque,
+        listener_fn: *const fn (?*anyopaque) anyerror!void,
+        observer: observable_base.IObserver = undefined,
+        count: usize = 0,
+        did_change: bool = false,
+        disposed: bool = false,
+
+        fn beginUpdate(context: *anyopaque, _: observable_base.ErasedObservable) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.count += 1;
+        }
+
+        fn endUpdate(context: *anyopaque, _: observable_base.ErasedObservable) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (self.count > 0) self.count -= 1;
+            if (self.count == 0) {
+                self.obs.reportChanges();
+                if (self.did_change) {
+                    self.did_change = false;
+                    self.listener_fn(self.listener_ctx) catch |err| {
+                        observable_deps.onUnexpectedError(err, "Event.fromObservableLight listener");
+                    };
+                }
+            }
+        }
+
+        fn handlePossibleChange(_: *anyopaque, _: observable_base.ErasedObservable) void {}
+
+        fn handleChange(context: *anyopaque, _: observable_base.ErasedObservable, _: ?*const anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.did_change = true;
+        }
+
+        fn disposeTyped(self: *@This()) void {
+            if (self.disposed) return;
+            self.disposed = true;
+            self.obs.removeObserver(&self.observer);
+            self.allocator.destroy(self);
+        }
+
+        const vtable = observable_base.IObserver.VTable{
+            .begin_update = beginUpdate,
+            .end_update = endUpdate,
+            .handle_possible_change = handlePossibleChange,
+            .handle_change = handleChange,
+        };
+    };
+
+    const bridge = try allocator.create(Bridge);
+    bridge.* = .{
+        .allocator = allocator,
+        .obs = obs,
+        .listener_ctx = switch (@typeInfo(Context)) {
+            .void => null,
+            else => @ptrCast(@alignCast(@constCast(listener_ctx))),
+        },
+        .listener_fn = struct {
+            fn call(raw_ctx: ?*anyopaque) anyerror!void {
+                switch (@typeInfo(Context)) {
+                    .void => try listener({}),
+                    else => {
+                        const typed: Context = @ptrCast(@alignCast(raw_ctx.?));
+                        try listener(typed);
+                    },
+                }
+            }
+        }.call,
+    };
+    bridge.observer = .{ .context = bridge, .vtable = &Bridge.vtable };
+    obs.addObserver(&bridge.observer);
+    obs.reportChanges();
+    return lifecycle.IDisposable.from(Bridge, bridge, Bridge.disposeTyped);
 }
 
 test "hasListeners" {

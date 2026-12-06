@@ -228,7 +228,4 @@ test "SimpleTypedRpcConnection dispatches notifications and request errors" {
     defer unknown_args.deinit();
     try unknown_message.append(.{ .array = unknown_args });
     try std.testing.expectError(RpcError.UnknownNotification, connection.handleNotification(.{ .array = unknown_message }));
-    // The nested args array owns its item buffer; release it with its own
-    // deinit after the dispatch (the message array does not own it).
-    unknown_message.items[1].array.deinit();
 }

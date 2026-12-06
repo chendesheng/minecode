@@ -28,6 +28,7 @@ const base = @import("../../../common/observableInternal/base.zig");
 const deps = @import("../../../common/observableInternal/commonFacade/deps.zig");
 const event = @import("../../../common/event.zig");
 const lifecycle = @import("../../../common/lifecycle.zig");
+const cancellation = @import("../../../common/cancellation.zig");
 const windowDispatch = @import("../../../common/windowDispatch.zig");
 
 const ITransaction = ob.ITransaction;
@@ -1350,6 +1351,86 @@ test "observables autorun rerun on neutral change: autorun reruns on indirect ne
         "myDerived.read(myObservable: 0)",
         "myAutorun.run(myDerived: 0)",
     });
+}
+
+test "observables bug: fromObservableLight doesnt subscribe" {
+    const allocator = std.testing.allocator;
+    var log = Log.init(allocator);
+    defer log.deinit();
+
+    const my_observable = try LoggingObservableValue(i32).init(allocator, "myObservable", 0, &log);
+    defer my_observable.destroy();
+
+    const Ctx = struct {
+        log: *Log,
+        my_observable: *LoggingObservableValue(i32),
+        fn compute(self: *@This(), reader: *ob.DerivedReader(void)) anyerror!i32 {
+            const val = self.my_observable.observable().read(reader);
+            self.log.log("myDerived.computed(myObservable2: {d})", .{val});
+            return @mod(val, 10);
+        }
+        fn onEvent(self: *@This()) anyerror!void {
+            self.log.log("event fired", .{});
+        }
+    };
+    var ctx = Ctx{ .log = &log, .my_observable = my_observable };
+    const my_derived = try ob.derived(i32, allocator, &ctx, Ctx.compute, null);
+    defer my_derived.destroy();
+
+    log.log("event created", .{});
+    var sub = try event.fromObservableLight(i32, allocator, my_derived.observable(), &ctx, Ctx.onEvent);
+    defer sub.dispose();
+
+    my_observable.set(1, null);
+
+    try expectEntries(&log, &.{
+        "event created",
+        "myObservable.firstObserverAdded",
+        "myObservable.get",
+        "myDerived.computed(myObservable2: 0)",
+        "myObservable.set (value 1)",
+        "myObservable.get",
+        "myDerived.computed(myObservable2: 1)",
+        "event fired",
+    });
+}
+
+test "observables bug: Event.fromObservable always should get events" {
+    const allocator = std.testing.allocator;
+    var emitter = event.Emitter(i32).init(allocator);
+    defer emitter.deinit();
+    var log = Log.init(allocator);
+    defer log.deinit();
+
+    const State = struct {
+        i: i32 = 0,
+        log: *Log,
+        fn getValue(self: *@This(), _: ?i32) anyerror!i32 {
+            return self.i;
+        }
+        fn onEvent(val: i32, self: *@This()) anyerror!void {
+            self.log.log("event fired {d}", .{val});
+        }
+    };
+    var state = State{ .log = &log };
+    const obs = try ob.observableFromEvent(i32, i32, allocator, &emitter, &state, State.getValue, null);
+    defer obs.destroy();
+
+    state.i += 1;
+    try emitter.fire(1);
+
+    const evt2 = try event.fromObservable(i32, allocator, obs.observable(), null);
+    defer evt2.destroy();
+    const sub = try evt2.listenDisposable(&state, State.onEvent);
+    defer sub.dispose();
+
+    state.i += 1;
+    try emitter.fire(2);
+    try expectEntries(&log, &.{"event fired 2"});
+
+    state.i += 1;
+    try emitter.fire(3);
+    try expectEntries(&log, &.{"event fired 3"});
 }
 
 test "observables self-disposing autorun" {
@@ -2977,12 +3058,6 @@ test "observables autorunPerKeyedItem: per-key setup fires when items derived th
 
 // Skipped upstream tests (see the per-case reasons):
 //
-// Skipped: `bug: fromObservableLight doesnt subscribe` — `Event.fromObservableLight`
-// is not ported yet; there is no Event-from-observable adapter in this tree.
-//
-// Skipped: `bug: Event.fromObservable always should get events` — `Event.fromObservable`
-// is not ported yet; there is no Event-from-observable adapter in this tree.
-//
 // Skipped: `prevent invalid usage / reading outside of compute function / derived`
 // and `... / autorun` — the Zig readers panic when used outside their compute
 // function (`@panic` in `ensureReaderValid`/`ensureNoRunning`), and Zig has no
@@ -2992,9 +3067,800 @@ test "observables autorunPerKeyedItem: per-key setup fires when items derived th
 // Skipped: `prevent invalid usage / catches cyclic dependencies` — upstream
 // marks this test `test.skip`; the Zig implementation reports the cycle through
 // `onBugIndicatingError` but the test is disabled at the pinned commit.
-//
-// Skipped: `observableReducer / main` — `experimental/reducer.zig` cannot be
-// instantiated yet: `ReducerOptions` has no `update` or `owner` field while
-// `ObservableReducer.init` reads both, so the reducer API is not expressible
-// from a test. Recorded as an implementation gap.
-//
+
+test "observables observableReducer: main" {
+    const allocator = std.testing.allocator;
+    var disp_store = lifecycle.DisposableStore.init(allocator);
+    defer disp_store.deinit();
+    var log = Log.init(allocator);
+    defer log.deinit();
+
+    const my_observable1 = try ob.observableValue(i32, i32, allocator, "myObservable1", 5, null);
+    defer my_observable1.destroy();
+    const my_observable2 = try ob.observableValue(i32, i32, allocator, "myObservable2", 9, null);
+    defer my_observable2.destroy();
+
+    const SumEntries = struct {
+        myObservable1: ob.Observable(i32),
+        myObservable2: ob.Observable(i32),
+    };
+    const sum_tracker = try ob.recordChanges(SumEntries, i32, allocator, .{
+        .myObservable1 = my_observable1.observable(),
+        .myObservable2 = my_observable2.observable(),
+    });
+    defer sum_tracker.destroy();
+
+    const ReducerCtx = struct {
+        log: *Log,
+        obs1: *ob.ObservableValue(i32, i32),
+        obs2: *ob.ObservableValue(i32, i32),
+
+        fn initial(self: *@This()) i32 {
+            self.log.log("createInitial", .{});
+            return self.obs1.get() + self.obs2.get();
+        }
+        fn disposeFinal(self: *@This(), value: i32) void {
+            self.log.log("disposeFinal {d}", .{value});
+        }
+        fn update(
+            self: *@This(),
+            reader: *ob.DerivedReader(i32),
+            previous_value: i32,
+            summary_ptr: **ob.RecordChangesSummary(SumEntries, i32),
+        ) anyerror!i32 {
+            const summary = summary_ptr.*;
+            var out: std.Io.Writer.Allocating = .init(self.log.arena.allocator());
+            const writer = &out.writer;
+            try writer.writeAll("update {\"changes\":[");
+            for (summary.changes.items, 0..) |item, idx| {
+                if (idx > 0) try writer.writeByte(',');
+                try writer.print("{{\"key\":\"{s}\",\"change\":{?d}}}", .{ item.key, item.change });
+            }
+            try writer.print("],\"myObservable1\":{d},\"myObservable2\":{d}}}", .{
+                summary.value(i32, "myObservable1").?,
+                summary.value(i32, "myObservable2").?,
+            });
+            self.log.log("{s}", .{out.written()});
+            var delta: i32 = 0;
+            for (summary.changes.items) |item| {
+                delta += item.change.?;
+            }
+            reader.reportChange(delta);
+            const result_value = previous_value + delta;
+            self.log.log("update -> {d}", .{result_value});
+            return result_value;
+        }
+    };
+    var reducer_ctx = ReducerCtx{ .log = &log, .obs1 = my_observable1, .obs2 = my_observable2 };
+    const sum = try ob.observableReducer(
+        i32,
+        *ob.RecordChangesSummary(SumEntries, i32),
+        i32,
+        allocator,
+        &reducer_ctx,
+        .{},
+        ReducerCtx.initial,
+        ReducerCtx.update,
+        ReducerCtx.disposeFinal,
+        sum_tracker.handle(),
+        null,
+    );
+    defer sum.destroy();
+
+    try expectEntries(&log, &.{});
+
+    const AutorunEntries = struct {
+        sum: ob.Observable(i32),
+    };
+    const ar_tracker = try ob.recordChanges(AutorunEntries, i32, allocator, .{
+        .sum = sum.observable(),
+    });
+    defer ar_tracker.destroy();
+
+    const ArCtx = struct {
+        log: *Log,
+        fn run(
+            self: *@This(),
+            _: *ob.AutorunReader,
+            summary_ptr: **ob.RecordChangesSummary(AutorunEntries, i32),
+            _: *lifecycle.DisposableStore,
+        ) anyerror!void {
+            const summary = summary_ptr.*;
+            var out: std.Io.Writer.Allocating = .init(self.log.arena.allocator());
+            const writer = &out.writer;
+            try writer.writeAll("autorun {\"changes\":[");
+            for (summary.changes.items, 0..) |item, idx| {
+                if (idx > 0) try writer.writeByte(',');
+                try writer.print("{{\"key\":\"{s}\",\"change\":{?d}}}", .{ item.key, item.change });
+            }
+            try writer.print("],\"sum\":{d}}}", .{summary.value(i32, "sum").?});
+            self.log.log("{s}", .{out.written()});
+        }
+    };
+    var ar_ctx = ArCtx{ .log = &log };
+    const stored_ar = try ob.autorunWithStoreHandleChanges(
+        *ob.RecordChangesSummary(AutorunEntries, i32),
+        allocator,
+        .{},
+        ar_tracker.handle(),
+        &ar_ctx,
+        ArCtx.run,
+    );
+    const StoreHelper = struct {
+        fn destroyStored(target: *ob.StoredAutorun(*ob.RecordChangesSummary(AutorunEntries, i32))) void {
+            target.destroy();
+        }
+    };
+    disp_store.add(lifecycle.IDisposable.from(
+        ob.StoredAutorun(*ob.RecordChangesSummary(AutorunEntries, i32)),
+        stored_ar,
+        StoreHelper.destroyStored,
+    ));
+
+    try expectEntries(&log, &.{
+        "createInitial",
+        "update {\"changes\":[],\"myObservable1\":5,\"myObservable2\":9}",
+        "update -> 14",
+        "autorun {\"changes\":[],\"sum\":14}",
+    });
+
+    const Tx1 = struct {
+        obs1: *ob.ObservableValue(i32, i32),
+        obs2: *ob.ObservableValue(i32, i32),
+        fn run(self: *@This(), tx: ITransaction) !void {
+            self.obs1.set(self.obs1.get() + 1, tx, 1);
+            self.obs2.set(self.obs2.get() + 3, tx, 3);
+        }
+    };
+    var tx1 = Tx1{ .obs1 = my_observable1, .obs2 = my_observable2 };
+    try ob.transaction(allocator, &tx1, null, Tx1.run);
+
+    try expectEntries(&log, &.{
+        "update {\"changes\":[{\"key\":\"myObservable1\",\"change\":1},{\"key\":\"myObservable2\",\"change\":3}],\"myObservable1\":6,\"myObservable2\":12}",
+        "update -> 18",
+        "autorun {\"changes\":[{\"key\":\"sum\",\"change\":4}],\"sum\":18}",
+    });
+
+    const Tx2 = struct {
+        obs1: *ob.ObservableValue(i32, i32),
+        obs2: *ob.ObservableValue(i32, i32),
+        sum: @TypeOf(sum),
+        log: *Log,
+        fn run(self: *@This(), tx: ITransaction) !void {
+            self.obs1.set(self.obs1.get() + 1, tx, 1);
+            const s = self.sum.observable().get();
+            self.log.log("sum.get() {d}", .{s});
+            self.obs2.set(self.obs2.get() + 3, tx, 3);
+        }
+    };
+    var tx2 = Tx2{ .obs1 = my_observable1, .obs2 = my_observable2, .sum = sum, .log = &log };
+    try ob.transaction(allocator, &tx2, null, Tx2.run);
+
+    try expectEntries(&log, &.{
+        "update {\"changes\":[{\"key\":\"myObservable1\",\"change\":1}],\"myObservable1\":7,\"myObservable2\":12}",
+        "update -> 19",
+        "sum.get() 19",
+        "update {\"changes\":[{\"key\":\"myObservable2\",\"change\":3}],\"myObservable1\":7,\"myObservable2\":15}",
+        "update -> 22",
+        "autorun {\"changes\":[{\"key\":\"sum\",\"change\":1}],\"sum\":22}",
+    });
+
+    disp_store.dispose();
+
+    try expectEntries(&log, &.{"disposeFinal 22"});
+}
+
+test "observables regression: globalTransaction joins reentrant calls during finish" {
+    const allocator = std.testing.allocator;
+    const obs1 = try ob.observableValue(i32, void, allocator, "obs1", 0, null);
+    defer obs1.destroy();
+    const obs2 = try ob.observableValue(i32, void, allocator, "obs2", 0, null);
+    defer obs2.destroy();
+
+    const State = struct {
+        allocator: Allocator,
+        obs1: *ob.ObservableValue(i32, void),
+        obs2: *ob.ObservableValue(i32, void),
+        triggered_reentrant: bool = false,
+        obs2_runs: usize = 0,
+        fn onObs1(self: *@This(), reader: *ob.AutorunReader) !void {
+            const v = self.obs1.observable().read(reader);
+            if (v == 1 and !self.triggered_reentrant) {
+                self.triggered_reentrant = true;
+                try ob.globalTransaction(self.allocator, self, struct {
+                    fn inner(ctx: *@TypeOf(self.*), tx: ITransaction) !void {
+                        ctx.obs2.set(1, tx, null);
+                        ctx.obs2.set(2, tx, null);
+                    }
+                }.inner);
+            }
+        }
+        fn onObs2(self: *@This(), reader: *ob.AutorunReader) !void {
+            _ = self.obs2.observable().read(reader);
+            self.obs2_runs += 1;
+        }
+    };
+    var state = State{ .allocator = allocator, .obs1 = obs1, .obs2 = obs2 };
+    const ar1 = try ob.autorun(allocator, &state, State.onObs1, null);
+    defer ar1.destroy();
+    const ar2 = try ob.autorun(allocator, &state, State.onObs2, null);
+    defer ar2.destroy();
+
+    try ob.globalTransaction(allocator, &state, struct {
+        fn outer(ctx: *State, tx: ITransaction) !void {
+            ctx.obs1.set(1, tx, null);
+        }
+    }.outer);
+    try std.testing.expectEqual(@as(usize, 2), state.obs2_runs);
+    try std.testing.expectEqual(@as(i32, 2), obs2.get());
+}
+
+test "observables regression: strictEqualsValue for strings vs sameStorageValue disposal" {
+    const allocator = std.testing.allocator;
+    const Disposer = struct {
+        fn freeStr(_: ?*anyopaque, a: Allocator, val: []const u8) void {
+            a.free(val);
+        }
+    };
+    const s1 = try allocator.dupe(u8, "same");
+    const val = try ob.disposableObservableValue([]const u8, i32, allocator, "str", s1, Disposer.freeStr, null);
+    defer val.destroy();
+
+    var changes: usize = 0;
+    const Ctx = struct {
+        val: *ob.ObservableValue([]const u8, i32),
+        changes: *usize,
+        fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+            _ = self.val.observable().read(reader);
+            self.changes.* += 1;
+        }
+    };
+    var ctx = Ctx{ .val = val, .changes = &changes };
+    const ar = try ob.autorun(allocator, &ctx, Ctx.run, null);
+    defer ar.destroy();
+    try std.testing.expectEqual(@as(usize, 1), changes);
+
+    // Distinct buffer with equal content suppresses update when change == null.
+    const s2 = try allocator.dupe(u8, "same");
+    defer allocator.free(s2);
+    val.set(s2, null, null);
+    try std.testing.expectEqual(@as(usize, 1), changes);
+
+    // With explicit change reason, distinct equal buffer is adopted and old buffer is freed.
+    const s3 = try allocator.dupe(u8, "same");
+    val.set(s3, null, 42);
+    try std.testing.expectEqual(@as(usize, 2), changes);
+}
+
+test "observables regression: autorunDelta, autorunWithStore, PerKeyedAutorun.dispose, registerAutorunSelfDisposable" {
+    const allocator = std.testing.allocator;
+    const v = try ob.observableValue(i32, void, allocator, "v", 0, null);
+    defer v.destroy();
+
+    var delta_sum: i32 = 0;
+    const DeltaCtx = struct {
+        sum: *i32,
+        fn onDelta(self: *@This(), last: ?i32, new: i32) !void {
+            if (last) |l| self.sum.* += new - l;
+        }
+    };
+    var dctx = DeltaCtx{ .sum = &delta_sum };
+    const delta_ar = try ob.autorunDelta(i32, allocator, v.observable(), &dctx, DeltaCtx.onDelta);
+    defer delta_ar.destroy();
+
+    const StoreCtx = struct {
+        v: *ob.ObservableValue(i32, void),
+        runs: usize = 0,
+        fn run(self: *@This(), reader: *ob.AutorunReader, store: *lifecycle.DisposableStore) !void {
+            _ = self.v.observable().read(reader);
+            self.runs += 1;
+            const buf = try allocator.create(i32);
+            const H = struct {
+                fn free(ptr: *i32) void {
+                    allocator.destroy(ptr);
+                }
+            };
+            store.add(lifecycle.IDisposable.from(i32, buf, H.free));
+        }
+    };
+    var sctx = StoreCtx{ .v = v };
+    const stored = try ob.autorunWithStore(allocator, &sctx, StoreCtx.run);
+    defer stored.destroy();
+
+    v.set(1, null, null);
+    v.set(2, null, null);
+    v.set(3, null, null);
+    try std.testing.expectEqual(@as(i32, 3), delta_sum);
+    try std.testing.expectEqual(@as(usize, 4), sctx.runs);
+    stored.dispose();
+
+    // PerKeyedAutorun.dispose releases per-key stores before destroy().
+    const items = try ob.observableValue([]const i32, void, allocator, "items", &.{ 1, 2 }, null);
+    defer items.destroy();
+    var keyed_disposals: usize = 0;
+    const KeyedCtx = struct {
+        disposals: *usize,
+        fn key(_: *@This(), item: i32) i32 {
+            return item;
+        }
+        fn setup(self: *@This(), _: i32, _: ob.Observable(i32), store: *lifecycle.DisposableStore) !void {
+            store.add(lifecycle.IDisposable.from(usize, self.disposals, struct {
+                fn d(count: *usize) void {
+                    count.* += 1;
+                }
+            }.d));
+        }
+    };
+    var kctx = KeyedCtx{ .disposals = &keyed_disposals };
+    const keyed = try ob.autorunPerKeyedItem(i32, i32, allocator, items.observable(), &kctx, KeyedCtx.key, KeyedCtx.setup, null);
+    defer keyed.destroy();
+    keyed.dispose();
+    try std.testing.expectEqual(@as(usize, 2), keyed_disposals);
+
+    // registerAutorunSelfDisposable: sync first-run dispose and later-run dispose.
+    var disp_store = lifecycle.DisposableStore.init(allocator);
+    defer disp_store.deinit();
+    var sync_runs: usize = 0;
+    try ob.registerAutorunSelfDisposable(&disp_store, &sync_runs, struct {
+        fn run(runs: *usize, reader: *ob.AutorunReader) !void {
+            runs.* += 1;
+            reader.dispose();
+        }
+    }.run, null);
+    try std.testing.expectEqual(@as(usize, 1), sync_runs);
+    try std.testing.expectEqual(@as(usize, 0), disp_store.size());
+
+    const LaterCtx = struct {
+        v: *ob.ObservableValue(i32, void),
+        runs: usize = 0,
+        fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+            self.runs += 1;
+            if (self.v.observable().read(reader) >= 5) reader.dispose();
+        }
+    };
+    var lctx = LaterCtx{ .v = v };
+    try ob.registerAutorunSelfDisposable(&disp_store, &lctx, LaterCtx.run, null);
+    try std.testing.expectEqual(@as(usize, 1), disp_store.size());
+    v.set(5, null, null);
+    try std.testing.expectEqual(@as(usize, 2), lctx.runs);
+    try std.testing.expectEqual(@as(usize, 0), disp_store.size());
+}
+
+test "observables regression: cross-type batchEventsGlobally, getTransaction fallback, dispose_value, reportChanges" {
+    const allocator = std.testing.allocator;
+    var e1 = event.Emitter(i32).init(allocator);
+    defer e1.deinit();
+    var e2 = event.Emitter(bool).init(allocator);
+    defer e2.deinit();
+
+    const H = struct {
+        val1: i32 = 0,
+        val2: bool = false,
+        runs: usize = 0,
+        fn get1(self: *@This(), _: ?i32) !i32 {
+            return self.val1;
+        }
+        fn get2(self: *@This(), _: ?bool) !bool {
+            return self.val2;
+        }
+        fn getTx(_: ?*anyopaque) ?ITransaction {
+            return null;
+        }
+    };
+    var h = H{};
+    const o1 = try ob.observableFromEventOpts(i32, i32, allocator, .{ .get_transaction = H.getTx }, &e1, &h, H.get1, null);
+    defer o1.destroy();
+    const o2 = try ob.observableFromEvent(bool, bool, allocator, &e2, &h, H.get2, null);
+    defer o2.destroy();
+
+    const ArCtx = struct {
+        o1: ob.Observable(i32),
+        o2: ob.Observable(bool),
+        runs: *usize,
+        fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+            _ = self.o1.read(reader);
+            _ = self.o2.read(reader);
+            self.runs.* += 1;
+        }
+    };
+    var ar_ctx = ArCtx{ .o1 = o1.observable(), .o2 = o2.observable(), .runs = &h.runs };
+    const ar = try ob.autorun(allocator, &ar_ctx, ArCtx.run, null);
+    defer ar.destroy();
+    try std.testing.expectEqual(@as(usize, 1), h.runs);
+
+    const BatchCtx = struct {
+        h: *H,
+        e1: *event.Emitter(i32),
+        e2: *event.Emitter(bool),
+        fn run(ctx: *@This(), tx: ITransaction) !void {
+            try ob.batchEventsGlobally(tx, ctx, struct {
+                fn batch(b: *@TypeOf(ctx.*)) !void {
+                    b.h.val1 = 10;
+                    try b.e1.fire(10);
+                    b.h.val2 = true;
+                    try b.e2.fire(true);
+                }
+            }.batch);
+        }
+    };
+    var batch_ctx = BatchCtx{ .h = &h, .e1 = &e1, .e2 = &e2 };
+    try ob.transaction(allocator, &batch_ctx, null, BatchCtx.run);
+    try std.testing.expectEqual(@as(usize, 2), h.runs);
+
+    // Verify dispose_value frees unchanged new_value and replaced old_value without leaking.
+    var str_emitter = event.Emitter([]const u8).init(allocator);
+    defer str_emitter.deinit();
+    const StrH = struct {
+        allocator: Allocator,
+        text: []const u8 = "a",
+        fn get(self: *@This(), _: ?[]const u8) ![]const u8 {
+            return self.allocator.dupe(u8, self.text);
+        }
+        fn free(_: ?*anyopaque, a: Allocator, v: []const u8) void {
+            a.free(v);
+        }
+    };
+    var sh = StrH{ .allocator = allocator };
+    const so = try ob.observableFromEventOpts([]const u8, []const u8, allocator, .{
+        .dispose_value = StrH.free,
+    }, &str_emitter, &sh, StrH.get, null);
+    defer so.destroy();
+    const keep_s = try ob.keepObserved([]const u8, allocator, so.observable());
+    defer keep_s.destroy();
+    so.observable().reportChanges();
+    try std.testing.expectEqualStrings("a", so.observable().get());
+    try str_emitter.fire("a"); // unchanged: new_value must be disposed
+    sh.text = "b";
+    try str_emitter.fire("b"); // changed: old_value must be disposed
+    try std.testing.expectEqualStrings("b", so.observable().get());
+}
+
+test "observables regression: changeTracker records null changes and rejects reserved changes key" {
+    const allocator = std.testing.allocator;
+    const v = try ob.observableValue(i32, i32, allocator, "v", 0, null);
+    defer v.destroy();
+
+    const Entries = struct { v: ob.Observable(i32) };
+    const tracker = try ob.recordChanges(Entries, i32, allocator, .{ .v = v.observable() });
+    defer tracker.destroy();
+
+    var recorded: usize = 0;
+    const Ctx = struct {
+        recorded: *usize,
+        fn run(self: *@This(), _: *ob.AutorunReader, summary_ptr: **ob.RecordChangesSummary(Entries, i32)) !void {
+            self.recorded.* = summary_ptr.*.changes.items.len;
+        }
+    };
+    var ctx = Ctx{ .recorded = &recorded };
+    const ar = try ob.autorunHandleChanges(*ob.RecordChangesSummary(Entries, i32), allocator, .{}, tracker.handle(), &ctx, Ctx.run);
+    defer ar.destroy();
+
+    v.set(1, null, null);
+    try std.testing.expectEqual(@as(usize, 1), recorded);
+
+    const BadEntries = struct { changes: ob.Observable(i32) };
+    const bad = try ob.recordChanges(BadEntries, i32, allocator, .{ .changes = v.observable() });
+    defer bad.destroy();
+    var mutable_summary = bad.handle().createChangeSummary(null);
+    defer bad.handle().destroyChangeSummary(&mutable_summary);
+    var dummy_reader_ctx: u8 = 0;
+    const dummy_reader = ob.IReader{
+        .context = &dummy_reader_ctx,
+        .vtable = &.{ .read_observable = struct {
+            fn read(_: *anyopaque, _: ErasedObservable, _: *anyopaque) void {}
+        }.read },
+    };
+    try std.testing.expectError(error.BugIndicatingError, bad.handle().beforeUpdate(&dummy_reader, &mutable_summary));
+}
+
+test "observables regression: ObservableMap and ObservableSet preserve insertion order and notify" {
+    const allocator = std.testing.allocator;
+    const map = try ob.ObservableMap([]const u8, []const u8).init(allocator);
+    defer map.destroy();
+    const set = try ob.ObservableSet(i32).init(allocator);
+    defer set.destroy();
+
+    var notifications: usize = 0;
+    const Ctx = struct {
+        map: *ob.ObservableMap([]const u8, []const u8),
+        set: *ob.ObservableSet(i32),
+        notifications: *usize,
+        fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+            _ = self.map.observable().read(reader);
+            _ = self.set.observable().read(reader);
+            self.notifications.* += 1;
+        }
+    };
+    var ctx = Ctx{ .map = map, .set = set, .notifications = &notifications };
+    const ar = try ob.autorun(allocator, &ctx, Ctx.run, null);
+    defer ar.destroy();
+    try std.testing.expectEqual(@as(usize, 1), notifications);
+
+    try map.set("b", "1", null);
+    try map.set("a", "2", null);
+    try map.set("c", "3", null);
+    const same_val = try allocator.dupe(u8, "2");
+    defer allocator.free(same_val);
+    try map.set("a", same_val, null); // suppressed by strictEqualsValue
+    try std.testing.expectEqual(@as(usize, 4), notifications);
+    try std.testing.expect(map.delete("a", null));
+    try std.testing.expectEqualStrings("b", map.keys()[0]);
+    try std.testing.expectEqualStrings("c", map.keys()[1]);
+
+    try set.add(30, null);
+    try set.add(10, null);
+    try set.add(20, null);
+    try set.add(10, null); // suppressed
+    try std.testing.expectEqualSlices(i32, &.{ 30, 10, 20 }, set.keys());
+}
+
+test "observables regression: ObservableLazyPromise, ObservableResolvedPromise, ObservablePromise.getResolvedValue" {
+    const allocator = std.testing.allocator;
+    var queue: windowDispatch.Queue = .{ .io = std.testing.io };
+
+    const shared = try promise.Promise(i32).init(allocator, std.testing.io, .{});
+    const op = try ob.ObservablePromise(i32).init(allocator, std.testing.io, &queue, shared);
+    defer op.destroy();
+    // Pending resolvedValue returns null without panicking.
+    try std.testing.expectEqual(@as(?i32, null), op.getResolvedValue().get());
+
+    const LazyCtx = struct {
+        fail: bool,
+        fn compute(self: *@This()) !i32 {
+            if (self.fail) return error.Boom;
+            return 99;
+        }
+    };
+    var lazy_ctx = LazyCtx{ .fail = false };
+    const lazy_p = try ob.ObservableLazyPromise(i32).init(allocator, std.testing.io, &queue, &lazy_ctx, LazyCtx.compute);
+    defer lazy_p.destroy();
+    try std.testing.expectEqual(@as(?ob.PromiseResult(i32), null), lazy_p.getCachedResult().get());
+    _ = try lazy_p.getPromise();
+    // Ensure background task settles and queue delivers.
+    while (lazy_p.getCachedResult().get() == null) {
+        _ = queue.dispatch(0);
+    }
+    try std.testing.expectEqual(@as(i32, 99), lazy_p.getCachedResult().get().?.fulfilled);
+
+    // ObservableResolvedPromise handles rejection and resets is_resolving.
+    var err_log = Log.init(allocator);
+    defer err_log.deinit();
+    deps.setUnexpectedErrorHandler(testUnexpectedErrorHandler);
+    defer deps.setUnexpectedErrorHandler(null);
+    g_unexpected_error_log = &err_log;
+    defer g_unexpected_error_log = null;
+
+    const rej_shared = try promise.Promise(i32).init(allocator, std.testing.io, .{});
+    const rej_op = try ob.ObservablePromise(i32).init(allocator, std.testing.io, &queue, rej_shared);
+    defer rej_op.destroy();
+    const src = try ob.observableValue(*ob.ObservablePromise(i32), void, allocator, "src", rej_op, null);
+    defer src.destroy();
+    var disp_store = lifecycle.DisposableStore.init(allocator);
+    defer disp_store.deinit();
+    const resolved = try ob.ObservableResolvedPromise(i32).init(allocator, src.observable(), 7, &disp_store);
+    try std.testing.expect(resolved.getIsResolving().get());
+    _ = rej_shared.reject(error.Boom);
+    _ = queue.dispatch(0);
+    try std.testing.expect(!resolved.getIsResolving().get());
+    try std.testing.expectEqual(@as(i32, 7), resolved.getLastResolved().get());
+    try expectEntries(&err_log, &.{"error: Boom"});
+}
+
+test "observables regression: derivedWithCancellationToken and waitForState already-matched + cancelled" {
+    const allocator = std.testing.allocator;
+    const dep = try ob.observableValue(i32, void, allocator, "dep", 1, null);
+    defer dep.destroy();
+
+    const CancelCtx = struct {
+        dep: ob.Observable(i32),
+        tokens: std.array_list.Managed(cancellation.CancellationToken),
+        fn compute(self: *@This(), reader: *ob.IReader, token: cancellation.CancellationToken) !i32 {
+            try self.tokens.append(token);
+            return self.dep.read(reader) * 10;
+        }
+    };
+    var cctx = CancelCtx{
+        .dep = dep.observable(),
+        .tokens = std.array_list.Managed(cancellation.CancellationToken).init(allocator),
+    };
+    defer cctx.tokens.deinit();
+    const d = try ob.derivedWithCancellationToken(i32, allocator, &cctx, CancelCtx.compute, null);
+    defer d.destroy();
+    const keep = try ob.keepObserved(i32, allocator, d.observable());
+    defer keep.destroy();
+
+    try std.testing.expectEqual(@as(i32, 10), d.get());
+    try std.testing.expect(!cctx.tokens.items[0].isCancellationRequested());
+    dep.set(2, null, null);
+    try std.testing.expectEqual(@as(i32, 20), d.get());
+    try std.testing.expect(cctx.tokens.items[0].isCancellationRequested());
+    try std.testing.expect(!cctx.tokens.items[1].isCancellationRequested());
+
+    // waitForState: already-matched predicate wins over already-cancelled token.
+    var cts = try cancellation.CancellationTokenSource.init(allocator);
+    defer cts.deinit();
+    cts.cancel();
+    const waiter = try ob.waitForStateCancelable(
+        i32,
+        allocator,
+        std.testing.io,
+        dep.observable(),
+        {},
+        struct {
+            fn pred(_: void, val: i32) bool {
+                return val == 2;
+            }
+        }.pred,
+        {},
+        struct {
+            fn isErr(_: void, _: i32) bool {
+                return false;
+            }
+        }.isErr,
+        try cts.token(),
+    );
+    defer waiter.destroy();
+    try std.testing.expect(waiter.isSettled());
+    try std.testing.expect(!waiter.isRejected());
+}
+
+test "observables regression: debounced delay=0, debouncedObservable2, KeepAlive null ctx, mapObservableArrayCached strings & unobserved" {
+    const allocator = std.testing.allocator;
+    var now_ms: i64 = 0;
+    const ClockFn = struct {
+        fn now(ctx: ?*anyopaque) i64 {
+            const ptr: *i64 = @ptrCast(@alignCast(ctx.?));
+            return ptr.*;
+        }
+    };
+    const clock = ob.Clock{ .context = &now_ms, .now_fn = ClockFn.now };
+    const src = try ob.observableValue(i32, void, allocator, "src", 0, null);
+    defer src.destroy();
+
+    const DelayCtx = struct {
+        fn delay(_: ?*anyopaque, _: ?i32, new_val: i32) u64 {
+            return if (new_val == 99) 0 else 100;
+        }
+    };
+    const deb = try ob.DebouncedObservable(i32).init(allocator, std.testing.io, src.observable(), 100, null, DelayCtx.delay, clock, null);
+    defer deb.destroy();
+    const keep_deb = try ob.keepObserved(i32, allocator, deb.observable());
+    defer keep_deb.destroy();
+
+    src.set(1, null, null);
+    try std.testing.expect(deb.hasPending());
+    src.set(99, null, null); // delay == 0 must cancel pending timer
+    try std.testing.expect(!deb.hasPending());
+    try std.testing.expectEqual(@as(i32, 99), deb.observable().get());
+    now_ms = 200;
+    try std.testing.expect(!deb.tick(now_ms));
+
+    // debouncedObservable2 debounces initial value and resets on last observer removed.
+    const deb2 = try ob.debouncedObservable2(i32, allocator, std.testing.io, src.observable(), 50, clock, null);
+    defer deb2.destroy();
+    const keep_deb2 = try ob.keepObserved(?i32, allocator, deb2.observable());
+    try std.testing.expectEqual(@as(?i32, null), deb2.observable().get());
+    now_ms = 250;
+    try std.testing.expect(deb2.tick(now_ms));
+    try std.testing.expectEqual(@as(?i32, 99), deb2.observable().get());
+    keep_deb2.destroy();
+    const keep_deb2_again = try ob.keepObserved(?i32, allocator, deb2.observable());
+    defer keep_deb2_again.destroy();
+    try std.testing.expectEqual(@as(?i32, null), deb2.observable().get());
+
+    // KeepAliveObserver with null handle_value_context.
+    const keep_null = try ob.recomputeInitiallyAndOnChange(i32, allocator, src.observable(), struct {
+        fn onVal(_: *anyopaque, _: i32) void {}
+    }.onVal, null);
+    defer keep_null.destroy();
+
+    // mapObservableArrayCached with []const u8 keys and unobserved get().
+    const arr = try ob.observableValue([]const []const u8, void, allocator, "arr", &.{ "a", "b" }, null);
+    defer arr.destroy();
+    const mapped = try ob.mapObservableArrayCached(
+        []const u8,
+        usize,
+        []const u8,
+        allocator,
+        null,
+        arr.observable(),
+        {},
+        struct {
+            fn map(_: void, item: []const u8, _: *lifecycle.DisposableStore) !usize {
+                return item.len;
+            }
+        }.map,
+        {},
+        struct {
+            fn key(_: void, item: []const u8) []const u8 {
+                return item;
+            }
+        }.key,
+        null,
+    );
+    defer mapped.destroy();
+    try std.testing.expectEqual(@as(usize, 2), mapped.get().len);
+    try std.testing.expectEqual(@as(usize, 2), mapped.get().len);
+}
+
+test "observables regression: ValueWithChangeEventFromObservable Derived coalescing & TotalTrueTime.fireWhenTimeIncreasedBy" {
+    const allocator = std.testing.allocator;
+    const valueWithChangeEvent = @import("../../../common/observableInternal/utils/valueWithChangeEvent.zig");
+    const experimentalTime = @import("../../../common/observableInternal/experimental/time.zig");
+
+    const v1 = try ob.observableValue(i32, void, allocator, "v1", 1, null);
+    defer v1.destroy();
+    const v2 = try ob.observableValue(i32, void, allocator, "v2", 2, null);
+    defer v2.destroy();
+
+    const SumCtx = struct {
+        v1: ob.Observable(i32),
+        v2: ob.Observable(i32),
+        fn compute(self: *@This(), reader: *ob.DerivedReader(void)) !i32 {
+            return self.v1.read(reader) + self.v2.read(reader);
+        }
+    };
+    var sctx = SumCtx{ .v1 = v1.observable(), .v2 = v2.observable() };
+    const sum_derived = try ob.derived(i32, allocator, &sctx, SumCtx.compute, null);
+    defer sum_derived.destroy();
+
+    const vwce = try valueWithChangeEvent.ValueWithChangeEventFromObservable(i32).init(allocator, sum_derived.observable());
+    defer vwce.destroy();
+    const lazy_obs = try valueWithChangeEvent.observableFromValueWithChangeEvent(i32, allocator, null, vwce.interface());
+    defer lazy_obs.destroy();
+
+    var fire_count: usize = 0;
+    const sub = try vwce.onDidChange(&fire_count, struct {
+        fn changed(c: *usize) !void {
+            c.* += 1;
+        }
+    }.changed);
+    defer sub.dispose();
+
+    const TxCtx = struct {
+        v1: *ob.ObservableValue(i32, void),
+        v2: *ob.ObservableValue(i32, void),
+        fn run(self: *@This(), tx: ITransaction) !void {
+            self.v1.set(10, tx, null);
+            self.v2.set(20, tx, null);
+        }
+    };
+    var tx_ctx = TxCtx{ .v1 = v1, .v2 = v2 };
+    try ob.transaction(allocator, &tx_ctx, null, TxCtx.run);
+    try std.testing.expectEqual(@as(usize, 1), fire_count);
+    try std.testing.expectEqual(@as(i32, 30), lazy_obs.get());
+
+    // TotalTrueTime.fireWhenTimeIncreasedBy across toggles.
+    var now_ms: i64 = 0;
+    const ClockFn = struct {
+        fn now(ctx: ?*anyopaque) i64 {
+            const ptr: *i64 = @ptrCast(@alignCast(ctx.?));
+            return ptr.*;
+        }
+    };
+    const flag = try ob.observableValue(bool, void, allocator, "flag", false, null);
+    defer flag.destroy();
+    const ttt = try experimentalTime.TotalTrueTime.init(allocator, std.testing.io, flag.observable(), .{
+        .context = &now_ms,
+        .now_fn = ClockFn.now,
+    });
+    defer ttt.destroy();
+    var fired_time: usize = 0;
+    const fwt = try ttt.fireWhenTimeIncreasedBy(100, &fired_time, struct {
+        fn cb(c: *usize) void {
+            c.* += 1;
+        }
+    }.cb);
+    defer fwt.destroy();
+
+    now_ms = 10;
+    flag.set(true, null, null);
+    now_ms = 50; // 40ms accumulated
+    flag.set(false, null, null);
+    try std.testing.expectEqual(@as(usize, 0), fired_time);
+    now_ms = 200;
+    flag.set(true, null, null);
+    now_ms = 260; // +60ms = 100ms total
+    try std.testing.expect(fwt.tick(now_ms));
+    try std.testing.expectEqual(@as(usize, 1), fired_time);
+}

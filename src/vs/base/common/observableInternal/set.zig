@@ -1,13 +1,15 @@
 // Port of `src/vs/base/common/observableInternal/set.ts`.
 //
-// Adaptation: `std.AutoHashMapUnmanaged(T, void)` supplies the set; `T` must be
-// compatible with the standard auto hash context. The observable value is a
-// pointer to the set object.
+// Adaptation: `deps.OrderedKeySet` (`std.StringArrayHashMapUnmanaged(void)` for
+// byte slices and `std.AutoArrayHashMapUnmanaged(T, void)` for integers, enums,
+// and pointers) supplies the set and preserves JavaScript `Set` insertion-order
+// iteration. The observable value is a pointer to the set object.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("base.zig");
 const observableValueModule = @import("observables/observableValue.zig");
 const deps = @import("commonFacade/deps.zig");
+const DebugLocation = @import("debugLocation.zig").DebugLocation;
 
 const Observable = base.Observable;
 const ITransaction = base.ITransaction;
@@ -16,7 +18,19 @@ const ObservableValue = observableValueModule.ObservableValue;
 pub fn ObservableSet(comptime T: type) type {
     return struct {
         const Self = @This();
-        const Set = deps.KeySet(T);
+        const Set = deps.OrderedKeySet(T);
+
+        pub const KeyIterator = struct {
+            items: []const T,
+            index: usize = 0,
+
+            pub fn next(it: *@This()) ?*const T {
+                if (it.index >= it.items.len) return null;
+                const ptr = &it.items[it.index];
+                it.index += 1;
+                return ptr;
+            }
+        };
 
         allocator: Allocator,
         data: Set = .{},
@@ -24,6 +38,10 @@ pub fn ObservableSet(comptime T: type) type {
         destroyed: bool = false,
 
         pub fn init(allocator: Allocator) !*Self {
+            return initAt(allocator, null);
+        }
+
+        pub fn initAt(allocator: Allocator, location: ?DebugLocation) !*Self {
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
             self.* = .{
@@ -35,7 +53,7 @@ pub fn ObservableSet(comptime T: type) type {
                 .init(null, "ObservableSet", null),
                 self,
                 deps.alwaysFalse(*Self),
-                null,
+                location,
             );
             return self;
         }
@@ -69,7 +87,7 @@ pub fn ObservableSet(comptime T: type) type {
         }
 
         pub fn delete(self: *Self, value: T, tx: ?ITransaction) bool {
-            const removed = self.data.remove(value);
+            const removed = self.data.orderedRemove(value);
             if (removed) self.observable_value.set(self, tx, null);
             return removed;
         }
@@ -80,8 +98,12 @@ pub fn ObservableSet(comptime T: type) type {
             self.observable_value.set(self, tx, null);
         }
 
-        pub fn keyIterator(self: *Self) Set.KeyIterator {
-            return self.data.keyIterator();
+        pub fn keys(self: *const Self) []const T {
+            return self.data.keys();
+        }
+
+        pub fn keyIterator(self: *const Self) KeyIterator {
+            return .{ .items = self.data.keys() };
         }
     };
 }

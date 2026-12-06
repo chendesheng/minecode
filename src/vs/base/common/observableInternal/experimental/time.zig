@@ -35,6 +35,7 @@ pub const TotalTrueTime = struct {
         clock: utils.Clock,
     ) !*TotalTrueTime {
         const self = try allocator.create(TotalTrueTime);
+        errdefer allocator.destroy(self);
         const Watch = struct {
             fn run(run_self: *TotalTrueTime, reader: *autorunModule.AutorunReader) anyerror!void {
                 const is_true = reader.read(bool, run_self.value);
@@ -64,11 +65,163 @@ pub const TotalTrueTime = struct {
         return self.total_time;
     }
 
+    pub fn dispose(self: *TotalTrueTime) void {
+        self.watcher.dispose();
+    }
+
     pub fn destroy(self: *TotalTrueTime) void {
         if (self.destroyed) return;
         self.destroyed = true;
         self.watcher.destroy();
         self.allocator.destroy(self);
+    }
+
+    pub const FireWhenTimeIncreasedBy = struct {
+        allocator: Allocator,
+        io: std.Io,
+        value: Observable(bool),
+        clock: utils.Clock,
+        delta_ms: i64,
+        accumulated_ms: i64 = 0,
+        start_time: ?i64 = null,
+        timer: deadlineTimer.DeadlineTimer = .{},
+        watcher: ?*autorunModule.AutorunObserver(void) = null,
+        callback_ctx: ?*anyopaque,
+        callback_fn: *const fn (context: ?*anyopaque) void,
+        fired: bool = false,
+        disposed: bool = false,
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            io: std.Io,
+            value: Observable(bool),
+            clock: utils.Clock,
+            delta_ms: i64,
+            callback_ctx: anytype,
+            comptime callback: fn (@TypeOf(callback_ctx)) void,
+        ) !*FireWhenTimeIncreasedBy {
+            const Context = @TypeOf(callback_ctx);
+            const self = try allocator.create(FireWhenTimeIncreasedBy);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .io = io,
+                .value = value,
+                .clock = clock,
+                .delta_ms = delta_ms,
+                .callback_ctx = switch (@typeInfo(Context)) {
+                    .void => null,
+                    else => @ptrCast(@alignCast(@constCast(callback_ctx))),
+                },
+                .callback_fn = struct {
+                    fn call(raw: ?*anyopaque) void {
+                        switch (@typeInfo(Context)) {
+                            .void => callback({}),
+                            else => {
+                                const typed: Context = @ptrCast(@alignCast(raw.?));
+                                callback(typed);
+                            },
+                        }
+                    }
+                }.call,
+            };
+            const Cleanup = struct {
+                fn disposeRun(raw: *anyopaque) void {
+                    const run_self: *FireWhenTimeIncreasedBy = @ptrCast(@alignCast(raw));
+                    run_self.timer.cancel();
+                    if (run_self.start_time) |start| {
+                        run_self.accumulated_ms += run_self.clock.now(run_self.io) - start;
+                        run_self.start_time = null;
+                    }
+                }
+            };
+            const Watch = struct {
+                fn run(run_self: *FireWhenTimeIncreasedBy, reader: *autorunModule.AutorunReader) anyerror!void {
+                    if (run_self.disposed) return;
+                    const is_true = reader.read(bool, run_self.value);
+                    if (is_true) {
+                        const remaining = run_self.delta_ms - run_self.accumulated_ms;
+                        if (remaining <= 0) {
+                            run_self.fired = true;
+                            run_self.callback_fn(run_self.callback_ctx);
+                            run_self.dispose();
+                            return;
+                        }
+                        run_self.start_time = run_self.clock.now(run_self.io);
+                        run_self.timer.scheduleAt(
+                            run_self.start_time.? + remaining,
+                            onTimeout,
+                            run_self,
+                        );
+                        reader.store().add(.{
+                            .context = run_self,
+                            .disposeFn = Cleanup.disposeRun,
+                        });
+                    }
+                }
+            };
+            self.watcher = try autorunModule.autorun(allocator, self, Watch.run, null);
+            if (self.disposed) self.watcher.?.dispose();
+            return self;
+        }
+
+        fn onTimeout(context: *anyopaque) void {
+            const self: *FireWhenTimeIncreasedBy = @ptrCast(@alignCast(context));
+            if (self.disposed) return;
+            if (self.start_time) |start| {
+                self.accumulated_ms += self.clock.now(self.io) - start;
+                self.start_time = null;
+            }
+            self.fired = true;
+            self.callback_fn(self.callback_ctx);
+            self.dispose();
+        }
+
+        pub fn attachWindow(self: *FireWhenTimeIncreasedBy, queue: *dispatch.Queue) void {
+            self.timer.attachWindow(queue);
+        }
+
+        pub fn tick(self: *FireWhenTimeIncreasedBy, now_ms: i64) bool {
+            return self.timer.tick(now_ms);
+        }
+
+        pub fn dispose(self: *FireWhenTimeIncreasedBy) void {
+            if (self.disposed) return;
+            self.disposed = true;
+            self.timer.cancel();
+            if (self.watcher) |w| w.dispose();
+        }
+
+        pub fn destroy(self: *FireWhenTimeIncreasedBy) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.dispose();
+            if (self.watcher) |w| {
+                w.destroy();
+                self.watcher = null;
+            }
+            self.allocator.destroy(self);
+        }
+    };
+
+    /// Runs `callback` once the total time the observable has been `true`
+    /// increases by `delta_ms`.
+    pub fn fireWhenTimeIncreasedBy(
+        self: *TotalTrueTime,
+        delta_ms: i64,
+        context: anytype,
+        comptime callback: fn (@TypeOf(context)) void,
+    ) !*FireWhenTimeIncreasedBy {
+        return FireWhenTimeIncreasedBy.init(
+            self.allocator,
+            self.io,
+            self.value,
+            self.clock,
+            delta_ms,
+            context,
+            callback,
+        );
     }
 };
 

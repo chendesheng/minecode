@@ -97,7 +97,7 @@ pub fn RecordChangesSummary(comptime Entries: type, comptime TChange: type) type
     return struct {
         pub const Change = struct {
             key: []const u8,
-            change: TChange,
+            change: if (TChange == void) void else ?TChange,
         };
         allocator: Allocator,
         arena: std.heap.ArenaAllocator,
@@ -176,8 +176,9 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
                 if (change_context.didChange(entry.erased)) {
                     if (comptime TChange == void) {
                         try summary.changes.append(.{ .key = name, .change = {} });
-                    } else if (change_context.changeAs(TChange)) |change| {
-                        try summary.changes.append(.{ .key = name, .change = change.* });
+                    } else {
+                        const change_val: ?TChange = if (change_context.changeAs(TChange)) |change| change.* else null;
+                        try summary.changes.append(.{ .key = name, .change = change_val });
                     }
                 }
             }
@@ -192,6 +193,7 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
             summary.values.clearRetainingCapacity();
             const info = @typeInfo(Entries).@"struct";
             inline for (info.field_names, info.field_types) |name, FieldType| {
+                if (comptime std.mem.eql(u8, name, "changes")) return error.BugIndicatingError;
                 const entry = @field(self.entries, name);
                 const ValueType = @field(FieldType, "ValueType");
                 const pointer = try summary.arena.allocator().create(ValueType);
@@ -362,8 +364,9 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
                 if (change_context.didChange(entry.erased)) {
                     if (comptime TChange == void) {
                         try summary.changes.append(.{ .key = name, .change = {} });
-                    } else if (change_context.changeAs(TChange)) |change| {
-                        try summary.changes.append(.{ .key = name, .change = change.* });
+                    } else {
+                        const change_val: ?TChange = if (change_context.changeAs(TChange)) |change| change.* else null;
+                        try summary.changes.append(.{ .key = name, .change = change_val });
                     }
                 }
             }
@@ -378,6 +381,7 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
             summary.values.clearRetainingCapacity();
             const info = @typeInfo(Entries).@"struct";
             inline for (info.field_names, info.field_types) |name, FieldType| {
+                if (comptime std.mem.eql(u8, name, "changes")) return error.BugIndicatingError;
                 const entry = @field(entries.*, name);
                 const ValueType = @field(FieldType, "ValueType");
                 const pointer = try summary.arena.allocator().create(ValueType);

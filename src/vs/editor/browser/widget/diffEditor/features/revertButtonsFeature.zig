@@ -13,7 +13,7 @@ const Range = @import("../../../../common/core/range.zig").Range;
 const Selection = @import("../../../../common/core/selection.zig").Selection;
 const SelectionEvent = @import("../../../../common/cursorEvents.zig").ICursorSelectionChangedEvent;
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
-const ObservableCodeEditor = @import("../../codeEditor/observableCodeEditor.zig").ObservableCodeEditor;
+const ObservableCodeEditor = @import("../../../observableCodeEditor.zig").ObservableCodeEditor;
 const runOnChangeModule = @import("../../../../../base/common/observableInternal/utils/runOnChange.zig");
 
 pub const RevertChange = union(enum) {

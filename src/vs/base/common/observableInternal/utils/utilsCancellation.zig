@@ -45,7 +45,6 @@ pub fn WaitForState(comptime T: type) type {
         rejected: bool = false,
         failed_value: T = undefined,
         has_failed_value: bool = false,
-        resolve_during_init: bool = false,
         disposed: bool = false,
         destroyed: bool = false,
 
@@ -94,15 +93,6 @@ pub fn WaitForState(comptime T: type) type {
                 }.call,
             };
 
-            if (token) |cancellation_token| {
-                if (cancellation_token.isCancellationRequested()) {
-                    self.settled = true;
-                    self.rejected = true;
-                    _ = promise_instance.reject(error.CancellationError);
-                    return self;
-                }
-            }
-
             const Runner = struct {
                 fn run(run_self: *Self, reader: *AutorunReader) anyerror!void {
                     if (run_self.settled) return;
@@ -119,27 +109,29 @@ pub fn WaitForState(comptime T: type) type {
             };
             self.autorun_observer = try autorun.autorun(allocator, self, Runner.run, null);
             if (self.settled) {
-                self.resolve_during_init = true;
                 self.autorun_observer.?.dispose();
+                return self;
             }
 
-            if (!self.settled) {
-                if (token) |cancellation_token| {
-                    const Listener = struct {
-                        fn onCancel(run_self: *Self) void {
-                            run_self.cancel();
-                        }
-                    };
-                    self.cancellation_subscription = cancellation_token.onCancellationRequested(
-                        cancellation.CancellationListener.from(Self, self, Listener.onCancel),
-                    ) catch |err| blk: {
-                        deps.onUnexpectedError(err, "waitForState cancellation subscription");
-                        break :blk IDisposable.none;
-                    };
-                    if (self.settled) {
-                        self.cancellation_subscription.dispose();
-                        self.cancellation_subscription = .none;
+            if (token) |cancellation_token| {
+                if (cancellation_token.isCancellationRequested()) {
+                    self.cancel();
+                    return self;
+                }
+                const Listener = struct {
+                    fn onCancel(run_self: *Self) void {
+                        run_self.cancel();
                     }
+                };
+                self.cancellation_subscription = cancellation_token.onCancellationRequested(
+                    cancellation.CancellationListener.from(Self, self, Listener.onCancel),
+                ) catch |err| blk: {
+                    deps.onUnexpectedError(err, "waitForState cancellation subscription");
+                    break :blk IDisposable.none;
+                };
+                if (self.settled) {
+                    self.cancellation_subscription.dispose();
+                    self.cancellation_subscription = .none;
                 }
             }
 
@@ -267,37 +259,44 @@ pub fn derivedWithCancellationToken(
     comptime T: type,
     allocator: Allocator,
     context: anytype,
-    comptime compute_fn: fn (@TypeOf(context), *IReader, *CancellationToken) anyerror!T,
+    comptime compute_fn: fn (@TypeOf(context), *IReader, CancellationToken) anyerror!T,
     location: ?@import("../debugLocation.zig").DebugLocation,
 ) !*derived.Derived(T, void, void) {
     const State = struct {
         allocator: Allocator,
         context: @TypeOf(context),
-        compute_fn: *const fn (@TypeOf(context), *IReader, *CancellationToken) anyerror!T,
+        compute_fn: *const fn (@TypeOf(context), *IReader, CancellationToken) anyerror!T,
         source: ?*CancellationTokenSource = null,
     };
     const state = try allocator.create(State);
-    errdefer allocator.destroy(state);
     state.* = .{ .allocator = allocator, .context = context, .compute_fn = compute_fn };
 
     const Compute = struct {
         fn compute(run_state: *State, reader: *derived.DerivedReader(void)) !T {
             if (run_state.source) |source| {
                 source.dispose(true);
+                source.deinit();
+                run_state.allocator.destroy(source);
                 run_state.source = null;
             }
             const source = try run_state.allocator.create(CancellationTokenSource);
-            errdefer run_state.allocator.destroy(source);
+            var source_created = false;
+            errdefer {
+                if (source_created) source.deinit();
+                run_state.allocator.destroy(source);
+            }
             source.* = try CancellationTokenSource.init(run_state.allocator);
+            source_created = true;
             const token = try source.token();
             run_state.source = source;
-            return run_state.compute_fn(run_state.context, &reader.reader, &token);
+            return run_state.compute_fn(run_state.context, &reader.reader, token);
         }
     };
     const LastObserverRemoved = struct {
         fn disposeSource(run_state: *State) void {
             if (run_state.source) |source| {
                 source.dispose(false);
+                source.deinit();
                 run_state.allocator.destroy(source);
                 run_state.source = null;
             }

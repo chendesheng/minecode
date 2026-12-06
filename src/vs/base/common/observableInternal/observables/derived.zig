@@ -166,10 +166,11 @@ pub fn derivedDisposable(
     };
     const Compute = struct {
         fn compute(run_state: *State, reader: *DerivedReader(void)) !T {
-            const value = try run_state.compute_fn(run_state.context, reader);
             if (run_state.pending) |old_value| {
+                run_state.pending = null;
                 run_state.dispose_fn(null, run_state.allocator, old_value);
             }
+            const value = try run_state.compute_fn(run_state.context, reader);
             run_state.pending = value;
             return value;
         }

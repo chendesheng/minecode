@@ -1,15 +1,17 @@
 // Port of `src/vs/base/common/observableInternal/map.ts`.
 //
 // Adaptation: Zig maps need a hash context. The port uses
-// `std.AutoHashMapUnmanaged`, so `K` must be a type supported by the standard
-// auto hash context (integers, enums, floats, strings and pointers). The
-// observable value is a pointer to the map itself, preserving the upstream
-// "read the map, then query it" pattern.
+// `deps.OrderedKeyMap` (`std.StringArrayHashMapUnmanaged` for byte slices and
+// `std.AutoArrayHashMapUnmanaged` for integers, enums, and pointers) to
+// preserve JavaScript `Map` insertion-order iteration. The observable value is
+// a pointer to the map itself, preserving the upstream "read the map, then
+// query it" pattern.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("base.zig");
 const observableValueModule = @import("observables/observableValue.zig");
 const deps = @import("commonFacade/deps.zig");
+const DebugLocation = @import("debugLocation.zig").DebugLocation;
 
 const Observable = base.Observable;
 const ITransaction = base.ITransaction;
@@ -18,7 +20,24 @@ const ObservableValue = observableValueModule.ObservableValue;
 pub fn ObservableMap(comptime K: type, comptime V: type) type {
     return struct {
         const Self = @This();
-        const Map = deps.KeyMap(K, V);
+        const Map = deps.OrderedKeyMap(K, V);
+
+        pub fn SliceIterator(comptime Elem: type) type {
+            return struct {
+                items: []const Elem,
+                index: usize = 0,
+
+                pub fn next(it: *@This()) ?*const Elem {
+                    if (it.index >= it.items.len) return null;
+                    const ptr = &it.items[it.index];
+                    it.index += 1;
+                    return ptr;
+                }
+            };
+        }
+
+        pub const KeyIterator = SliceIterator(K);
+        pub const ValueIterator = SliceIterator(V);
 
         allocator: Allocator,
         data: Map = .{},
@@ -26,6 +45,10 @@ pub fn ObservableMap(comptime K: type, comptime V: type) type {
         destroyed: bool = false,
 
         pub fn init(allocator: Allocator) !*Self {
+            return initAt(allocator, null);
+        }
+
+        pub fn initAt(allocator: Allocator, location: ?DebugLocation) !*Self {
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
             self.* = .{
@@ -37,7 +60,7 @@ pub fn ObservableMap(comptime K: type, comptime V: type) type {
                 .init(null, "ObservableMap", null),
                 self,
                 deps.alwaysFalse(*Self),
-                null,
+                location,
             );
             return self;
         }
@@ -78,7 +101,7 @@ pub fn ObservableMap(comptime K: type, comptime V: type) type {
         }
 
         pub fn delete(self: *Self, key: K, tx: ?ITransaction) bool {
-            const removed = self.data.remove(key);
+            const removed = self.data.orderedRemove(key);
             if (removed) self.observable_value.set(self, tx, null);
             return removed;
         }
@@ -89,16 +112,24 @@ pub fn ObservableMap(comptime K: type, comptime V: type) type {
             self.observable_value.set(self, tx, null);
         }
 
-        pub fn iterator(self: *Self) Map.Iterator {
+        pub fn keys(self: *const Self) []const K {
+            return self.data.keys();
+        }
+
+        pub fn values(self: *const Self) []const V {
+            return self.data.values();
+        }
+
+        pub fn iterator(self: *const Self) Map.Iterator {
             return self.data.iterator();
         }
 
-        pub fn keyIterator(self: *Self) Map.KeyIterator {
-            return self.data.keyIterator();
+        pub fn keyIterator(self: *const Self) KeyIterator {
+            return .{ .items = self.data.keys() };
         }
 
-        pub fn valueIterator(self: *Self) Map.ValueIterator {
-            return self.data.valueIterator();
+        pub fn valueIterator(self: *const Self) ValueIterator {
+            return .{ .items = self.data.values() };
         }
     };
 }

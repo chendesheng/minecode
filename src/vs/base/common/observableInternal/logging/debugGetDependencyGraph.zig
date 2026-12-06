@@ -52,6 +52,9 @@ pub fn debugGetObservableGraph(
     var output: std.ArrayList(u8) = .empty;
     errdefer output.deinit(allocator);
     try formatNode(allocator, &output, observable, 0, &already_listed, options);
+    while (output.items.len > 0 and output.items[output.items.len - 1] == '\n') {
+        _ = output.pop();
+    }
     return output.toOwnedSlice(allocator);
 }
 
@@ -65,6 +68,9 @@ pub fn debugGetObserverGraph(
     var output: std.ArrayList(u8) = .empty;
     errdefer output.deinit(allocator);
     try formatNode(allocator, &output, observer.erased(), 0, &already_listed, options);
+    while (output.items.len > 0 and output.items[output.items.len - 1] == '\n') {
+        _ = output.pop();
+    }
     return output.toOwnedSlice(allocator);
 }
 

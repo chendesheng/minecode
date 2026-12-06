@@ -38,12 +38,12 @@ pub const TransactionImpl = struct {
         allocator: Allocator,
         debug_name_fn: *const fn () ?[]const u8,
     ) TransactionImpl {
-        const name = debug_name_fn();
+        const name = if (logging.getLogger() != null) debug_name_fn() else null;
         logging.handleBeginTransaction(name);
         return .{
             .allocator = allocator,
             .updating_observers = ArrayList(UpdatingObserver).init(allocator),
-            .debug_name = name,
+            .debug_name = null,
             .debug_name_fn = debug_name_fn,
         };
     }
@@ -109,7 +109,9 @@ pub const TransactionImpl = struct {
         }
         observers.deinit();
         self.updating_observers = null;
-        logging.handleEndTransaction(self.getDebugName());
+        if (logging.getLogger() != null) {
+            logging.handleEndTransaction(self.getDebugName());
+        }
     }
 
     pub fn debugGetUpdatingObservers(self: *const TransactionImpl) ?[]const UpdatingObserver {
@@ -160,10 +162,10 @@ pub fn globalTransaction(
     var tx = TransactionImpl.init(allocator, null);
     global_transaction = &tx;
     defer tx.deinit();
-    // During finish more actions might be added to the transaction, which is
-    // why the global is only cleared after finish.
-    defer tx.finish();
     defer global_transaction = null;
+    // During finish more actions might be added to the transaction, which is
+    // why the global is only cleared after finish (LIFO defer order).
+    defer tx.finish();
     try run(context, tx.interface());
 }
 

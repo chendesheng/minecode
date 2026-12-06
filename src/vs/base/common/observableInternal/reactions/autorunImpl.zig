@@ -93,6 +93,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
 
         allocator: Allocator,
         debug_name_data: DebugNameData,
+        formatted_debug_name: ?[]u8 = null,
         location: ?DebugLocation,
         run_ctx: *anyopaque,
         run_fn: *const fn (
@@ -106,6 +107,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         update_count: usize = 0,
         disposed: bool = false,
         destroyed: bool = false,
+        destroy_on_idle: bool = false,
         is_running: bool = false,
         iteration: usize = 0,
 
@@ -140,9 +142,16 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         ) !*Self {
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
+            const debug_name_data = DebugNameData.init(options.owner, options.debug_name, null);
+            const formatted = if (debug_name_data.hasOwnerPrefixAndName())
+                try debug_name_data.formatDebugName(allocator, "")
+            else
+                null;
+            errdefer if (formatted) |f| allocator.free(f);
             self.* = .{
                 .allocator = allocator,
-                .debug_name_data = DebugNameData.init(options.owner, options.debug_name, null),
+                .debug_name_data = debug_name_data,
+                .formatted_debug_name = formatted,
                 .location = location,
                 .run_ctx = @ptrCast(@alignCast(run_ctx)),
                 .run_fn = struct {
@@ -196,20 +205,40 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             if (self.on_destroy) |callback| callback(self.on_destroy_context orelse @ptrCast(self));
             self.dependencies.deinit(self.allocator);
             self.dependencies_to_be_removed.deinit(self.allocator);
+            if (self.formatted_debug_name) |formatted| self.allocator.free(formatted);
             self.allocator.destroy(self);
         }
 
+        /// Disposes immediately and schedules `destroy()` once any active `run`
+        /// or `endUpdate` finishes unwinding.
+        pub fn requestDestroyWhenIdle(self: *Self) void {
+            self.dispose();
+            self.destroy_on_idle = true;
+            if (!self.is_running and self.update_count == 0) {
+                self.destroy();
+            }
+        }
+
         pub fn debugName(self: *const Self) []const u8 {
+            if (self.formatted_debug_name) |formatted| return formatted;
             return self.debug_name_data.getDebugName("(anonymous)");
         }
 
         fn run(self: *Self) void {
+            self.runImpl();
+            if (self.destroy_on_idle and self.update_count == 0) {
+                self.destroy();
+            }
+        }
+
+        fn runImpl(self: *Self) void {
             const empty_set = self.dependencies_to_be_removed;
             self.dependencies_to_be_removed = self.dependencies;
             self.dependencies = empty_set;
             self.state = .up_to_date;
 
             var summary_ptr: *TChangeSummary = &self.change_summary;
+            var previous: TChangeSummary = undefined;
             var discard_summary = false;
             var delayed_store_value: DisposableStore = undefined;
             var had_delayed_store = false;
@@ -234,7 +263,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 tracker.beforeUpdate(&self.reader, summary_ptr) catch |err| {
                     deps.onBugIndicatingError(err, "autorun change tracker beforeUpdate");
                 };
-                var previous = self.change_summary;
+                previous = self.change_summary;
                 self.change_summary = tracker.createChangeSummary(&previous);
                 summary_ptr = &previous;
                 discard_summary = true;
@@ -332,11 +361,16 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 deps.onBugIndicatingError(error.BugIndicatingError, "Autorun update count underflow");
                 return;
             }
-            defer self.update_count -= 1;
             if (self.update_count == 1) {
                 self.iteration = 1;
                 while (true) {
-                    if (self.checkIterations()) return;
+                    if (self.checkIterations()) {
+                        self.update_count -= 1;
+                        if (self.update_count == 0 and !self.is_running and self.destroy_on_idle) {
+                            self.destroy();
+                        }
+                        return;
+                    }
                     if (self.state == .dependencies_might_have_changed) {
                         self.state = .up_to_date;
                         var index: usize = 0;
@@ -348,10 +382,14 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                     }
                     self.iteration += 1;
                     if (self.state != .up_to_date) {
-                        self.run();
+                        self.runImpl();
                     }
                     if (self.state == .up_to_date) break;
                 }
+            }
+            self.update_count -= 1;
+            if (self.update_count == 0 and !self.is_running and self.destroy_on_idle) {
+                self.destroy();
             }
         }
 
@@ -437,6 +475,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             .end_update = endUpdateThunk,
             .handle_possible_change = handlePossibleChangeThunk,
             .handle_change = handleChangeThunk,
+            .as_erased_observable = erasedThunk,
         };
 
         const reader_vtable = IReader.VTable{
@@ -477,6 +516,10 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
 
         fn readObservableThunk(context: *anyopaque, dependency: ErasedObservable, out: *anyopaque) void {
             cast(context).readObservable(dependency, out);
+        }
+
+        fn erasedThunk(context: *anyopaque) ErasedObservable {
+            return cast(context).erased();
         }
 
         fn getInto(_: *anyopaque, _: *anyopaque) void {}

@@ -77,7 +77,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            return self.base.debug_name_data.getDebugName("LazyObservableValue");
+            return self.base.debugName("LazyObservableValue");
         }
 
         pub fn get(self: *Self) T {
@@ -160,7 +160,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
 
         fn disposeOldValue(self: *Self, old_value: T, new_value: T) void {
             if (self.dispose_value) |dispose| {
-                if (!deps.strictEqualsValue(T, old_value, new_value)) dispose(self.dispose_value_context, self.allocator, old_value);
+                if (!deps.sameStorageValue(T, old_value, new_value)) dispose(self.dispose_value_context, self.allocator, old_value);
             }
         }
 

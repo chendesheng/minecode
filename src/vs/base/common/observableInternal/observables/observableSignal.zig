@@ -3,7 +3,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("../base.zig");
 const baseObservable = @import("../observables/baseObservable.zig");
-const deps = @import("../commonFacade/deps.zig");
 const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugLocation = @import("../debugLocation.zig").DebugLocation;
 const logging = @import("../logging/logging.zig");
@@ -23,8 +22,6 @@ pub fn ObservableSignal(comptime TChange: type) type {
 
         allocator: Allocator,
         base: BaseObservable,
-        debug_name: []const u8,
-        location: ?DebugLocation,
         destroyed: bool = false,
 
         pub fn init(
@@ -42,8 +39,6 @@ pub fn ObservableSignal(comptime TChange: type) type {
                     location,
                     .{ .context = self },
                 ),
-                .debug_name = name,
-                .location = location,
             };
             self.base.self_handle = self.erased();
             logging.handleObservableCreated(self.erased(), location);
@@ -67,12 +62,12 @@ pub fn ObservableSignal(comptime TChange: type) type {
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            return self.debug_name;
+            return self.base.debugName("Observable Signal");
         }
 
         pub fn trigger(self: *Self, tx: ?ITransaction, change: ?TChange) void {
             if (tx == null) {
-                var local = transaction.TransactionImpl.init(self.allocator, self.debug_name);
+                var local = transaction.TransactionImpl.init(self.allocator, self.debugName());
                 self.trigger(local.interface(), change);
                 local.finish();
                 local.deinit();
@@ -80,15 +75,21 @@ pub fn ObservableSignal(comptime TChange: type) type {
             }
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.?.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), change_ptr);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            const Ctx = struct {
+                observable: ErasedObservable,
+                tx: ITransaction,
+                change_ptr: ?*const anyopaque,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, ctx.change_ptr);
                 }
-            }
+            };
+            baseObservable.forEachObserver(
+                self.allocator,
+                &self.base.observers,
+                Ctx{ .observable = self.erased(), .tx = tx.?, .change_ptr = change_ptr },
+                Ctx.visit,
+            );
         }
 
         const vtable = ErasedObservable.VTable{
@@ -99,6 +100,7 @@ pub fn ObservableSignal(comptime TChange: type) type {
             .debug_name = debugNameThunk,
             .debug_kind = debugKind,
             .debug_state = debugState,
+            .debug_observers = debugObserversThunk,
             .destroy = destroyThunk,
         };
 
@@ -128,6 +130,10 @@ pub fn ObservableSignal(comptime TChange: type) type {
 
         fn debugState(_: *anyopaque) []const u8 {
             return "upToDate";
+        }
+
+        fn debugObserversThunk(context: *anyopaque, allocator: Allocator) ?[]*const IObserver {
+            return cast(context).base.debugGetObservers(allocator);
         }
 
         fn destroyThunk(context: *anyopaque) void {

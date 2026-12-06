@@ -15,7 +15,7 @@ pub const DebugOwner = struct {
 };
 
 pub const DebugNameData = struct {
-    owner: ?*const DebugOwner = null,
+    owner: ?DebugOwner = null,
     /// Explicit name such as `observableValue('myName', ...)`.
     name: ?[]const u8 = null,
     /// Explicit stand-in for upstream's function reference.
@@ -26,17 +26,56 @@ pub const DebugNameData = struct {
         name: ?[]const u8,
         reference_name: ?[]const u8,
     ) DebugNameData {
-        return .{ .owner = owner, .name = name, .reference_name = reference_name };
+        return .{
+            .owner = if (owner) |o| o.* else null,
+            .name = name,
+            .reference_name = reference_name,
+        };
+    }
+
+    fn nonEmpty(value: ?[]const u8) ?[]const u8 {
+        if (value) |s| {
+            if (s.len > 0) return s;
+        }
+        return null;
+    }
+
+    pub fn hasOwnerPrefixAndName(self: DebugNameData) bool {
+        const owner_name = if (self.owner) |o| nonEmpty(o.name) else null;
+        if (owner_name == null) return false;
+        return nonEmpty(self.name) != null or nonEmpty(self.reference_name) != null;
     }
 
     /// Returns the name to use, or `fallback` when this data does not name the
     /// observable. The returned slice is borrowed and never freed by the
     /// observable.
     pub fn getDebugName(self: DebugNameData, fallback: []const u8) []const u8 {
-        if (self.name) |name| return name;
-        if (self.reference_name) |name| return name;
-        if (self.owner) |owner| return owner.name;
+        if (nonEmpty(self.name)) |name| return name;
+        if (nonEmpty(self.reference_name)) |name| return name;
+        if (self.owner) |owner| {
+            if (nonEmpty(owner.name)) |name| return name;
+        }
         return fallback;
+    }
+
+    /// Formats the debug name including `owner.` prefix when both owner and an
+    /// explicit/reference name are non-empty, matching upstream `getDebugName`.
+    pub fn formatDebugName(self: DebugNameData, allocator: std.mem.Allocator, fallback: []const u8) ![]u8 {
+        const explicit = nonEmpty(self.name) orelse nonEmpty(self.reference_name);
+        if (explicit) |name| {
+            if (self.owner) |owner| {
+                if (nonEmpty(owner.name)) |owner_name| {
+                    return std.fmt.allocPrint(allocator, "{s}.{s}", .{ owner_name, name });
+                }
+            }
+            return allocator.dupe(u8, name);
+        }
+        if (self.owner) |owner| {
+            if (nonEmpty(owner.name)) |owner_name| {
+                return allocator.dupe(u8, owner_name);
+            }
+        }
+        return allocator.dupe(u8, fallback);
     }
 };
 
@@ -50,8 +89,13 @@ pub fn buildOwnerName(
     return std.fmt.allocPrint(allocator, "{s}.{s}", .{ owner.name, field_name });
 }
 
-test "DebugNameData prefers explicit names over owner names" {
+test "DebugNameData combines owner and explicit names and skips empty strings" {
     const owner = DebugOwner{ .name = "owner" };
     const data = DebugNameData.init(&owner, "explicit", null);
-    try std.testing.expectEqualStrings("explicit", data.getDebugName("fallback"));
+    const formatted = try data.formatDebugName(std.testing.allocator, "fallback");
+    defer std.testing.allocator.free(formatted);
+    try std.testing.expectEqualStrings("owner.explicit", formatted);
+
+    const empty_name = DebugNameData.init(null, "", null);
+    try std.testing.expectEqualStrings("fallback", empty_name.getDebugName("fallback"));
 }

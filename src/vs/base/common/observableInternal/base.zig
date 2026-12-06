@@ -195,6 +195,7 @@ pub const IObserver = struct {
         end_update: *const fn (context: *anyopaque, observable: ErasedObservable) void,
         handle_possible_change: *const fn (context: *anyopaque, observable: ErasedObservable) void,
         handle_change: *const fn (context: *anyopaque, observable: ErasedObservable, change: ?*const anyopaque) void,
+        as_erased_observable: ?*const fn (context: *anyopaque) ErasedObservable = null,
     };
 
     pub fn beginUpdate(self: IObserver, observable: ErasedObservable) void {
@@ -218,14 +219,18 @@ pub const IObserver = struct {
     }
 
     pub fn erased(self: *const IObserver) ErasedObservable {
+        if (self.vtable.as_erased_observable) |to_erased| {
+            return to_erased(self.context);
+        }
         return .{
             .context = self.context,
             .vtable = &ObserverObservableVTable.vtable,
         };
     }
 
-    /// Debugger-only view of an observer as a graph node. Observer kinds do not
-    /// expose a value; the graph prints their state instead.
+    /// Debugger-only view of an observer as a graph node. Observer kinds that
+    /// are not themselves observables do not expose a value; the graph prints
+    /// their fallback metadata instead.
     const ObserverObservableVTable = struct {
         const vtable: ErasedObservable.VTable = .{
             .get_into = getInto,
@@ -238,10 +243,6 @@ pub const IObserver = struct {
             .destroy = noopDestroy,
         };
 
-        fn cast(context: *anyopaque) *const IObserver {
-            return @ptrCast(@alignCast(context));
-        }
-
         fn getInto(_: *anyopaque, _: *anyopaque) void {}
 
         fn noopReport(_: *anyopaque) void {}
@@ -250,8 +251,7 @@ pub const IObserver = struct {
 
         fn noopRemove(_: *anyopaque, _: *const IObserver) void {}
 
-        fn debugName(context: *anyopaque) []const u8 {
-            _ = cast(context);
+        fn debugName(_: *anyopaque) []const u8 {
             return "(observer)";
         }
 

@@ -6,11 +6,20 @@
 // global state while preserving the observable selection contract.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Editor = @import("codeEditorWidgetTerminal.zig").Editor;
-const Selection = @import("../../../common/core/selection.zig").Selection;
-const SelectionEvent = @import("../../../common/cursorEvents.zig").ICursorSelectionChangedEvent;
-const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
-const base = @import("../../../../base/common/observableInternal/base.zig");
+const Editor = @import("widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const Selection = @import("../common/core/selection.zig").Selection;
+const SelectionEvent = @import("../common/cursorEvents.zig").ICursorSelectionChangedEvent;
+const observableModule = @import("../../base/common/observableInternal/observables/observableValue.zig");
+const base = @import("../../base/common/observableInternal/base.zig");
+const DebugNameData = @import("../../base/common/observableInternal/debugName.zig").DebugNameData;
+
+fn selectionsEqual(a: []Selection, b: []Selection) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |*sa, *sb| {
+        if (!sa.equalsSelection(sb)) return false;
+    }
+    return true;
+}
 
 const ListenerContext = struct {
     allocator: Allocator,
@@ -36,13 +45,27 @@ pub const ObservableCodeEditor = struct {
         const context = try allocator.create(ListenerContext);
         errdefer allocator.destroy(context);
         const initial = try editor.getSelections();
-        errdefer allocator.free(initial);
-        const observable = try observableModule.observableValue([]Selection, void, allocator, "ObservableCodeEditor.selections", initial, null);
-        errdefer observable.destroy();
+        var initial_owned = true;
+        errdefer if (initial_owned) allocator.free(initial);
+        const observable = try observableModule.ObservableValue([]Selection, void).init(
+            allocator,
+            DebugNameData.init(null, "ObservableCodeEditor.selections", null),
+            initial,
+            selectionsEqual,
+            null,
+        );
         observable.dispose_value = disposeSelections;
+        initial_owned = false;
+        errdefer observable.destroy();
         context.* = .{ .allocator = allocator, .editor = editor, .observable = observable };
         const listener = try editor.on_did_change_cursor_selection.listen(context, ListenerContext.changed);
-        self.* = .{ .allocator = allocator, .editor = editor, .context = context, .selections_observable = observable, .selection_listener = listener };
+        self.* = .{
+            .allocator = allocator,
+            .editor = editor,
+            .context = context,
+            .selections_observable = observable,
+            .selection_listener = listener,
+        };
         return self;
     }
 

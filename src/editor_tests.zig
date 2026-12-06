@@ -382,4 +382,5 @@ comptime {
 
 comptime {
     _ = @import("./vs/editor/contrib/editorContribCss.zig");
+    _ = @import("./vs/editor/test/browser/widget/observableCodeEditor.test.zig");
 }

@@ -1,7 +1,6 @@
 // Port of `src/vs/base/common/observableInternal/observables/observableFromEvent.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
 const baseObservable = @import("../observables/baseObservable.zig");
 const deps = @import("../commonFacade/deps.zig");
@@ -20,14 +19,37 @@ const BaseObservable = baseObservable.BaseObservable;
 const Emitter = event.Emitter;
 const SignalSubscription = event.SignalSubscription;
 
+/// Shared across all `FromEventObservable` instantiations, matching upstream
+/// `FromEventObservable.globalTransaction`.
+pub var global_transaction: ?ITransaction = null;
+
+/// Batches all `FromEventObservable` event deliveries inside `run` into the
+/// given transaction.
+pub fn batchEventsGlobally(
+    tx: ITransaction,
+    context: anytype,
+    comptime run: fn (@TypeOf(context)) anyerror!void,
+) !void {
+    var did_set = false;
+    if (global_transaction == null) {
+        global_transaction = tx;
+        did_set = true;
+    }
+    defer if (did_set) {
+        global_transaction = null;
+    };
+    try run(context);
+}
+
 pub fn FromEventOptions(comptime T: type) type {
     return struct {
         owner: ?*const DebugOwner = null,
         debug_name: ?[]const u8 = null,
         equality: deps.EqualityComparer(T) = deps.strictEquals(T),
         dispose_value: ?*const fn (context: ?*anyopaque, allocator: Allocator, value: T) void = null,
+        dispose_value_context: ?*anyopaque = null,
         get_transaction_ctx: ?*anyopaque = null,
-        get_transaction: ?*const fn (context: *anyopaque) ?ITransaction = null,
+        get_transaction: ?*const fn (context: ?*anyopaque) ?ITransaction = null,
     };
 }
 
@@ -35,9 +57,7 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
     return struct {
         const Self = @This();
 
-        /// Upstream `FromEventObservable.globalTransaction` is static per
-        /// instantiation.
-        var global_transaction: ?ITransaction = null;
+        pub const batchEventsGlobally = @import("observableFromEvent.zig").batchEventsGlobally;
 
         allocator: Allocator,
         base: BaseObservable,
@@ -46,8 +66,11 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
         get_value_fn: *const fn (context: *anyopaque, args: ?TArgs) anyerror!T,
         equality: deps.EqualityComparer(T),
         dispose_value: ?*const fn (context: ?*anyopaque, allocator: Allocator, value: T) void,
+        dispose_value_context: ?*anyopaque,
         get_transaction_ctx: ?*anyopaque,
-        get_transaction_fn: ?*const fn (context: *anyopaque) ?ITransaction,
+        get_transaction_fn: ?*const fn (context: ?*anyopaque) ?ITransaction,
+        formatted_debug_name: ?[]u8 = null,
+        formatted_tx_name: ?[]u8 = null,
         value: T = undefined,
         has_value: bool = false,
         subscription: ?SignalSubscription = null,
@@ -85,9 +108,15 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
                 }.call,
                 .equality = options.equality,
                 .dispose_value = options.dispose_value,
+                .dispose_value_context = options.dispose_value_context,
                 .get_transaction_ctx = options.get_transaction_ctx,
                 .get_transaction_fn = options.get_transaction,
             };
+            const inner_name = self.base.debugName("");
+            if (inner_name.len > 0) {
+                self.formatted_debug_name = std.fmt.allocPrint(allocator, "From Event: {s}", .{inner_name}) catch null;
+                self.formatted_tx_name = std.fmt.allocPrint(allocator, "Event fired: {s}", .{inner_name}) catch null;
+            }
             self.base.self_handle = self.erased();
             logging.handleObservableCreated(self.erased(), location);
             return self;
@@ -99,9 +128,11 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             if (self.subscription) |subscription| subscription.dispose();
             self.subscription = null;
             if (self.has_value) {
-                if (self.dispose_value) |dispose| dispose(null, self.allocator, self.value);
+                if (self.dispose_value) |dispose| dispose(self.dispose_value_context, self.allocator, self.value);
                 self.has_value = false;
             }
+            if (self.formatted_debug_name) |n| self.allocator.free(n);
+            if (self.formatted_tx_name) |n| self.allocator.free(n);
             self.base.deinit();
             self.allocator.destroy(self);
         }
@@ -123,13 +154,19 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            const name = self.base.debug_name_data.getDebugName("");
-            if (name.len > 0) return name;
+            if (self.formatted_debug_name) |name| return name;
             return "From Event";
         }
 
+        fn txDebugName(self: *const Self) []const u8 {
+            if (self.formatted_tx_name) |name| return name;
+            return "Event fired";
+        }
+
         fn getTransaction(self: *Self) ?ITransaction {
-            if (self.get_transaction_fn) |getter| return getter(self.get_transaction_ctx.?);
+            if (self.get_transaction_fn) |getter| {
+                if (getter(self.get_transaction_ctx)) |tx| return tx;
+            }
             return global_transaction;
         }
 
@@ -146,7 +183,7 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             if (self.subscription) |subscription| subscription.dispose();
             self.subscription = null;
             if (self.has_value) {
-                if (self.dispose_value) |dispose| dispose(null, self.allocator, self.value);
+                if (self.dispose_value) |dispose| dispose(self.dispose_value_context, self.allocator, self.value);
                 self.has_value = false;
             }
         }
@@ -164,9 +201,6 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             var did_run_transaction = false;
 
             if (did_change) {
-                if (had_value) {
-                    if (self.dispose_value) |dispose| dispose(null, self.allocator, old_value);
-                }
                 self.value = new_value;
                 self.has_value = true;
 
@@ -179,24 +213,40 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
                     const run = struct {
                         fn call(ctx: SubCtx, tx: ITransaction) anyerror!void {
                             logging.handleObservableUpdated(ctx.self.erased());
-                            var index: usize = 0;
-                            while (index < ctx.self.base.observers.items.len) {
-                                const observer = ctx.self.base.observers.items[index];
-                                tx.updateObserver(observer, ctx.self.erased());
-                                observer.handleChange(ctx.self.erased(), null);
-                                if (index < ctx.self.base.observers.items.len and ctx.self.base.observers.items[index].sameAs(observer)) {
-                                    index += 1;
+                            const VisitCtx = struct {
+                                observable: ErasedObservable,
+                                tx: ITransaction,
+                                fn visit(visit_ctx: @This(), observer: *const IObserver) void {
+                                    visit_ctx.tx.updateObserver(observer, visit_ctx.observable);
+                                    observer.handleChange(visit_ctx.observable, null);
                                 }
-                            }
+                            };
+                            baseObservable.forEachObserver(
+                                ctx.self.allocator,
+                                &ctx.self.base.observers,
+                                VisitCtx{ .observable = ctx.self.erased(), .tx = tx },
+                                VisitCtx.visit,
+                            );
                         }
                     };
                     if (tx_holder) |existing| {
                         try run.call(.{ .self = self }, existing);
                     } else {
-                        var local = transaction.TransactionImpl.init(self.allocator, self.debugName());
+                        var local = transaction.TransactionImpl.init(self.allocator, self.txDebugName());
                         defer local.deinit();
                         defer local.finish();
                         try run.call(.{ .self = self }, local.interface());
+                    }
+                    if (self.dispose_value) |dispose| {
+                        if (!deps.sameStorageValue(T, old_value, new_value)) {
+                            dispose(self.dispose_value_context, self.allocator, old_value);
+                        }
+                    }
+                }
+            } else {
+                if (self.dispose_value) |dispose| {
+                    if (!had_value or !deps.sameStorageValue(T, old_value, new_value)) {
+                        dispose(self.dispose_value_context, self.allocator, new_value);
                     }
                 }
             }
@@ -211,6 +261,7 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
                 if (!self.has_value) {
                     self.updateFromArgs(null) catch |err| {
                         deps.onBugIndicatingError(err, "observableFromEvent initial value");
+                        @panic("observableFromEvent getValue failed");
                     };
                 }
                 return self.value;
@@ -221,29 +272,16 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             };
         }
 
-        /// Batches all event deliveries inside `run` into the given
-        /// transaction.
-        pub fn batchEventsGlobally(tx: ITransaction, context: anytype, comptime run: fn (@TypeOf(context)) anyerror!void) !void {
-            var did_set = false;
-            if (global_transaction == null) {
-                global_transaction = tx;
-                did_set = true;
-            }
-            defer if (did_set) {
-                global_transaction = null;
-            };
-            try run(context);
-        }
-
         const vtable = ErasedObservable.VTable{
             .get_into = getInto,
-            .report_changes = noop,
+            .report_changes = reportChangesThunk,
             .add_observer = addObserverThunk,
             .remove_observer = removeObserverThunk,
             .debug_name = debugNameThunk,
             .debug_kind = debugKind,
             .debug_state = debugStateThunk,
             .debug_value = debugValueThunk,
+            .debug_observers = debugObserversThunk,
             .destroy = destroyThunk,
         };
 
@@ -257,7 +295,9 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             target.* = self.get();
         }
 
-        fn noop(_: *anyopaque) void {}
+        fn reportChangesThunk(context: *anyopaque) void {
+            _ = cast(context).get();
+        }
 
         fn addObserverThunk(context: *anyopaque, observer: *const IObserver) void {
             cast(context).base.addObserver(observer);
@@ -283,6 +323,10 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             const self = cast(context);
             if (!self.has_value) return null;
             return baseObservable.debugFormatValue(allocator, T, self.value);
+        }
+
+        fn debugObserversThunk(context: *anyopaque, allocator: Allocator) ?[]*const IObserver {
+            return cast(context).base.debugGetObservers(allocator);
         }
 
         fn destroyThunk(context: *anyopaque) void {

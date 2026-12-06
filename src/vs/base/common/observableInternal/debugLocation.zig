@@ -7,6 +7,12 @@
 // switch and `ofCaller()` are retained so call sites stay upstream-shaped.
 const std = @import("std");
 
+pub var enabled: bool = false;
+
+pub fn enable() void {
+    enabled = true;
+}
+
 pub const DebugLocation = struct {
     file_name: []const u8,
     line: u32,

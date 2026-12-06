@@ -21,7 +21,7 @@ const ObservableValue = observableValueModule.ObservableValue;
 const Derived = derivedModule.Derived;
 const ITransaction = base.ITransaction;
 const Promise = promiseModule.Promise;
-const PromiseResult = promiseModule.PromiseResult;
+pub const PromiseResult = promiseModule.PromiseResult;
 
 pub const PromiseValueError = error{PromiseRejected};
 
@@ -34,7 +34,7 @@ pub fn ObservablePromise(comptime T: type) type {
         queue: *dispatch.Queue,
         promise: *Promise(T),
         result: *ObservableValue(?PromiseResult(T), void),
-        resolved_value: *Derived(T, void, void),
+        resolved_value: *Derived(?T, void, void),
         then_subscription: Promise(T).Subscription,
         catch_subscription: Promise(T).Subscription,
         destroyed: bool = false,
@@ -68,8 +68,8 @@ pub fn ObservablePromise(comptime T: type) type {
             };
 
             const Fulfilled = struct {
-                fn callback(owner: *Self, promise: *Promise(T), state: PromiseResult(T)) !void {
-                    const value = promise.take() orelse state.fulfilled;
+                fn callback(owner: *Self, _: *Promise(T), state: PromiseResult(T)) !void {
+                    const value = state.fulfilled;
                     const Tx = struct {
                         owner: *Self,
                         value: T,
@@ -101,16 +101,16 @@ pub fn ObservablePromise(comptime T: type) type {
             errdefer self.catch_subscription.dispose();
 
             const ResolvedValue = struct {
-                fn compute(owner: *Self, reader: *derivedModule.DerivedReader(void)) !T {
-                    const result_value = owner.result.observable().read(reader) orelse return error.Pending;
+                fn compute(owner: *Self, reader: *derivedModule.DerivedReader(void)) !?T {
+                    const result_value = owner.result.observable().read(reader) orelse return null;
                     return switch (result_value) {
-                        .pending => error.Pending,
-                        .rejected => PromiseValueError.PromiseRejected,
+                        .pending => null,
+                        .rejected => |err| err,
                         .fulfilled => |value| value,
                     };
                 }
             };
-            self.resolved_value = try derivedModule.derived(T, allocator, self, ResolvedValue.compute, null);
+            self.resolved_value = try derivedModule.derived(?T, allocator, self, ResolvedValue.compute, null);
             return self;
         }
 
@@ -122,7 +122,7 @@ pub fn ObservablePromise(comptime T: type) type {
             return self.result.observable();
         }
 
-        pub fn getResolvedValue(self: *Self) Observable(T) {
+        pub fn getResolvedValue(self: *Self) Observable(?T) {
             return self.resolved_value.observable();
         }
 
@@ -186,9 +186,8 @@ pub fn ObservableFromPromise(comptime T: type) type {
             self.* = .{ .allocator = allocator, .value = value, .subscription = .{} };
 
             const Fulfilled = struct {
-                fn callback(owner: *Self, promise: *Promise(T), state: PromiseResult(T)) !void {
-                    const taken = promise.take() orelse state.fulfilled;
-                    owner.value.set(.{ .value = taken }, null, null);
+                fn callback(owner: *Self, _: *Promise(T), state: PromiseResult(T)) !void {
+                    owner.value.set(.{ .value = state.fulfilled }, null, null);
                 }
             };
             self.subscription = try promise_instance.then(queue, self, Fulfilled.callback);
@@ -292,6 +291,7 @@ pub fn ObservableLazyPromise(comptime T: type) type {
         compute_fn: *const fn (context: *anyopaque) anyerror!T,
         cached: *ObservableValue(?*ObservablePromise(T), void),
         cached_result: *Derived(?PromiseResult(T), void, void),
+        future: ?std.Io.Future(void) = null,
         destroyed: bool = false,
 
         pub fn init(
@@ -342,28 +342,27 @@ pub fn ObservableLazyPromise(comptime T: type) type {
         pub fn getPromise(self: *Self) !*Promise(T) {
             if (self.cached.value) |existing| return existing.getPromise();
             const promise_instance = try Promise(T).init(self.allocator, self.io, .{});
-            errdefer promise_instance.deinit();
+            var promise_owned = true;
+            errdefer if (promise_owned) promise_instance.deinit();
             const observable_promise = try ObservablePromise(T).init(self.allocator, self.io, self.queue, promise_instance);
+            promise_owned = false;
             errdefer observable_promise.destroy();
             const Job = struct {
                 self: *Self,
                 promise: *Promise(T),
                 fn run(job: *@This()) void {
                     const result = job.self.compute_fn(job.self.compute_ctx);
-                    switch (result) {
-                        .ok => |value| _ = job.promise.resolve(value),
-                        .err => |err| _ = job.promise.reject(err),
+                    if (result) |value| {
+                        _ = job.promise.resolve(value);
+                    } else |err| {
+                        _ = job.promise.reject(err);
                     }
                     job.self.allocator.destroy(job);
                 }
             };
             const job = try self.allocator.create(Job);
             job.* = .{ .self = self, .promise = promise_instance };
-            _ = self.io.async(Job.run, .{job}) catch |err| {
-                self.allocator.destroy(job);
-                observable_promise.destroy();
-                return err;
-            };
+            self.future = self.io.async(Job.run, .{job});
             self.cached.set(observable_promise, null, null);
             return promise_instance;
         }
@@ -371,6 +370,10 @@ pub fn ObservableLazyPromise(comptime T: type) type {
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
+            if (self.future) |*future| {
+                future.await(self.io);
+                self.future = null;
+            }
             self.cached_result.destroy();
             if (self.cached.value) |existing| existing.destroy();
             self.cached.destroy();
@@ -385,6 +388,7 @@ pub fn ObservableResolvedPromise(comptime T: type) type {
     return struct {
         const Self = @This();
         allocator: Allocator,
+        source: Observable(*ObservablePromise(T)),
         last_resolved: *ObservableValue(T, void),
         is_resolving: *ObservableValue(bool, void),
         watcher: *autorunModule.AutorunObserver(void),
@@ -417,13 +421,14 @@ pub fn ObservableResolvedPromise(comptime T: type) type {
             errdefer allocator.destroy(self);
             self.* = .{
                 .allocator = allocator,
+                .source = source,
                 .last_resolved = last_resolved,
                 .is_resolving = is_resolving,
                 .watcher = undefined,
             };
             const Watch = struct {
                 fn run(owner: *Self, reader: *autorunModule.AutorunReader) anyerror!void {
-                    const current = reader.read(*ObservablePromise(T), source);
+                    const current = reader.read(*ObservablePromise(T), owner.source);
                     owner.running = current;
                     const result = reader.read(?PromiseResult(T), current.getResult());
                     if (result) |settled| {
@@ -435,7 +440,12 @@ pub fn ObservableResolvedPromise(comptime T: type) type {
                                     owner.last_resolved.set(value, null, null);
                                 }
                             },
-                            .rejected => {},
+                            .rejected => |err| {
+                                if (current == owner.running.?) {
+                                    owner.is_resolving.set(false, null, null);
+                                }
+                                deps.onBugIndicatingError(err, "ObservableResolvedPromise rejected");
+                            },
                         }
                     } else {
                         owner.is_resolving.set(true, null, null);

@@ -21,13 +21,16 @@ pub fn EqualityComparer(comptime T: type) type {
 }
 
 /// Zig has no reference identity for values. The port uses the closest
-/// equivalent: pointers compare by address, slices compare by address and
-/// length, primitives by value, and aggregates structurally. This differs from
-/// JavaScript's `===` only for aggregates that were already deep-equal copies.
+/// equivalent: pointers compare by address, byte slices compare by contents
+/// (matching JavaScript string equality), other slices compare by address and
+/// length, primitives by value, and aggregates structurally.
 pub fn strictEqualsValue(comptime T: type, a: T, b: T) bool {
     return switch (@typeInfo(T)) {
         .pointer => |info| switch (info.size) {
-            .slice => a.ptr == b.ptr and a.len == b.len,
+            .slice => if (info.child == u8)
+                std.mem.eql(u8, a, b)
+            else
+                a.ptr == b.ptr and a.len == b.len,
             // `[*]` many-item pointers cannot be wrapped in optionals but can
             // be compared directly.
             else => a == b,
@@ -36,6 +39,25 @@ pub fn strictEqualsValue(comptime T: type, a: T, b: T) bool {
         .optional => |info| blk: {
             if (a == null or b == null) break :blk a == null and b == null;
             break :blk strictEqualsValue(info.child, a.?, b.?);
+        },
+        .null => true,
+        else => std.meta.eql(a, b),
+    };
+}
+
+/// Checks whether two values share the exact same underlying storage/slice
+/// buffer. Used by value-disposal guards so replacing an allocated string with
+/// a distinct buffer of equal contents still disposes the old buffer.
+pub fn sameStorageValue(comptime T: type, a: T, b: T) bool {
+    return switch (@typeInfo(T)) {
+        .pointer => |info| switch (info.size) {
+            .slice => a.ptr == b.ptr and a.len == b.len,
+            else => a == b,
+        },
+        .int, .bool, .float, .@"enum" => a == b,
+        .optional => |info| blk: {
+            if (a == null or b == null) break :blk a == null and b == null;
+            break :blk sameStorageValue(info.child, a.?, b.?);
         },
         .null => true,
         else => std.meta.eql(a, b),
@@ -102,11 +124,22 @@ pub fn assertFn(condition: *const fn () bool, message: []const u8) void {
     }
 }
 
-test "strictEqualsValue uses identity for slices" {
-    const a = "hello";
-    const b = "hello";
+test "strictEqualsValue compares byte slices by content and other slices by identity" {
+    const a = try std.testing.allocator.dupe(u8, "hello");
+    defer std.testing.allocator.free(a);
+    const b = try std.testing.allocator.dupe(u8, "hello");
+    defer std.testing.allocator.free(b);
     try std.testing.expect(strictEqualsValue([]const u8, a, b));
     try std.testing.expect(!strictEqualsValue([]const u8, a, "world"));
+    try std.testing.expect(!sameStorageValue([]const u8, a, b));
+    try std.testing.expect(sameStorageValue([]const u8, a, a));
+
+    const ints_a = try std.testing.allocator.dupe(i32, &.{ 1, 2 });
+    defer std.testing.allocator.free(ints_a);
+    const ints_b = try std.testing.allocator.dupe(i32, &.{ 1, 2 });
+    defer std.testing.allocator.free(ints_b);
+    try std.testing.expect(!strictEqualsValue([]const i32, ints_a, ints_b));
+    try std.testing.expect(strictEqualsValue([]const i32, ints_a, ints_a));
 }
 
 /// Hash map type for observable keys: byte slices use string hashing, every
@@ -118,6 +151,17 @@ pub fn KeyMap(comptime K: type, comptime V: type) type {
 
 pub fn KeySet(comptime K: type) type {
     return KeyMap(K, void);
+}
+
+/// Insertion-ordered map matching JavaScript `Map` iteration semantics.
+pub fn OrderedKeyMap(comptime K: type, comptime V: type) type {
+    if (isByteSlice(K)) return std.StringArrayHashMapUnmanaged(V);
+    return std.AutoArrayHashMapUnmanaged(K, V);
+}
+
+/// Insertion-ordered set matching JavaScript `Set` iteration semantics.
+pub fn OrderedKeySet(comptime K: type) type {
+    return OrderedKeyMap(K, void);
 }
 
 pub fn isByteSlice(comptime K: type) bool {

@@ -1,11 +1,11 @@
 // Port of `src/vs/platform/observable/common/platformObservableUtils.ts`.
 //
 // Terminal adaptation: the Zig configuration service stores `std.json.Value`s,
-// so `observableConfigValue` supports bool, integer and enum settings. String
-// values are intentionally not exposed: the returned slice would borrow the
-// configuration model, and `observableFromEvent` replaces and disposes values
-// on every effective change. Callers that need a string setting can add an
-// owned variant with an explicit `dispose_value` callback.
+// so `observableConfigValue` supports bool, integer and enum settings while
+// `observableConfigValueString` owns a string copy that is replaced and freed
+// when the configured string changes. `bindContextKey` and
+// `observableContextKey` adapt the upstream context-key helpers to
+// `IContextKeyService`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -13,6 +13,10 @@ const configuration = @import("../../configuration/common/configuration.zig");
 const observableFromEvent = @import("../../../base/common/observableInternal/observables/observableFromEvent.zig");
 const debugName = @import("../../../base/common/observableInternal/debugName.zig");
 const base = @import("../../../base/common/observableInternal/base.zig");
+const baseObservable = @import("../../../base/common/observableInternal/observables/baseObservable.zig");
+const deps = @import("../../../base/common/observableInternal/commonFacade/deps.zig");
+const logging = @import("../../../base/common/observableInternal/logging/logging.zig");
+const transactionModule = @import("../../../base/common/observableInternal/transaction.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const autorunModule = @import("../../../base/common/observableInternal/reactions/autorun.zig");
 const runOnChangeModule = @import("../../../base/common/observableInternal/utils/runOnChange.zig");
@@ -21,7 +25,10 @@ const observableValueModule = @import("../../../base/common/observableInternal/o
 
 const Change = configuration.Change;
 const Observable = base.Observable;
+const ErasedObservable = base.ErasedObservable;
+const IObserver = base.IObserver;
 const DebugOwner = debugName.DebugOwner;
+const DebugNameData = debugName.DebugNameData;
 
 pub const ConfigValueError = error{
     /// The configuration service cannot deliver change events (read-only test
@@ -39,6 +46,8 @@ pub fn ConfigurationObservable(comptime T: type) type {
             service: configuration.IConfigurationService,
             key: []const u8,
             default_value: T,
+            has_cached_value: bool = false,
+            cached_value: T = undefined,
         };
 
         allocator: Allocator,
@@ -59,9 +68,17 @@ pub fn ConfigurationObservable(comptime T: type) type {
             self.allocator.destroy(self);
         }
 
-        fn readValue(context: *Context, _: ?Change) anyerror!T {
+        fn readValue(context: *Context, change: ?Change) anyerror!T {
             const typed: *Context = @ptrCast(@alignCast(context));
-            return readConfigValue(T, typed.service, typed.key, typed.default_value);
+            if (change) |c| {
+                if (!configuration.affectsConfiguration(c, typed.key) and typed.has_cached_value) {
+                    return typed.cached_value;
+                }
+            }
+            const next = readConfigValue(T, typed.service, typed.key, typed.default_value);
+            typed.cached_value = next;
+            typed.has_cached_value = true;
+            return next;
         }
     };
 }
@@ -150,12 +167,21 @@ pub const StringConfigurationObservable = struct {
         if (value.len > 0) allocator.free(value);
     }
 
-    fn onChange(self: *Self, _: void, _: void, _: []const Change) anyerror!void {
+    fn onChange(self: *Self, _: void, _: void, deltas: []const Change) anyerror!void {
+        var affected = deltas.len == 0;
+        for (deltas) |change| {
+            if (configuration.affectsConfiguration(change, self.context.key)) {
+                affected = true;
+                break;
+            }
+        }
+        if (!affected) return;
         try self.refresh();
     }
 
     fn refresh(self: *Self) !void {
         const raw = self.context.service.getString(self.context.key) orelse self.context.default_value;
+        if (std.mem.eql(u8, self.value.get(), raw)) return;
         const copy = try self.allocator.dupe(u8, raw);
         self.value.set(copy, null, null);
     }
@@ -168,7 +194,6 @@ pub fn observableConfigValueString(
     default_value: []const u8,
     owner: ?*const DebugOwner,
 ) !*StringConfigurationObservable {
-    _ = owner;
     const emitter = service.on_did_change_configuration orelse return error.ConfigurationNotificationsUnavailable;
     const self = try allocator.create(StringConfigurationObservable);
     errdefer allocator.destroy(self);
@@ -176,10 +201,18 @@ pub fn observableConfigValueString(
     errdefer allocator.destroy(context);
     context.* = .{ .allocator = allocator, .service = service, .key = key, .default_value = default_value };
     const initial = try allocator.dupe(u8, service.getString(key) orelse default_value);
-    errdefer allocator.free(initial);
-    const value = try observableValueModule.observableValue([]const u8, void, allocator, "String Configuration Key", initial, null);
-    errdefer value.destroy();
+    var initial_owned = true;
+    errdefer if (initial_owned) allocator.free(initial);
+    const value = try observableValueModule.ObservableValue([]const u8, void).init(
+        allocator,
+        DebugNameData.init(owner, "String Configuration Key", null),
+        initial,
+        deps.strictEquals([]const u8),
+        null,
+    );
     value.dispose_value = StringConfigurationObservable.freeValue;
+    initial_owned = false;
+    errdefer value.destroy();
     const source = try observableSignalFromEventModule.observableSignalFromEvent(
         Change,
         allocator,
@@ -262,6 +295,232 @@ test "bindContextKey updates when its observable changes" {
     try std.testing.expectEqual(@as(f64, 1), service.interface().getContextKeyValue("test.bindContextKey").number);
     value.set(2, null, null);
     try std.testing.expectEqual(@as(f64, 2), service.interface().getContextKeyValue("test.bindContextKey").number);
+}
+
+pub fn contextKeyValuesEqual(a: contextkey.ContextKeyValue, b: contextkey.ContextKeyValue) bool {
+    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+    return switch (a) {
+        .null_value, .undefined_value => true,
+        .boolean => |v| v == b.boolean,
+        .number => |v| v == b.number,
+        .string => |v| std.mem.eql(u8, v, b.string),
+        .array => |arr| blk: {
+            if (arr.len != b.array.len) break :blk false;
+            for (arr, b.array) |item_a, item_b| {
+                if (!contextKeyValuesEqual(item_a, item_b)) break :blk false;
+            }
+            break :blk true;
+        },
+        .object => |ptr| ptr == b.object,
+    };
+}
+
+/// Port of upstream `observableContextKey`: lazily observes changes to `key`
+/// on `IContextKeyService`.
+pub const ContextKeyObservable = struct {
+    const Self = @This();
+
+    allocator: Allocator,
+    base: baseObservable.BaseObservable,
+    service: contextkey.IContextKeyService,
+    key: []const u8,
+    listener_id: ?usize = null,
+    cached_value: contextkey.ContextKeyValue = .undefined_value,
+    has_value: bool = false,
+    destroyed: bool = false,
+
+    pub fn init(
+        allocator: Allocator,
+        service: contextkey.IContextKeyService,
+        key: []const u8,
+        owner: ?*const DebugOwner,
+    ) !*Self {
+        const self = try allocator.create(Self);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .base = baseObservable.BaseObservable.init(
+                allocator,
+                DebugNameData.init(owner, "Context Key", null),
+                null,
+                .{
+                    .context = self,
+                    .on_first_observer_added = onFirstObserverAddedHook,
+                    .on_last_observer_removed = onLastObserverRemovedHook,
+                },
+            ),
+            .service = service,
+            .key = key,
+        };
+        self.base.self_handle = self.erased();
+        logging.handleObservableCreated(self.erased(), null);
+        return self;
+    }
+
+    pub fn destroy(self: *Self) void {
+        if (self.destroyed) return;
+        self.destroyed = true;
+        self.onLastObserverRemoved();
+        self.base.deinit();
+        self.allocator.destroy(self);
+    }
+
+    pub fn observable(self: *Self) Observable(contextkey.ContextKeyValue) {
+        return .{ .erased = self.erased() };
+    }
+
+    fn erased(self: *Self) ErasedObservable {
+        return .{ .context = self, .vtable = &vtable };
+    }
+
+    pub fn get(self: *Self) contextkey.ContextKeyValue {
+        if (self.listener_id != null) {
+            if (!self.has_value) {
+                self.cached_value = self.service.getContextKeyValue(self.key);
+                self.has_value = true;
+            }
+            return self.cached_value;
+        }
+        return self.service.getContextKeyValue(self.key);
+    }
+
+    pub fn debugName(self: *const Self) []const u8 {
+        return self.base.debugName("Context Key");
+    }
+
+    fn onFirstObserverAddedHook(context: *anyopaque) void {
+        cast(context).onFirstObserverAdded();
+    }
+
+    fn onLastObserverRemovedHook(context: *anyopaque) void {
+        cast(context).onLastObserverRemoved();
+    }
+
+    fn onFirstObserverAdded(self: *Self) void {
+        if (self.listener_id != null) return;
+        self.listener_id = self.service.listen(.{
+            .context = self,
+            .callback = onContextChanged,
+        }) catch |err| {
+            deps.onUnexpectedError(err, "observableContextKey subscribe");
+            return;
+        };
+    }
+
+    fn onLastObserverRemoved(self: *Self) void {
+        if (self.listener_id) |id| {
+            self.service.unlisten(id);
+            self.listener_id = null;
+        }
+        self.has_value = false;
+    }
+
+    fn onContextChanged(event: contextkey.ContextKeyChangeEvent, raw_context: *anyopaque) anyerror!void {
+        const self = cast(raw_context);
+        if (!event.affectsSome(&.{self.key})) return;
+
+        const new_value = self.service.getContextKeyValue(self.key);
+        const old_value = self.cached_value;
+        const had_value = self.has_value;
+        if (had_value and contextKeyValuesEqual(old_value, new_value)) {
+            logging.handleObservableUpdated(self.erased());
+            return;
+        }
+        self.cached_value = new_value;
+        self.has_value = true;
+        logging.handleObservableUpdated(self.erased());
+        if (!had_value) return;
+
+        const VisitCtx = struct {
+            observable: ErasedObservable,
+            tx: base.ITransaction,
+            fn visit(ctx: @This(), observer: *const IObserver) void {
+                ctx.tx.updateObserver(observer, ctx.observable);
+                observer.handleChange(ctx.observable, null);
+            }
+        };
+        if (observableFromEvent.global_transaction) |existing| {
+            baseObservable.forEachObserver(
+                self.allocator,
+                &self.base.observers,
+                VisitCtx{ .observable = self.erased(), .tx = existing },
+                VisitCtx.visit,
+            );
+        } else {
+            var tx = transactionModule.TransactionImpl.init(self.allocator, self.debugName());
+            defer tx.deinit();
+            defer tx.finish();
+            baseObservable.forEachObserver(
+                self.allocator,
+                &self.base.observers,
+                VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
+                VisitCtx.visit,
+            );
+        }
+    }
+
+    const vtable = ErasedObservable.VTable{
+        .get_into = getInto,
+        .report_changes = reportChangesThunk,
+        .add_observer = addObserverThunk,
+        .remove_observer = removeObserverThunk,
+        .debug_name = debugNameThunk,
+        .debug_kind = debugKind,
+        .debug_state = debugStateThunk,
+        .debug_observers = debugObserversThunk,
+        .destroy = destroyThunk,
+    };
+
+    fn cast(context: *anyopaque) *Self {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn getInto(context: *anyopaque, out: *anyopaque) void {
+        const self = cast(context);
+        const target: *contextkey.ContextKeyValue = @ptrCast(@alignCast(out));
+        target.* = self.get();
+    }
+
+    fn reportChangesThunk(context: *anyopaque) void {
+        _ = cast(context).get();
+    }
+
+    fn addObserverThunk(context: *anyopaque, observer: *const IObserver) void {
+        cast(context).base.addObserver(observer);
+    }
+
+    fn removeObserverThunk(context: *anyopaque, observer: *const IObserver) void {
+        cast(context).base.removeObserver(observer);
+    }
+
+    fn debugNameThunk(context: *anyopaque) []const u8 {
+        return cast(context).debugName();
+    }
+
+    fn debugKind(_: *anyopaque) base.ObservableKind {
+        return .from_event;
+    }
+
+    fn debugStateThunk(context: *anyopaque) []const u8 {
+        return if (cast(context).has_value) "upToDate" else "initial";
+    }
+
+    fn debugObserversThunk(context: *anyopaque, allocator: Allocator) ?[]*const IObserver {
+        return cast(context).base.debugGetObservers(allocator);
+    }
+
+    fn destroyThunk(context: *anyopaque) void {
+        cast(context).destroy();
+    }
+};
+
+pub fn observableContextKey(
+    allocator: Allocator,
+    service: contextkey.IContextKeyService,
+    key: []const u8,
+    owner: ?*const DebugOwner,
+) !*ContextKeyObservable {
+    return ContextKeyObservable.init(allocator, service, key, owner);
 }
 
 test "observableConfigValueString owns and replaces the configured string" {

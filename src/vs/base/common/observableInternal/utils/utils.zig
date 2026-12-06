@@ -5,8 +5,8 @@
 //    `recomputeInitiallyAndOnChange` return an explicit handle whose
 //    `destroy` releases the observer.
 //  * Timer-based helpers (`debouncedObservable`, `throttledObservable`,
-//    `wasEventTriggeredRecently`) take a `TimerScheduler` supplied by the
-//    owning event loop instead of JavaScript `setTimeout`.
+//    `wasEventTriggeredRecently`) use `DeadlineTimer` and a `Clock` backed by
+//    the owning event loop instead of JavaScript `setTimeout`.
 //  * Promise helpers are host adapters; see `utils/promise.zig`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -16,6 +16,8 @@ const baseObservable = @import("../observables/baseObservable.zig");
 const derived = @import("../observables/derived.zig");
 const observableValueModule = @import("../observables/observableValue.zig");
 const observableSignalModule = @import("../observables/observableSignal.zig");
+const observableFromEvent = @import("../observables/observableFromEvent.zig");
+const logging = @import("../logging/logging.zig");
 const deps = @import("../commonFacade/deps.zig");
 const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugOwner = @import("../debugName.zig").DebugOwner;
@@ -46,6 +48,8 @@ pub fn signalFromObservable(
         observable: Observable(T),
     };
     const context = try allocator.create(Context);
+    var ctx_owned = true;
+    errdefer if (ctx_owned) allocator.destroy(context);
     context.* = .{ .allocator = allocator, .observable = observable };
     const Compute = struct {
         fn compute(ctx: *Context, reader: *derived.DerivedReader(void)) !void {
@@ -57,7 +61,7 @@ pub fn signalFromObservable(
             ctx.allocator.destroy(ctx);
         }
     };
-    return derived.derivedOpts(
+    const result = try derived.derivedOpts(
         void,
         allocator,
         .{
@@ -70,6 +74,8 @@ pub fn signalFromObservable(
         Compute.compute,
         location,
     );
+    ctx_owned = false;
+    return result;
 }
 
 /// Port of upstream `derivedObservableWithCache`.
@@ -114,30 +120,6 @@ pub fn derivedObservableWithCache(
         null,
     );
 }
-
-pub const TimerScheduler = struct {
-    context: *anyopaque,
-    set_timeout: *const fn (
-        context: *anyopaque,
-        delay_ms: u64,
-        callback: *const fn (callback_context: *anyopaque) void,
-        callback_context: *anyopaque,
-    ) u64,
-    clear_timeout: *const fn (context: *anyopaque, id: u64) void,
-
-    pub fn setTimeout(
-        self: @This(),
-        delay_ms: u64,
-        callback: *const fn (callback_context: *anyopaque) void,
-        callback_context: *anyopaque,
-    ) u64 {
-        return self.set_timeout(self.context, delay_ms, callback, callback_context);
-    }
-
-    pub fn clearTimeout(self: @This(), id: u64) void {
-        self.clear_timeout(self.context, id);
-    }
-};
 
 /// Keeps an observable observed without forcing recomputation (unless
 /// `force_recompute` is set), matching upstream `KeepAliveObserver`.
@@ -202,7 +184,7 @@ pub fn KeepAliveObserver(comptime T: type) type {
                 if (self.handle_value) |handle| {
                     var value: T = undefined;
                     source.getInto(@ptrCast(&value));
-                    handle(self.handle_value_context.?, value);
+                    handle(self.handle_value_context orelse @ptrFromInt(@alignOf(usize)), value);
                 } else {
                     source.reportChanges();
                 }
@@ -375,6 +357,7 @@ pub fn DebouncedObservable(comptime T: type) type {
                 .clock = clock,
             };
             self.base.self_handle = self.erased();
+            logging.handleObservableCreated(self.erased(), location);
             return self;
         }
 
@@ -403,12 +386,15 @@ pub fn DebouncedObservable(comptime T: type) type {
                     if (!run_self.has_value) {
                         run_self.has_value = true;
                         run_self.last_value = value;
+                        logging.handleObservableUpdated(run_self.erased());
                         return;
                     }
                     const delay = if (run_self.delay_fn) |delay_fn|
                         delay_fn(run_self.delay_context, run_self.last_value, value)
                     else
                         run_self.delay_ms;
+                    run_self.timer.cancel();
+                    run_self.pending_value = null;
                     if (delay == 0) {
                         run_self.deliver(value);
                         return;
@@ -446,19 +432,35 @@ pub fn DebouncedObservable(comptime T: type) type {
         }
 
         fn deliver(self: *Self, value: T) void {
+            if (self.has_value and deps.strictEqualsValue(T, self.last_value, value)) return;
             self.has_value = true;
             self.last_value = value;
-            var tx = transactionModule.TransactionImpl.init(self.allocator, "debouncedObservable");
-            defer tx.deinit();
-            defer tx.finish();
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), null);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            logging.handleObservableUpdated(self.erased());
+            const VisitCtx = struct {
+                observable: ErasedObservable,
+                tx: base.ITransaction,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, null);
                 }
+            };
+            if (observableFromEvent.global_transaction) |existing| {
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = existing },
+                    VisitCtx.visit,
+                );
+            } else {
+                var tx = transactionModule.TransactionImpl.init(self.allocator, "debouncedObservable");
+                defer tx.deinit();
+                defer tx.finish();
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
+                    VisitCtx.visit,
+                );
             }
         }
 
@@ -574,6 +576,7 @@ pub fn ThrottledObservable(comptime T: type) type {
                 .clock = clock,
             };
             self.base.self_handle = self.erased();
+            logging.handleObservableCreated(self.erased(), location);
             return self;
         }
 
@@ -602,6 +605,7 @@ pub fn ThrottledObservable(comptime T: type) type {
                     if (!run_self.has_value) {
                         run_self.has_value = true;
                         run_self.last_value = value;
+                        logging.handleObservableUpdated(run_self.erased());
                         return;
                     }
                     if (run_self.timer.isScheduled()) return;
@@ -631,19 +635,35 @@ pub fn ThrottledObservable(comptime T: type) type {
         fn fireTimer(context: *anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(context));
             const value = self.source.get();
+            if (self.has_value and deps.strictEqualsValue(T, self.last_value, value)) return;
             self.has_value = true;
             self.last_value = value;
-            var tx = transactionModule.TransactionImpl.init(self.allocator, "throttledObservable");
-            defer tx.deinit();
-            defer tx.finish();
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), null);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            logging.handleObservableUpdated(self.erased());
+            const VisitCtx = struct {
+                observable: ErasedObservable,
+                tx: base.ITransaction,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, null);
                 }
+            };
+            if (observableFromEvent.global_transaction) |existing| {
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = existing },
+                    VisitCtx.visit,
+                );
+            } else {
+                var tx = transactionModule.TransactionImpl.init(self.allocator, "throttledObservable");
+                defer tx.deinit();
+                defer tx.finish();
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
+                    VisitCtx.visit,
+                );
             }
         }
 
@@ -758,7 +778,9 @@ pub fn mapObservableArrayCached(
         items: Observable([]const TIn),
         map_context: @TypeOf(map_context),
         key_context: @TypeOf(key_context),
-        cache: std.AutoHashMapUnmanaged(TKey, Entry) = .{},
+        cache: deps.KeyMap(TKey, Entry) = .{},
+        derived_ptr: ?*derived.Derived([]TOut, void, void) = null,
+        unobserved_result: ?[]TOut = null,
         destroyed: bool = false,
 
         const Entry = struct {
@@ -767,13 +789,18 @@ pub fn mapObservableArrayCached(
         };
 
         fn deinit(run_state: *@This()) void {
+            if (run_state.unobserved_result) |slice| {
+                run_state.allocator.free(slice);
+                run_state.unobserved_result = null;
+            }
             var iterator = run_state.cache.valueIterator();
             while (iterator.next()) |entry| entry.store.deinit();
             run_state.cache.deinit(run_state.allocator);
         }
     };
     const state = try allocator.create(State);
-    errdefer allocator.destroy(state);
+    var state_owned = true;
+    errdefer if (state_owned) allocator.destroy(state);
     state.* = .{
         .allocator = allocator,
         .items = items,
@@ -783,8 +810,12 @@ pub fn mapObservableArrayCached(
 
     const Compute = struct {
         fn compute(run_state: *State, reader: *derived.DerivedReader(void)) ![]TOut {
+            if (run_state.unobserved_result) |prev| {
+                run_state.allocator.free(prev);
+                run_state.unobserved_result = null;
+            }
             const source_items = run_state.items.read(reader);
-            var seen = std.AutoHashMapUnmanaged(TKey, void){};
+            var seen = deps.KeySet(TKey){};
             defer seen.deinit(run_state.allocator);
             var output = ArrayList(TOut).init(run_state.allocator);
             errdefer output.deinit();
@@ -827,7 +858,13 @@ pub fn mapObservableArrayCached(
                 }
             }
 
-            return output.toOwnedSlice();
+            const owned_slice = try output.toOwnedSlice();
+            if (run_state.derived_ptr) |d| {
+                if (!d.base.hasObservers()) {
+                    run_state.unobserved_result = owned_slice;
+                }
+            }
+            return owned_slice;
         }
     };
     const DisposeOutput = struct {
@@ -850,7 +887,7 @@ pub fn mapObservableArrayCached(
             run_state.allocator.destroy(run_state);
         }
     };
-    return derived.derivedOpts(
+    const result = try derived.derivedOpts(
         []TOut,
         allocator,
         .{
@@ -865,6 +902,9 @@ pub fn mapObservableArrayCached(
         Compute.compute,
         location,
     );
+    state_owned = false;
+    state.derived_ptr = result;
+    return result;
 }
 
 /// Port of `wasEventTriggeredRecently`: true after the event fires and false
@@ -990,7 +1030,8 @@ pub fn WritableCachedDerived(comptime T: type) type {
             location: ?DebugLocation,
         ) !*Self {
             const state = try allocator.create(State);
-            errdefer allocator.destroy(state);
+            var state_owned = true;
+            errdefer if (state_owned) allocator.destroy(state);
             const signal = try observableSignalModule.observableSignal(void, allocator, "derivedObservableWithWritableCache", location);
             errdefer signal.destroy();
             state.* = .{
@@ -1028,6 +1069,7 @@ pub fn WritableCachedDerived(comptime T: type) type {
                 Compute.compute,
                 location,
             );
+            state_owned = false;
             errdefer derived_observable.destroy();
             const self = try allocator.create(Self);
             self.* = .{
@@ -1079,13 +1121,136 @@ pub fn isObservable(comptime T: type, value: anytype) bool {
     return @TypeOf(value) == Observable(T);
 }
 
-/// Upstream `RemoveUndefined<T>` is a type-level filter. Zig callers already
-/// choose a concrete change type, so the alias is the identity here.
-pub fn RemoveUndefined(comptime T: type) type {
-    return T;
+/// Port of upstream `debouncedObservable2`: derived debouncer that holds off
+/// even the initial value until the delay elapses (unless `delay == 0`) and
+/// resets its cached value when unobserved.
+pub fn DebouncedObservable2(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        allocator: Allocator,
+        io: std.Io,
+        source: Observable(T),
+        signal: *observableSignalModule.ObservableSignal(void),
+        derived_observable: *derived.Derived(?T, void, void),
+        delay_ms: u64,
+        delay_context: ?*anyopaque,
+        delay_fn: ?*const fn (context: ?*anyopaque, current_value: ?T, new_value: T) u64,
+        clock: Clock,
+        timer: deadlineTimer.DeadlineTimer = .{},
+        current_value: ?T = null,
+        pending_value: ?T = null,
+        destroyed: bool = false,
+
+        pub fn init(
+            allocator: Allocator,
+            io: std.Io,
+            source: Observable(T),
+            delay_ms: u64,
+            delay_context: ?*anyopaque,
+            delay_fn: ?*const fn (context: ?*anyopaque, current_value: ?T, new_value: T) u64,
+            clock: Clock,
+            location: ?DebugLocation,
+        ) !*Self {
+            const signal = try observableSignalModule.observableSignal(void, allocator, "handleTimeout", location);
+            errdefer signal.destroy();
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = .{
+                .allocator = allocator,
+                .io = io,
+                .source = source,
+                .signal = signal,
+                .derived_observable = undefined,
+                .delay_ms = delay_ms,
+                .delay_context = delay_context,
+                .delay_fn = delay_fn,
+                .clock = clock,
+            };
+            const Compute = struct {
+                fn compute(run_self: *Self, reader: *derived.DerivedReader(void)) !?T {
+                    const val = run_self.source.read(reader);
+                    run_self.signal.observable().read(reader);
+                    const changed = if (run_self.current_value) |cur| !deps.strictEqualsValue(T, cur, val) else true;
+                    if (changed) {
+                        const duration = if (run_self.delay_fn) |dfn|
+                            dfn(run_self.delay_context, run_self.current_value, val)
+                        else
+                            run_self.delay_ms;
+                        run_self.timer.cancel();
+                        if (duration == 0) {
+                            run_self.pending_value = null;
+                            run_self.current_value = val;
+                            return val;
+                        }
+                        run_self.pending_value = val;
+                        run_self.timer.scheduleAt(
+                            run_self.clock.now(run_self.io) + @as(i64, @intCast(duration)),
+                            onTimeout,
+                            run_self,
+                        );
+                    }
+                    return run_self.current_value;
+                }
+            };
+            const OnLastObserverRemoved = struct {
+                fn removed(run_self: *Self) void {
+                    run_self.timer.cancel();
+                    run_self.pending_value = null;
+                    run_self.current_value = null;
+                }
+            };
+            self.derived_observable = try derived.derivedOpts(
+                ?T,
+                allocator,
+                .{
+                    .on_last_observer_removed = deps.callback(Self, OnLastObserverRemoved.removed),
+                    .on_last_observer_context = self,
+                },
+                self,
+                Compute.compute,
+                location,
+            );
+            return self;
+        }
+
+        fn onTimeout(context: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const val = self.pending_value orelse return;
+            self.pending_value = null;
+            self.current_value = val;
+            self.signal.trigger(null, null);
+        }
+
+        pub fn observable(self: *Self) Observable(?T) {
+            return self.derived_observable.observable();
+        }
+
+        pub fn attachWindow(self: *Self, queue: *@import("../../windowDispatch.zig").Queue) void {
+            self.timer.attachWindow(queue);
+        }
+
+        pub fn tick(self: *Self, now_ms: i64) bool {
+            return self.timer.tick(now_ms);
+        }
+
+        pub fn hasPending(self: *const Self) bool {
+            return self.timer.isScheduled();
+        }
+
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            self.timer.cancel();
+            self.derived_observable.destroy();
+            self.signal.destroy();
+            self.allocator.destroy(self);
+        }
+    };
 }
 
-/// Upstream name for the debounced signal variant.
+/// Upstream `debouncedObservable2`: derived debouncer that debounces even the
+/// initial value until the timer fires.
 pub fn debouncedObservable2(
     comptime T: type,
     allocator: Allocator,
@@ -1094,6 +1259,6 @@ pub fn debouncedObservable2(
     delay_ms: u64,
     clock: Clock,
     location: ?DebugLocation,
-) !*DebouncedObservable(T) {
-    return DebouncedObservable(T).init(allocator, io, source, delay_ms, null, null, clock, location);
+) !*DebouncedObservable2(T) {
+    return DebouncedObservable2(T).init(allocator, io, source, delay_ms, null, null, clock, location);
 }

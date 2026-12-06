@@ -21,7 +21,9 @@ const DerivedReader = derivedModule.DerivedReader;
 pub fn ReducerOptions(comptime T: type) type {
     return struct {
         owner: ?*const DebugOwner = null,
+        debug_name: ?[]const u8 = null,
         initial_value: ?T = null,
+        has_initial_value: bool = false,
         equality: deps.EqualityComparer(T) = deps.strictEquals(T),
     };
 }
@@ -45,10 +47,11 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                 change_summary: *TChangeSummary,
             ) anyerror!T,
             initial_value: ?T,
+            has_initial_value: bool,
             initial_fn: ?*const fn (context: *anyopaque) T,
             dispose_final: ?*const fn (context: *anyopaque, value: T) void,
             has_value: bool = false,
-            previous_value: ?T = null,
+            previous_value: T = undefined,
         };
 
         pub fn init(
@@ -68,7 +71,8 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
         ) !*Self {
             const StateType = State;
             const state = try allocator.create(StateType);
-            errdefer allocator.destroy(state);
+            var state_owned = true;
+            errdefer if (state_owned) allocator.destroy(state);
             const UpdateThunk = struct {
                 fn call(
                     raw_context: *anyopaque,
@@ -76,29 +80,40 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                     previous_value: T,
                     change_summary: *TChangeSummary,
                 ) anyerror!T {
+                    if (@TypeOf(context) == void) {
+                        return update_fn({}, reader, previous_value, change_summary);
+                    }
                     const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
                     return update_fn(typed, reader, previous_value, change_summary);
                 }
             };
             const InitialThunk = if (initial_fn == null) null else struct {
                 fn call(raw_context: *anyopaque) T {
+                    if (@TypeOf(context) == void) {
+                        return initial_fn.?({});
+                    }
                     const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
                     return initial_fn.?(typed);
                 }
             };
             const DisposeThunk = if (dispose_fn == null) null else struct {
                 fn call(raw_context: *anyopaque, value: T) void {
+                    if (@TypeOf(context) == void) {
+                        dispose_fn.?({}, value);
+                        return;
+                    }
                     const typed: @TypeOf(context) = @ptrCast(@alignCast(raw_context));
                     dispose_fn.?(typed, value);
                 }
             };
             state.* = .{
                 .allocator = allocator,
-                .context = @ptrCast(@alignCast(context)),
+                .context = if (@TypeOf(context) == void) @ptrFromInt(@alignOf(usize)) else @ptrCast(@alignCast(context)),
                 .update_fn = UpdateThunk.call,
                 .initial_value = options.initial_value,
-                .initial_fn = if (InitialThunk == null) null else InitialThunk.call,
-                .dispose_final = if (DisposeThunk == null) null else DisposeThunk.call,
+                .has_initial_value = options.has_initial_value,
+                .initial_fn = if (initial_fn == null) null else InitialThunk.call,
+                .dispose_final = if (dispose_fn == null) null else DisposeThunk.call,
             };
 
             const Compute = struct {
@@ -106,14 +121,18 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                     if (!run_state.has_value) {
                         run_state.previous_value = if (run_state.initial_fn) |initial_fn_ptr|
                             initial_fn_ptr(run_state.context)
+                        else if (run_state.initial_value) |val|
+                            val
+                        else if (run_state.has_initial_value and @typeInfo(T) == .optional)
+                            @as(T, null)
                         else
-                            run_state.initial_value.?;
+                            @panic("ObservableReducer requires initial_value or initial_fn");
                         run_state.has_value = true;
                     }
                     const value = try run_state.update_fn(
                         run_state.context,
                         reader,
-                        run_state.previous_value.?,
+                        run_state.previous_value,
                         change_summary,
                     );
                     run_state.previous_value = value;
@@ -123,9 +142,9 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
             const LastObserverRemoved = struct {
                 fn removed(run_state: *State) void {
                     if (!run_state.has_value) return;
-                    if (run_state.dispose_final) |dispose| dispose(run_state.context, run_state.previous_value.?);
+                    if (run_state.dispose_final) |dispose| dispose(run_state.context, run_state.previous_value);
                     run_state.has_value = false;
-                    run_state.previous_value = null;
+                    run_state.previous_value = undefined;
                 }
             };
             const Destroy = struct {
@@ -139,6 +158,7 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                 allocator,
                 .{
                     .owner = options.owner,
+                    .debug_name = options.debug_name,
                     .equality = options.equality,
                     .on_last_observer_removed = deps.callback(State, LastObserverRemoved.removed),
                     .on_last_observer_context = state,
@@ -150,6 +170,7 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
                 tracker,
                 location,
             );
+            state_owned = false;
             errdefer derived_observable.destroy();
 
             const self = try allocator.create(Self);
@@ -163,6 +184,20 @@ pub fn ObservableReducer(comptime T: type, comptime TChangeSummary: type, compti
 
         pub fn observable(self: *Self) Observable(T) {
             return self.derived_observable.observable();
+        }
+
+        pub fn settable(self: *Self) base.ISettable(T, TChange) {
+            return .{
+                .context = self,
+                .set_fn = struct {
+                    fn call(raw: *anyopaque, value: T, tx: ?ITransaction, change: ?TChange) void {
+                        const typed: *Self = @ptrCast(@alignCast(raw));
+                        typed.set(value, tx, change) catch |err| {
+                            deps.onBugIndicatingError(err, "ObservableReducer.set");
+                        };
+                    }
+                }.call,
+            };
         }
 
         pub fn set(self: *Self, value: T, tx: ?ITransaction, change: ?TChange) !void {
@@ -224,3 +259,6 @@ pub fn observableReducer(
         location,
     );
 }
+
+/// Port of upstream `observableReducerSettable`.
+pub const observableReducerSettable = observableReducer;

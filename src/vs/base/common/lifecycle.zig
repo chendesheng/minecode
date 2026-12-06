@@ -121,6 +121,27 @@ pub const DisposableStore = struct {
         self.disposables.clearRetainingCapacity();
     }
 
+    /// Removes the matching disposable from the store and disposes it. Returns
+    /// true when the disposable was found and removed.
+    pub fn delete(self: *DisposableStore, target: IDisposable) bool {
+        if (self.deleteAndLeak(target)) {
+            target.dispose();
+            return true;
+        }
+        return false;
+    }
+
+    /// Removes the matching disposable from the store without disposing it.
+    pub fn deleteAndLeak(self: *DisposableStore, target: IDisposable) bool {
+        for (self.disposables.items, 0..) |entry, index| {
+            if (entry.context == target.context and entry.disposeFn == target.disposeFn) {
+                _ = self.disposables.orderedRemove(index);
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Disposes everything without marking the store as disposed.
     pub fn clear(self: *DisposableStore) void {
         var index = self.disposables.items.len;
@@ -208,4 +229,35 @@ test "DisposableStore disposes immediately when already disposed" {
         }.dispose,
     });
     try std.testing.expect(State.disposed);
+}
+
+test "DisposableStore delete removes and disposes target" {
+    const State = struct {
+        a_disposed: bool = false,
+        b_disposed: bool = false,
+        fn disposeA(self: *@This()) void {
+            self.a_disposed = true;
+        }
+        fn disposeB(self: *@This()) void {
+            self.b_disposed = true;
+        }
+    };
+    var state = State{};
+    var store = DisposableStore.init(std.testing.allocator);
+    defer store.deinit();
+
+    const a = IDisposable.from(State, &state, State.disposeA);
+    const b = IDisposable.from(State, &state, State.disposeB);
+    store.add(a);
+    store.add(b);
+
+    try std.testing.expect(store.delete(a));
+    try std.testing.expect(!store.delete(a));
+    try std.testing.expect(state.a_disposed);
+    try std.testing.expect(!state.b_disposed);
+    try std.testing.expectEqual(@as(usize, 1), store.size());
+
+    try std.testing.expect(store.deleteAndLeak(b));
+    try std.testing.expect(!state.b_disposed);
+    try std.testing.expectEqual(@as(usize, 0), store.size());
 }

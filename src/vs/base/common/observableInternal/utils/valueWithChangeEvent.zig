@@ -6,15 +6,21 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const base = @import("../base.zig");
-const observableValueModule = @import("../observables/observableValue.zig");
+const baseObservable = @import("../observables/baseObservable.zig");
+const observableFromEvent = @import("../observables/observableFromEvent.zig");
 const deps = @import("../commonFacade/deps.zig");
+const event = @import("../../event.zig");
+const logging = @import("../logging/logging.zig");
+const transactionModule = @import("../transaction.zig");
+const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugOwner = @import("../debugName.zig").DebugOwner;
+const DebugLocation = @import("../debugLocation.zig").DebugLocation;
 
 const Observable = base.Observable;
 const ErasedObservable = base.ErasedObservable;
 const IObserver = base.IObserver;
 const IDisposable = deps.IDisposable;
-const ObservableValue = observableValueModule.ObservableValue;
+const BaseObservable = baseObservable.BaseObservable;
 
 /// Port of upstream `IValueWithChangeEvent<T>`.
 pub fn IValueWithChangeEvent(comptime T: type) type {
@@ -23,8 +29,8 @@ pub fn IValueWithChangeEvent(comptime T: type) type {
         value_fn: *const fn (context: *anyopaque) T,
         on_did_change_fn: *const fn (
             context: *anyopaque,
-            listener_context: *anyopaque,
-            listener: *const fn (context: *anyopaque) anyerror!void,
+            listener_context: ?*anyopaque,
+            listener: *const fn (context: ?*anyopaque) anyerror!void,
         ) anyerror!IDisposable,
 
         pub fn value(self: @This()) T {
@@ -36,13 +42,22 @@ pub fn IValueWithChangeEvent(comptime T: type) type {
             listener_context: anytype,
             comptime listener: fn (@TypeOf(listener_context)) anyerror!void,
         ) !IDisposable {
+            const Context = @TypeOf(listener_context);
             return self.on_did_change_fn(
                 self.context,
-                @ptrCast(@alignCast(listener_context)),
+                switch (@typeInfo(Context)) {
+                    .void => null,
+                    else => @ptrCast(@alignCast(@constCast(listener_context))),
+                },
                 struct {
-                    fn call(raw_context: *anyopaque) anyerror!void {
-                        const typed: @TypeOf(listener_context) = @ptrCast(@alignCast(raw_context));
-                        return listener(typed);
+                    fn call(raw_context: ?*anyopaque) anyerror!void {
+                        switch (@typeInfo(Context)) {
+                            .void => return listener({}),
+                            else => {
+                                const typed: Context = @ptrCast(@alignCast(raw_context.?));
+                                return listener(typed);
+                            },
+                        }
                     }
                 }.call,
             );
@@ -69,56 +84,69 @@ pub fn ValueWithChangeEventFromObservable(comptime T: type) type {
             return self.observable.get();
         }
 
-        const Bridge = struct {
-            allocator: Allocator,
-            observable: Observable(T),
-            listener_context: *anyopaque,
-            listener: *const fn (context: *anyopaque) anyerror!void,
-            observer: IObserver = undefined,
+        pub fn interface(self: *Self) IValueWithChangeEvent(T) {
+            return .{
+                .context = self,
+                .value_fn = valueThunk,
+                .on_did_change_fn = onDidChangeThunk,
+            };
+        }
 
-            fn handleChange(context: *anyopaque, _: ErasedObservable, _: ?*const anyopaque) void {
-                const bridge: *@This() = @ptrCast(@alignCast(context));
-                bridge.listener(bridge.listener_context) catch {};
-            }
+        fn valueThunk(context: *anyopaque) T {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.value();
+        }
 
-            fn handlePossibleChange(_: *anyopaque, _: ErasedObservable) void {}
-            fn beginUpdate(_: *anyopaque, _: ErasedObservable) void {}
-            fn endUpdate(_: *anyopaque, _: ErasedObservable) void {}
+        fn onDidChangeThunk(
+            context: *anyopaque,
+            listener_context: ?*anyopaque,
+            listener: *const fn (context: ?*anyopaque) anyerror!void,
+        ) anyerror!IDisposable {
+            const self: *Self = @ptrCast(@alignCast(context));
+            const Ctx = struct {
+                ctx: ?*anyopaque,
+                fn_ptr: *const fn (?*anyopaque) anyerror!void,
+            };
+            const holder = try self.allocator.create(Ctx);
+            errdefer self.allocator.destroy(holder);
+            holder.* = .{ .ctx = listener_context, .fn_ptr = listener };
 
-            fn dispose(context: *anyopaque) void {
-                const bridge: *@This() = @ptrCast(@alignCast(context));
-                bridge.disposeTyped();
-            }
+            const Adapter = struct {
+                allocator: Allocator,
+                holder: *Ctx,
+                inner: IDisposable,
+                disposed: bool = false,
 
-            fn disposeTyped(self: *@This()) void {
-                self.observable.removeObserver(&self.observer);
-                self.allocator.destroy(self);
-            }
-        };
+                fn onEvent(h: *Ctx) anyerror!void {
+                    return h.fn_ptr(h.ctx);
+                }
+
+                fn dispose(raw: *anyopaque) void {
+                    const a: *@This() = @ptrCast(@alignCast(raw));
+                    if (a.disposed) return;
+                    a.disposed = true;
+                    a.inner.dispose();
+                    a.allocator.destroy(a.holder);
+                    a.allocator.destroy(a);
+                }
+            };
+            const adapter = try self.allocator.create(Adapter);
+            errdefer self.allocator.destroy(adapter);
+            const inner = try event.fromObservableLight(T, self.allocator, self.observable, holder, Adapter.onEvent);
+            adapter.* = .{
+                .allocator = self.allocator,
+                .holder = holder,
+                .inner = inner,
+            };
+            return .{ .context = adapter, .disposeFn = Adapter.dispose };
+        }
 
         pub fn onDidChange(
             self: *Self,
             listener_context: anytype,
             comptime listener: fn (@TypeOf(listener_context)) anyerror!void,
         ) !IDisposable {
-            const bridge = try self.allocator.create(Bridge);
-            bridge.* = .{
-                .allocator = self.allocator,
-                .observable = self.observable,
-                .listener_context = @ptrCast(@alignCast(listener_context)),
-                .listener = struct {
-                    fn call(raw_context: *anyopaque) anyerror!void {
-                        const typed: @TypeOf(listener_context) = @ptrCast(@alignCast(raw_context));
-                        return listener(typed);
-                    }
-                }.call,
-            };
-            bridge.observer = .{
-                .context = bridge,
-                .vtable = &observer_vtable,
-            };
-            self.observable.addObserver(&bridge.observer);
-            return IDisposable.from(Bridge, bridge, Bridge.disposeTyped);
+            return event.fromObservableLight(T, self.allocator, self.observable, listener_context, listener);
         }
 
         pub fn destroy(self: *Self) void {
@@ -126,65 +154,211 @@ pub fn ValueWithChangeEventFromObservable(comptime T: type) type {
             self.destroyed = true;
             self.allocator.destroy(self);
         }
-
-        const observer_vtable = IObserver.VTable{
-            .begin_update = Bridge.beginUpdate,
-            .end_update = Bridge.endUpdate,
-            .handle_possible_change = Bridge.handlePossibleChange,
-            .handle_change = Bridge.handleChange,
-        };
     };
 }
 
 /// Port of upstream `observableFromValueWithChangeEvent`.
+/// Subscribes lazily to `source.onDidChange` only while observed, and reads
+/// `source.value()` directly when unobserved.
 pub fn ObservableFromValueWithChangeEvent(comptime T: type) type {
     return struct {
         const Self = @This();
+
         allocator: Allocator,
+        base: BaseObservable,
         source: IValueWithChangeEvent(T),
-        value: *ObservableValue(T, void),
-        subscription: IDisposable,
+        subscription: IDisposable = .none,
+        cached_value: T = undefined,
+        has_value: bool = false,
         destroyed: bool = false,
 
         pub fn init(
             allocator: Allocator,
+            owner: ?*const DebugOwner,
             source: IValueWithChangeEvent(T),
+            location: ?DebugLocation,
         ) !*Self {
-            const initial = source.value();
-            const value = try ObservableValue(T, void).init(
-                allocator,
-                .init(null, "valueWithChangeEvent", null),
-                initial,
-                deps.strictEquals(T),
-                null,
-            );
-            errdefer value.destroy();
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
             self.* = .{
                 .allocator = allocator,
+                .base = BaseObservable.init(
+                    allocator,
+                    DebugNameData.init(owner, "valueWithChangeEvent", null),
+                    location,
+                    .{
+                        .context = self,
+                        .on_first_observer_added = onFirstObserverAddedHook,
+                        .on_last_observer_removed = onLastObserverRemovedHook,
+                    },
+                ),
                 .source = source,
-                .value = value,
-                .subscription = .{},
             };
-            self.subscription = try source.onDidChange(self, Self.onChange);
+            self.base.self_handle = self.erased();
+            logging.handleObservableCreated(self.erased(), location);
             return self;
         }
 
+        fn onFirstObserverAddedHook(context: *anyopaque) void {
+            cast(context).onFirstObserverAdded();
+        }
+
+        fn onLastObserverRemovedHook(context: *anyopaque) void {
+            cast(context).onLastObserverRemoved();
+        }
+
+        fn onFirstObserverAdded(self: *Self) void {
+            if (!self.subscription.isNone()) return;
+            self.subscription = self.source.onDidChange(self, Self.onChange) catch |err| {
+                deps.onUnexpectedError(err, "observableFromValueWithChangeEvent subscribe");
+                return;
+            };
+        }
+
+        fn onLastObserverRemoved(self: *Self) void {
+            if (!self.subscription.isNone()) {
+                self.subscription.dispose();
+                self.subscription = .none;
+            }
+            self.has_value = false;
+        }
+
         fn onChange(self: *Self) !void {
-            self.value.set(self.source.value(), null, null);
+            const new_value = self.source.value();
+            const old_value = self.cached_value;
+            const had_value = self.has_value;
+
+            const did_change = !had_value or !deps.strictEqualsValue(T, old_value, new_value);
+            if (!did_change) {
+                logging.handleObservableUpdated(self.erased());
+                return;
+            }
+            self.cached_value = new_value;
+            self.has_value = true;
+            if (!had_value) {
+                logging.handleObservableUpdated(self.erased());
+                return;
+            }
+
+            logging.handleObservableUpdated(self.erased());
+            const VisitCtx = struct {
+                observable: ErasedObservable,
+                tx: base.ITransaction,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, null);
+                }
+            };
+            if (observableFromEvent.global_transaction) |existing| {
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = existing },
+                    VisitCtx.visit,
+                );
+            } else {
+                var tx = transactionModule.TransactionImpl.init(self.allocator, self.debugName());
+                defer tx.deinit();
+                defer tx.finish();
+                baseObservable.forEachObserver(
+                    self.allocator,
+                    &self.base.observers,
+                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
+                    VisitCtx.visit,
+                );
+            }
+        }
+
+        pub fn get(self: *Self) T {
+            if (!self.subscription.isNone()) {
+                if (!self.has_value) {
+                    self.cached_value = self.source.value();
+                    self.has_value = true;
+                }
+                return self.cached_value;
+            }
+            return self.source.value();
         }
 
         pub fn observable(self: *Self) Observable(T) {
-            return self.value.observable();
+            return .{ .erased = self.erased() };
+        }
+
+        fn erased(self: *Self) ErasedObservable {
+            return .{ .context = self, .vtable = &vtable };
+        }
+
+        pub fn debugName(self: *const Self) []const u8 {
+            return self.base.debugName("valueWithChangeEvent");
         }
 
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
-            self.subscription.dispose();
-            self.value.destroy();
+            self.onLastObserverRemoved();
+            self.base.deinit();
             self.allocator.destroy(self);
+        }
+
+        const vtable = ErasedObservable.VTable{
+            .get_into = getInto,
+            .report_changes = reportChangesThunk,
+            .add_observer = addObserverThunk,
+            .remove_observer = removeObserverThunk,
+            .debug_name = debugNameThunk,
+            .debug_kind = debugKind,
+            .debug_state = debugStateThunk,
+            .debug_value = debugValueThunk,
+            .debug_observers = debugObserversThunk,
+            .destroy = destroyThunk,
+        };
+
+        fn cast(context: *anyopaque) *Self {
+            return @ptrCast(@alignCast(context));
+        }
+
+        fn getInto(context: *anyopaque, out: *anyopaque) void {
+            const self = cast(context);
+            const target: *T = @ptrCast(@alignCast(out));
+            target.* = self.get();
+        }
+
+        fn reportChangesThunk(context: *anyopaque) void {
+            _ = cast(context).get();
+        }
+
+        fn addObserverThunk(context: *anyopaque, observer: *const IObserver) void {
+            cast(context).base.addObserver(observer);
+        }
+
+        fn removeObserverThunk(context: *anyopaque, observer: *const IObserver) void {
+            cast(context).base.removeObserver(observer);
+        }
+
+        fn debugNameThunk(context: *anyopaque) []const u8 {
+            return cast(context).debugName();
+        }
+
+        fn debugKind(_: *anyopaque) base.ObservableKind {
+            return .from_event;
+        }
+
+        fn debugStateThunk(context: *anyopaque) []const u8 {
+            return if (cast(context).has_value) "upToDate" else "initial";
+        }
+
+        fn debugValueThunk(context: *anyopaque, allocator: Allocator) ?[]const u8 {
+            const self = cast(context);
+            if (!self.has_value) return null;
+            return baseObservable.debugFormatValue(allocator, T, self.cached_value);
+        }
+
+        fn debugObserversThunk(context: *anyopaque, allocator: Allocator) ?[]*const IObserver {
+            return cast(context).base.debugGetObservers(allocator);
+        }
+
+        fn destroyThunk(context: *anyopaque) void {
+            cast(context).destroy();
         }
     };
 }
@@ -197,8 +371,7 @@ pub fn observableFromValueWithChangeEvent(
     owner: ?*const DebugOwner,
     source: IValueWithChangeEvent(T),
 ) !*ObservableFromValueWithChangeEvent(T) {
-    _ = owner;
-    return ObservableFromValueWithChangeEvent(T).init(allocator, source);
+    return ObservableFromValueWithChangeEvent(T).init(allocator, owner, source, null);
 }
 
 test "ValueWithChangeEventFromObservable forwards changes" {

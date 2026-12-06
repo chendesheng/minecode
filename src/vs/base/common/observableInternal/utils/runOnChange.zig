@@ -13,6 +13,13 @@ const ErasedObservable = base.ErasedObservable;
 const IReader = base.IReader;
 const DisposableStore = base.DisposableStore;
 
+pub fn RemoveUndefined(comptime T: type) type {
+    return switch (@typeInfo(T)) {
+        .optional => |info| info.child,
+        else => T,
+    };
+}
+
 pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
     return struct {
         const Self = @This();
@@ -94,8 +101,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
                     const previous_value = run_self.previous_value;
                     if (summary.did_change) {
                         run_self.previous_value = value;
-                        run_self.store.dispose();
-                        run_self.store = DisposableStore.init(run_self.allocator);
+                        run_self.store.clear();
                         try run_self.callback(
                             run_self.callback_context,
                             value,
@@ -162,6 +168,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
 
         pub fn dispose(self: *Self) void {
             self.observer.dispose();
+            self.store.dispose();
         }
 
         pub fn destroy(self: *Self) void {

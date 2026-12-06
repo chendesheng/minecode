@@ -31,34 +31,110 @@ pub const IObservableLogger = struct {
     };
 };
 
-const ComposedLogger = struct {
+pub const ComposedLogger = struct {
     loggers: std.array_list.Managed(*const IObservableLogger),
+    iface: IObservableLogger = undefined,
 
-    fn add(self: *ComposedLogger, logger: *const IObservableLogger) void {
-        self.loggers.append(logger) catch |err| {
+    fn add(self: *ComposedLogger, logger_ptr: *const IObservableLogger) void {
+        self.loggers.append(logger_ptr) catch |err| {
             std.log.err("observable logger list: {s}", .{@errorName(err)});
         };
+    }
+
+    pub fn logger(self: *const ComposedLogger) *const IObservableLogger {
+        return &self.iface;
+    }
+
+    const vtable_impl = IObservableLogger.VTable{
+        .handle_observable_created = onCreated,
+        .handle_listener_count_changed = onListenerCountChanged,
+        .handle_observable_updated = onUpdated,
+        .handle_autorun_created = onAutorunCreated,
+        .handle_autorun_disposed = onAutorunDisposed,
+        .handle_autorun_dependency_changed = onAutorunDependencyChanged,
+        .handle_autorun_started = onAutorunStarted,
+        .handle_autorun_finished = onAutorunFinished,
+        .handle_derived_dependency_changed = onDerivedDependencyChanged,
+        .handle_derived_cleared = onDerivedCleared,
+        .handle_begin_transaction = onBeginTransaction,
+        .handle_end_transaction = onEndTransaction,
+    };
+
+    fn cast(context: *anyopaque) *ComposedLogger {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn onCreated(context: *anyopaque, observable: ErasedObservable, location: ?DebugLocation) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_observable_created(l.context, observable, location);
+    }
+
+    fn onListenerCountChanged(context: *anyopaque, observable: ErasedObservable, new_count: usize) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_listener_count_changed(l.context, observable, new_count);
+    }
+
+    fn onUpdated(context: *anyopaque, observable: ErasedObservable) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_observable_updated(l.context, observable);
+    }
+
+    fn onAutorunCreated(context: *anyopaque, autorun: ErasedObservable, location: ?DebugLocation) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_autorun_created(l.context, autorun, location);
+    }
+
+    fn onAutorunDisposed(context: *anyopaque, autorun: ErasedObservable) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_autorun_disposed(l.context, autorun);
+    }
+
+    fn onAutorunDependencyChanged(context: *anyopaque, autorun: ErasedObservable, observable: ErasedObservable, change: ?*const anyopaque) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_autorun_dependency_changed(l.context, autorun, observable, change);
+    }
+
+    fn onAutorunStarted(context: *anyopaque, autorun: ErasedObservable) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_autorun_started(l.context, autorun);
+    }
+
+    fn onAutorunFinished(context: *anyopaque, autorun: ErasedObservable) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_autorun_finished(l.context, autorun);
+    }
+
+    fn onDerivedDependencyChanged(context: *anyopaque, derived: ErasedObservable, observable: ErasedObservable, change: ?*const anyopaque) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_derived_dependency_changed(l.context, derived, observable, change);
+    }
+
+    fn onDerivedCleared(context: *anyopaque, observable: ErasedObservable) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_derived_cleared(l.context, observable);
+    }
+
+    fn onBeginTransaction(context: *anyopaque, debug_name: ?[]const u8) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_begin_transaction(l.context, debug_name);
+    }
+
+    fn onEndTransaction(context: *anyopaque, debug_name: ?[]const u8) void {
+        for (cast(context).loggers.items) |l| l.vtable.handle_end_transaction(l.context, debug_name);
     }
 };
 
 var composed_logger: ?*ComposedLogger = null;
 
-pub fn addLogger(logger: *const IObservableLogger) void {
+pub fn addLogger(logger_ptr: *const IObservableLogger) void {
     if (composed_logger) |composed| {
-        composed.add(logger);
+        composed.add(logger_ptr);
         return;
     }
     const composed = std.heap.page_allocator.create(ComposedLogger) catch {
         std.log.err("could not register observable logger", .{});
         return;
     };
-    composed.* = .{ .loggers = std.array_list.Managed(*const IObservableLogger).init(std.heap.page_allocator) };
-    composed.add(logger);
+    composed.* = .{
+        .loggers = std.array_list.Managed(*const IObservableLogger).init(std.heap.page_allocator),
+    };
+    composed.iface = .{ .context = composed, .vtable = &ComposedLogger.vtable_impl };
+    composed.add(logger_ptr);
     composed_logger = composed;
 }
 
-pub fn getLogger() ?*const ComposedLogger {
-    return composed_logger;
+pub fn getLogger() ?*const IObservableLogger {
+    if (composed_logger) |composed| return &composed.iface;
+    return null;
 }
 
 /// Upstream `logObservable` is used by `observable.log()`. The console printer

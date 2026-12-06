@@ -615,7 +615,11 @@ pub const MultiDiffEditorInput = struct {
         const previous = self.entries;
         const name_changed = !std.mem.eql(u8, name, self.currentName());
         self.entries = entries;
-        self.name_observable.set(name, null, null);
+        if (name_changed) {
+            self.name_observable.set(name, null, null);
+        } else {
+            self.allocator.free(name);
+        }
         self.base.name = self.currentName();
         adopted = true;
         defer self.releaseEntries(previous);

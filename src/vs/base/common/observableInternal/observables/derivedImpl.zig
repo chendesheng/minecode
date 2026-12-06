@@ -99,7 +99,6 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
 
         allocator: Allocator,
         base: BaseObservable,
-        debug_name_data: DebugNameData,
         location: ?DebugLocation,
 
         compute_ctx: *anyopaque,
@@ -168,7 +167,6 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                         .on_last_observer_removed = onLastObserverRemovedHook,
                     },
                 ),
-                .debug_name_data = DebugNameData.init(options.owner, options.debug_name, null),
                 .location = location,
                 .compute_ctx = @ptrCast(@alignCast(compute_ctx)),
                 .compute_fn = struct {
@@ -244,7 +242,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            return self.base.debug_name_data.getDebugName("(anonymous)");
+            return self.base.debugName("(anonymous)");
         }
 
         pub fn get(self: *Self) T {
@@ -350,7 +348,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 }
                 if (compute_succeeded and had_value) {
                     if (self.dispose_value) |dispose| {
-                        if (!deps.strictEqualsValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
+                        if (!deps.sameStorageValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
                     }
                 }
             }
@@ -358,9 +356,9 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             // Upstream sets `_isReaderValid` before `beforeUpdate`, because
             // change trackers read their observables through this reader.
             self.is_reader_valid = true;
-            defer self.is_reader_valid = false;
 
             var summary_ptr: *TChangeSummary = &self.change_summary;
+            var previous: TChangeSummary = undefined;
             var discard_summary = false;
             if (self.tracker) |tracker| {
                 self.is_in_before_update = true;
@@ -368,7 +366,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                     deps.onBugIndicatingError(err, "derived change tracker beforeUpdate");
                 };
                 self.is_in_before_update = false;
-                var previous = self.change_summary;
+                previous = self.change_summary;
                 self.change_summary = tracker.createChangeSummary(&previous);
                 // The previous summary is consumed by this compute run.
                 summary_ptr = &previous;
@@ -390,6 +388,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
 
             var reader = self.makeDerivedReader();
             const computed = self.compute_fn(self.compute_ctx, &reader, summary_ptr) catch |err| {
+                self.is_reader_valid = false;
                 deps.onBugIndicatingError(err, "derived compute");
                 self.cleanupDependenciesAfterCompute();
                 if (delayed_store_was_initialized) {
@@ -400,6 +399,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 }
                 return;
             };
+            self.is_reader_valid = false;
 
             self.value = computed;
             self.has_value = true;
@@ -639,20 +639,17 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
 
         /// Port of upstream `Derived.setValue` used by `DerivedWithSetter`.
         pub fn setValue(self: *Self, new_value: T, tx: ITransaction, change: ?TChange) void {
-            if (self.has_value and self.dispose_value) |dispose| {
-                if (!deps.strictEqualsValue(T, self.value, new_value)) dispose(self.dispose_value_context, self.allocator, self.value);
-            }
+            const had_value = self.has_value;
+            const old_value = self.value;
             self.value = new_value;
             self.has_value = true;
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), change_ptr);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            tx.updateObserver(&self.observer, self.erased());
+            baseObservable.notifyChange(&self.base.observers, self.erased(), change_ptr);
+            if (had_value) {
+                if (self.dispose_value) |dispose| {
+                    if (!deps.sameStorageValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
                 }
             }
         }
@@ -700,6 +697,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             .end_update = endUpdateThunk,
             .handle_possible_change = handlePossibleChangeThunk,
             .handle_change = handleChangeThunk,
+            .as_erased_observable = erasedThunk,
         };
 
         const reader_vtable = IReader.VTable{
@@ -774,6 +772,10 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
 
         fn readObservableThunk(context: *anyopaque, dependency: ErasedObservable, out: *anyopaque) void {
             cast(context).readObservable(dependency, out);
+        }
+
+        fn erasedThunk(context: *anyopaque) ErasedObservable {
+            return cast(context).erased();
         }
     };
 }

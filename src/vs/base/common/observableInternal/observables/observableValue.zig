@@ -81,7 +81,7 @@ pub fn ObservableValue(comptime T: type, comptime TChange: type) type {
         }
 
         pub fn debugName(self: *const Self) []const u8 {
-            return self.base.debug_name_data.getDebugName("ObservableValue");
+            return self.base.debugName("ObservableValue");
         }
 
         pub fn get(self: *const Self) T {
@@ -107,7 +107,7 @@ pub fn ObservableValue(comptime T: type, comptime TChange: type) type {
             } else {
                 var local = transaction.TransactionImpl.init(
                     self.allocator,
-                    self.base.debug_name_data.getDebugName("ObservableValue"),
+                    self.base.debugName("ObservableValue"),
                 );
                 const old_value = self.setImpl(value, local.interface(), change);
                 local.finish();
@@ -118,7 +118,7 @@ pub fn ObservableValue(comptime T: type, comptime TChange: type) type {
 
         fn disposeOldValue(self: *Self, old_value: T, new_value: T) void {
             const dispose = self.dispose_value orelse return;
-            if (deps.strictEqualsValue(T, old_value, new_value)) return;
+            if (deps.sameStorageValue(T, old_value, new_value)) return;
             dispose(self.dispose_value_context, self.allocator, old_value);
         }
 
@@ -129,15 +129,21 @@ pub fn ObservableValue(comptime T: type, comptime TChange: type) type {
 
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), change_ptr);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
+            const Ctx = struct {
+                observable: ErasedObservable,
+                tx: ITransaction,
+                change_ptr: ?*const anyopaque,
+                fn visit(ctx: @This(), observer: *const IObserver) void {
+                    ctx.tx.updateObserver(observer, ctx.observable);
+                    observer.handleChange(ctx.observable, ctx.change_ptr);
                 }
-            }
+            };
+            baseObservable.forEachObserver(
+                self.allocator,
+                &self.base.observers,
+                Ctx{ .observable = self.erased(), .tx = tx, .change_ptr = change_ptr },
+                Ctx.visit,
+            );
             return old_value;
         }
 

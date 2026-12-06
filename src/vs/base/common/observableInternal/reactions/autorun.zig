@@ -108,8 +108,14 @@ pub fn autorunDelta(
         context: @TypeOf(context),
         handler: *const fn (@TypeOf(context), ?T, T) anyerror!void,
         last_value: ?T = null,
+
+        fn destroy(raw_state: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(raw_state));
+            self.allocator.destroy(self);
+        }
     };
     const state = try allocator.create(State);
+    errdefer allocator.destroy(state);
     state.* = .{
         .allocator = allocator,
         .observable = observable,
@@ -124,7 +130,10 @@ pub fn autorunDelta(
             try run_state.handler(run_state.context, last_value, new_value);
         }
     };
-    return autorun(allocator, state, Adapter.run, null);
+    return autorunOpts(allocator, .{
+        .on_destroy = State.destroy,
+        .on_destroy_context = state,
+    }, state, Adapter.run);
 }
 
 /// Handle for an autorun that owns a disposable store cleared before each run.
@@ -140,7 +149,7 @@ pub fn StoredAutorun(comptime TChangeSummary: type) type {
 
         pub fn dispose(self: *Self) void {
             self.observer.dispose();
-            self.store.deinit();
+            self.store.dispose();
         }
 
         pub fn destroy(self: *Self) void {
@@ -180,8 +189,7 @@ pub fn autorunWithStore(
 
     const Adapter = struct {
         fn run(run_state: *State, reader: *AutorunReader) anyerror!void {
-            run_state.store.dispose();
-            run_state.store.* = DisposableStore.init(run_state.allocator);
+            run_state.store.clear();
             try run_fn(run_state.context, reader, run_state.store);
         }
     };
@@ -236,8 +244,7 @@ pub fn autorunWithStoreHandleChanges(
             reader: *AutorunReader,
             summary: *TChangeSummary,
         ) anyerror!void {
-            run_state.store.dispose();
-            run_state.store.* = DisposableStore.init(run_state.allocator);
+            run_state.store.clear();
             try run_fn(run_state.context, reader, summary, run_state.store);
         }
     };
@@ -415,6 +422,13 @@ pub fn PerKeyedAutorun(comptime TIn: type, comptime TKey: type) type {
 
         pub fn dispose(self: *Self) void {
             self.observer.dispose();
+            var iterator = self.cells.valueIterator();
+            while (iterator.next()) |cell| {
+                cell.store.deinit();
+                self.allocator.destroy(cell.store);
+                cell.value.destroy();
+            }
+            self.cells.clearRetainingCapacity();
         }
 
         pub fn destroy(self: *Self) void {
@@ -510,32 +524,38 @@ pub fn IterableDeltaAutorun(comptime T: type, comptime TKey: type) type {
             const Runner = struct {
                 fn run(run_self: *Self, reader: *AutorunReader) anyerror!void {
                     const current = try run_self.get_value(run_self.context, &reader.reader);
-                    var seen = deps.KeySet(TKey){};
-                    defer seen.deinit(run_self.allocator);
-                    var added = std.array_list.Managed(T).init(run_self.allocator);
-                    defer added.deinit();
+                    var new_values = deps.OrderedKeyMap(TKey, T){};
+                    defer new_values.deinit(run_self.allocator);
+                    var removed_keys = std.array_list.Managed(TKey).init(run_self.allocator);
+                    defer removed_keys.deinit();
                     var removed = std.array_list.Managed(T).init(run_self.allocator);
                     defer removed.deinit();
+                    var seen = deps.KeySet(TKey){};
+                    defer seen.deinit(run_self.allocator);
 
                     for (current) |value| {
                         const key = run_self.key_fn(run_self.context, value);
                         try seen.put(run_self.allocator, key, {});
                         if (!run_self.last_values.contains(key)) {
-                            try added.append(value);
+                            try new_values.put(run_self.allocator, key, value);
                         }
-                        try run_self.last_values.put(run_self.allocator, key, value);
+                    }
+                    var new_iter = new_values.iterator();
+                    while (new_iter.next()) |entry| {
+                        try run_self.last_values.put(run_self.allocator, entry.key_ptr.*, entry.value_ptr.*);
                     }
                     var iterator = run_self.last_values.iterator();
                     while (iterator.next()) |entry| {
                         if (!seen.contains(entry.key_ptr.*)) {
+                            try removed_keys.append(entry.key_ptr.*);
                             try removed.append(entry.value_ptr.*);
                         }
                     }
-                    for (removed.items) |value| {
-                        _ = run_self.last_values.remove(run_self.key_fn(run_self.context, value));
+                    for (removed_keys.items) |key| {
+                        _ = run_self.last_values.remove(key);
                     }
-                    if (added.items.len > 0 or removed.items.len > 0) {
-                        try run_self.handler(run_self.context, added.items, removed.items);
+                    if (new_values.count() > 0 or removed.items.len > 0) {
+                        try run_self.handler(run_self.context, new_values.values(), removed.items);
                     }
                 }
             };
@@ -569,11 +589,19 @@ pub fn autorunIterableDelta(
 const SelfDisposableState = struct {
     observer: ?*AutorunObserver(void) = null,
     dispose_sync: bool = false,
+    store: ?*DisposableStore = null,
+    registered_disposable: IDisposable = .none,
 
     fn dispose(context: *anyopaque) void {
         const self: *SelfDisposableState = @ptrCast(@alignCast(context));
         if (self.observer) |observer| {
-            observer.dispose();
+            if (self.store) |store| {
+                _ = store.deleteAndLeak(self.registered_disposable);
+                self.registered_disposable = .none;
+                observer.requestDestroyWhenIdle();
+            } else {
+                observer.dispose();
+            }
         } else {
             self.dispose_sync = true;
         }
@@ -602,7 +630,8 @@ pub fn autorunSelfDisposable(
     state.* = .{ .allocator = allocator, .context = context };
 
     const Adapter = struct {
-        fn run(run_state: *State, reader: *AutorunReader) anyerror!void {
+        fn run(run_state: *State, reader: *AutorunReader, summary: *void) anyerror!void {
+            _ = summary;
             return run_fn(run_state.context, reader);
         }
     };
@@ -634,11 +663,55 @@ pub fn registerAutorunSelfDisposable(
     comptime run_fn: fn (@TypeOf(context), *AutorunReader) anyerror!void,
     location: ?DebugLocation,
 ) !void {
-    const observer = try autorunSelfDisposable(store.allocator, context, run_fn, location);
+    const State = struct {
+        allocator: Allocator,
+        context: @TypeOf(context),
+        disposable: SelfDisposableState,
+        fn destroy(raw_state: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(raw_state));
+            self.allocator.destroy(self);
+        }
+    };
+    const state = try store.allocator.create(State);
+    var state_owned = true;
+    errdefer if (state_owned) store.allocator.destroy(state);
+    state.* = .{
+        .allocator = store.allocator,
+        .context = context,
+        .disposable = .{ .store = store },
+    };
+
+    const Adapter = struct {
+        fn run(run_state: *State, reader: *AutorunReader, summary: *void) anyerror!void {
+            _ = summary;
+            return run_fn(run_state.context, reader);
+        }
+    };
+    var options = AutorunOptions(void){ .location = location };
+    options.reader_dispose_fn = SelfDisposableState.dispose;
+    options.reader_dispose_context = &state.disposable;
+    options.on_destroy = State.destroy;
+    options.on_destroy_context = state;
+    const observer = try AutorunObserver(void).init(
+        store.allocator,
+        options,
+        state,
+        Adapter.run,
+        null,
+        location,
+    );
+    state_owned = false;
+    state.disposable.observer = observer;
+    if (state.disposable.dispose_sync) {
+        observer.destroy();
+        return;
+    }
     const Helper = struct {
         fn dispose(observer_to_dispose: *AutorunObserver(void)) void {
             observer_to_dispose.destroy();
         }
     };
-    store.add(base.IDisposable.from(*AutorunObserver(void), observer, Helper.dispose));
+    const registration = base.IDisposable.from(AutorunObserver(void), observer, Helper.dispose);
+    state.disposable.registered_disposable = registration;
+    store.add(registration);
 }

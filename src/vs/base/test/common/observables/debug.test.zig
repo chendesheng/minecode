@@ -154,9 +154,54 @@ test "debug debugGetDependencyGraph" {
         "\t\t* observableValue name8 (already listed)\n" ++
         "\t\t* observableValue name9 (already listed)";
 
-    // Upstream `debugGetObservableGraph` returns `...trim()`; the Zig builder
-    // currently keeps the trailing newline emitted after the last node.
-    const trimmed = std.mem.trim(u8, graph, " \t\r\n");
+    try std.testing.expectEqualStrings(expected, graph);
+}
 
-    try std.testing.expectEqualStrings(expected, trimmed);
+test "debug debugGetObserverGraph traverses transitive observers" {
+    const allocator = std.testing.allocator;
+    const source = try observable.observableValue(i32, void, allocator, "source", 1, null);
+    defer source.destroy();
+
+    const Ctx = struct {
+        source: *observable.ObservableValue(i32, void),
+        fn compute(self: *@This(), reader: *observable.DerivedReader(void)) !i32 {
+            return self.source.observable().read(reader) * 2;
+        }
+    };
+    var ctx = Ctx{ .source = source };
+    const doubled = try observable.derivedOpts(i32, allocator, .{ .debug_name = "doubled" }, &ctx, Ctx.compute, null);
+    defer doubled.destroy();
+
+    const ArCtx = struct {
+        doubled: observable.Observable(i32),
+        last: i32 = 0,
+        fn run(self: *@This(), reader: *observable.AutorunReader) !void {
+            self.last = self.doubled.read(reader);
+        }
+    };
+    var ar_ctx = ArCtx{ .doubled = doubled.observable() };
+    const ar = try observable.autorunOpts(allocator, .{ .debug_name = "watcher" }, &ar_ctx, ArCtx.run);
+    defer ar.destroy();
+
+    const graph = try debugGetDependencyGraph.debugGetObservableGraph(
+        allocator,
+        source.erased(),
+        .{ .graph_type = .observers },
+    );
+    defer allocator.free(graph);
+
+    const expected =
+        "* observableValue source:\n" ++
+        "  value: 1\n" ++
+        "  state: upToDate\n" ++
+        "  observers:\n" ++
+        "\t\t* derived doubled:\n" ++
+        "\t\t  value: 2\n" ++
+        "\t\t  state: upToDate\n" ++
+        "\t\t  observers:\n" ++
+        "\t\t\t\t* autorun watcher:\n" ++
+        "\t\t\t\t  value: <value>\n" ++
+        "\t\t\t\t  state: upToDate";
+
+    try std.testing.expectEqualStrings(expected, graph);
 }
