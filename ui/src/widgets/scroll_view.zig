@@ -470,6 +470,20 @@ pub const ScrollView = struct {
         self.apply();
     }
 
+    pub fn verticalThumbTop(self: *const ScrollView) usize {
+        const travel = self.viewport_height -| self.thumb_height;
+        return if (self.maxScroll() == 0) 0 else self.scroll_top * travel / self.maxScroll();
+    }
+
+    /// Positions the thumb from a pointer row relative to the start of the track.
+    /// Preserve the precise offset when multiple scroll positions share a cell.
+    pub fn scrollThumbTo(self: *ScrollView, row: usize, grab: usize) void {
+        const travel = self.viewport_height -| self.thumb_height;
+        if (travel == 0) return;
+        const top = @min(row -| grab, travel);
+        if (top != self.verticalThumbTop()) _ = self.scrollTo(@divTrunc(top * self.maxScroll() + travel - 1, travel));
+    }
+
     fn apply(self: *ScrollView) void {
         var content_style = self.content.style().*;
         content_style.translate_x = -@as(f64, @floatFromInt(self.scroll_left));
@@ -477,12 +491,7 @@ pub const ScrollView = struct {
         self.content.setStyle(content_style);
 
         if (self.thumb) |thumb| {
-            const travel = self.viewport_height -| self.thumb_height;
-            const max_scroll = self.maxScroll();
-            const thumb_top = if (max_scroll == 0)
-                0
-            else
-                self.scroll_top * travel / max_scroll;
+            const thumb_top = self.verticalThumbTop();
             var thumb_style = thumb.style().*;
             thumb_style.top = .{ .cells = @floatFromInt(thumb_top) };
             thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
