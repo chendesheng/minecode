@@ -29,6 +29,85 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
         }
 
+        fn expectCursorShape(view: *@import("../../../vs/editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView, shape: ui.screen.CursorShape) !void {
+            _ = view.setFocused(true);
+            // Paint through the ordinary render pipeline, not a forced refresh.
+            try view.paint();
+            const cursor = view.cursorStyle() orelse return error.MissingCaret;
+            try std.testing.expectEqual(shape, cursor.shape);
+            try std.testing.expect(cursor.blinking);
+        }
+
+        test "Helix: cursor shape follows mode and active editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "hello" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "world" });
+            var a_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var b_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const a_len = try tmp.dir.realPathFile(io, "a.txt", &a_buffer);
+            const b_len = try tmp.dir.realPathFile(io, "b.txt", &b_buffer);
+            const window = try TestWindow.init(allocator, io, &.{a_buffer[0..a_len]}, 80, 24);
+            defer window.deinit();
+            const workbench = window.workbench;
+            const first = workbench.activeTab().?;
+            try expectCursorShape(first.view, .bar);
+
+            const host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+            try expectCursorShape(first.view, .block);
+
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try expectCursorShape(first.view, .bar);
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+            try expectCursorShape(first.view, .block);
+
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
+            try expectCursorShape(first.view, .block);
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+
+            const Settings = struct {
+                value: std.json.Value = .{ .string = "underline" },
+                fn get(context: *anyopaque, key: []const u8, _: ?[]const u8, _: ?[]const u8) ?*const std.json.Value {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    return if (std.mem.eql(u8, key, "editor.cursorStyle")) &self.value else null;
+                }
+            };
+            var settings = Settings{};
+            _ = try first.view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
+            try expectCursorShape(first.view, .block);
+
+            try workbench.openPath(b_buffer[0..b_len]);
+            const second = workbench.activeTab().?;
+            try std.testing.expect(first != second);
+            try std.testing.expect(first.editor.cursorStyleOverride() == null);
+            try expectCursorShape(second.view, .block);
+
+            try splitActiveView(host);
+            const split = workbench.activeTab().?;
+            try std.testing.expect(split.editor != second.editor);
+            try std.testing.expect(second.editor.cursorStyleOverride() == null);
+            try expectCursorShape(split.view, .block);
+
+            try workbench.switchGroup(-1);
+            try std.testing.expect(workbench.activeTab().? == second);
+            try std.testing.expect(split.editor.cursorStyleOverride() == null);
+            try expectCursorShape(second.view, .block);
+
+            try workbench.openPath(a_buffer[0..a_len]);
+            try std.testing.expect(workbench.activeTab().? == first);
+            try expectCursorShape(first.view, .block);
+            // Opening a tab reapplies workbench settings; simulate a configured
+            // non-default style while the override is active.
+            _ = try first.view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
+            host.extensions.deactivateAll();
+            try expectCursorShape(first.view, .underline);
+        }
+
         test "Helix extension: registers a key handler and edits through the host" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

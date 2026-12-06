@@ -21,6 +21,7 @@ pub const KeyInputHandler = key_input.Handler;
 pub const KeyInputEvent = key_input.KeyInputEvent;
 pub const ITextEdit = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEdit;
 pub const ITextEditor = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEditor;
+pub const TextEditorCursorStyle = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorStyle;
 
 pub const EditorChangeListener = struct {
     context: *anyopaque,
@@ -31,9 +32,15 @@ pub const IEditorService = struct {
     context: *anyopaque,
     active_text_editor_fn: *const fn (context: *anyopaque) ?ITextEditor,
     on_did_change_active_editor_fn: *const fn (context: *anyopaque, listener: EditorChangeListener) anyerror!IDisposable,
+    set_active_cursor_style_fn: *const fn (context: *anyopaque, style: ?TextEditorCursorStyle) anyerror!void,
 
     pub fn activeTextEditor(self: IEditorService) ?ITextEditor {
         return self.active_text_editor_fn(self.context);
+    }
+    /// Temporarily overrides the active text editor's cursor style. Null
+    /// releases this host's override and restores the configured option.
+    pub fn setActiveCursorStyle(self: IEditorService, style: ?TextEditorCursorStyle) !void {
+        try self.set_active_cursor_style_fn(self.context, style);
     }
     pub fn onDidChangeActiveEditor(self: IEditorService, listener: EditorChangeListener) !IDisposable {
         return self.on_did_change_active_editor_fn(self.context, listener);

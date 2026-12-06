@@ -199,6 +199,7 @@ pub const TerminalViewHost = struct {
     configured_glyph_margin: bool = false,
     configured_sticky_scroll: editor_options.EditorStickyScrollOptions = .{},
     configured_code_lens: bool = true,
+    configured_cursor_style: editor_options.TextEditorCursorStyle = .Line,
     glyph_margin_override: ?bool = null,
     sticky_scroll_override: ?bool = null,
     code_lens_override: ?bool = null,
@@ -266,6 +267,7 @@ pub const TerminalViewHost = struct {
             .lines_adapter = undefined,
         };
 
+        self.applyCursorStyle();
         self.options.set(.lineHeight, 1);
         self.options.set(.tabFocusMode, editor.getTabFocusMode());
         self.initializeFontInfo();
@@ -352,6 +354,7 @@ pub const TerminalViewHost = struct {
         });
         editor.addViewEventHandler(&self.view_model_handler);
         self.syncScrollLayoutOptions();
+        editor.cursor_style_options = .{ .context = self, .update = onCursorStyleOverrideChanged };
         return self;
     }
 
@@ -370,6 +373,10 @@ pub const TerminalViewHost = struct {
         const previous_sticky = self.options.get(.stickyScroll);
         const previous_code_lens = self.options.get(.codeLens);
         const previous_tab_focus = self.options.get(.tabFocusMode);
+        const previous_cursor_style = self.options.get(.cursorStyle);
+        const previous_effective_cursor_style = self.options.get(.effectiveCursorStyle);
+        self.options.set(.cursorStyle, .Line);
+        self.options.set(.effectiveCursorStyle, .Line);
         self.options.set(.codeLens, self.configured_code_lens);
         self.options.set(.glyphMargin, self.configured_glyph_margin);
         self.options.set(.stickyScroll, self.configured_sticky_scroll);
@@ -380,6 +387,10 @@ pub const TerminalViewHost = struct {
         self.configured_glyph_margin = self.options.get(.glyphMargin);
         self.configured_sticky_scroll = self.options.get(.stickyScroll);
         self.configured_code_lens = self.options.get(.codeLens);
+        self.configured_cursor_style = self.options.get(.cursorStyle);
+        self.applyCursorStyle();
+        changed[@backingInt(editor_options.EditorOption.cursorStyle)] = previous_cursor_style != self.options.get(.cursorStyle);
+        changed[@backingInt(editor_options.EditorOption.effectiveCursorStyle)] = previous_effective_cursor_style != self.options.get(.effectiveCursorStyle);
         self.applySubEditorOptionValues();
         changed[@backingInt(editor_options.EditorOption.glyphMargin)] = previous_glyph != self.options.get(.glyphMargin);
         changed[@backingInt(editor_options.EditorOption.codeLens)] = previous_code_lens != self.options.get(.codeLens);
@@ -448,6 +459,8 @@ pub const TerminalViewHost = struct {
         self.configured_glyph_margin = parent.configured_glyph_margin;
         self.configured_sticky_scroll = parent.configured_sticky_scroll;
         self.configured_code_lens = parent.configured_code_lens;
+        self.configured_cursor_style = parent.configured_cursor_style;
+        self.applyCursorStyle();
         self.sticky_scroll_override = false;
         self.applySubEditorOptionValues();
         self.syncGutterOptions();
@@ -460,6 +473,28 @@ pub const TerminalViewHost = struct {
         self.glyph_margin_dirty = true;
         self.line_decorations_dirty = true;
         @memset(changed[0..], true);
+    }
+
+    fn applyCursorStyle(self: *TerminalViewHost) void {
+        const style = self.editor.cursorStyleOverride() orelse self.configured_cursor_style;
+        self.options.set(.cursorStyle, style);
+        self.options.set(.effectiveCursorStyle, style);
+    }
+
+    /// Port of the cursorStyle update in MainThreadTextEditor.setConfiguration:
+    /// update the editor options before notifying the view parts.
+    fn onCursorStyleOverrideChanged(context: *anyopaque) void {
+        const self = host(context);
+        const previous = self.options.get(.cursorStyle);
+        const previous_effective = self.options.get(.effectiveCursorStyle);
+        self.applyCursorStyle();
+        var changed: terminal_editor_config.ChangeSet = @splat(false);
+        changed[@backingInt(editor_options.EditorOption.cursorStyle)] = previous != self.options.get(.cursorStyle);
+        changed[@backingInt(editor_options.EditorOption.effectiveCursorStyle)] = previous_effective != self.options.get(.effectiveCursorStyle);
+        if (std.mem.indexOfScalar(bool, &changed, true) == null) return;
+        const source = editor_options.ConfigurationChangedEvent.init(&changed);
+        self.dispatch(.{ .ViewConfigurationChanged = view_events.ViewConfigurationChangedEvent.init(source) });
+        self.editor.on_did_change_configuration.fire(source) catch {};
     }
 
     fn applySubEditorOptionValues(self: *TerminalViewHost) void {
@@ -536,6 +571,9 @@ pub const TerminalViewHost = struct {
     }
 
     pub fn deinit(self: *TerminalViewHost) void {
+        if (self.editor.cursor_style_options) |options| {
+            if (options.context == @as(*anyopaque, @ptrCast(self))) self.editor.cursor_style_options = null;
+        }
         self.editor.removeViewEventHandler(&self.view_model_handler);
         self.view.deinit();
         self.scratch_inline_decorations.deinit(self.allocator);

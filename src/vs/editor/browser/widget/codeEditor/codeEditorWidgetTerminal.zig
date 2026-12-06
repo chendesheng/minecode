@@ -49,6 +49,7 @@ const WrappingIndent = @import("../../../common/config/editorOptions.zig").Wrapp
 const WordWrap = @import("../../../common/config/editorOptions.zig").WordWrap;
 const WordWrapOverride = @import("../../../common/config/editorOptions.zig").WordWrapOverride;
 const EditorOption = @import("../../../common/config/editorOptions.zig").EditorOption;
+const TextEditorCursorStyle = @import("../../../common/config/editorOptions.zig").TextEditorCursorStyle;
 const EditorWrappingInfo = @import("../../../common/config/editorOptions.zig").EditorWrappingInfo;
 const ConfigurationChangedEvent = @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent;
 const terminal_editor_config = @import("../../config/terminalEditorConfiguration.zig");
@@ -357,6 +358,12 @@ pub const Editor = struct {
     is_word_wrap_minified: bool = false,
     is_dominated_by_long_lines: bool = false,
     on_did_change_configuration: Emitter(ConfigurationChangedEvent),
+    // The extension host owns the override; the editor owns its local options.
+    cursor_style_override: ?struct { owner: *const anyopaque, style: TextEditorCursorStyle } = null,
+    cursor_style_options: ?struct {
+        context: *anyopaque,
+        update: *const fn (*anyopaque) void,
+    } = null,
     top_inset_rows: usize = 0,
     /// The screen height includes a one-row status line when true. The
     /// multi-group workbench uses a workbench-level status bar and disables
@@ -1177,6 +1184,24 @@ pub const Editor = struct {
     ) void {
         self.find_context = context;
         self.find_start_fn = start_fn;
+    }
+
+    /// In-memory equivalent of updating the code editor's cursorStyle option.
+    /// Clearing an older owner's override must not undo a newer override.
+    pub fn setCursorStyleOverride(self: *Editor, owner: *const anyopaque, style: ?TextEditorCursorStyle) void {
+        const previous = self.cursorStyleOverride();
+        if (style) |value| {
+            self.cursor_style_override = .{ .owner = owner, .style = value };
+        } else {
+            if (self.cursor_style_override == null or self.cursor_style_override.?.owner != owner) return;
+            self.cursor_style_override = null;
+        }
+        if (previous == style) return;
+        if (self.cursor_style_options) |options| options.update(options.context);
+    }
+
+    pub fn cursorStyleOverride(self: *const Editor) ?TextEditorCursorStyle {
+        return if (self.cursor_style_override) |value| value.style else null;
     }
 
     /// Installs the sink that paints vim/helix incremental-search matches.

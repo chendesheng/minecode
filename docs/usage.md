@@ -813,7 +813,9 @@ Escape restores the previous selection. Text inputs and views without a
 registered list ignore the list keys. Override the keys in `keybindings.json`.
 
 The status bar shows `-- NORMAL --`, `-- INSERT --`, `-- VISUAL --`, pending
-keys and the `:`/`/` prompt. See [vim.md](vim.md) for the supported feature list
+keys and the `:`/`/` prompt. The caret is a block in Normal and Visual modes,
+a bar in Insert mode, and an underline in Replace mode. Disabling Vim restores
+`editor.cursorStyle`. See [vim.md](vim.md) for the supported feature list
 and the deliberate non-goals (Vimscript, plugins and `.vimrc`).
 
 ## Helix
@@ -832,7 +834,9 @@ operations (`mi`/`ma`), and the `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`,
 `:reload`, `:bn`, `:bp`, `:bd`, `:sp`, `:vsp`, `:noh`, `:set`) are implemented
 in Zig. Vim and Helix are mutually exclusive: enabling one disables and
 persists the other off. Helix Insert mode uses the regular editor key dispatch
-for suggestions, snippets, auto-closing pairs, and indentation.
+for suggestions, snippets, auto-closing pairs, and indentation. Helix uses
+a block caret in Normal and Select modes and a bar in Insert mode; disabling
+it restores `editor.cursorStyle`.
 Bracket matching and bracket text objects in both engines use the ported VS
 Code bracket-pair AST, so they honor the language's configured bracket pairs
 and skip brackets inside comments and strings; `< >` text objects require a

@@ -91,6 +91,8 @@ pub const BuiltinExtensionHost = struct {
     context: IExtensionContext,
     tunnel_service: tunnel.TunnelService = .{},
     tunnel_provider: TunnelProvider = undefined,
+    cursor_style_editor: ?*Editor = null,
+    cursor_style_dispose_listener: ?usize = null,
 
     pub fn init(allocator: Allocator, services: Services) !*BuiltinExtensionHost {
         const self = try allocator.create(BuiltinExtensionHost);
@@ -119,6 +121,7 @@ pub const BuiltinExtensionHost = struct {
                 .context = self,
                 .active_text_editor_fn = activeTextEditor,
                 .on_did_change_active_editor_fn = onDidChangeActiveEditor,
+                .set_active_cursor_style_fn = setActiveCursorStyle,
             },
             .window = .{
                 .terminals = .{ .context = self, .create = createExtensionTerminal, .running = extensionTerminalRunning, .send_text = sendTerminalText },
@@ -157,6 +160,7 @@ pub const BuiltinExtensionHost = struct {
     pub fn deinit(self: *BuiltinExtensionHost) void {
         self.tunnel_provider.deinit();
         self.extensions.deinit();
+        self.clearCursorStyle();
         self.key_registry.deinit();
         self.allocator.destroy(self);
     }
@@ -192,6 +196,20 @@ pub const BuiltinExtensionHost = struct {
         if (self.services.editors.activeEditorPane()) |tab| if (tab.codeEditorControl()) |editor| editor.setMessage(fmt, args);
     }
 
+    fn clearCursorStyle(self: *BuiltinExtensionHost) void {
+        const editor = self.cursor_style_editor orelse return;
+        editor.on_will_dispose.unlisten(self.cursor_style_dispose_listener.?);
+        self.cursor_style_editor = null;
+        self.cursor_style_dispose_listener = null;
+        editor.setCursorStyleOverride(self, null);
+    }
+
+    fn onCursorStyleEditorDispose(_: void, self: *BuiltinExtensionHost) !void {
+        // The editor is being destroyed, so no option update is needed.
+        self.cursor_style_editor = null;
+        self.cursor_style_dispose_listener = null;
+    }
+
     fn activeEditorInterface(self: *BuiltinExtensionHost) ?ITextEditor {
         const tab = self.services.editors.activeEditorPane() orelse return null;
         var editor = editorInterface(tab.codeEditorControl() orelse return null);
@@ -207,6 +225,22 @@ pub const BuiltinExtensionHost = struct {
 fn activeTextEditor(context: *anyopaque) ?ITextEditor {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     return self.activeEditorInterface();
+}
+
+fn setActiveCursorStyle(context: *anyopaque, style: ?extension_api.TextEditorCursorStyle) anyerror!void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const active = if (style != null)
+        if (self.services.editors.activeEditorPane()) |tab| tab.codeEditorControl() else null
+    else
+        null;
+    if (self.cursor_style_editor != active) {
+        self.clearCursorStyle();
+        if (active) |editor| {
+            self.cursor_style_dispose_listener = try editor.on_will_dispose.listen(self, BuiltinExtensionHost.onCursorStyleEditorDispose);
+            self.cursor_style_editor = editor;
+        }
+    }
+    if (active) |editor| editor.setCursorStyleOverride(self, style);
 }
 
 const ActiveEditorRegistration = struct {

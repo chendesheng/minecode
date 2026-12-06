@@ -31,12 +31,15 @@ const HelixExtensionState = struct {
     }
 
     fn deinit(self: *HelixExtensionState) void {
+        if (self.active) {
+            self.active = false;
+            self.context.editors.setActiveCursorStyle(null) catch {};
+        }
         var iterator = self.engines.valueIterator();
         while (iterator.next()) |engine| engine.*.deinit();
         self.engines.deinit();
         self.registers.deinit();
         self.status = null;
-        self.active = false;
     }
 
     fn engineFor(self: *HelixExtensionState, editor: ITextEditor) !*HelixEngine {
@@ -53,13 +56,21 @@ const HelixExtensionState = struct {
     }
 
     fn updateStatus(self: *HelixExtensionState) void {
+        if (!self.active) return;
         const status = self.status orelse return;
         const editor = self.context.editors.activeTextEditor() orelse {
             status.setText("");
+            self.context.editors.setActiveCursorStyle(null) catch {};
             return;
         };
-        const engine = self.engineFor(editor) catch return;
-        const text = engine.statusText();
+        // Active-editor events can arrive while an engine is executing a
+        // command that switches panes. Read its mode without rebinding it.
+        const engine = self.engines.get(@ptrCast(editor.model));
+        self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {
+            .insert => .Line,
+            else => .Block,
+        }) catch |err| std.log.warn("Helix cursor style: {s}", .{@errorName(err)});
+        const text = if (engine) |value| value.statusText() else "";
         status.setText(if (text.len == 0) "-- NORMAL --" else text);
     }
 };
@@ -95,7 +106,15 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
         .handle = handleKey,
         .reset = resetInteraction,
     }));
+    api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
+        .context = state,
+        .callback = activeEditorChanged,
+    }));
     state.updateStatus();
+}
+
+fn activeEditorChanged(context: *anyopaque, _: ?ITextEditor) void {
+    stateFrom(context).updateStatus();
 }
 
 fn deactivate(context: *anyopaque) void {
@@ -125,6 +144,7 @@ fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) any
         var buffer: [128]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix error";
         state.context.window.setMessage(text);
+        state.updateStatus();
         return false;
     };
     state.updateStatus();

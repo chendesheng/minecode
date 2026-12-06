@@ -118,16 +118,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.commands.execute("vim.enable");
             try std.testing.expect(vim.isEnabled());
             try std.testing.expect(!helix.isEnabled());
+            try std.testing.expectEqual(@as(?@import("../../../vs/editor/common/config/editorOptions.zig").TextEditorCursorStyle, .Block), workbench.activeTab().?.editor.cursorStyleOverride());
 
             try workbench.commands.execute("helix.enable");
             try std.testing.expect(helix.isEnabled());
             try std.testing.expect(!vim.isEnabled());
+            try std.testing.expectEqual(@as(?@import("../../../vs/editor/common/config/editorOptions.zig").TextEditorCursorStyle, .Block), workbench.activeTab().?.editor.cursorStyleOverride());
             try finishSettings(workbench);
             try std.testing.expect(!workbench.configuration.?.getBool("vim.enabled", true));
 
             try workbench.commands.execute("vim.enable");
             try std.testing.expect(vim.isEnabled());
             try std.testing.expect(!helix.isEnabled());
+            try std.testing.expectEqual(@as(?@import("../../../vs/editor/common/config/editorOptions.zig").TextEditorCursorStyle, .Block), workbench.activeTab().?.editor.cursorStyleOverride());
             try finishSettings(workbench);
             try std.testing.expect(!workbench.configuration.?.getBool("helix.enabled", true));
         }

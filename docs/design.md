@@ -1402,6 +1402,14 @@ in [terminal-ui.md](terminal-ui.md).
   `listSupportsKeyboardNavigation` is unnecessary because the command only
   starts for lists that provide the callbacks.
 
+- Native Vim and Helix set the active editor's cursor style through the
+  compiled-in extension API (`IEditorService.setActiveCursorStyle`), a native
+  adaptation of VS Code's `TextEditor.options.cursorStyle` update. The editor
+  owns the temporary, host-scoped override; the terminal configuration adapter
+  retains the resource's configured style and publishes the usual
+  `ViewConfigurationChangedEvent` to `ViewCursors`. Active-editor and disposal
+  events move or release the override without changing user settings.
+
 - Storage follows the ported `base/parts/storage` layer
   (`src/vs/base/parts/storage/common/storage.zig` and
   `src/vs/base/parts/storage/node/storage.zig`): a `Storage` cache over an
