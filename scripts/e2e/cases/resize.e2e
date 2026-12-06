@@ -10,5 +10,9 @@ type Escape
 expect row(:2) equals tabs
 type Home
 type "Resized"
+expect screen(:2) "resize.txt ●"
 type Ctrl+S
-expect file("resize.txt") equals "ResizedResizeUniqueContents\n"
+expect-all
+    expect file("resize.txt") equals "ResizedResizeUniqueContents\n"
+    expect screen(:2) "resize.txt ×"
+end
