@@ -235,6 +235,9 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "expect log(\"output\") contains \"text\"", .word = "contains", .scope = "keyword.operator.comparison.minecode-e2e" },
         .{ .line = "settings {\"editor.wordWrap\": true}", .word = "true", .scope = "constant.language.json" },
         .{ .line = "launch --cols 100", .word = "--cols", .scope = "variable.parameter.option.minecode-e2e" },
+        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "ltrb", .scope = "variable.parameter.filter.minecode-e2e" },
+        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "68", .scope = "constant.numeric.minecode-e2e" },
+        .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "down", .scope = "constant.language.direction.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     for (lines) |case| {

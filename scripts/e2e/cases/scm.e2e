@@ -11,7 +11,7 @@ expect screen(.picker) "Show Source Control"
 type Enter
 expect screen() "Source Control"
 expect screen() "Changes"
-click from-row=4, max-col=30 "tracked.txt"
+click ltrb=[,4,30,], text="tracked.txt"
 expect screen() "OriginalTrackedText"
 expect screen() "ModifiedTrackedText"
 expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "[OperationManager][end] Status"

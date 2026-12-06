@@ -1,0 +1,268 @@
+settings {"markdown.validate.enabled": true}
+file target.md <<MD
+# Target Guide
+
+Target body line.
+
+## Destination Heading
+
+Arrived at destination.
+MD
+
+file guide.md <<MD
+# Guide Title
+
+[BrokenRef][missing]
+
+[Jump to Target](target.md#destination-heading)
+
+## Section 01
+
+Body text 01.
+
+## Section 02
+
+Body text 02.
+
+## Section 03
+
+Body text 03.
+
+## Section 04
+
+Body text 04.
+
+## Section 05
+
+Body text 05.
+
+## Section 06
+
+Body text 06.
+
+## Section 07
+
+Body text 07.
+
+## Section 08
+
+Body text 08.
+
+## Section 09
+
+Body text 09.
+
+## Section 10
+
+Body text 10.
+
+## Section 11
+
+Body text 11.
+
+## Section 12
+
+Body text 12.
+
+## Section 13
+
+Body text 13.
+
+## Section 14
+
+Body text 14.
+
+## Section 15
+
+Body text 15.
+
+## Section 16
+
+Body text 16.
+
+## Section 17
+
+Body text 17.
+
+## Section 18
+
+Body text 18.
+
+## Section 19
+
+Body text 19.
+
+## Section 20
+
+Body text 20.
+
+## Section 21
+
+Body text 21.
+
+## Section 22
+
+Body text 22.
+
+## Section 23
+
+Body text 23.
+
+## Section 24
+
+Body text 24.
+
+## Section 25
+
+Body text 25.
+
+## Section 26
+
+Body text 26.
+
+## Section 27
+
+Body text 27.
+
+## Section 28
+
+Body text 28.
+
+## Section 29
+
+Body text 29.
+
+## Section 30
+
+Body text 30.
+
+## Section 31
+
+Body text 31.
+
+## Section 32
+
+Body text 32.
+
+## Section 33
+
+Body text 33.
+
+## Section 34
+
+Body text 34.
+
+## Section 35
+
+Body text 35.
+
+## Section 36
+
+Body text 36.
+
+## Section 37
+
+Body text 37.
+
+## Section 38
+
+Body text 38.
+
+## Section 39
+
+Body text 39.
+
+## Section 40
+
+Body text 40.
+MD
+
+launch guide.md
+expect screen(.status) "Markdown"
+
+# Diagnostics from the native Markdown language server.
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect screen() "No link definition found: 'missing'"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect-not screen() "No link definition found: 'missing'"
+
+# Document symbols and workspace symbols via Quick Access.
+type Ctrl+P ">Go to Symbol in Editor"
+expect screen(.picker) "Go: Go to Symbol in"
+type Enter
+expect screen(.picker) "Section 01"
+type "Section 35"
+expect screen(.picker) "Section 35"
+type Escape
+expect-not screen(.picker) "Section 35"
+
+type Ctrl+P "#Destination Heading"
+expect screen(.picker) "## Destination"
+type Escape
+expect-not screen(.picker) "## Destination"
+
+# Cross-file Go to Definition on a Markdown link.
+click ltrb=[,4,,], text="target.md#destination-heading"
+type F12
+expect-all
+    expect screen(:2) "target.md"
+    expect screen(ltrb=[,4,,]) "##·Destination·Heading"
+    expect screen(ltrb=[,4,,]) "Arrived at destination."
+end
+click :2, text="guide.md"
+expect screen(ltrb=[,4,,]) "# Guide Title"
+
+# Top-right breadcrumbs editor-type dropdown switching.
+click :3, text="Text Editor"
+expect-all
+    expect screen(ltrb=[,4,,]) "Markdown Preview"
+    expect screen(ltrb=[,4,,]) "Set Default for '*.md'"
+end
+click ltrb=[,4,,], text="Markdown Preview"
+expect-all
+    expect screen(:3) "Markdown Preview"
+    expect screen(ltrb=[,4,,]) "Section 01"
+    expect-not screen(ltrb=[,4,,]) "## Section 01"
+end
+click :3, text="Markdown Preview"
+click ltrb=[,4,,], text="Text Editor"
+expect-all
+    expect screen(:3) "Text Editor"
+    expect screen(ltrb=[,4,,]) "## Section 01"
+end
+
+# Side-by-side preview and bidirectional scroll syncing.
+type Ctrl+P ">Markdown: Open Preview to the Side"
+expect screen(.picker) "Markdown: Open Preview to the Side"
+click .picker, text="Markdown: Open Preview to the Side"
+expect-all
+    expect screen(:2) "Preview guide.md"
+    expect screen(ltrb=[71,4,,]) "Section 01"
+    expect-not screen(ltrb=[71,4,,]) "## Section 01"
+end
+
+# Editor wheel scroll syncs the adjacent Markdown preview down.
+scroll ltrb=[,4,68,], text="## Section 01" down 25
+expect-all
+    expect-not screen(ltrb=[,4,68,]) "## Section 01"
+    expect-not screen(ltrb=[71,4,,]) "Section 01"
+    expect screen(ltrb=[,4,68,]) "## Section 20"
+    expect screen(ltrb=[71,4,,]) "Section 20"
+end
+
+# Complete a quick picker round-trip so preview's 50ms editor-sync cooldown expires.
+type Ctrl+P "#Target Guide"
+expect screen(.picker) "# Target"
+type Escape
+expect-not screen(.picker) "# Target"
+
+# Preview wheel scroll syncs the source editor back up to the top.
+scroll ltrb=[71,4,,], text="Section 20" up 30
+expect-all
+    expect screen(ltrb=[71,4,,]) "Section 01"
+    expect screen(ltrb=[,4,68,]) "## Section 01"
+end

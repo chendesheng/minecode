@@ -43,6 +43,9 @@ class FakeSession:
     def click(self, row, col, *, right=False):
         self.events.append(("right-click" if right else "click", row, col))
 
+    def scroll(self, row, col, direction, count=1):
+        self.events.append(("scroll", row, col, direction, count))
+
     def picker_rows(self):
         return [(2, 12, "first"), (3, 12, "界pick result")]
 
@@ -138,15 +141,15 @@ class DSLTests(unittest.TestCase):
             'type "--version"\n'
             'type Home "Enter" Ctrl+S Alt+F "界" Ctrl+Space Enter\n'
             'expect screen(:3) "same" --count 2\n'
-            'expect screen(from-row=4, max-col=11, exclude-row="PS1=") "Ready"\n'
+            'expect screen(ltrb=[,4,11,], exclude-row="PS1=") "Ready"\n'
             'expect-not screen(.status) "missing"\n'
-            'click .status "status"\n'
-            'click on-row="Child" "▸"\n'
+            'click .status, text="status"\n'
+            'click on-row="Child", text="▸"\n'
             'expect screen() Child --right-of Parent\n'
             'remember-row status last\n'
             'expect row(.status) equals status\n'
             'expect screen(.picker:2) "pick result" --timeout 3\n'
-            'click .picker:2 "pick result"\n'
+            'click .picker:2, text="pick result"\n'
             'resize 90 24\n')
         session = self.fixture.sessions[0]
         self.assertIn(("send", ("--version",)), session.events)
@@ -190,7 +193,65 @@ class DSLTests(unittest.TestCase):
     def test_mouse_and_region_use_terminal_cells(self):
         app = SimpleNamespace(screen=SimpleNamespace(display=["界abc"]))
         self.assertEqual(Locator().find(app, "a"), (0, 2))
-        self.assertEqual(list(Locator(max_col=3).rows(app)), [(0, 0, "界a")])
+        self.assertEqual(list(Locator(right=3).rows(app)), [(0, 0, "界a")])
+        self.assertEqual(list(Locator(left=3).rows(app)), [(0, 2, "abc")])
+        self.assertEqual(list(Locator(left=2, right=4).rows(app)), [(0, 2, "ab")])
+        self.assertEqual(Locator(left=3, right=4).find(app, "b"), (0, 3))
+
+    def test_scroll_action_sends_sgr_wheel_events(self):
+        self.run_script(
+            'launch\n'
+            'scroll text="Ready" down\n'
+            'scroll ltrb=[7,4,,], text="Ready" up 3 --timeout 5\n')
+        session = self.fixture.sessions[0]
+        self.assertIn(("scroll", 3, 6, "down", 1), session.events)
+        self.assertIn(("scroll", 3, 6, "up", 3), session.events)
+        self.assertIn(("wait", 5.0), session.events)
+
+        sent = []
+        session_obj = Session.__new__(Session)
+        session_obj.send = lambda *keys: sent.extend(keys)
+        session_obj.scroll(3, 6, "up", 2)
+        session_obj.scroll(3, 6, "down", 1)
+        session_obj.scroll(0, 0, "left", 1)
+        session_obj.scroll(0, 0, "right", 1)
+        self.assertEqual(sent, [
+            "\x1b[<64;7;4M", "\x1b[<64;7;4M",
+            "\x1b[<65;7;4M",
+            "\x1b[<66;1;1M",
+            "\x1b[<67;1;1M",
+        ])
+
+    def test_ltrb_filter_restricts_rectangle_and_allows_open_edges(self):
+        app = SimpleNamespace(screen=SimpleNamespace(display=[
+            "row1 header",
+            "01234567890",
+            "left  right",
+            "end   footer",
+        ]))
+        self.assertEqual(
+            list(Locator.parse(ltrb=(1, 2, 10, 4)).rows(app)),
+            [(1, 0, "0123456789"), (2, 0, "left  righ"), (3, 0, "end   foot")],
+        )
+        self.assertEqual(
+            list(Locator.parse(ltrb=(7, 3, None, None)).rows(app)),
+            [(2, 6, "right"), (3, 6, "footer")],
+        )
+        self.assertEqual(
+            list(Locator.parse(ltrb=(None, 2, 5, 3)).rows(app)),
+            [(1, 0, "01234"), (2, 0, "left ")],
+        )
+        self.assertEqual(
+            list(Locator.parse(":2", ltrb=(3, None, 6, None)).rows(app)),
+            [(1, 2, "2345")],
+        )
+        self.run_script(
+            'launch\n'
+            'expect screen(ltrb=[7,4,,]) "Ready"\n'
+            'expect-not screen(ltrb=[,1,5,2]) "Ready"\n'
+            'scroll ltrb=[7,4,,], text="Ready" up 3\n')
+        session = self.fixture.sessions[0]
+        self.assertIn(("scroll", 3, 6, "up", 3), session.events)
 
     def test_pane_locators_and_match_background(self):
         app = Session.__new__(Session)
@@ -259,12 +320,12 @@ class DSLTests(unittest.TestCase):
         self.assertIsNone(status.find(app, "Ln 1"))
 
     def test_click_defaults_to_the_screen_and_preserves_quoted_targets(self):
-        self.run_script('launch\nclick "Ready"\nclick "Ready" --right\n')
+        self.run_script('launch\nclick text="Ready"\nclick text="Ready" --right\n')
         self.assertIn(("right-click", 3, 6), self.fixture.sessions[0].events)
         self.assertIn(("click", 3, 6), self.fixture.sessions[0].events)
         for target in (".picker", ":2", "on-row=stockCount"):
             with self.subTest(target=target):
-                _, step = self.parse(f'launch\nclick "{target}"\n')
+                _, step = self.parse(f'launch\nclick text="{target}"\n')
                 self.assertEqual((step.locator, step.args), (Locator(), [target]))
 
     def test_row_filter_selects_the_same_match_for_assertions_and_clicks(self):
@@ -274,7 +335,7 @@ class DSLTests(unittest.TestCase):
                 'launch\n'
                 'expect screen(.picker, on-row="stock, \\"count\\" (left)") "42" --count 1\n'
                 'expect-not screen(.picker, on-row="stock, \\"count\\" (left)") "other"\n'
-                'click .picker, on-row="stock, \\"count\\" (left)" "42"\n')
+                'click .picker, on-row="stock, \\"count\\" (left)", text="42"\n')
         self.assertIn(("click", 3, 8 + len('stock, "count" (left): ')), self.fixture.sessions[0].events)
 
     def test_named_terminal_keys(self):
@@ -321,14 +382,19 @@ class DSLTests(unittest.TestCase):
             ('launch\nexpect file "x" equals "text"\n', "expected a subject call"),
             ('launch\nexpect .status "TypeScript"\n', "expected a subject call"),
             ('launch\nexpect-not "error"\n', "expected a subject call"),
-            ('launch\nclick on-row="stockCount""42"\n', "whitespace before click target"),
+            ('launch\nclick on-row="stockCount", text="42"--timeout 1\n', "expected whitespace after locator"),
             ('launch\nexpect file() equals "text"\n', "requires an argument"),
             ('launch\nexpect file("x" equals "text"\n', "after subject argument"),
             ('launch\nexpect file("x", "y") equals "text"\n', "after subject argument"),
             ('launch\nexpect file("x")equals "text"\n', "whitespace after subject call"),
             ('launch\nexpect children("x") stopped\n', "takes no argument"),
             ('launch\nexpect unknown() "text"\n', "unknown assertion subject"),
-            ('launch\nclick file("x") "text"\n', "quote an entire argument"),
+            ('launch\nclick file("x") "text"\n', 'expected text="..." target'),
+            ('launch\nclick "Ready"\n', 'expected text="..." target'),
+            ('launch\nclick .picker "Open"\n', 'expected text="..." target'),
+            ('launch\nclick on-row="a", text="b", text="c"\n', "duplicate screen filter 'text'"),
+            ('launch\nclick text=""\n', "screen text cannot be empty"),
+            ('launch\nexpect screen(text="a") "b"\n', "unknown or duplicate screen filter 'text'"),
             ('launch\nexpect-file x "text"\n', "unknown command"),
             ('launch\nexpect file("x") contains "text"\n', "requires 'equals'"),
             ('launch\nexpect log("x") equals "text"\n', "requires 'contains'"),
@@ -343,13 +409,31 @@ class DSLTests(unittest.TestCase):
             ('launch\nexpect screen() "x" --timeout nan\n', "finite and positive"),
             ('launch --cols 0\n', "expected integer"),
             ('launch\nexpect screen(:0) x\n', "expected integer"),
-            ('launch\nclick .unknown x\n', "invalid screen locator"),
+            ('launch\nclick .unknown, text="x"\n', "invalid screen locator"),
             ('launch\nexpect screen(.picker:abc) x\n', "invalid screen locator"),
             ('launch\nexpect screen() x --count -1\n', "expected integer"),
-            ('launch\nexpect screen(:1, from-row=2) x\n', "cannot be combined"),
-            ('launch\nclick on-row="a", on-row="b" x\n', "duplicate screen filter"),
+            ('launch\nexpect screen(from-row=2) x\n', "unknown or duplicate screen filter"),
+            ('launch\nexpect screen(from-col=2) x\n', "unknown or duplicate screen filter"),
+            ('launch\nexpect screen(max-col=10) x\n', "unknown or duplicate screen filter"),
+            ('launch\nscroll text="Parent" sideways\n', "expected scroll direction"),
+            ('launch\nscroll text="Parent" down 0\n', "expected integer >= 1"),
+            ('launch\nscroll text="Parent" down --count 3\n', "unknown or duplicate option --count"),
+            ('launch\nscroll text="Parent" down 1 2\n', "wrong number of arguments"),
+            ('launch\nscroll text="" down\n', "screen text cannot be empty"),
+            ('launch\nscroll text="Parent"\n', "wrong number of arguments"),
+            ('launch\nscroll "Ready" down\n', 'expected text="..." target'),
+            ('launch\nscroll ltrb=[,4,68,] "## Section 01" down\n', 'expected text="..." target'),
+            ('launch\nexpect screen(ltrb=[1,2,3]) x\n', "4 comma-separated slots"),
+            ('launch\nexpect screen(ltrb=[,,,]) x\n', "at least one bound"),
+            ('launch\nexpect screen(ltrb=[5,1,3,2]) x\n', "left cannot exceed right"),
+            ('launch\nexpect screen(ltrb=[1,4,5,2]) x\n', "top cannot exceed bottom"),
+            ('launch\nexpect screen(ltrb=[1,2,3,4) x\n', "unterminated bracketed value"),
+            ('launch\nexpect screen(ltrb=1,2,3,4) x\n', "formatted as \\[left,top,right,bottom\\]"),
+            ('launch\nexpect screen(:2, ltrb=[1,2,3,4]) x\n', "cannot be combined"),
+            ('launch\nclick on-row="a", on-row="b", text="x"\n', "duplicate screen filter"),
             ('launch\nexpect screen(unknown="a") x\n', "unknown or duplicate screen filter"),
-            ('launch\nclick x --on-row "a"\n', "unknown or duplicate option"),
+            ('launch\nclick unknown="a", text="x"\n', "unknown or duplicate screen filter"),
+            ('launch\nclick text="x" --on-row "a"\n', "unknown or duplicate option"),
             ('launch\nexpect screen() x --unknown 1\n', "unknown or duplicate option"),
             ('launch\nexpect screen() x --timeout\n', "missing value"),
             ('launch\nexpect screen() x --timeout 1 --timeout 2\n', "duplicate option"),

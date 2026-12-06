@@ -17,14 +17,14 @@ expect-not process("tsserver.js") running --timeout 2
 type Ctrl+P ">Show Extensions"
 expect screen(.picker) "Show Extensions"
 type Enter
-click "Search Extensions"
+click text="Search Extensions"
 type "@"
 type "id:"
 expect screen(.picker) "@id:"
 type Enter
-click "@id:"
+click text="@id:"
 type End "vscode.typescript-language-features"
-click on-row="vscode" "Install" --timeout 60
+click on-row="vscode", text="Install" --timeout 60
 expect screen(on-row="vscode") "⚙" --timeout 180
 expect-not process("tsserver.js") running --timeout 2
 
@@ -33,14 +33,14 @@ type Ctrl+P ">Show Explorer"
 expect screen(.picker) "Show Explorer"
 type Enter
 expect screen() "EXPLORER"
-click "app.ts"
+click text="app.ts"
 type Enter
 expect screen(.status) "TypeScript"
 expect screen() "export const available = catalog.availableUnits;"
 expect process("deps/typescript/lib/tsserver.js") running --timeout 60
 
 # The imported symbol's inferred property type must come from the server.
-click on-row="export const available" "availableUnits;"
+click on-row="export const available", text="availableUnits;"
 type Ctrl+P ">Show or Focus Hover"
 expect screen(.picker) "Show or focus the editor hover"
 type Enter

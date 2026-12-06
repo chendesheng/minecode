@@ -16,8 +16,8 @@ expect-all
     expect-not screen(.sidebar, on-row="alpha:") "!" --bg "#1256ab"
 end
 
-click .sidebar "…"
-click .sidebar "src/**/includ"
+click .sidebar, text="…"
+click .sidebar, text="src/**/includ"
 type "src/**"
 expect screen(.sidebar, exclude-row="e.g.") "src/**"
 type Enter
@@ -26,7 +26,7 @@ expect-all
     expect screen(.sidebar) "skip.txt"
     expect-not screen(.sidebar) "other.txt"
 end
-click .sidebar "src/**/exc"
+click .sidebar, text="src/**/exc"
 type "**/skip.txt"
 expect screen(.sidebar) "**/skip.txt"
 type Enter
@@ -37,14 +37,14 @@ expect-all
     expect-not screen(.sidebar) "略过: needle"
 end
 
-click .sidebar "alpha: needle"
+click .sidebar, text="alpha: needle"
 expect-all
     expect screen(.editor) "alpha.txt"
     expect screen(.editor) "A header"
     expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"
     expect screen(.status) "Ln 2, Col 14 (6 selected)"
 end
-click .sidebar "b: needle"
+click .sidebar, text="b: needle"
 expect-all
     expect screen(.editor) "beta.txt"
     expect screen(.editor) "B header"
@@ -52,18 +52,18 @@ expect-all
     expect screen(.status) "Ln 3, Col 10 (6 selected)"
 end
 
-click .sidebar "›"
-click .sidebar "Replace"
+click .sidebar, text="›"
+click .sidebar, text="Replace"
 type "updated"
-click .sidebar "omit:"
-click .sidebar, on-row="omit:" "×"
+click .sidebar, text="omit:"
+click .sidebar, on-row="omit:", text="×"
 expect-all
     expect screen(.sidebar) "2 results in 2 files"
     expect-not screen(.sidebar) "omit:"
     expect screen(.sidebar) "alpha:"
     expect file("src/alpha.txt") equals "A header\nalpha: needle!\nomit: needle!\n"
 end
-click .sidebar "⇄"
+click .sidebar, text="⇄"
 expect screen() "2 occurrences"
 type Enter
 expect-all
@@ -73,10 +73,10 @@ expect-all
     expect file("other.txt") equals "out: needle!\n"
 end
 
-click .editor "A header"
+click .editor, text="A header"
 type Ctrl+Z
 expect screen(.editor) "alpha: needle!"
-click .editor:1 "beta.txt"
+click .editor:1, text="beta.txt"
 expect screen(.editor) "b: needle!"
 type Alt+Q
 expect screen() "Save All"

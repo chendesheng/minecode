@@ -9,7 +9,7 @@ expect screen(.picker) "Toggle Problems"
 type Enter
 expect screen() "is not assignable" --timeout 45
 
-click "const value: number"
+click text="const value: number"
 type Ctrl+A
 type "const value: number = 42;"
 type Enter Ctrl+S

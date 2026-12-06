@@ -28,6 +28,7 @@ LEFT = b"\x1b[D"
 RIGHT = b"\x1b[C"
 HOME = b"\x1b[H"
 END = b"\x1b[F"
+WHEEL_CODES = {"up": 64, "down": 65, "left": 66, "right": 67}
 
 
 class TerminalScreen:
@@ -288,6 +289,12 @@ class Session:
         # SGR mouse coordinates are 1-based; screen coordinates are 0-based.
         button = 2 if right else 0
         self.send(f"\x1b[<{button};{col + 1};{row + 1}M", f"\x1b[<{button};{col + 1};{row + 1}m")
+
+    def scroll(self, row, col, direction, count=1):
+        # SGR mouse wheel coordinates are 1-based and have no release event.
+        code = WHEEL_CODES[direction]
+        event = f"\x1b[<{code};{col + 1};{row + 1}M"
+        self.send(*(event for _ in range(count)))
 
     def locate(self, text):
         self.expect(text)

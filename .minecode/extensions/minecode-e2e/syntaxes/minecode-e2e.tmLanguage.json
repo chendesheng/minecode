@@ -48,6 +48,27 @@
       "patterns": [{ "include": "#string" }, { "include": "#locator" }]
     },
     {
+      "begin": "^\\s*(scroll)(?=\\s|$)",
+      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "end": "$",
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#locator" },
+        {
+          "name": "constant.language.direction.minecode-e2e",
+          "match": "(?<!\\S)(?:up|down|left|right)(?=\\s|$)"
+        },
+        {
+          "name": "variable.parameter.option.minecode-e2e",
+          "match": "(?<!\\S)--timeout(?=\\s|$)"
+        },
+        {
+          "name": "constant.numeric.minecode-e2e",
+          "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"
+        }
+      ]
+    },
+    {
       "name": "keyword.control.minecode-e2e",
       "match": "^\\s*\\K(?:file|launch|install-extension|click|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
     },
@@ -84,7 +105,11 @@
         },
         {
           "name": "variable.parameter.filter.minecode-e2e",
-          "match": "(?<![^\\s,(])(?:from-row|max-col|on-row|exclude-row)(?=\\s*=)"
+          "match": "(?<![^\\s,(])(?:ltrb|on-row|exclude-row|text)(?=\\s*=)"
+        },
+        {
+          "name": "constant.numeric.minecode-e2e",
+          "match": "(?<=[=\\[,])[0-9]+(?=[,\\]\\s)]|$)"
         }
       ]
     }

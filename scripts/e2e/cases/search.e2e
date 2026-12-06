@@ -13,6 +13,6 @@ type Enter
 expect screen() "target.txt"
 expect screen() "1 result in 1 file"
 # Click the matching result below the search input, inside the sidebar.
-click from-row=6, max-col=30 "SearchUniqueNeedle"
+click ltrb=[,6,30,], text="SearchUniqueNeedle"
 expect screen() "Before"
 expect screen() "After"

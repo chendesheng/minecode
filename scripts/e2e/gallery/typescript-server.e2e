@@ -46,11 +46,11 @@ expect screen() "Cannot find name 'catalog'" --timeout 45
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems"
 type Enter
-click on-row="export const stock" "catalog;"
+click on-row="export const stock", text="catalog;"
 type Ctrl+P ">Quick Fix..."
 expect screen(.picker) "Quick Fix..."
 type Enter
-click "Update import from \"./catalog\""
+click text="Update import from \"./catalog\""
 expect screen() "import { catalog, unused }"
 type Ctrl+S
 expect file("app.ts") equals "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
@@ -62,7 +62,7 @@ type Ctrl+S
 expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
 
 # Complete a property declared in the other file and navigate to its definition.
-click on-row="export const stock" "catalog;"
+click on-row="export const stock", text="catalog;"
 type End Left
 type "."
 expect screen() "catalog.;"
@@ -72,7 +72,7 @@ type Enter
 expect screen() "catalog.availableUnits;"
 type Ctrl+S
 expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
-click on-row="export const stock" "availableUnits;"
+click on-row="export const stock", text="availableUnits;"
 type F12
 expect-all
     expect screen(:3) "catalog.ts>"
@@ -80,7 +80,7 @@ expect-all
     expect screen(.status) "Ln 1, Col 40 (14 selected)"
 end
 # Rename the property in both documents through the editor widget.
-click "availableUnits:"
+click text="availableUnits:"
 type Ctrl+P ">Rename Symbol"
 expect screen(.picker) "Rename Symbol"
 type Enter
@@ -89,7 +89,7 @@ type "stockCount"
 type Enter
 expect screen() "export const catalog = { stockCount: 42 };"
 type Ctrl+S
-click :2 "app.ts"
+click :2, text="app.ts"
 expect screen() "export const stock = catalog.stockCount;"
 type Ctrl+S
 expect-all
@@ -98,16 +98,16 @@ expect-all
 end
 
 # Convert the named export to a default export and verify its consumer.
-click :2 "catalog.ts"
-click "export const catalog"
+click :2, text="catalog.ts"
+click text="export const catalog"
 type Home Shift+End
 type Ctrl+P ">Refactor..."
 expect screen(.picker) "Refactor..."
 type Enter
-click "Convert named export to default export"
+click text="Convert named export to default export"
 expect screen(on-row="default") "stockCount:"
 type Ctrl+S
-click :2 "app.ts"
+click :2, text="app.ts"
 expect screen() "import catalog from"
 type Ctrl+S
 expect-all --timeout 45
@@ -117,7 +117,7 @@ expect-all --timeout 45
 end
 
 # Find both imports and both uses. The parameter on summary.ts line 3 is unrelated.
-click on-row="export const stock" "stock ="
+click on-row="export const stock", text="stock ="
 type Shift+F12
 expect-all
     expect screen(.picker) "app.ts:2:14"
@@ -127,7 +127,7 @@ expect-all
     expect screen(.picker) "summary.ts:2:29"
     expect-not screen(.picker) "summary.ts:3:"
 end
-click .picker "report.ts:2:36"
+click .picker, text="report.ts:2:36"
 expect-all
     expect screen(:3) "report.ts>"
     expect screen() "export const reportTotal: number = stock;"
@@ -135,13 +135,13 @@ expect-all
 end
 
 # Hover resolves the imported symbol's inferred type. F12 follows the import to app.ts.
-click on-row="reportTotal" "stock;"
+click on-row="reportTotal", text="stock;"
 type Ctrl+P ">Show or Focus Hover"
 expect screen(.picker) "Show or focus the editor hover"
 type Enter
 expect screen() "(alias) const stock: number"
 type Escape
-click on-row="reportTotal" "stock;"
+click on-row="reportTotal", text="stock;"
 type F12
 expect-all
     expect screen(:3) "app.ts>"
@@ -150,13 +150,13 @@ expect-all
 end
 
 # Introduce an incompatible type in catalog.ts. The error belongs to its consumer.
-click :2 "catalog.ts"
-click on-row="stockCount" "42"
+click :2, text="catalog.ts"
+click on-row="stockCount", text="42"
 type Shift+Right Shift+Right
 type "true"
 type Ctrl+S
 expect file("catalog.ts") equals "export default { stockCount: true };\nexport const unused = 0;\n"
-click :2 "report.ts"
+click :2, text="report.ts"
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems"
 type Enter
@@ -168,11 +168,11 @@ end
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems"
 type Enter
-click :2 "catalog.ts"
-click on-row="stockCount" "true"
+click :2, text="catalog.ts"
+click on-row="stockCount", text="true"
 type Ctrl+Z Ctrl+S
 expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
-click :2 "report.ts"
+click :2, text="report.ts"
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems"
 type Enter
@@ -189,7 +189,7 @@ type Enter
 type Ctrl+P "format.ts"
 expect screen(.picker) format.ts
 type Enter
-click "export const double="
+click text="export const double="
 type Home Shift+End
 type Ctrl+P ">Format Selection"
 expect screen(.picker:1) "Format Selection"

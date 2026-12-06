@@ -105,7 +105,8 @@ expect screen() "Python"
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
-| `click [locator] "text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
+| `click [locator,] text="text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
+| `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
 | `git-init` | Initialize a Git repository with a repository-local test author in the fixture workspace. |
@@ -166,8 +167,8 @@ there is no active application session.
 
 `expect` and `expect-not` name their subject explicitly. Use `screen()` for
 the whole screen, `screen(:2)` for a row, or `screen(.status)` for the status bar.
-A click takes the locator directly, as in `click :2 "app.ts"` or `click .status "TypeScript"`.
-Use `click "text"` to search the whole screen. Quote literal targets such as `".picker"` or `":2"`.
+A click takes the optional locator followed by `, text="target"`, as in `click :2, text="app.ts"` or `click .status, text="TypeScript"`.
+Use `click text="target"` to search the whole screen. Quote literal targets such as `".picker"` or `":2"`.
 
 | Locator | Where it searches |
 |---|---|
@@ -185,16 +186,15 @@ layout. They follow the visible sash after resizing and support one editor group
 with the sidebar beside the activity bar. An unrecognized layout yields no rows.
 
 A click waits for a match, then clicks its first terminal cell. For example,
-`click .picker "View: Close Editor Group"` selects that result even when it
+`click .picker, text="View: Close Editor Group"` selects that result even when it
 appears below another command.
 
-Row and column filters can follow a region, as in
-`click .picker, on-row="app.ts" "Open"`, or stand alone. Use the same
+Row and column filters can follow a region and precede `, text=...`, as in
+`click .picker, on-row="app.ts", text="Open"`, or stand alone. Use the same
 locator inside `screen(...)` for assertions.
 
 - `on-row="text"` selects rows containing the substring. `exclude-row="text"` skips them.
-- `from-row=N` starts at row N within the region.
-- `max-col=N` limits the search to the first N terminal cells of each selected row.
+- `ltrb=[l,t,r,b]` restricts the search to a 1-based inclusive rectangle (left, top, right, bottom); leave any slot empty for an unbounded edge (for example, `ltrb=[71,4,,]` or `ltrb=[,4,68,]`).
 
 Comparison and wait options follow the target text:
 
@@ -207,7 +207,7 @@ Comparison and wait options follow the target text:
 For example:
 
 ```text
-click on-row="nested" "▸"
+click on-row="nested", text="▸"
 expect screen() "leaf.txt"
 expect screen() "leaf.txt" --right-of "nested"
 expect screen(:4) "hello" --count 2

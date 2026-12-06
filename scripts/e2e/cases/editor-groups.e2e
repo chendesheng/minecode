@@ -28,7 +28,7 @@ expect-all
 end
 
 type Ctrl+P ">Close Editor Group"
-click .picker "View: Close Editor Group"
+click .picker, text="View: Close Editor Group"
 expect-all
     expect screen(:2) "groups.txt" --count 1
     expect screen(:4) "OtherGroupContents"

@@ -20,22 +20,39 @@ class Locator:
     region: str = "screen"
     row: int | str | None = None
 
-    from_row: int = 1
-    max_col: int | None = None
+    left: int = 1
+    top: int = 1
+    right: int | None = None
+    bottom: int | None = None
     on_row: str | None = None
     exclude_row: str | None = None
 
     @classmethod
     def parse(cls, token=None, **filters):
+        region = None
+        row = None
+        if token is not None:
+            match = re.fullmatch(r"(?:\.(screen|picker|status|sidebar|editor))?(?::([0-9]+|last))?", token)
+            if not match or not any(match.groups()):
+                raise ValueError(f"invalid screen locator {token!r}")
+            region, raw_row = match.groups()
+            row = row_number(raw_row) if raw_row else None
+        rect = filters.pop("ltrb", None)
+        if rect is not None:
+            left, top, right, bottom = rect
+            if row and (top is not None or bottom is not None):
+                raise ValueError("row locator and ltrb vertical bounds cannot be combined")
+            if left is not None:
+                filters["left"] = left
+            if top is not None:
+                filters["top"] = top
+            if right is not None:
+                filters["right"] = right
+            if bottom is not None:
+                filters["bottom"] = bottom
         if token is None:
             return cls(**filters)
-        match = re.fullmatch(r"(?:\.(screen|picker|status|sidebar|editor))?(?::([0-9]+|last))?", token)
-        if not match or not any(match.groups()):
-            raise ValueError(f"invalid screen locator {token!r}")
-        region, row = match.groups()
-        if row and "from_row" in filters:
-            raise ValueError("row locator and from-row cannot be combined")
-        return cls(region or "screen", row_number(row) if row else None, **filters)
+        return cls(region or "screen", row, **filters)
 
     def rows(self, app):
         if self.region == "picker":
@@ -52,13 +69,16 @@ class Locator:
         for index, (y, x, line) in enumerate(rows, 1):
             if exact is not None and index != exact:
                 continue
-            if index < self.from_row:
+            if index < self.top:
+                continue
+            if self.bottom is not None and index > self.bottom:
                 continue
             if self.on_row is not None and self.on_row not in line:
                 continue
             if self.exclude_row is not None and self.exclude_row in line:
                 continue
-            yield y, x, clip_columns(line, self.max_col)
+            offset, clipped = slice_columns(line, self.left, self.right)
+            yield y, x + offset, clipped
 
     @staticmethod
     def occurrences(rows, text):
@@ -183,12 +203,28 @@ def rgb(value):
     return value[1:].lower()
 
 
+def ltrb(value):
+    if not (value.startswith("[") and value.endswith("]")):
+        raise ValueError("ltrb must be formatted as [left,top,right,bottom]")
+    parts = [part.strip() for part in value[1:-1].split(",")]
+    if len(parts) != 4:
+        raise ValueError("ltrb requires 4 comma-separated slots")
+    left, top, right, bottom = (integer(part) if part else None for part in parts)
+    if left is None and top is None and right is None and bottom is None:
+        raise ValueError("ltrb requires at least one bound")
+    if left is not None and right is not None and left > right:
+        raise ValueError("ltrb left cannot exceed right")
+    if top is not None and bottom is not None and top > bottom:
+        raise ValueError("ltrb top cannot exceed bottom")
+    return left, top, right, bottom
+
+
 # Option types and positional arities are checked for the entire script before
 # a fixture or terminal is launched.
 TIMEOUT = {"timeout": number}
-REGION = {"from-row": integer, "max-col": integer,
-          "on-row": str, "exclude-row": str}
+REGION = {"ltrb": ltrb, "on-row": str, "exclude-row": str}
 SCREEN = {**TIMEOUT, "bg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
+SCROLL_DIRECTIONS = {"up", "down", "left", "right"}
 SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
@@ -199,6 +235,7 @@ SPECS = {
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
     "click": (1, 1, {**TIMEOUT, "right": None}),
+    "scroll": (2, 3, TIMEOUT),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
     "expect file": (3, 3, TIMEOUT), "expect extension-host ready": (0, 0, TIMEOUT),
     "expect log": (3, None, TIMEOUT),
@@ -217,14 +254,20 @@ def subject_value(text):
     if text.startswith('"'):
         value, end = json.JSONDecoder().raw_decode(text)
         return value, text[end:]
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1:
+            raise ValueError("unterminated bracketed value")
+        return text[:end + 1], text[end + 1:]
     bare = re.match(r'[^\s(),"]+', text)
     if not bare:
         raise ValueError("expected a subject argument")
     return bare[0], text[bare.end():]
 
 
-def screen_locator(text, *, enclosed=False):
-    """Read a region and comma-separated filters, leaving the click target or closing ')'."""
+def screen_locator(text, *, enclosed=False, require_text=False):
+    """Read a region and comma-separated filters, plus optional text="..." target."""
+    allowed_filters = {**REGION, "text": str} if require_text else REGION
     region = None
     filters = {}
     rest = text
@@ -233,10 +276,10 @@ def screen_locator(text, *, enclosed=False):
         if keyword:
             key = keyword[1]
             field_name = key.replace("-", "_")
-            if key not in REGION or field_name in filters:
+            if key not in allowed_filters or field_name in filters:
                 raise ValueError(f"unknown or duplicate screen filter {key!r}")
             value, rest = subject_value(rest[keyword.end():])
-            filters[field_name] = REGION[key](value)
+            filters[field_name] = allowed_filters[key](value)
         elif region is None and not filters:
             if not (rest.startswith((".", ":")) or (enclosed and not rest.startswith(")"))):
                 break
@@ -246,10 +289,15 @@ def screen_locator(text, *, enclosed=False):
         stripped = rest.lstrip()
         if not stripped.startswith(","):
             if not enclosed and rest and not rest[0].isspace():
-                raise ValueError("expected whitespace before click target")
+                raise ValueError("expected whitespace after locator")
             rest = stripped
             break
         rest = stripped[1:].lstrip()
+    if require_text:
+        target_text = filters.pop("text", None)
+        if target_text is None:
+            raise ValueError('expected text="..." target')
+        return Locator.parse(region, **filters), target_text, rest
     return Locator.parse(region, **filters), rest
 
 
@@ -308,8 +356,9 @@ def parse_step(path, line, source):
                 raise ValueError("settings requires a JSON object")
             step.args = [value]
             return step
-        if command == "click":
-            step.locator, rest = screen_locator(rest)
+        if command in {"click", "scroll"}:
+            step.locator, target_text, rest = screen_locator(rest, require_text=True)
+            step.args.append(target_text)
         args = subject_tokens(step, rest) if command == "expect" else tokens(rest)
         command = step.command
         minimum, maximum, allowed = SPECS[command]
@@ -369,6 +418,13 @@ def parse_step(path, line, source):
                 raise ValueError("expected process state running or absent")
         if command in {"expect", "click"} and (not all(step.args) or step.options.get("right-of") == ""):
             raise ValueError("screen text cannot be empty")
+        if command == "scroll":
+            if not step.args[0]:
+                raise ValueError("screen text cannot be empty")
+            if step.args[1] not in SCROLL_DIRECTIONS:
+                raise ValueError("expected scroll direction up, down, left, or right")
+            if len(step.args) == 3:
+                step.args[2] = integer(step.args[2], 1)
         return step
     except (ValueError, TypeError) as error:
         raise step.error(str(error)) from error
@@ -472,15 +528,34 @@ def cell_width(text):
     return sum(max(0, wcwidth(char)) for char in text)
 
 
-def clip_columns(line, limit):
-    if limit is None:
-        return line
+def slice_columns(line, left=1, right=None):
+    if left <= 1 and right is None:
+        return 0, line
+    col_start = max(0, left - 1)
     width = 0
+    start_index = None
+    start_width = 0
+    end_index = len(line)
     for index, char in enumerate(line):
-        width += max(0, wcwidth(char))
-        if width > limit:
-            return line[:index]
-    return line
+        char_width = max(0, wcwidth(char))
+        if start_index is None:
+            if width < col_start:
+                width += char_width
+                continue
+            start_index = index
+            start_width = width
+        if right is not None and width + char_width > right:
+            end_index = index
+            break
+        width += char_width
+    if start_index is None:
+        return 0, ""
+    return start_width, line[start_index:end_index]
+
+
+def clip_columns(line, limit):
+    _, sliced = slice_columns(line, 1, limit)
+    return sliced
 
 
 class Interpreter:
@@ -622,6 +697,10 @@ class Interpreter:
         elif cmd == "click":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             self.app.click(*step.locator.find(self.app, args[0]), right=options.get("right", False))
+        elif cmd == "scroll":
+            self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
+            row, col = step.locator.find(self.app, args[0])
+            self.app.scroll(row, col, args[1], args[2] if len(args) == 3 else 1)
         elif cmd == "remember-row":
             def capture():
                 rows = list(Locator(row=args[1]).rows(self.app))
@@ -655,7 +734,7 @@ class Interpreter:
             with ExitStack() as stack:
                 for step in steps:
                     try:
-                        if track_children and step.command in {"type", "click"}:
+                        if track_children and step.command in {"type", "click", "scroll"}:
                             self.app.process_tree.observe()
                         self.execute_step(step, stack)
                     except Exception as error:
