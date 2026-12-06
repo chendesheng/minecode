@@ -65,10 +65,31 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize upstream submodules
-        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+        run: git submodule update --init --depth 1 --jobs 8 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
+          use-cache: false
+      - name: Pin Zig toolchain path
+        shell: pwsh
+        run: |
+          $zigExe = (Get-Command zig).Source
+          $zigDir = Split-Path -Parent $zigExe
+          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
+          if ($zigDir -ne $fixed) {
+            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
+            Move-Item -LiteralPath $zigDir -Destination $fixed
+          }
+          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Identify Zig and runner image
+        id: toolchain
+        shell: bash
+        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      - name: Cache native Zig build
+        uses: actions/cache@v5
+        with:
+          path: .zig-cache
+          key: release-zig-v1-${{ matrix.name }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -76,11 +97,18 @@ jobs:
           cache-dependency-path: |
             host/package-lock.json
             host/runtime/package-lock.json
+      - name: Cache Node host dependencies
+        id: host_node_cache
+        uses: actions/cache@v5
+        with:
+          path: host/node_modules
+          key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
       - name: Install Node host dependencies
+        if: steps.host_node_cache.outputs.cache-hit != 'true'
         working-directory: host
         run: npm ci --ignore-scripts
       - name: Build the pinned Git native file-copy dependency (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.host_node_cache.outputs.cache-hit != 'true'
         working-directory: host
         run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
       - name: Bundle the pinned Node extension host
