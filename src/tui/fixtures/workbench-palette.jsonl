@@ -239,6 +239,7 @@
 ["git.openFile","Open File","Source Control","",true,false,false,true,true]
 ["git.diff.stageHunk","Stage Block","Git","",true,false,true,false,false]
 ["git.diff.stageSelection","Stage Selection","Git","",true,false,true,false,false]
+["git.unstageSelectedRanges","Unstage Selected Ranges","Git","",false,false,true,false,false]
 ["git.stageChange","Stage Change","Git","",false,false,true,false,false]
 ["git.revertChange","Revert Change","Git","",false,false,true,false,false]
 ["git.unstageChange","Unstage Change","Git","",false,false,true,false,false]
