@@ -1,0 +1,68 @@
+{
+  "case": "search_previous",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "/",
+    "a",
+    "b",
+    "<CR>",
+    "n",
+    "N"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "ab cd ab ef ab\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            8
+          ],
+          "cursors": [
+            [
+              1,
+              8
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                7
+              ],
+              "head": [
+                1,
+                9
+              ]
+            }
+          ],
+          "text": "ab cd ab ef ab\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

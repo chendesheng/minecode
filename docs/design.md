@@ -345,6 +345,11 @@ also asserts the rendered caret and painted selection, not only the raw
 conformance contract. The Helix pin is coupled to its patch and the committed
 cassettes; bump them together.
 
+The reference replay uses the pinned Helix scratch buffer's tab indentation
+default. In the application the Helix indent/unindent commands use the active
+editor model's indentation options, but preserve Helix's transaction-based
+selection mapping rather than replacing selections with entire lines.
+
 Native and cross builds use the `third_party/oniguruma` git submodule by default,
 pinned to Oniguruma **6.9.10** at commit
 `4ef89209a239c1aea328cf13c05a2807e5c146d1`. Initialize it with

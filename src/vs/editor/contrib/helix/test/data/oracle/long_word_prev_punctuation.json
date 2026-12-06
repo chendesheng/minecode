@@ -1,0 +1,63 @@
+{
+  "case": "long_word_prev_punctuation",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "B"
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "schema": 2,
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          7
+        ],
+        "text": "abc.def ghi\n"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            1
+          ],
+          "cursors": [
+            [
+              1,
+              1
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                8
+              ],
+              "head": [
+                1,
+                1
+              ]
+            }
+          ],
+          "text": "abc.def ghi\n"
+        }
+      ]
+    }
+  ],
+  "width": 60
+}

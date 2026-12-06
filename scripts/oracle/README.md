@@ -70,8 +70,9 @@ python3 scripts/oracle/generate_cassette_index.py --check
 The index check validates the Git index as well as the directory, so it rejects
 case aliases even if a case-insensitive checkout hides one of them.
 
-The corpus is a curated set plus generated coverage variants (346 Vim and 210
-Helix cassettes). Every case has `seed.buffers` and `states[].buffers`; a
+The corpus is a curated set plus generated coverage variants (348 Vim and 240
+Helix cassettes, including 28 local-release candidate Helix recordings pending
+verification against the pinned harness). Every case has `seed.buffers` and `states[].buffers`; a
 single-document case is simply a one-item array. `kind` is `editor` for the
 single-editor oracle lanes and `workbench` for split/buffer cases that replay
 through the terminal workbench. `zig build test-oracle-helix` and
@@ -86,8 +87,8 @@ caret**: the editor's view cursor and the selection it paints must match the
 reference cursor, so a caret placed on the selection head instead of the block
 cell fails the cassette rather than only the raw range comparison. The Neovim recorder sizes its window from `height`/`width` and captures
 `winsaveview()` after a redraw; the Helix recorder sizes its inner viewport
-from `height`. Both lanes are green (346 Vim and 210 Helix) and gate CI in
-their own jobs. Cases are not removed or weakened to make either lane green.
+from `height`. Both lanes gate CI in their own jobs. Cases are not removed
+or weakened to make either lane green.
 
 Three cases per engine have `kind: "workbench"`: they seed named buffers plus
 an active index, then record the active buffer/text/cursor, all buffer texts,

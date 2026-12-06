@@ -100,7 +100,10 @@ Motions (normal mode replaces the selection; select mode extends it):
 
 - `h`/Left, `j`/Down (visual line), `k`/Up, `l`/Right.
 - `w`, `b`, `e`, `W`, `B`, `E`.
-- `f`/`F`/`t`/`T` across the whole document; `Alt-.` repeats the last find.
+- `f`/`F`/`t`/`T` across the whole document, selecting from the block
+  cursor. `f`/`F` include the match; `t`/`T` exclude it and skip an
+  immediately adjacent match. `Alt-.` repeats the last find with its original
+  count and extend behavior.
 - `Ctrl-b`/PageUp, `Ctrl-f`/PageDown, `Ctrl-u`/`Ctrl-d`.
 - `Home`/`End`, `Ctrl-o`/`Ctrl-i` (editor navigation history), `Ctrl-s` (save
   the current selection to the history jumplist).
@@ -129,8 +132,9 @@ Changes:
   `~`, `` ` ``, `Alt-``.
 - `i`, `a`, `I`, `A`, `o`, `O`; `.` repeats the last insertion; `u`/`U`
   undo/redo; `Ctrl-R` is a TUI redo alias.
-- `>`/`<` indent/outdent selected lines; `=` runs format selection through the
-  command service.
+- `>`/`<` indent/outdent selected lines using the active editor model's
+  indentation settings, mapping the original ranges through the edits and
+  returning to normal mode. `=` runs format selection through the command service.
 - `J` joins lines inside the selections; `Alt-J` joins and selects the inserted
   space.
 - `Ctrl-a`/`Ctrl-x` increment/decrement the number at or after each selection.
@@ -142,7 +146,7 @@ Changes:
 ### Minor modes
 
 - `g` goto mode: `gg` first line, `<n>gg`/`<n>G` line n, `ge` last line, `gh`
-  line start, `gl` line end, `gs` first non-blank, `gt`/`gc`/`gb` viewport
+  line start, `gl` last grapheme before the line break, `gs` first non-blank, `gt`/`gc`/`gb` viewport
   top/center/bottom, `gj`/`gk` textual line down/up, `gd` definition, `gD`
   declaration, `gy` type definition, `gi` implementation, `gr` references,
   `gf` file under cursor, `gn`/`gp` next/previous buffer, `gv` last selection.

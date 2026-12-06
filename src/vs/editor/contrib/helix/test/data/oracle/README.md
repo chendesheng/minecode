@@ -1,6 +1,6 @@
 # Helix reference cassettes
 
-Generated in GitHub Actions by the `record-cassettes` workflow from the pinned
+Canonical cassettes are generated in GitHub Actions by the `record-cassettes` workflow from the pinned
 `helix/` submodule plus `scripts/oracle/helix/record.patch`. The recording is
 not built on developer machines.
 
@@ -11,7 +11,7 @@ zig build test-oracle-helix
 ```
 
 The main corpus covers ASCII documents, one or more seeded cursors, and final
-`normal` or `insert` mode. Cases store their seed and recorded states as
+`normal`, `select` or `insert` mode. Cases store their seed and recorded states as
 `buffers` arrays; a single-document case has one buffer. Workbench cases use
 `kind: "workbench"` and record several buffers plus the view layout. Each cassette has a `height` (visible text rows,
 default 12) and records the viewport as `scroll.top_line`/`scroll.left`. The
@@ -20,6 +20,18 @@ the cursor set and the scroll position. Cases cover text objects (brackets,
 quotes, word/paragraph), surround add/delete/replace, multiple cursors,
 scrolling (`Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `z` view commands) and the
 basic edit/motion surface.
+
+The character-find/till and additional basic-command cases were captured
+locally from the installed Helix 25.07.1 release binary (`2d903f82`), without
+building Helix or running the remote workflow. Their cursor and mode were
+observed in the terminal, and selection bounds were checked by deleting the
+selection in a disposable document. These are candidate reference states:
+the pinned integration recorder in GitHub Actions must independently verify
+them before they are considered canonical.
+
+These cases cover `f/F/t/T` (including count, adjacency, no match, select mode
+and repeat), long-word motion `W/B/E`, line boundaries `gh/gl/gs`, reverse
+search `?/N`, `P/R`, `U`, indent/unindent `>/<`, and regex split `S`.
 
 Cases with `kind: "workbench"` are multi-buffer/split cases. They seed named
 files, replay through the terminal workbench, and assert the active document,

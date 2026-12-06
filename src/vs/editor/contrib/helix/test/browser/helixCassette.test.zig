@@ -111,6 +111,16 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     const seed = case.seed.buffers[case.seed.active];
     const harness = try Harness.initWithSize(allocator, "\n", case.width, case.height);
     defer harness.deinit();
+    // The recording harness starts with a blank Helix scratch buffer, whose
+    // default indentation style is tabs. Match that fixture configuration;
+    // production commands honor the active model's indentation settings.
+    harness.editor.model.updateOptions(.{
+        .tabSize = 4,
+        .indentSize = .{ .tabSize = 1 },
+        .insertSpaces = false,
+        .trimAutoWhitespace = null,
+        .bracketColorizationOptions = null,
+    });
     harness.editor.beginUndoGroup();
     try harness.editor.replaceRange(harness.editor.model.getFullModelRange(), seed.text);
     try seedCursors(harness, seed);

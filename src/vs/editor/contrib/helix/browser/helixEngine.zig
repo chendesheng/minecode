@@ -55,6 +55,7 @@ pub const Mode = enum {
 const CaseMode = enum { smart, ignore, sensitive };
 
 const Find = struct { char: u21, forward: bool, till: bool };
+const FindMotion = struct { find: Find, count: usize, extend: bool };
 const RecordedKey = struct { key: ui.Key, mods: ui.Modifiers };
 
 const RegisterEntry = struct {
@@ -167,7 +168,7 @@ pub const HelixEngine = struct {
     pending_find: ?Find = null,
     pending_text_object: ?bool = null,
     surround: ?SurroundState = null,
-    last_find: ?Find = null,
+    last_find: ?FindMotion = null,
     last_macro: ?usize = null,
     command_buffer: std.ArrayList(u8),
     search_buffer: std.ArrayList(u8),
@@ -894,11 +895,11 @@ pub const HelixEngine = struct {
     fn isLongWordBoundaryCp(a: u21, b: u21) bool {
         const a_cat = categoryOf(a);
         const b_cat = categoryOf(b);
-        return switch (a_cat) {
-            .word => b_cat == .punctuation or b_cat == .whitespace or b_cat == .eol,
-            .punctuation => b_cat == .whitespace or b_cat == .eol,
-            else => a_cat != b_cat,
-        };
+        // Helix movement::is_long_word_boundary treats word and punctuation
+        // as a single category in both directions.
+        if ((a_cat == .word and b_cat == .punctuation) or
+            (a_cat == .punctuation and b_cat == .word)) return false;
+        return a_cat != b_cat;
     }
 
     fn reachedWordTarget(target: WordMotion, big: bool, prev_ch: u21, next_ch: u21) bool {
@@ -1282,11 +1283,11 @@ pub const HelixEngine = struct {
                 return true;
             },
             .home => {
-                try self.gotoPosition(Position.init(self.primaryHead().lineNumber, 1), self.extendMode());
+                try self.gotoLineBoundary(.start, self.extendMode());
                 return true;
             },
             .end => {
-                try self.gotoPosition(self.lineEndPosition(self.primaryHead().lineNumber), self.extendMode());
+                try self.gotoLineBoundary(.end, self.extendMode());
                 return true;
             },
             .page_up => {
@@ -1335,9 +1336,9 @@ pub const HelixEngine = struct {
             'F' => self.pending_find = .{ .char = 0, .forward = false, .till = false },
             't' => self.pending_find = .{ .char = 0, .forward = true, .till = true },
             'T' => self.pending_find = .{ .char = 0, .forward = false, .till = true },
-            '0' => try self.gotoPosition(Position.init(self.primaryHead().lineNumber, 1), self.extendMode()),
-            '^' => try self.gotoPosition(self.firstNonBlank(self.primaryHead().lineNumber), self.extendMode()),
-            '$' => try self.gotoPosition(self.lineEndPosition(self.primaryHead().lineNumber), self.extendMode()),
+            '0' => try self.gotoLineBoundary(.start, self.extendMode()),
+            '^' => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
+            '$' => try self.gotoLineBoundary(.end, self.extendMode()),
             'G' => {
                 const line = if (self.count_active) self.takeCount() else self.editor.model.getLineCount();
                 try self.gotoPosition(Position.init(@min(line, self.editor.model.getLineCount()), 1), self.extendMode());
@@ -1459,7 +1460,12 @@ pub const HelixEngine = struct {
     fn handleAlt(self: *HelixEngine, char: u21) !bool {
         switch (char) {
             '.' => {
-                if (self.last_find) |find| try self.findChar(find.char, find.forward, find.till, self.takeCount(), self.extendMode());
+                const count = self.takeCount();
+                if (self.last_find) |motion| {
+                    // Helix Editor::repeat_last_motion repeats the captured
+                    // motion, including its original count and extend mode.
+                    for (0..count) |_| try self.findChar(motion.find.char, motion.find.forward, motion.find.till, motion.count, motion.extend);
+                }
             },
             ';' => try self.flipSelections(),
             ':' => try self.ensureSelectionsForward(),
@@ -1649,6 +1655,35 @@ pub const HelixEngine = struct {
         }
     }
 
+    const LineBoundary = enum { start, end, first_nonwhitespace };
+
+    // Helix commands.rs: goto_line_start_impl, goto_line_end_impl and
+    // goto_first_nonwhitespace_impl transform every range from its block cursor.
+    fn gotoLineBoundary(self: *HelixEngine, boundary: LineBoundary, extend: bool) !void {
+        var text = try TextReader.init(self.editor.model);
+        defer text.deinit();
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        for (selections) |*selection| {
+            const range = self.selectionRange(selection.*);
+            const cursor = try helixSelection.readerCursor(&text, range);
+            const line = self.editor.model.getPositionAt(cursor).lineNumber;
+            const line_start = self.lineStartOffset(line);
+            const target = switch (boundary) {
+                .start => line_start,
+                .end => @max(line_start, try helixSelection.readerPrevBoundary(&text, self.lineEndOffset(line))),
+                .first_nonwhitespace => blk: {
+                    const column = try self.editor.model.getLineFirstNonWhitespaceColumn(line);
+                    if (column == 0) continue;
+                    break :blk self.editor.model.getOffsetAt(Position.init(line, column));
+                },
+            };
+            selection.* = self.selectionFromRange(try helixSelection.readerPutCursor(&text, range, target, extend));
+        }
+        try self.setMovedSelections(&text, selections);
+    }
+
+    // Helix commands.rs: find_char_impl, find_next_char_impl, find_prev_char_impl.
     fn findChar(self: *HelixEngine, char: u21, forward: bool, till: bool, count: usize, extend: bool) !void {
         if (char == 0) return;
         var encoded: [4]u8 = undefined;
@@ -1660,12 +1695,20 @@ pub const HelixEngine = struct {
         const updated = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(updated);
         for (selections, 0..) |selection, index| {
-            const anchor = selection.getSelectionStart();
-            const head = selection.getPosition();
-            const head_offset = self.editor.model.getOffsetAt(head);
-            var search_start = if (forward) head_offset +| 1 else head_offset;
+            const range = self.selectionRange(selection);
+            // Upstream searches by code point, not grapheme. A forward
+            // range's head is exclusive, so back up before searching.
+            const search_pos = if (range.forward() and !range.isEmpty())
+                prevCodepointOffset(text.items, range.head)
+            else
+                range.head;
+            var search_start = if (forward) nextCodepointOffset(text.items, search_pos) else search_pos;
             var found: ?usize = null;
             var remaining = @max(count, 1);
+            if (till) {
+                const adjacent = if (forward) search_start else prevCodepointOffset(text.items, search_pos);
+                if (codepointAt(text.items, adjacent) == char) remaining +|= 1;
+            }
             while (remaining > 0) : (remaining -= 1) {
                 found = findCharOffset(text.items, search_start, encoded[0..len], forward) orelse break;
                 search_start = found.? + (if (forward) len else 0);
@@ -1674,21 +1717,19 @@ pub const HelixEngine = struct {
                 updated[index] = selection;
                 continue;
             };
-            const target = self.editor.model.getPositionAt(target_offset);
-            const until = if (till)
-                if (forward) target else self.editor.model.getPositionAt(@min(target_offset + len, text.items.len))
-            else if (forward)
-                self.editor.model.getPositionAt(@min(target_offset + len, text.items.len))
+            const target = if (till)
+                if (forward) prevCodepointOffset(text.items, target_offset) else nextCodepointOffset(text.items, target_offset)
             else
-                target;
-            if (extend) {
-                updated[index] = Selection.init(anchor.lineNumber, anchor.column, until.lineNumber, until.column);
-            } else {
-                updated[index] = Selection.init(head.lineNumber, head.column, until.lineNumber, until.column);
-            }
-            self.last_find = .{ .char = char, .forward = forward, .till = till };
+                target_offset;
+            const origin = if (extend) range else helixSelection.Range.point(range.cursor(text.items));
+            updated[index] = self.selectionFromRange(helixSelection.putCursor(text.items, origin, target, true));
         }
         try self.setNormalizedSelections(updated);
+        self.last_find = .{
+            .find = .{ .char = char, .forward = forward, .till = till },
+            .count = count,
+            .extend = extend,
+        };
     }
 
     /// Helix `scroll()`: move the viewport by `offset` view lines. With
@@ -3382,9 +3423,9 @@ pub const HelixEngine = struct {
                 self.recordJump();
                 try self.gotoPosition(Position.init(self.editor.model.getLineCount(), 1), extend);
             },
-            'h' => try self.gotoPosition(Position.init(head.lineNumber, 1), extend),
-            'l' => try self.gotoPosition(self.lineEndPosition(head.lineNumber), extend),
-            's' => try self.gotoPosition(self.firstNonBlank(head.lineNumber), extend),
+            'h' => try self.gotoLineBoundary(.start, extend),
+            'l' => try self.gotoLineBoundary(.end, extend),
+            's' => try self.gotoLineBoundary(.first_nonwhitespace, extend),
             't' => try self.gotoPosition(try self.viewportTarget(.top), extend),
             'c' => try self.gotoPosition(try self.viewportTarget(.middle), extend),
             'b' => try self.gotoPosition(try self.viewportTarget(.bottom), extend),
@@ -3894,23 +3935,65 @@ pub const HelixEngine = struct {
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
-        const line_selections = try self.lineSelections(normalized);
-        defer self.allocator.free(line_selections);
-
+        // Helix commands.rs: get_lines, indent and unindent. Use the host
+        // model's configured indentation style, but map the original Helix
+        // ranges through the transaction instead of selecting whole lines.
+        const options = self.editor.model.getOptions();
+        const indent_width = if (options.insertSpaces) options.indentSize else options.tabSize;
+        const levels = @max(count, 1);
+        const indent_text = try self.allocator.alloc(u8, if (!indent) 0 else if (options.insertSpaces) indent_width * levels else levels);
+        defer self.allocator.free(indent_text);
+        @memset(indent_text, if (options.insertSpaces) ' ' else '\t');
+        var edits = ArrayList(PendingEdit).init(self.allocator);
+        defer edits.deinit();
+        var changes = ArrayList(helixSelection.Change).init(self.allocator);
+        defer changes.deinit();
+        var last_line: usize = 0;
+        for (normalized) |selection| {
+            const bounds = try self.lineBoundsRange(selection, false);
+            var line = @max(bounds.startLineNumber, last_line + 1);
+            while (line <= bounds.endLineNumber) : (line += 1) {
+                last_line = line;
+                var content = try self.editor.model.getLineContent(line);
+                defer content.deinit();
+                const start = self.lineStartOffset(line);
+                if (indent) {
+                    if (std.mem.trim(u8, content.items, " \t\r\n").len == 0) continue;
+                    try edits.append(.{ .range = Range.init(line, 1, line, 1), .text = indent_text });
+                    try changes.append(.{ .start = start, .end = start, .inserted_len = indent_text.len });
+                } else {
+                    var width: usize = 0;
+                    var removed: usize = 0;
+                    for (content.items) |byte| {
+                        switch (byte) {
+                            ' ' => width += 1,
+                            '\t' => width = (width / options.tabSize + 1) * options.tabSize,
+                            else => break,
+                        }
+                        removed += 1;
+                        if (width >= indent_width * levels) break;
+                    }
+                    if (removed == 0) continue;
+                    try edits.append(.{ .range = Range.init(line, 1, line, removed + 1), .text = "" });
+                    try changes.append(.{ .start = start, .end = start + removed, .inserted_len = 0 });
+                }
+            }
+        }
+        self.mode = .normal;
+        if (edits.items.len == 0) return;
+        // Compute mapped offsets before the edit changes the line/column
+        // coordinate space.
+        const ranges = try self.allocator.alloc(helixSelection.Range, normalized.len);
+        defer self.allocator.free(ranges);
+        for (normalized, 0..) |selection, index| {
+            ranges[index] = helixSelection.mapRange(changes.items, self.selectionRange(selection));
+        }
         self.beginUndoGroup();
         defer self.endUndoGroup();
-        try self.setSelections(line_selections);
-        var remaining = @max(count, 1);
-        while (remaining > 0) : (remaining -= 1) {
-            if (indent) try self.editor.indentLines() else try self.editor.outdentLines();
-        }
+        try self.applyEditBatch(edits.items, .cursor_start);
         const updated = try self.allocator.alloc(Selection, normalized.len);
         defer self.allocator.free(updated);
-        for (normalized, 0..) |selection, index| {
-            const start_line = selection.startLineNumber;
-            const end_line = selection.endLineNumber;
-            updated[index] = Selection.init(start_line, 1, end_line, self.lineMaxColumn(end_line));
-        }
+        for (ranges, updated) |range, *selection| selection.* = self.selectionFromRange(range);
         try self.setNormalizedSelections(updated);
     }
 

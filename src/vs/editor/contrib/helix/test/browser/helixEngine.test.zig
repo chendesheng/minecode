@@ -90,6 +90,36 @@ test "Helix: select mode extends the selection" {
     try h.expectValue("lo");
 }
 
+test "Helix: character find and till include the block cursor" {
+    // Helix commands.rs uses Range::point(range.cursor()).put_cursor for
+    // normal-mode character motions. The head itself is exclusive.
+    const cases = [_]struct {
+        keys: []const u8,
+        anchor: usize,
+        head: usize,
+        cursor: usize,
+    }{
+        .{ .keys = "tX", .anchor = 1, .head = 4, .cursor = 3 },
+        .{ .keys = "fX", .anchor = 1, .head = 5, .cursor = 4 },
+        .{ .keys = "2tX", .anchor = 1, .head = 8, .cursor = 7 },
+        .{ .keys = "ltX", .anchor = 2, .head = 4, .cursor = 3 },
+        .{ .keys = "lltX", .anchor = 3, .head = 8, .cursor = 7 },
+        .{ .keys = "lllTa", .anchor = 5, .head = 2, .cursor = 2 },
+        .{ .keys = "lllFa", .anchor = 5, .head = 1, .cursor = 1 },
+        .{ .keys = "vtX", .anchor = 1, .head = 4, .cursor = 3 },
+        .{ .keys = "tx", .anchor = 1, .head = 2, .cursor = 1 },
+        .{ .keys = "llfX", .anchor = 3, .head = 5, .cursor = 4 },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abcXdefXghi\n");
+        defer h.deinit();
+        for (case.keys) |key| try h.sendChar(key);
+        try std.testing.expectEqual(Selection.init(1, case.anchor, 1, case.head), h.primarySelection());
+        try std.testing.expectEqual(Position.init(1, case.cursor), h.cursor());
+        try std.testing.expectEqual(Position.init(1, case.cursor), h.editor.modelCursorPosition());
+    }
+}
+
 test "Helix: percent selects the whole file" {
     const h = try Harness.init(std.testing.allocator, "abc\ndef");
     defer h.deinit();
@@ -462,7 +492,7 @@ test "Helix: F, T and Alt-. search backwards and repeat" {
     try f.sendChar('F');
     try f.sendChar('.');
     try f.sendChar('d');
-    try f.expectValue("a.bc");
+    try f.expectValue("a.b");
 
     const t = try Harness.init(std.testing.allocator, "a.b.c");
     defer t.deinit();
@@ -470,7 +500,8 @@ test "Helix: F, T and Alt-. search backwards and repeat" {
     try t.sendChar('T');
     try t.sendChar('.');
     try t.sendChar('d');
-    try t.expectValue("a.b.");
+    // Till skips a match immediately adjacent to the block cursor.
+    try t.expectValue("a.");
 
     const repeat = try Harness.init(std.testing.allocator, "a.b.c");
     defer repeat.deinit();
@@ -490,7 +521,7 @@ test "Helix: gh, gl and gs go to line boundaries" {
     try std.testing.expectEqual(@as(usize, 1), h.cursor().column);
     try h.sendChar('g');
     try h.sendChar('l');
-    try std.testing.expectEqual(@as(usize, 6), h.cursor().column);
+    try std.testing.expectEqual(@as(usize, 5), h.cursor().column);
     try h.sendChar('g');
     try h.sendChar('s');
     try std.testing.expectEqual(@as(usize, 3), h.cursor().column);
