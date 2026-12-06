@@ -26,7 +26,6 @@ const preferencesModels = @import("../../../services/preferences/common/preferen
 const preferencesEditorInput = @import("../../../services/preferences/common/preferencesEditorInput.zig");
 const treeModels = @import("./settingsTreeModels.zig");
 const settingsLayout = @import("./settingsLayout.zig");
-const search = @import("./preferencesSearch.zig");
 const indicators = @import("./settingsEditorSettingIndicators.zig");
 const contextMenuHandler = @import("../../../../platform/contextview/browser/contextMenuHandler.zig");
 const DeadlineTimer = @import("../../../../base/common/deadlineTimer.zig").DeadlineTimer;
@@ -257,14 +256,8 @@ pub const SettingsEditor2 = struct {
             .feature_filters = parsed.feature_filters,
             .id_filters = parsed.id_filters,
             .language_filter = parsed.language_filter,
-            .category_filter = self.active_category,
         };
-        if (parsed.text.len > 0) {
-            const filtered = try search.filterGroups(arena, self.catalog.settingsGroups(), parsed.text);
-            try self.tree.updateFromGroups(filtered);
-        } else {
-            try self.tree.updateFromGroups(self.catalog.settingsGroups());
-        }
+        try self.tree.updateFromGroups(self.catalog.settingsGroups(), parsed.text);
         self.target_label = switch (self.target) {
             .user => "User",
             .workspace => "Workspace",
@@ -272,6 +265,7 @@ pub const SettingsEditor2 = struct {
         };
         if (self.tree.root) |root| {
             for (root.children) |child| {
+                if (self.active_category) |category| if (!std.mem.eql(u8, category, child.id)) continue;
                 if (child.kind == .group) try self.appendRows(child, 0);
             }
             try self.buildToc(root);
