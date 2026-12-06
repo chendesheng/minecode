@@ -684,12 +684,7 @@ pub const ConfigurationService = struct {
         identifier: ?[]const u8,
         scratch: Allocator,
     ) configuration.InspectValue {
-        var override_value: ?*const Value = null;
-        if (identifier) |id| {
-            if (model.resolveOverride(id) catch null) |overridden| {
-                override_value = overridden.getValue(section);
-            }
-        }
+        const override_value = if (identifier) |id| model.getOverrideValue(section, id) catch null else null;
         var overrides = std.array_list.Managed(configuration.OverrideValue).init(scratch);
         for (model.overrides) |entry| {
             const entry_value = configuration.getConfigurationValue(&entry.contents, section) orelse continue;

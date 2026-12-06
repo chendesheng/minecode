@@ -68,7 +68,8 @@ pub const ResolvedTOC = struct {
 };
 
 pub const InspectResult = struct {
-    inspected: configuration.InspectValue = .{},
+    display_value: ?*const Value = null,
+    default_value: ?*const Value = null,
     is_configured: bool = false,
     overridden_scope_list: []const ConfigurationTarget = &.{},
     overridden_languages: []const []const u8 = &.{},
@@ -91,27 +92,31 @@ pub fn inspectSetting(
         },
     };
     const inspected = configuration_service.inspect(key, overrides);
-    const scope = switch (target) {
-        .user => inspected.user_inspect,
-        .workspace => inspected.workspace_inspect,
-        .folder => inspected.workspace_folder_inspect,
-    };
+    const scope = targetScope(inspected, target);
+    const configured_value = if (language_filter != null) scope.override_value else scope.value;
     var overridden = std.array_list.Managed(ConfigurationTarget).init(allocator);
     const tag = std.meta.activeTag(target);
-    if (inspected.user_inspect.value != null and tag != .user) try overridden.append(.USER_LOCAL);
-    if (inspected.workspace_inspect.value != null and tag != .workspace) try overridden.append(.WORKSPACE);
+    if (inspected.user_inspect.value != null and (tag != .user or language_filter != null)) try overridden.append(.USER_LOCAL);
+    if (inspected.workspace_inspect.value != null and (tag != .workspace or language_filter != null)) try overridden.append(.WORKSPACE);
     if (inspected.workspace_folder_inspect.value != null and tag != .folder) try overridden.append(.WORKSPACE_FOLDER);
 
     var languages: std.ArrayList([]const u8) = .empty;
     for (inspected.user_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| try languages.append(allocator, try allocator.dupe(u8, identifier));
+        for (override.identifiers) |identifier| {
+            if (tag == .user and std.mem.eql(u8, language_filter orelse "", identifier)) continue;
+            try languages.append(allocator, try allocator.dupe(u8, identifier));
+        }
     }
     for (inspected.workspace_inspect.overrides) |override| {
-        for (override.identifiers) |identifier| try languages.append(allocator, try allocator.dupe(u8, identifier));
+        for (override.identifiers) |identifier| {
+            if (tag == .workspace and std.mem.eql(u8, language_filter orelse "", identifier)) continue;
+            try languages.append(allocator, try allocator.dupe(u8, identifier));
+        }
     }
     return .{
-        .inspected = scope,
-        .is_configured = scope.value != null,
+        .display_value = configured_value orelse inspected.default_inspect.override_value orelse inspected.default_inspect.value,
+        .default_value = inspected.default_inspect.override_value orelse inspected.default_inspect.value,
+        .is_configured = configured_value != null,
         .overridden_scope_list = try overridden.toOwnedSlice(),
         .overridden_languages = try languages.toOwnedSlice(allocator),
     };
@@ -254,6 +259,7 @@ pub const SettingsTreeModel = struct {
         if (!matchesAllLanguages(setting, self.view_state.language_filter)) return null;
 
         const inspected = try inspectSetting(arena, setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
+        if (setting.deprecation_message != null and setting.deprecation_message.?.len > 0 and !setting.deprecation_message_show_in_settings and !inspected.is_configured) return null;
         const element = try arena.create(SettingsTreeElement);
         const stored_key = try arena.dupe(u8, setting.key);
         element.* = .{
@@ -263,8 +269,8 @@ pub const SettingsTreeModel = struct {
             .level = level,
             .parent = parent,
             .setting = setting,
-            .value = try ownValue(arena, inspected.inspected.value) orelse setting.value,
-            .default_value = try ownValue(arena, self.defaultValue(setting.key)),
+            .value = try ownValue(arena, inspected.display_value) orelse setting.value,
+            .default_value = try ownValue(arena, inspected.default_value),
             .is_configured = inspected.is_configured,
             .overridden_scope_list = inspected.overridden_scope_list,
             .overridden_languages = inspected.overridden_languages,
@@ -285,11 +291,6 @@ pub const SettingsTreeModel = struct {
         return copy;
     }
 
-    fn defaultValue(self: *SettingsTreeModel, key: []const u8) ?*const Value {
-        const inspected = self.configuration_service.inspect(key, .{});
-        return inspected.default_inspect.value;
-    }
-
     pub fn getElementsByName(self: *SettingsTreeModel, key: []const u8) ?*SettingsTreeElement {
         return self.elements_by_key.get(key);
     }
@@ -301,7 +302,8 @@ pub const SettingsTreeModel = struct {
             const setting = element.setting orelse continue;
             const inspected = try inspectSetting(self.arena.allocator(), setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
             element.is_configured = inspected.is_configured;
-            element.value = try ownValue(self.arena.allocator(), inspected.inspected.value) orelse setting.value;
+            element.value = try ownValue(self.arena.allocator(), inspected.display_value) orelse setting.value;
+            element.default_value = try ownValue(self.arena.allocator(), inspected.default_value);
             element.overridden_languages = inspected.overridden_languages;
             element.overridden_scope_list = inspected.overridden_scope_list;
         }
@@ -618,10 +620,15 @@ fn isConfiguredForTarget(
             else => null,
         },
     });
+    const scope = targetScope(inspected, target);
+    return if (language_filter != null) scope.override_value != null else scope.value != null;
+}
+
+fn targetScope(inspected: configuration.ConfigurationValue, target: SettingsTarget) configuration.InspectValue {
     return switch (target) {
-        .user => inspected.user_inspect.value != null,
-        .workspace => inspected.workspace_inspect.value != null,
-        .folder => inspected.workspace_folder_inspect.value != null,
+        .user => inspected.user_inspect,
+        .workspace => inspected.workspace_inspect,
+        .folder => inspected.workspace_folder_inspect,
     };
 }
 
