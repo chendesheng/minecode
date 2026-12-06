@@ -39,7 +39,7 @@ pub const FocusDirection = event.FocusDirection;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
 
-pub const Tag = enum { div, span, generic, footer, img, select, option };
+pub const Tag = enum { div, span, generic, footer, img, button, select, option };
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
 /// `HTMLImageElement`. `image_id` is the kitty image id that placement cells
@@ -1339,7 +1339,7 @@ pub fn defaultDisplay(tag: Tag) style_mod.Display {
     return switch (tag) {
         .div, .generic, .footer => .block,
         .span, .img => .inline_,
-        .select => .inline_block,
+        .button, .select => .inline_block,
         .option => .none,
     };
 }
