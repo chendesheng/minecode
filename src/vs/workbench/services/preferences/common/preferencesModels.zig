@@ -230,9 +230,12 @@ fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod
     const multiline = if (property.edit_presentation) |value| std.mem.eql(u8, value, "multilineText") else false;
     var value_type = SettingValueType.fromSchema(property.value_type, property.enum_values != null, multiline, nullable);
     const all_keys_boolean = allKeysAreBoolean(property);
-    if (std.mem.endsWith(u8, key, ".exclude")) {
+    const exclude = for ([_][]const u8{ "files.exclude", "search.exclude", "workbench.localHistory.exclude", "explorer.autoRevealExclude", "files.readonlyExclude", "files.watcherExclude" }) |id| {
+        if (std.mem.eql(u8, key, id)) break true;
+    } else false;
+    if (exclude) {
         value_type = .exclude;
-    } else if (std.mem.endsWith(u8, key, ".include")) {
+    } else if (std.mem.eql(u8, key, "files.readonlyInclude")) {
         value_type = .include;
     } else if (value_type == .object and (property.object_properties != null or property.pattern_properties != null)) {
         value_type = .complex_object;
@@ -472,7 +475,7 @@ test "DefaultSettings: classifies exclude and include map settings" {
         .title = "Files",
         .properties = &.{
             .{ .key = "files.exclude", .value_type = "object", .default = .{ .object = .{} } },
-            .{ .key = "files.include", .value_type = "object", .default = .{ .object = .{} } },
+            .{ .key = "files.readonlyInclude", .value_type = "object", .default = .{ .object = .{} } },
         },
     });
     const defaults = try DefaultSettings.init(allocator, registry);
