@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  native:
-    name: ${{ matrix.name }} (full test suite)
+  native-build-e2e:
+    name: ${{ matrix.name }} (build & e2e)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -33,9 +33,11 @@ jobs:
         with:
           fetch-depth: 1
       - uses: actions/setup-python@v5
+        if: runner.os != 'Windows'
         with:
           python-version: '3.13'
       - name: Check portable cassette filenames and indexes
+        if: runner.os == 'Linux'
         shell: pwsh
         run: |
           python -m unittest discover -s scripts/oracle -p test_cassette_files.py
@@ -48,6 +50,17 @@ jobs:
           version: 0.17.1
           # The native cache step below owns .zig-cache on all three platforms.
           use-cache: false
+      - name: Pin Zig toolchain path
+        shell: pwsh
+        run: |
+          $zigExe = (Get-Command zig).Source
+          $zigDir = Split-Path -Parent $zigExe
+          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
+          if ($zigDir -ne $fixed) {
+            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
+            Move-Item -LiteralPath $zigDir -Destination $fixed
+          }
+          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Identify Zig and runner image
         id: toolchain
         shell: bash
@@ -58,10 +71,16 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .zig-cache
-          key: native-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
+          key: native-zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Cache Node host dependencies
+        id: host_node_cache
+        uses: actions/cache@v5
+        with:
+          path: host/node_modules
+          key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
 
       # Only system dependency installation varies across the native matrix.
       - name: Install ripgrep (Linux)
@@ -78,10 +97,11 @@ jobs:
         run: choco install ripgrep -y --no-progress
 
       - name: Check workbench boundaries
+        if: runner.os == 'Linux'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $out = & zig build check-workbench --summary all 2>&1
+          $out = & zig build check-workbench -Dcpu=baseline --summary all 2>&1
           $code = $LASTEXITCODE
           $out | Write-Output
           if ($code -ne 0) {
@@ -94,7 +114,7 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $out = & zig build 2>&1
+          $out = & zig build -Dcpu=baseline 2>&1
           $code = $LASTEXITCODE
           $out | Write-Output
           if ($code -ne 0) {
@@ -107,15 +127,15 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          zig build ui-test-worker-io -Doptimize=ReleaseFast
-          zig build ui-test-worker-io -Doptimize=ReleaseSmall
+          (cd ui && zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseFast && zig build test-worker-io -Dcpu=baseline -Doptimize=ReleaseSmall)
       - name: Install Node host dependencies
+        if: steps.host_node_cache.outputs.cache-hit != 'true'
         working-directory: host
         # esbuild and the pinned node-pty prebuilds do not need native
         # install scripts; the integration-asset check loads node-pty.
         run: npm ci --ignore-scripts
       - name: Build the pinned Git native file-copy dependency (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.host_node_cache.outputs.cache-hit != 'true'
         working-directory: host
         run: npm exec --yes --package=node-gyp@12.2.0 -- node-gyp rebuild --directory node_modules/@vscode/fs-copyfile
       - name: Bundle the pinned Node extension host
@@ -158,7 +178,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           Remove-Item e2e.out, e2e.err -ErrorAction SilentlyContinue
-          & zig build test-e2e -De2e-progress=true --summary all > e2e.out 2> e2e.err
+          & zig build test-e2e -Dcpu=baseline -De2e-progress=true --summary all > e2e.out 2> e2e.err
           $code = $LASTEXITCODE
           if (Test-Path e2e.out) { Get-Content e2e.out | Write-Output }
           if (Test-Path e2e.err) { Get-Content e2e.err | Write-Output }
@@ -193,9 +213,122 @@ jobs:
             }
             exit $code
           }
+      - name: Preserve extension-host logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-host-logs-${{ matrix.name }}
+          path: .cache-ext/**/logs/extension-host*.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      # The installed application driver currently uses POSIX PTY APIs.
+      # Keep the complete native and extension-host suite above on all OSes.
+      - name: Test installed TUI workflows (POSIX)
+        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && runner.os != 'Windows' }}
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/minecode-e2e-venv"
+          py="$RUNNER_TEMP/minecode-e2e-venv/bin/python"
+          "$py" -m pip install -r scripts/e2e/requirements.txt
+          "$py" -m unittest discover -s scripts/e2e -p 'test_*.py'
+          # Stage each runtime outside the checkout with the executable from Build.
+          stage_debug_package() {
+            local package="$1"
+            zig build builtin-extensions host -Dcpu=baseline --prefix "$package" -Dgallery-extensions="$2"
+            mkdir -p "$package/bin"
+            cp zig-out/bin/minecode "$package/bin/"
+          }
+          slim="$RUNNER_TEMP/minecode-e2e"
+          stage_debug_package "$slim" true
+          "$py" scripts/e2e/run.py --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          pinned="$RUNNER_TEMP/minecode-pinned-fixture"
+          stage_debug_package "$pinned" false
+          "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+      - name: Preserve installed TUI failure artifacts
+        if: ${{ failure() && runner.os != 'Windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-tui-e2e-${{ matrix.name }}
+          path: ${{ runner.temp }}/minecode-e2e-artifacts/
+          if-no-files-found: ignore
+
+  native-tests:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: Linux (tests)
+            slug: Linux
+            step: test
+            extra_args: -Dskip-boundaries=true
+          - os: macos-latest
+            name: macOS (tests)
+            slug: macOS
+            step: test
+            extra_args: -Dskip-boundaries=true
+          - os: windows-latest
+            name: 'Windows (tests: core & editor)'
+            slug: Windows-core
+            step: test-shard-core
+            extra_args: ''
+          - os: windows-latest
+            name: 'Windows (tests: workbench & tui)'
+            slug: Windows-workbench
+            step: test-shard-workbench
+            extra_args: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Initialize upstream submodules
+        run: git submodule update --init --depth 1 vscode vscode-textmate third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          # The native cache step below owns .zig-cache on all three platforms.
+          use-cache: false
+      - name: Pin Zig toolchain path
+        shell: pwsh
+        run: |
+          $zigExe = (Get-Command zig).Source
+          $zigDir = Split-Path -Parent $zigExe
+          $fixed = Join-Path $env:RUNNER_TEMP 'zig-toolchain'
+          if ($zigDir -ne $fixed) {
+            if (Test-Path -LiteralPath $fixed) { Remove-Item -LiteralPath $fixed -Recurse -Force }
+            Move-Item -LiteralPath $zigDir -Destination $fixed
+          }
+          $fixed | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Identify Zig and runner image
+        id: toolchain
+        shell: bash
+        run: echo "version=$(zig version)-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      - name: Cache native Zig build
+        uses: actions/cache@v5
+        with:
+          path: .zig-cache
+          key: native-zig-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
+
+      - name: Install ripgrep (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+      - name: Install ripgrep (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ripgrep
+      - name: Install ripgrep (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install ripgrep -y --no-progress
+
       - name: Test
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' }}
-        # The full suite takes 2-12 minutes per platform. A bound turns a hung
+        # The full suite takes 2-8 minutes per platform/shard. A bound turns a hung
         # runner into a failed job instead of a six-hour occupation.
         timeout-minutes: 30
         shell: pwsh
@@ -203,8 +336,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           Remove-Item test.out, test.err -ErrorAction SilentlyContinue
           $workers = [Environment]::ProcessorCount
-          Write-Output "Running the six Zig test layers with $workers shared case workers"
-          $testArgs = @('build', 'test', '--summary', 'all', "-Dtest-workers=$workers")
+          Write-Output "Running ${{ matrix.step }} with $workers shared case workers"
+          $testArgs = @('build', '${{ matrix.step }}', '-Dcpu=baseline', '--summary', 'all', "-Dtest-workers=$workers")
+          if ('${{ matrix.extra_args }}' -ne '') {
+            $testArgs += '${{ matrix.extra_args }}'.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          }
           if ($env:RUNNER_OS -eq 'Windows') {
             # Bound each concurrently executing case as well as Zig's serial runners.
             $testArgs += @('--test-timeout', '2m', '-Dtest-case-timeout-ms=120000')
@@ -246,56 +382,14 @@ jobs:
             }
             exit $code
           }
-      - name: Preserve extension-host logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: extension-host-logs-${{ matrix.name }}
-          path: .cache-ext/**/logs/extension-host*.log
-          include-hidden-files: true
-          if-no-files-found: ignore
-
       - name: Preserve native test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: native-test-logs-${{ matrix.name }}
+          name: native-test-logs-${{ matrix.slug }}
           path: |
             test.out
             test.err
-          if-no-files-found: ignore
-
-      # The installed application driver currently uses POSIX PTY APIs.
-      # Keep the complete native and extension-host suite above on all OSes.
-      - name: Test installed TUI workflows (POSIX)
-        if: ${{ !cancelled() && steps.integration_assets.outcome == 'success' && runner.os != 'Windows' }}
-        timeout-minutes: 30
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m venv "$RUNNER_TEMP/minecode-e2e-venv"
-          py="$RUNNER_TEMP/minecode-e2e-venv/bin/python"
-          "$py" -m pip install -r scripts/e2e/requirements.txt
-          "$py" -m unittest discover -s scripts/e2e -p 'test_*.py'
-          # Stage each runtime outside the checkout with the executable from Build.
-          stage_debug_package() {
-            local package="$1"
-            zig build builtin-extensions host --prefix "$package" -Dgallery-extensions="$2"
-            mkdir -p "$package/bin"
-            cp zig-out/bin/minecode "$package/bin/"
-          }
-          slim="$RUNNER_TEMP/minecode-e2e"
-          stage_debug_package "$slim" true
-          "$py" scripts/e2e/run.py --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
-          pinned="$RUNNER_TEMP/minecode-pinned-fixture"
-          stage_debug_package "$pinned" false
-          "$py" scripts/e2e/run.py --package-dir "$pinned" scripts/e2e/pinned/typescript.e2e --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
-      - name: Preserve installed TUI failure artifacts
-        if: ${{ failure() && runner.os != 'Windows' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: installed-tui-e2e-${{ matrix.name }}
-          path: ${{ runner.temp }}/minecode-e2e-artifacts/
           if-no-files-found: ignore
 
   ui-stress:

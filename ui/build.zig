@@ -81,8 +81,26 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&tests.step);
     b.step("check-magickwand", "Compile the native image path without running it").dependOn(&tests.step);
 
+    const runtime_module = b.createModule(.{
+        .root_source_file = b.path("src/runtime/root.zig"),
+        .link_libc = true,
+        .target = target,
+        .optimize = optimize,
+    });
+    applyCodegen(runtime_module, strip, fast_dev);
+
+    const fiber_test_module = b.createModule(.{
+        .root_source_file = b.path("tests/worker_io_tests.zig"),
+        .link_libc = true,
+        .target = target,
+        .optimize = optimize,
+    });
+    fiber_test_module.addImport("ui", runtime_module);
+    applyCodegen(fiber_test_module, strip, fast_dev);
+
     const fiber_tests = b.addTest(.{
-        .root_module = test_module,
+        .name = "ui_worker_io_tests",
+        .root_module = fiber_test_module,
         .filters = &.{"WorkerIo"},
     });
     b.step("test-worker-io", "Run the WorkerIo fiber regression tests").dependOn(&b.addRunArtifact(fiber_tests).step);

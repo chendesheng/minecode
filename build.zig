@@ -129,6 +129,7 @@ pub fn build(b: *std.Build) void {
     const strip = b.option(bool, "strip", "Strip debug info from compiled Zig modules (defaults to -Dfast-dev)") orelse fast_dev;
     const use_llvm = b.option(bool, "use-llvm", "Override Zig's LLVM codegen backend (e.g. -Duse-llvm=false on x86_64-linux)");
     const watcher_only = b.option(bool, "watcher-only", "Build only the file-watcher tests") orelse false;
+    const skip_boundaries = b.option(bool, "skip-boundaries", "Skip check-workbench when running `zig build test`") orelse false;
     const magickwand = b.option(bool, "magickwand", "Link the static ImageMagick decoders (disable for text-only fast dev builds)") orelse !watcher_only;
     const codegen = CodegenOptions{
         .strip = if (strip) true else null,
@@ -150,8 +151,6 @@ pub fn build(b: *std.Build) void {
     // Explicit system paths or -Donig-static=false select a system library.
     const onig_static = b.option(bool, "onig-static", "Compile and statically link the vendored Oniguruma sources") orelse
         (onig_paths.include_dir == null and onig_paths.lib_dir == null);
-
-    const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen, magickwand);
 
     // The Windows spawn regression needs no editor or workbench dependencies.
     const process_tests = b.addTest(.{
@@ -183,6 +182,7 @@ pub fn build(b: *std.Build) void {
         .url = b.option([]const u8, "url", "Image URL for the UI examples") orelse "",
     });
     const ui = ui_dep.module("ui");
+    const gallery_test_step = setupGalleryQualification(b, target, optimize, codegen, ui, magickwand);
 
     if (!watcher_only) {
         const onig = onigModule(b, target, optimize, onig_paths, onig_static);
@@ -218,6 +218,7 @@ pub fn build(b: *std.Build) void {
         const markdown = markdownModule(b, target, optimize);
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
         const terminal_vt = terminalVtModule(b, target, optimize, codegen);
+        const sqlite = sqliteModule(b, target, optimize, codegen);
         applyCodegenDeep(b, terminal_vt, codegen);
         applyCodegenDeep(b, markdown, codegen);
         applyCodegenDeep(b, vscode_syntax, codegen);
@@ -247,7 +248,7 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("markdown", markdown);
         exe.root_module.addImport("vscode-syntax", vscode_syntax);
         exe.root_module.addImport("terminal-vt", terminal_vt);
-        exe.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
+        exe.root_module.addImport("sqlite", sqlite);
         if (!onig_static) {
             addOnigLibraryPath(b, exe.root_module, onig_paths);
             exe.root_module.linkSystemLibrary("onig", .{});
@@ -295,8 +296,8 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        const tests = setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, onig_paths, onig_static, gallery_test_step, ui_bench_args);
-        tests.dependOn(boundaries);
+        const tests = setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
     setupWatcherTests(b, target, optimize, codegen, ui);
@@ -317,7 +318,7 @@ pub fn build(b: *std.Build) void {
 }
 
 // Keep public-registry downloads out of the deterministic local suites.
-fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, magickwand: bool) *std.Build.Step {
+fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, ui: *std.Build.Module, magickwand: bool) *std.Build.Step {
     const capture = b.addExecutable(.{
         .name = "gallery-qualification-lock",
         .root_module = b.createModule(.{
@@ -329,7 +330,13 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
     });
     // RequestService shares the UI package's HTTP cache, including the
     // standalone signed gallery installation and lock-capture tools.
-    capture.root_module.addImport("ui", b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe, .magickwand = magickwand }).module("ui"));
+    const host_release_ui = if (optimize == .safe and
+        target.result.os.tag == b.graph.host.result.os.tag and
+        target.result.cpu.arch == b.graph.host.result.cpu.arch)
+        ui
+    else
+        b.dependency("ui", .{ .target = b.graph.host, .optimize = .ReleaseSafe, .magickwand = magickwand }).module("ui");
+    capture.root_module.addImport("ui", host_release_ui);
     const run_capture = b.addRunArtifact(capture);
     run_capture.stdio = .inherit;
     b.step("capture-gallery-lock", "Resolve the frozen gallery targets and emit their package lock").dependOn(&run_capture.step);
@@ -346,7 +353,7 @@ fn setupGalleryQualification(b: *std.Build, target: std.Build.ResolvedTarget, op
         .filters = &.{filter},
     });
     applyCompileOptions(tests, codegen);
-    tests.root_module.addImport("ui", b.dependency("ui", .{ .target = target, .optimize = optimize, .magickwand = magickwand }).module("ui"));
+    tests.root_module.addImport("ui", ui);
     const run_tests = std.Build.Step.Run.create(b, "run gallery installation tests");
     run_tests.addArtifactArg(tests);
     run_tests.stdio = .inherit;
@@ -1063,6 +1070,7 @@ fn createTestRootModule(
     markdown: *std.Build.Module,
     vscode_syntax: *std.Build.Module,
     terminal_vt: *std.Build.Module,
+    sqlite: *std.Build.Module,
     onig_paths: OnigPaths,
     onig_static: bool,
     bench: bool,
@@ -1082,7 +1090,7 @@ fn createTestRootModule(
     module.addImport("markdown", markdown);
     module.addImport("vscode-syntax", vscode_syntax);
     module.addImport("terminal-vt", terminal_vt);
-    module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
+    module.addImport("sqlite", sqlite);
     applyCodegenDeep(b, module, codegen);
     if (!onig_static) {
         addOnigLibraryPath(b, module, onig_paths);
@@ -1152,8 +1160,12 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
+    const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
+    const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
+    test_step.dependOn(test_shard_core);
+    test_step.dependOn(test_shard_workbench);
     const bench_file = b.option(
         []const u8,
         "bench-file",
@@ -1189,10 +1201,11 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         }),
     });
     const runner = if (native_pool) layerTestRunner(b, generator, false) else null;
-    const tui_runner = if (target.result.os.tag == .macos and optimize == .debug and !traces) tui: {
+    const no_traces = target.result.os.tag == .macos and optimize == .debug and !traces;
+    const no_traces_runner = if (no_traces) blk: {
         var configured = layerTestRunner(b, generator, true);
         if (simple_backend) configured.mode = .simple;
-        break :tui configured;
+        break :blk configured;
     } else runner;
     if (runner != null and (workers orelse 2) > 1 and test_filter == null) {
         const fixture = b.addTest(.{
@@ -1206,7 +1219,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         // The overlap test needs two slots even when every layer slot is busy.
         run.addArg("--minecode-test-slot-dir=.");
         run.setCwd(b.addTempFiles().getDirectory());
-        test_step.dependOn(&run.step);
+        test_shard_core.dependOn(&run.step);
     }
     var layer_modules: [test_layers.len]*std.Build.Module = undefined;
     for (test_layers, 0..) |layer, index| {
@@ -1222,6 +1235,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             markdown,
             vscode_syntax,
             terminal_vt,
+            sqlite,
             onig_paths,
             onig_static,
             false,
@@ -1230,9 +1244,12 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             layer.root_source_file,
         );
         layer_modules[index] = module;
+        const uses_no_traces = std.mem.eql(u8, layer.step_name, "editor") or
+            std.mem.eql(u8, layer.step_name, "workbench") or
+            std.mem.eql(u8, layer.step_name, "tui");
         const artifact = b.addTest(.{
             .name = layer.artifact_name,
-            .test_runner = if (std.mem.eql(u8, layer.step_name, "tui")) tui_runner else runner,
+            .test_runner = if (uses_no_traces) no_traces_runner else runner,
             .filters = if (test_filter) |f| &.{f} else &.{},
             .root_module = module,
         });
@@ -1247,7 +1264,11 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
                 },
             }
         }
-        test_step.dependOn(&run.step);
+        if (std.mem.eql(u8, layer.step_name, "workbench") or std.mem.eql(u8, layer.step_name, "tui")) {
+            test_shard_workbench.dependOn(&run.step);
+        } else {
+            test_shard_core.dependOn(&run.step);
+        }
         const layer_step = b.step(b.fmt("test-{s}", .{layer.step_name}), b.fmt("Run the {s} tests", .{layer.step_name}));
         layer_step.dependOn(&run.step);
     }
@@ -1287,7 +1308,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .root_module = minimist_test_module,
     });
     applyCompileOptions(minimist_tests, codegen);
-    test_step.dependOn(&b.addRunArtifact(minimist_tests).step);
+    test_shard_core.dependOn(&b.addRunArtifact(minimist_tests).step);
 
     // Focused runner for the VS Code CLI parser and extension-management
     // command suites.
@@ -1358,6 +1379,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         markdown,
         vscode_syntax,
         terminal_vt,
+        sqlite,
         onig_paths,
         onig_static,
         false,
@@ -1420,7 +1442,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         terminal_tests.root_module.linkSystemLibrary("onig", .{});
     }
     terminal_tests.root_module.addImport("terminal-vt", terminal_vt);
-    terminal_tests.root_module.addImport("sqlite", sqliteModule(b, target, optimize, codegen));
+    terminal_tests.root_module.addImport("sqlite", sqlite);
     const terminal_options = b.addOptions();
     const enable_fsevents = fseventsEnabled(b, target);
     terminal_options.addOption(bool, "fsevents", enable_fsevents);
@@ -1436,8 +1458,15 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     // in host/dist. Keep it out of the hermetic `test` step;
     // docs/extensions.md defines this target. The build option `e2e` replaces
     // the old environment gate.
+    const e2e_progress = b.option(bool, "e2e-progress", "Stream E2E test names and results directly") orelse false;
+    const e2e_runner: ?std.Build.Step.Compile.TestRunner = if (no_traces) blk: {
+        var configured = layerTestRunner(b, generator, true);
+        if (e2e_progress or simple_backend) configured.mode = .simple;
+        break :blk configured;
+    } else null;
     const e2e_tests = b.addTest(.{
         .name = "e2e_tests",
+        .test_runner = e2e_runner,
         .root_module = createTestRootModule(
             b,
             target,
@@ -1450,19 +1479,19 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             markdown,
             vscode_syntax,
             terminal_vt,
+            sqlite,
             onig_paths,
             onig_static,
             false,
             true,
             bench_file,
-            "src/tests.zig",
+            "src/e2e_tests.zig",
         ),
         .filters = &.{b.option([]const u8, "e2e-filter", "Filter extension-host integration tests") orelse "Extensions:"},
     });
     applyCompileOptions(e2e_tests, codegen);
     // The server-mode test runner reports after each test returns. In CI a
     // stuck interoperability test must also identify itself before it runs.
-    const e2e_progress = b.option(bool, "e2e-progress", "Stream E2E test names and results directly") orelse false;
     const run_e2e_tests = if (e2e_progress) blk: {
         const run = std.Build.Step.Run.create(b, "run E2E tests with progress");
         run.addArtifactArg(e2e_tests);
@@ -1511,6 +1540,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             markdown,
             vscode_syntax,
             terminal_vt,
+            sqlite,
             onig_paths,
             onig_static,
             false,
@@ -1573,7 +1603,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     run_json_bench.stdio = .inherit;
     const json_bench_step = b.step("bench-json", "Run the native JSON language service allocation and performance benchmarks");
     json_bench_step.dependOn(&run_json_bench.step);
-    test_step.dependOn(&json_bench_tests.step);
+    test_shard_core.dependOn(&json_bench_tests.step);
 
     const markdown_bench_module = createTestRootModule(
         b,
@@ -1587,6 +1617,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         markdown,
         vscode_syntax,
         terminal_vt,
+        sqlite,
         onig_paths,
         onig_static,
         true,
@@ -1605,7 +1636,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     run_markdown_bench.stdio = .inherit;
     const markdown_bench_step = b.step("bench-markdown", "Run the native Markdown language service allocation and performance benchmarks");
     markdown_bench_step.dependOn(&run_markdown_bench.step);
-    test_step.dependOn(&markdown_bench_tests.step);
+    test_shard_core.dependOn(&markdown_bench_tests.step);
 
     // Debug-build performance harness for the file-open/edit hot paths. The
     // tests are skipped in the normal suite unless this step enables them.
@@ -1623,6 +1654,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             markdown,
             vscode_syntax,
             terminal_vt,
+            sqlite,
             onig_paths,
             onig_static,
             true,
@@ -1651,6 +1683,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             markdown,
             vscode_syntax,
             terminal_vt,
+            sqlite,
             onig_paths,
             onig_static,
             true,
@@ -1806,7 +1839,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const ui_bench_step = b.step("bench-ui", "Run the UI library stress benchmarks");
     ui_bench_step.dependOn(&run_ui_bench.step);
     // Compile the benchmark as part of `test` so it cannot rot; do not run it.
-    test_step.dependOn(&ui_bench_exe.step);
+    test_shard_core.dependOn(&ui_bench_exe.step);
 
     const ui_tests = b.addTest(.{
         .name = "ui_tests",
@@ -1814,7 +1847,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     });
     applyCompileOptions(ui_tests, codegen);
     const run_ui_tests = b.addRunArtifact(ui_tests);
-    test_step.dependOn(&run_ui_tests.step);
+    test_shard_core.dependOn(&run_ui_tests.step);
 
     // The textmate test binary is the exported package module itself; no
     // second dependency evaluation is needed.
@@ -1824,7 +1857,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     });
     applyCompileOptions(vscode_textmate_tests, codegen);
     const run_vscode_textmate_tests = b.addRunArtifact(vscode_textmate_tests);
-    test_step.dependOn(&run_vscode_textmate_tests.step);
+    test_shard_core.dependOn(&run_vscode_textmate_tests.step);
 
     const textmate_bench_exe = b.addExecutable(.{
         .name = "textmate_bench",
@@ -1841,6 +1874,6 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     run_textmate_bench.addPassthruArgs();
     const textmate_bench_step = b.step("bench-textmate", "Run the vscode-textmate tokenization benchmarks");
     textmate_bench_step.dependOn(&run_textmate_bench.step);
-    test_step.dependOn(&textmate_bench_exe.step);
+    test_shard_core.dependOn(&textmate_bench_exe.step);
     return test_step;
 }
