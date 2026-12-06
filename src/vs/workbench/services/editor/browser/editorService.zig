@@ -592,6 +592,7 @@ pub const EditorOpening = struct {
     view_factory: editor_pane.EditorViewFactory,
     images: *ui.image.Runtime,
     window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
+    theme_palette: ?*const ?*@import("../../../browser/themeColors.zig").ThemeColors = null,
     panes: ?*editor_pane_registry.Registry = null,
     text_file_service: *text_files.TextFileService,
     text_model_resolver: *TextModelResolverService,

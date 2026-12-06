@@ -3730,6 +3730,11 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
 
 test "Workbench: Settings category selection preserves the navigator and filters only the list" {
     const allocator = std.testing.allocator;
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const Theme = @import("../vs/workbench/services/themes/common/colorThemeData.zig").ColorThemeData;
+    const theme = try Theme.createUnloadedTheme(allocator, &registry, "vs-dark", &.{});
+    defer theme.deinit();
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 140, 36);
     defer window.deinit();
     const wb = window.workbench;
@@ -3738,6 +3743,9 @@ test "Workbench: Settings category selection preserves the navigator and filters
     const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
     defer allocator.free(path);
     try wb.setUserSettingsPaths(&.{path});
+    wb.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    wb.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme).withIcons(wb.icon_presentation.interface());
+    wb.icon_presentation.font_mode = .nerd;
     try wb.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try pane.paint(&wb.frame, 0, 0, 115, 32);
@@ -3746,6 +3754,11 @@ test "Workbench: Settings category selection preserves the navigator and filters
         try std.testing.expect(row.group.count > 0);
         if (std.mem.eql(u8, row.group.id, "editor")) break i;
     } else return error.TestUnexpectedResult;
+    const arrow_cell = wb.frame.next.index(0, 2 + editor_index);
+    try std.testing.expectEqual(@as(u32, 0xeab6), wb.frame.next.cluster[arrow_cell]);
+    wb.icon_presentation.font_mode = .plain;
+    try pane.paint(&wb.frame, 0, 0, 115, 32);
+    try std.testing.expectEqual(@as(u32, '▸'), wb.frame.next.cluster[arrow_cell]);
     const siblings = pane.toc.rows.items.len;
     const editor_count = pane.toc.rows.items[editor_index].group.count;
     const expectEditorCount = struct {
@@ -3775,6 +3788,10 @@ test "Workbench: Settings category selection preserves the navigator and filters
     try std.testing.expectEqualStrings(pane.toc.rows.items[editor_index + 1].group.id, pane.rows.items[1].element.id);
     try std.testing.expectEqual(editor_count, pane.toc.rows.items[editor_index].group.count);
     try pane.paint(&wb.frame, 0, 0, 115, 32);
+    try std.testing.expectEqual(@as(u32, '▾'), wb.frame.next.cluster[arrow_cell]);
+    wb.icon_presentation.font_mode = .nerd;
+    try pane.paint(&wb.frame, 0, 0, 115, 32);
+    try std.testing.expectEqual(@as(u32, 0xeab4), wb.frame.next.cluster[arrow_cell]);
     try std.testing.expect(!pane.search_box.focused);
     try expectEditorCount(&wb.frame.next, editor_index, editor_count);
     pane.setOptions("@id:editor.insertSpaces", .user);

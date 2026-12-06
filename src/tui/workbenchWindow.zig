@@ -1137,6 +1137,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.editor_opening = .{
+            .theme_palette = &self.theme_palette,
             .external_opener = &self.external_opener,
             .allocator = allocator,
             .part = self.part,

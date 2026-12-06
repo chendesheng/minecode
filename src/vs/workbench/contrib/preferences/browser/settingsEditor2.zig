@@ -583,7 +583,7 @@ pub const SettingsEditor2 = struct {
                 const x = entry.depth * 2;
                 const selected = self.toc.isSelected(entry.group.id);
                 if (selected) try addBox(view.contentNode(), 0, y, view.viewportWidth(), 1, selection);
-                if (entry.collapsible) try addText(view.contentNode(), x, y, 1, if (entry.expanded) "⌄" else "›", .{ .color = fg });
+                if (entry.collapsible) try addText(view.contentNode(), x, y, 1, theme_colors.treeTwistie(self.palette, entry.expanded), .{ .color = fg });
                 const count = try std.fmt.allocPrint(doc.arena.allocator(), " ({d})", .{entry.group.count});
                 const label_x = x + 2;
                 const label_width = @min(doc.measureText(entry.group.label), view.viewportWidth() -| (label_x + count.len));
@@ -1627,6 +1627,7 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
     const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
     const pane = try SettingsEditor2.init(opening.allocator, opening.io, settings, opening.window_events);
     errdefer pane.deinit();
+    if (opening.theme_palette) |palette| pane.setThemeColors(palette.*);
     var control = pane_mod.RegisteredPane.init(pane);
     control.focus = struct {
         fn focus(ctx: *anyopaque) void {
