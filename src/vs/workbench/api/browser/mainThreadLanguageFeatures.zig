@@ -447,10 +447,10 @@ const ModelPositionCommandRequest = struct {
         if (self.pending) |request| request.cancel();
         if (self.pending_hover) |request| request.dispose();
         if (self.location_listener) |listener| listener.dispose();
+        self.location_done.detach();
         if (self.location_source) |*source| source.cancel();
         if (self.location_future) |*future| _ = future.cancel(self.window.io) catch &.{};
         if (self.location_source) |*source| source.deinit();
-        self.location_done.schedule(null);
         self.arena.deinit();
         if (self.reference) |*reference| reference.dispose();
         if (self.document) |document| document.release();

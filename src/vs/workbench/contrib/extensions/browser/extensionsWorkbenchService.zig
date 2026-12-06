@@ -619,11 +619,11 @@ pub const ExtensionsWorkbenchService = struct {
     fn cancelUpdateCheck(self: *ExtensionsWorkbenchService) void {
         const job = self.update_job orelse return;
         self.update_job = null;
+        job.completion.detach();
         if (job.future.cancel(self.window.?.io)) |result| {
             var owned = result;
             owned.deinit();
         } else |_| {}
-        job.completion.schedule(null);
         job.deinit();
     }
 
@@ -821,8 +821,8 @@ pub const ExtensionsWorkbenchService = struct {
         self.context_menu = null;
         if (self.management_job) |job| {
             self.management_job = null;
+            job.completion.detach();
             job.future.cancel(self.window.?.io) catch {};
-            job.completion.schedule(null);
             job.deinit();
         }
         if (self.workspace_listener) |listener| listener.dispose();
@@ -851,13 +851,13 @@ pub const ExtensionsWorkbenchService = struct {
     fn cancelOpen(self: *ExtensionsWorkbenchService) void {
         const job = self.open_job orelse return;
         self.open_job = null;
+        job.completion.detach();
         if (job.future) |*future| {
             if (future.cancel(self.window.?.io)) |page| {
                 var owned = page;
                 owned.deinit();
             } else |_| {}
         }
-        job.completion.schedule(null);
         job.deinit();
     }
 
@@ -954,11 +954,11 @@ pub const ExtensionsWorkbenchService = struct {
     fn cancelVersions(self: *ExtensionsWorkbenchService) void {
         const job = self.version_job orelse return;
         self.version_job = null;
+        job.completion.detach();
         if (job.future.cancel(self.window.?.io)) |result| {
             var page = result;
             page.deinit();
         } else |_| {}
-        job.completion.schedule(null);
         self.disposeVersionJob(job);
     }
 

@@ -1665,6 +1665,7 @@ pub const TerminalWorkbench = struct {
             tracker.deinit();
             self.shutdown_tracker = null;
         };
+        _ = try self.lifecycle.on_before_shutdown.listen(&self.text_model_resolver, @TypeOf(self.text_model_resolver).onBeforeShutdown);
         self.environment_api = .{};
         _ = try self.services.set(@import("../vs/workbench/services/environment/common/environmentService.zig").workbench_environment_service_id, &self.environment_api);
         self.configuration_api = self.configuration_binding.interface();
@@ -2266,6 +2267,7 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
+        self.window_events.joinHandlers();
         self.file_service_api.on_did_files_change.unlisten(self.files_change_listener);
         self.dismissDefinitionsPeek();
         if (self.list_search_surface) |*surface| surface.deinit();
@@ -4355,8 +4357,8 @@ pub const TerminalWorkbench = struct {
         }
 
         fn cancel(self: *JsonClientActivation) void {
+            self.completion.detach();
             self.future.cancel(self.completion.queue.?.io);
-            self.completion.schedule(null);
             if (self.result) |client| client.deinit();
             self.owner.allocator.destroy(self);
         }
@@ -5959,6 +5961,7 @@ pub const TerminalWorkbench = struct {
         self.history.detachHistoryTab(tab);
         self.unregisterWorkingCopy(tab);
         self.detachTabViewHandlers(tab);
+        self.requestFrame();
         tab.deinit();
     }
 

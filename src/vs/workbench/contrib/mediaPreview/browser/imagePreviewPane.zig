@@ -178,8 +178,8 @@ pub const ImagePreviewPane = struct {
         const job = self.load_job orelse return;
         self.load_job = null;
         const async_io = self.window.?.io;
+        job.completion.detach();
         const loaded = job.future.cancel(async_io);
-        job.completion.schedule(null);
         if (loaded == .image) {
             var decoded = loaded.image.decoded;
             decoded.deinit(self.allocator);

@@ -1426,9 +1426,10 @@ pub const Editor = struct {
 
     fn cancelFormat(self: *Editor) void {
         const request = self.pending_format orelse return;
+        self.pending_format = null;
+        request.completion.detach();
         request.source.cancel();
         request.future.cancel(request.window.io) catch {};
-        self.pending_format = null;
         request.dispose();
     }
 

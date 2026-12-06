@@ -3,7 +3,8 @@
 //
 // Terminal adaptation: fuzzy subsequence scoring replaces upstream's full
 // word-distance/snippet ranking. Items are ordered by preselect, score,
-// sortText and label. Strings are borrowed from the suggest session's arena.
+// sortText and label. Items borrow the suggest session's strings. The model
+// owns its filter prefix, like the immutable string in upstream LineContext.
 
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const std = @import("std");
@@ -41,6 +42,7 @@ pub const CompletionModel = struct {
     }
 
     pub fn deinit(self: *CompletionModel) void {
+        self.allocator.free(self.prefix);
         self.filtered.deinit();
     }
 
@@ -58,15 +60,17 @@ pub const CompletionModel = struct {
     }
 
     pub fn filter(self: *CompletionModel, prefix: []const u8) !void {
-        self.prefix = prefix;
+        const owned_prefix = try self.allocator.dupe(u8, prefix);
+        self.allocator.free(self.prefix);
+        self.prefix = owned_prefix;
         self.filtered.clearRetainingCapacity();
         for (self.items) |*item| {
             if (self.snippet_policy == .none and item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0) continue;
             const text = item.filter_text orelse item.label;
-            if (fuzzyScore(prefix, text) == null) continue;
+            if (fuzzyScore(owned_prefix, text) == null) continue;
             try self.filtered.append(item);
         }
-        self.sortFiltered(prefix);
+        self.sortFiltered(owned_prefix);
         self.selection = @min(self.selection, self.filtered.items.len -| 1);
     }
 
@@ -132,7 +136,9 @@ test "completionModel: prefix filter and stable ordering" {
     };
     var model = try CompletionModel.init(allocator, &items);
     defer model.deinit();
-    try model.filter("al");
+    var line = "alpha".*;
+    try model.filter(line[0..2]);
+    line[0] = 'x';
     try std.testing.expectEqualStrings("al", model.prefix);
     try std.testing.expectEqual(@as(usize, 2), model.count());
     try std.testing.expectEqualStrings("alpha", model.filtered.items[0].label);

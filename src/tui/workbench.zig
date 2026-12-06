@@ -48,6 +48,7 @@ pub const TerminalHostLoop = struct {
     output: *std.Io.Writer,
     input_buffer: std.ArrayList(u8),
     awaiting_continuation: bool = false,
+    failure: ?anyerror = null,
     watched: std.MultiArrayList(Watch) = .empty,
 
     const Watch = struct {
@@ -99,7 +100,7 @@ pub const TerminalHostLoop = struct {
         if (builtin.os.tag == .windows) {
             const polled = try tui.pollInputWithHandles(null, self.worker_wake.handles, timeout);
             result.input = polled.input;
-            if (polled.worker) result.redraw = workbench.window_events.dispatch(time_compat.milliTimestamp(workbench.async_io));
+            if (polled.worker) result.redraw = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io));
         } else {
             try self.waitPosix(timeout, &result);
         }
@@ -130,25 +131,34 @@ pub const TerminalHostLoop = struct {
                 .input => result.input = true,
                 .worker_completion => {
                     self.worker_wake.drain();
-                    if (workbench.window_events.dispatch(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
+                    if (try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(workbench.async_io))) result.redraw = true;
                 },
-                .terminal_output => |id| {
-                    const service = workbench.terminal_service orelse continue;
-                    const instance = service.getInstanceFromId(id) orelse continue;
-                    if (descriptor.revents & posix.POLL.OUT != 0) instance.flushInput();
-                    if (descriptor.revents & (posix.POLL.IN | posix.POLL.HUP | posix.POLL.ERR) != 0) {
-                        if (try instance.feedOutput()) result.redraw = true;
-                    }
-                },
-                .terminal_exit => |id| {
-                    const service = workbench.terminal_service orelse continue;
-                    const instance = service.getInstanceFromId(id) orelse continue;
-                    instance.onProcessExit();
-                    if (service.getInstanceFromId(id)) |exited| try workbench.disposeExitedTerminal(exited);
-                    result.redraw = true;
-                },
+                .terminal_output => |id| try workbench.window_events.dispatchEvent(terminalOutput, .{ self, id, descriptor.revents }),
+                .terminal_exit => |id| try workbench.window_events.dispatchEvent(terminalExit, .{ self, id }),
             }
         }
+    }
+
+    fn terminalOutput(self: *TerminalHostLoop, id: usize, events: i16) void {
+        const service = self.workbench.terminal_service orelse return;
+        const instance = service.getInstanceFromId(id) orelse return;
+        if (events & std.posix.POLL.OUT != 0) instance.flushInput();
+        if (events & (std.posix.POLL.IN | std.posix.POLL.HUP | std.posix.POLL.ERR) == 0) return;
+        const changed = instance.feedOutput() catch |err| {
+            self.failure = err;
+            return;
+        };
+        if (changed) self.workbench.requestFrame();
+    }
+
+    fn terminalExit(self: *TerminalHostLoop, id: usize) void {
+        const service = self.workbench.terminal_service orelse return;
+        const instance = service.getInstanceFromId(id) orelse return;
+        instance.onProcessExit();
+        if (service.getInstanceFromId(id)) |exited| self.workbench.disposeExitedTerminal(exited) catch |err| {
+            self.failure = err;
+        };
+        self.workbench.requestFrame();
     }
 
     fn watch(self: *TerminalHostLoop, fd: std.posix.fd_t, events: i16, source: @FieldType(Watch, "source")) !void {
@@ -158,34 +168,43 @@ pub const TerminalHostLoop = struct {
         });
     }
 
-    pub fn handleResize(self: *TerminalHostLoop) !bool {
-        const size = try tui.resizedSize() orelse return false;
+    pub fn resize(self: *TerminalHostLoop, size: tui.Size) void {
+        self.applyResize(size) catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn applyResize(self: *TerminalHostLoop, size: tui.Size) !void {
         try self.workbench.resize(size.width, size.height);
         setCellPixelSize(self.workbench, size.cell_width_px, size.cell_height_px);
         try tui.clearScreen(self.output);
-        return true;
+        self.workbench.requestFrame();
     }
 
-    const Batch = struct { decoded: ui.input.DecodeResult, pasted: bool };
-
-    pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !Batch {
+    pub fn readEvents(self: *TerminalHostLoop, input_ready: bool) !ui.input.DecodeResult {
         const w = self.workbench;
         if (input_ready or self.input_buffer.items.len == 0) _ = try tui.readFd(w.allocator, w.io, 0, &self.input_buffer);
-        var pasted = false;
         if (w.terminalAcceptsPaste()) {
             while (true) {
                 switch (try terminal_input.takePaste(w.allocator, &self.input_buffer)) {
                     .taken => |bytes| {
-                        defer w.allocator.free(bytes);
-                        try pasteTerminal(w, bytes);
-                        pasted = true;
+                        errdefer w.allocator.free(bytes);
+                        try w.window_events.dispatchEvent(paste, .{ self, bytes });
                     },
-                    .incomplete => return .{ .decoded = .{ .items = .empty, .consumed = 0 }, .pasted = pasted },
+                    .incomplete => return .{ .items = .empty, .consumed = 0 },
                     .none => break,
                 }
             }
         }
-        return .{ .decoded = try ui.input.decodeWithRemainder(w.allocator, self.input_buffer.items), .pasted = pasted };
+        return ui.input.decodeWithRemainder(w.allocator, self.input_buffer.items);
+    }
+
+    fn paste(self: *TerminalHostLoop, bytes: []u8) void {
+        defer self.workbench.allocator.free(bytes);
+        pasteTerminal(self.workbench, bytes) catch |err| {
+            self.failure = err;
+        };
+        self.workbench.requestFrame();
     }
 
     /// Decoded events may borrow input bytes until dispatch finishes.

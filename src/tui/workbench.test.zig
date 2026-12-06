@@ -5704,6 +5704,48 @@ test "Workbench: quit binding respects user overrides while quick access is open
     try std.testing.expect(workbench.lifecycle.will_shutdown);
 }
 
+test "Workbench: quit waits for an explicit save before asking about dirty files" {
+    try verifyQuitWithPendingSave(false);
+    try verifyQuitWithPendingSave(true);
+}
+
+fn verifyQuitWithPendingSave(edit_after_write: bool) !void {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, io, &tmp, "quit_pending.txt", "alpha");
+    defer allocator.free(path);
+    const window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+    defer window.deinit();
+    const wb = window.workbench;
+    const editor = wb.activeTab().?.editor;
+    try editor.insertText("x");
+    const Edit = struct {
+        fn afterSave(context: *anyopaque, saved: anyerror!bool) void {
+            if (!(saved catch false)) return;
+            const workbench: *Workbench = @ptrCast(@alignCast(context));
+            workbench.activeTab().?.editor.insertText("y") catch unreachable;
+        }
+    };
+    try editor.document.requestSave(if (edit_after_write) .{ .context = wb, .complete = Edit.afterSave } else null);
+    try std.testing.expect(editor.document.hasPendingSave());
+    try wb.commands.execute("workbench.action.quit");
+    try std.testing.expect(!wb.isDialogOpen());
+    if (edit_after_write) {
+        try waitForSaveCompletion(wb, .next_dialog);
+        try std.testing.expect(!wb.lifecycle.will_shutdown);
+        try std.testing.expect(editor.isDirty());
+        var escape = ui.KeyEvent{ .key = .escape };
+        try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    } else {
+        try waitForSaveCompletion(wb, .quit);
+    }
+    const saved = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024));
+    defer allocator.free(saved);
+    try std.testing.expectEqualStrings("xalpha", saved);
+}
+
 test "Workbench: Quit Minecode confirms one dirty tab and saves on shutdown" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

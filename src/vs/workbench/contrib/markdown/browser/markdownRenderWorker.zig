@@ -35,10 +35,10 @@ pub const Renderer = struct {
 
     fn clear(self: *Renderer) void {
         if (self.job) |job| {
+            self.job = null;
             if (job.future.cancel(job.io)) |output| self.allocator.free(output);
             self.allocator.free(job.source);
             self.allocator.destroy(job);
-            self.job = null;
         }
         var entries = self.cache.iterator();
         while (entries.next()) |entry| {

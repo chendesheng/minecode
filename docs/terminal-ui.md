@@ -2260,7 +2260,12 @@ backing pool. `windowDispatch.Queue` (`Queue.initWithWorkerIo` /
 `Queue.initWithWorkerIoAndEvents`) links the runtime's native wake callback
 and dispatches one ready fiber per event-loop turn. This shares the existing
 POSIX pipe or Windows event; no additional polling loop or scheduler thread
-is required. The terminal input/paint loop stays on its original thread.
+is required. Native input and painting stay on the window thread. Each decoded
+input event and due window callback starts in a window-owned fiber and runs up
+to its first suspension before the driver accepts the next event. A handler
+that waits for cancellation keeps its own input bytes and pointer context.
+Frame requests are serviced between turns while that handler is suspended.
+Shutdown joins the window's handler group before disposing its services.
 Blocking I/O, timers and futex waits within a fiber are forwarded to the backing
 pool; completion schedules the waiting fiber and wakes the native input
 wait. Cancellation joins the underlying worker before releasing the fiber's
@@ -2285,8 +2290,10 @@ request/reply, thread affinity, detached worker bodies, timers, cancellation,
 groups, wake ordering and real file opens). The workbench connects transport
 readiness to the dispatcher, with `HostManager.requestAwait` yielding only the
 requesting window fiber. Nested RPCs dispatch normally, including the workspace
-edit during `onWillSaveTextDocument`. Language navigation, document/range/on-type
-formatting, working-copy saves, task and authentication requests use asynchronous
+edit during `onWillSaveTextDocument`. The host coalesces readiness notifications
+while dispatching frames. On restart it detaches from the window queue and
+finishes active RPC callbacks before releasing their actors. Language navigation,
+document/range/on-type formatting, working-copy saves, task and authentication requests use asynchronous
 window continuations; completion, hover, symbols, code actions, code lenses and
 terminal suggestions use deferred responses. Search replacement waits for its
 working-copy saves, with closed-file edits performed by detached workers.

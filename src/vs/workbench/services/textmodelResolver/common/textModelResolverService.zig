@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const text_file = @import("../../textfile/common/textFileService.zig");
 const text_file_model = @import("../../textfile/common/textFileEditorModel.zig");
+const lifecycle = @import("../../lifecycle/common/lifecycle.zig");
 const encoding = @import("../../textfile/common/encoding.zig");
 const uri_util = @import("../../../../base/common/stdUri.zig");
 const DiskFileService = @import("../../../../platform/files/common/fileService.zig").DiskFileService;
@@ -108,6 +109,33 @@ pub const TextModelResolverService = struct {
 
     pub fn cancelPendingSaves(self: *TextModelResolverService) void {
         self.collection.cancelPendingSaves();
+    }
+
+    /// NativeTextFileService joins writes on shutdown. The terminal needs
+    /// that result before its final veto decides which files to confirm.
+    pub fn onBeforeShutdown(event: lifecycle.BeforeShutdownEvent, self: *TextModelResolverService) !void {
+        var entries = self.collection.entries.valueIterator();
+        while (entries.next()) |entry| {
+            const document = entry.*.document;
+            if (!document.hasPendingSave()) continue;
+            const model = text_file_model.TextFileEditorModel.fromDocument(document) orelse continue;
+            const veto = event.vetoLater("join.textFiles") orelse {
+                event.veto(true, "join.textFiles");
+                return;
+            };
+            model.joinPendingSave(.{ .context = veto, .complete = pendingSaveFinished }) catch |err| {
+                veto.reject(err);
+                return;
+            };
+        }
+    }
+
+    fn pendingSaveFinished(context: *anyopaque, result: anyerror!bool) void {
+        const veto: *lifecycle.PendingVeto = @ptrCast(@alignCast(context));
+        // A cancelled save can also be part of forced window disposal.
+        // For write failures the final veto still confirms the dirty copy.
+        if (result) |_| {} else |err| if (err == error.Canceled) return veto.resolve(true);
+        veto.resolve(false);
     }
 
     pub fn deinit(self: *TextModelResolverService) void {

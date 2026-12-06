@@ -1022,6 +1022,7 @@ test "benchmark: Diff RangeMapping, VerifyLinesDiff, and DocumentDiffProvider" {
 
     // Collect flat alignments for lineRangeMappingFromRangeMappings
     var flat_alignments: std.ArrayList(RangeMapping) = .empty;
+    defer flat_alignments.deinit(env.allocator());
     for (pre_diff.changes) |change| {
         if (change.inner_changes) |inner| {
             try flat_alignments.appendSlice(env.allocator(), inner);

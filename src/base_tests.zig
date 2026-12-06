@@ -24,6 +24,7 @@ comptime {
     _ = @import("./vs/base/common/dataTransfer.zig");
     _ = @import("./vs/base/common/mime.zig");
     _ = @import("./vs/base/common/event.zig");
+    _ = @import("./vs/base/common/windowDispatch.zig");
     _ = @import("./vs/base/common/promise.zig");
     _ = @import("./vs/base/common/observable.zig");
     _ = @import("./vs/base/common/observableInternal/logging/consoleObservableLogger.zig");

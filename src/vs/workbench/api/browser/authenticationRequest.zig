@@ -220,11 +220,11 @@ pub const Request = struct {
     }
 
     pub fn destroy(self: *Request) void {
+        if (self.accounts.pending == self) self.accounts.pending = null;
+        self.completion.detach();
         if (self.future) |*future| _ = future.cancel(self.accounts.window.io) catch null;
         self.future = null;
-        self.completion.schedule(null);
         if (self.creating) |id| self.accounts.host.rpc.cancel(id);
-        if (self.accounts.pending == self) self.accounts.pending = null;
         self.arena.deinit();
         self.accounts.allocator.destroy(self);
     }

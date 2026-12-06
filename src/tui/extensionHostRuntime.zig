@@ -24,6 +24,7 @@ pub const ExtensionHostRuntime = struct {
     on_start_context: ?*anyopaque = null,
     on_start: ?StatusCallback = null,
     queued: bool = false,
+    restarting: bool = false,
 
     pub fn attach(self: *ExtensionHostRuntime) !void {
         try self.service.recordRuntime();
@@ -132,7 +133,9 @@ pub const ExtensionHostRuntime = struct {
 
     fn restart(context: *anyopaque) !void {
         const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
-        if (self.pending_snapshot != null) return error.ExtensionOperationInProgress;
+        if (self.pending_snapshot != null or self.restarting) return error.ExtensionOperationInProgress;
+        self.restarting = true;
+        defer self.restarting = false;
         if (self.pending_start) |pending| {
             self.pending_start = null;
             pending.cancel();
@@ -151,8 +154,9 @@ pub const ExtensionHostRuntime = struct {
             try std.Io.Dir.cwd().access(io, script, .{});
         }
         try self.service.setRuntimeStatusService(null);
-        if (self.host.*) |host| host.deinit();
+        const old_host = self.host.*;
         self.host.* = null;
+        if (old_host) |host| host.deinit();
         if (paths.len > 0) {
             self.host.* = try Extensions.initWithProposalPolicy(allocator, io, self.workbench.extensionHostServices(), paths, self.user_data_dir, self.runtime_dir, self.proposal_policy);
         } else {

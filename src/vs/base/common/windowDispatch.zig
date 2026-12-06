@@ -47,8 +47,34 @@ pub const Queue = struct {
     idle: std.DoublyLinkedList = .{},
     wake: ?Wake = null,
     window_events: ?WindowEventEmitter = null,
-    current_pointer_input: ?PointerInput = null,
+    handlers: std.Io.Group = .init,
+    handler_redraw: bool = false,
+    root_input: InputContext = .{},
     pointer_capture: ?PointerCapture = null,
+
+    pub const InputContext = struct {
+        pointer: ?PointerInput = null,
+        source: ?enum { keyboard, mouse } = null,
+    };
+
+    pub fn inputContext(self: *Queue) *InputContext {
+        if (self.scheduler) |scheduler| if (scheduler.currentEventContext()) |context| {
+            return @ptrCast(@alignCast(context));
+        };
+        return &self.root_input;
+    }
+
+    /// Run the synchronous prefix before the next native event. The window
+    /// owns the continuation if the handler suspends.
+    pub fn dispatchEvent(self: *Queue, comptime handler: anytype, args: std.meta.ArgsTuple(@TypeOf(handler))) std.Io.ConcurrentError!void {
+        if (self.scheduler) |scheduler| {
+            try scheduler.dispatchEvent(&self.handlers, handler, args);
+        } else @call(.auto, handler, args);
+    }
+
+    pub fn joinHandlers(self: *Queue) void {
+        self.handlers.cancel(self.io);
+    }
 
     pub fn initWithWorkerIo(scheduler: *WorkerIo) Queue {
         return .{ .io = scheduler.io(), .scheduler = scheduler };
@@ -65,7 +91,7 @@ pub const Queue = struct {
     /// Called once per native input before hit testing. A captured move or
     /// release belongs to the owner even outside its original editor pane.
     pub fn beginPointerInput(self: *Queue, input: PointerInput) bool {
-        self.current_pointer_input = input;
+        self.inputContext().pointer = input;
         const capture = self.pointer_capture orelse return false;
         switch (input.kind) {
             .down => {
@@ -81,7 +107,7 @@ pub const Queue = struct {
     }
 
     pub fn endPointerInput(self: *Queue) void {
-        self.current_pointer_input = null;
+        self.inputContext().pointer = null;
     }
 
     pub fn capturePointer(self: *Queue, capture: PointerCapture) void {
@@ -101,12 +127,13 @@ pub const Queue = struct {
     }
 
     pub fn deinitWindowEvents(self: *Queue) void {
+        self.joinHandlers();
         self.setWake(null);
         if (self.pointer_capture) |capture| {
             self.pointer_capture = null;
             capture.cancel(capture.context);
         }
-        self.current_pointer_input = null;
+        self.inputContext().pointer = null;
         if (self.window_events) |*emitter| emitter.deinit();
         self.window_events = null;
     }
@@ -146,10 +173,23 @@ pub const Queue = struct {
     /// Due work (including an idle callback's timeout) precedes idle work;
     /// otherwise the next idle callback runs in registration order.
     pub fn dispatch(self: *Queue, now: i64) bool {
-        // One runnable fiber per turn; its owner posts a completed result or
-        // requests a frame through the existing events. Merely starting an
-        // I/O wait is not a redraw.
+        return self.dispatchChecked(now) catch false;
+    }
+
+    pub fn dispatchChecked(self: *Queue, now: i64) std.Io.ConcurrentError!bool {
         if (self.scheduler) |scheduler| _ = scheduler.dispatch();
+        const worker = self.workerIo();
+        self.mutex.lockUncancelable(worker);
+        const first = self.scheduled.first;
+        const ready = self.idle.first != null or if (first) |node| @as(*Task, @alignCast(@fieldParentPtr("node", node))).at.? <= now else false;
+        self.mutex.unlock(worker);
+        if (ready) try self.dispatchEvent(runNext, .{ self, now });
+        const redraw = self.handler_redraw;
+        self.handler_redraw = false;
+        return redraw;
+    }
+
+    fn runNext(self: *Queue, now: i64) void {
         const worker = self.workerIo();
         self.mutex.lockUncancelable(worker);
         const due: ?*Task = if (self.scheduled.first) |node| blk: {
@@ -158,13 +198,13 @@ pub const Queue = struct {
         } else null;
         const task = due orelse if (self.idle.first) |node| @as(*Task, @alignCast(@fieldParentPtr("idle_node", node))) else {
             self.mutex.unlock(worker);
-            return false;
+            return;
         };
         self.scheduled.remove(&task.node);
         if (task.idle) self.idle.remove(&task.idle_node);
         task.at = null;
         self.mutex.unlock(worker);
-        return task.run(task.context, now, task.progress);
+        if (task.run(task.context, now, task.progress)) self.handler_redraw = true;
     }
 };
 
@@ -181,6 +221,7 @@ pub const Task = struct {
     node: std.DoublyLinkedList.Node = .{},
     idle_node: std.DoublyLinkedList.Node = .{},
     at: ?i64 = null,
+    detached: bool = false,
 
     /// Removes a scheduled task from its owner queue. Safe to call when the
     /// task already ran or was never scheduled; `run` is not called after a
@@ -190,6 +231,21 @@ pub const Task = struct {
         const worker = queue.workerIo();
         queue.mutex.lockUncancelable(worker);
         defer queue.mutex.unlock(worker);
+        self.removeLocked(queue);
+    }
+
+    /// Retire a job's delivery before joining its worker. A concurrent post
+    /// either precedes this removal or observes the detached flag.
+    pub fn detach(self: *Task) void {
+        const queue = self.queue orelse return;
+        const worker = queue.workerIo();
+        queue.mutex.lockUncancelable(worker);
+        defer queue.mutex.unlock(worker);
+        self.detached = true;
+        self.removeLocked(queue);
+    }
+
+    fn removeLocked(self: *Task, queue: *Queue) void {
         if (self.at == null) return;
         queue.scheduled.remove(&self.node);
         if (self.idle) queue.idle.remove(&self.idle_node);
@@ -206,7 +262,7 @@ pub const Task = struct {
         const worker = queue.workerIo();
         queue.mutex.lockUncancelable(worker);
         defer queue.mutex.unlock(worker);
-        if (self.at == at or (self.progress and self.at != null and at != null)) return;
+        if (self.detached or self.at == at or (self.progress and self.at != null and at != null)) return;
         const was_scheduled = self.at != null;
         if (was_scheduled) {
             queue.scheduled.remove(&self.node);
@@ -265,4 +321,81 @@ test "Window dispatch prioritizes due work and runs idle callbacks in registrati
     try std.testing.expect(queue.dispatch(60));
     try std.testing.expect(queue.dispatch(60));
     try std.testing.expectEqualSlices(u8, &.{ 3, 1, 2, 3, 1 }, order.items);
+}
+
+test "Detached completion cannot deliver a late worker post" {
+    const Probe = struct {
+        fn unexpected(_: *anyopaque, _: i64, _: bool) bool {
+            unreachable;
+        }
+    };
+    var queue = Queue{ .io = std.testing.io };
+    var task = Task{ .queue = &queue, .context = &queue, .run = Probe.unexpected, .idle = true };
+    task.schedule(0);
+    task.detach();
+    task.post();
+    try std.testing.expect(!queue.dispatch(std.math.maxInt(i64)));
+}
+
+test "Window event can wait for cancellation while later input and a frame complete" {
+    const Probe = struct {
+        queue: *Queue,
+        release: ?WorkerIo.FiberWaiter = null,
+        future: std.Io.Future(void) = undefined,
+        joined: bool = false,
+        later_input: bool = false,
+        painted: bool = false,
+        preserved_input: bool = false,
+
+        fn download(self: *@This()) void {
+            const io = self.queue.io;
+            self.release = WorkerIo.currentWaiter(io).?;
+            // Model a transport that acknowledges cancellation only after
+            // its underlying read completes.
+            WorkerIo.suspendParked(io);
+        }
+
+        fn first(self: *@This()) void {
+            if (!WorkerIo.inFiber(self.queue.io)) return;
+            var input = Queue.InputContext{ .source = .mouse };
+            self.queue.scheduler.?.setEventContext(&input);
+            defer self.queue.scheduler.?.setEventContext(null);
+            self.future.cancel(self.queue.io);
+            self.preserved_input = self.queue.inputContext().source == .mouse;
+            self.joined = true;
+        }
+
+        fn second(self: *@This()) void {
+            self.later_input = WorkerIo.inFiber(self.queue.io) and self.queue.inputContext().source == null and !self.joined;
+        }
+
+        fn frame(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.painted = self.later_input and !self.joined and WorkerIo.inFiber(self.queue.io);
+            return self.painted;
+        }
+    };
+    var scheduler = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer scheduler.deinit();
+    var queue = Queue.initWithWorkerIo(&scheduler);
+    var probe = Probe{ .queue = &queue };
+    probe.future = try queue.io.concurrent(Probe.download, .{&probe});
+    try std.testing.expect(scheduler.dispatch());
+    defer {
+        if (probe.release) |waiter| waiter.wake();
+        queue.joinHandlers();
+        probe.future.await(queue.io);
+    }
+
+    try queue.dispatchEvent(Probe.first, .{&probe});
+    try queue.dispatchEvent(Probe.second, .{&probe});
+    var frame = Task{ .queue = &queue, .context = &probe, .run = Probe.frame };
+    frame.schedule(0);
+    try std.testing.expect(try queue.dispatchChecked(0));
+    try std.testing.expect(probe.painted);
+    try std.testing.expect(!probe.joined);
+    probe.release.?.wake();
+    probe.release = null;
+    queue.joinHandlers();
+    try std.testing.expect(probe.joined and probe.preserved_input);
 }

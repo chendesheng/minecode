@@ -1014,284 +1014,328 @@ pub fn main(init: std.process.Init) !u8 {
     // window after the renderer acknowledges `onWillUnload`.
     var shutdown_exit = ShutdownExit{};
     _ = try workbench.core.on_did_shutdown.listen(&shutdown_exit, ShutdownExit.onDidShutdown);
+    var delivery = InputDelivery{
+        .workbench = workbench,
+        .merge_session = merge_session,
+        .extension_host = &extension_host,
+        .vim_runtime = vim_runtime,
+        .helix_runtime = helix_runtime,
+        .shutdown = &shutdown_exit,
+        .needs_render = &needs_render,
+        .failure = &terminal_host.failure,
+    };
+    defer workbench.window_events.joinHandlers();
     while (true) {
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
-        if (workbench.window_events.dispatch(now_ms)) needs_render = true;
+        if (try workbench.window_events.dispatchChecked(now_ms)) needs_render = true;
+        if (terminal_host.failure) |err| return err;
         if (shutdown_exit.requested) return 0;
-        var timeout = workbench.window_events.nextTimeout(time_compat.milliTimestamp(workbench.async_io), 250);
-
+        var timeout = workbench.window_events.nextTimeout(now_ms, 250);
         timeout = restore_timer.nextTimeout(timeout);
         const polled = try terminal_host.wait(if (needs_render) 0 else timeout);
+        if (terminal_host.failure) |err| return err;
+        if (shutdown_exit.requested) return 0;
         if (polled.redraw) needs_render = true;
         const ready = polled.input or terminal_host.hasBufferedInput();
-        try restore_timer.dispatch(!ready and !needs_render);
-        const resized = try terminal_host.handleResize();
+        if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(InputDelivery.restore, .{ &delivery, &restore_timer, !ready and !needs_render });
+        if (try tui.resizedSize()) |new_size| try workbench.window_events.dispatchEvent(TerminalHostLoop.resize, .{ &terminal_host, new_size });
 
-        if (!ready) {
-            if (resized or needs_render) {
-                if (workbench.activeTab()) |current| {
-                    try current.refresh();
-                }
-                needs_render = false;
-                try terminal_host.render();
+        if (ready) {
+            const batch = try terminal_host.readEvents(polled.input);
+            var events = batch.items;
+            defer events.deinit(allocator);
+            for (events.items) |item| {
+                try delivery.dispatch(item, now_ms);
+                if (terminal_host.failure != null or shutdown_exit.requested) break;
             }
-            continue;
+            terminal_host.consume(batch.consumed);
+            needs_render = true;
         }
-
-        const batch = try terminal_host.readEvents(polled.input);
-        var events = batch.decoded.items;
-        defer events.deinit(allocator);
-        if (batch.pasted) needs_render = true;
-
-        var sidebar_event_count: usize = 0;
-        for (events.items) |*item| {
-            if (extension_host) |ext| {
-                // The next pump reports a selection delta tagged with the
-                // source of this event.
-                ext.selection_source = switch (item.*) {
-                    .key => .keyboard,
-                    .mouse => .mouse,
-                    .focus => ext.selection_source,
-                };
+        if (terminal_host.failure) |err| return err;
+        if (shutdown_exit.requested) return 0;
+        if (needs_render) {
+            if (!ready or delivery.refresh_editor) {
+                if (workbench.activeTab()) |current| try current.refresh();
             }
-            switch (item.*) {
-                .focus => |focused| {
-                    try workbench.host_service.setFocus(focused);
-                    if (!focused) {
-                        workbench.window_events.fireWindowEvent(.pointer_up);
-                        if (workbench.context_menu_service.current != null) {
-                            workbench.context_menu_service.hideContextMenu();
-                            needs_render = true;
-                        }
-                        if (workbench.editor_drop_target.cancelEditorDrag()) needs_render = true;
-                        if (workbench.cancelSashDrag()) needs_render = true;
-                    }
-                },
-                .key => |*event| {
-                    if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
-                        needs_render = true;
-                        continue;
-                    }
-                    // Merge editor commands are active while the merge result
-                    // tab is the launch session. They precede normal key
-                    // dispatch so F7/F8/Alt+1/Alt+2 cannot be consumed as text.
-                    if (merge_session) |merge| {
-                        if (handleMergeKey(merge, workbench, event.*)) {
-                            needs_render = true;
-                            continue;
-                        }
-                    }
-                    // The save confirmation is modal: it owns every key,
-                    // including the global quit shortcut.
-                    if (terminal_workbench.handleDialogKey(workbench, event)) continue;
-                    if (workbench.context_menu_service.handleKey(event)) continue;
-                    if (terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) continue;
-                    if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
-                        if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) continue;
-                        if (try workbench.accessible_view.handleKey(event)) continue;
-                    }
-                    if (try terminal_workbench.handleQuitKeybinding(workbench, event)) continue;
-                    workbench.statusbar.main_part.clearHover();
-                    const inline_completions = if (extension_host) |ext| &ext.inline_completions else null;
-                    if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, &needs_render)) continue;
-                    if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) continue;
-                    if (workbench.handleTabFocus(event)) continue;
-                    if (try terminal_workbench.handleTerminalKey(workbench, event)) continue;
-                    if (try terminal_workbench.handlePanelKey(workbench, event)) continue;
-                    if (try terminal_workbench.handleSidebarKey(workbench, event)) {
-                        sidebar_event_count += 1;
-                        continue;
-                    }
-                    if (try terminal_workbench.handleStatusbarKey(workbench, event)) continue;
-                    if (terminal_workbench.handleSearchEditorKey(workbench, event)) {
-                        needs_render = true;
-                        continue;
-                    }
-
-                    const modal_host = helix_runtime.host orelse vim_runtime.host;
-                    if (modal_host) |host| {
-                        const editor_focused = workbench.focus == .editor;
-                        const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
-                        if (!workbench.is_pasting and editor_focused and normal_tab and
-                            dispatchExtensionKey(workbench, host, event))
-                        {
-                            needs_render = true;
-                            continue;
-                        }
-                    }
-                    if (try terminal_workbench.handleGlobalKey(workbench, event)) continue;
-
-                    switch (try terminal_workbench.handleTabKey(workbench, event)) {
-                        .quit => return 0,
-                        .handled => continue,
-                        .unhandled => {},
-                    }
-                    if (try terminal_workbench.handleBreadcrumbsKey(workbench, event)) continue;
-                    if (terminal_workbench.handleWatermarkKey(workbench, event)) continue;
-
-                    const current = workbench.activeTab() orelse continue;
-                    if (current.registered_pane) |pane| {
-                        if (try pane.key(pane.context, event)) needs_render = true;
-                        continue;
-                    }
-                    if (terminal_markdown_preview.fromTab(current)) |preview| {
-                        preview.handleKey(event);
-                        continue;
-                    }
-                    if (current.isImage()) {
-                        switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
-                            .changed => {
-                                needs_render = true;
-                            },
-                            .open_text => {
-                                try workbench.openActiveImageAsText();
-                                needs_render = true;
-                            },
-                            .none => {},
-                        }
-                        continue;
-                    }
-                    if (current.isDiff() or current.isMultiDiff()) {
-                        if (current.handleDiffKey(event)) needs_render = true;
-                        continue;
-                    }
-                    if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return 0;
-                },
-                .mouse => |*event| {
-                    switch (event.kind) {
-                        .down => workbench.window_events.fireWindowEvent(.pointer_down),
-                        .up, .click => workbench.window_events.fireWindowEvent(.pointer_up),
-                        else => {},
-                    }
-                    // Deliver captured window gestures before any pane or
-                    // overlay performs local hit testing. The owner consumes
-                    // window coordinates just like a browser window listener.
-                    const pointer_captured = workbench.window_events.beginPointerInput(.{
-                        .kind = switch (event.kind) {
-                            .down => .down,
-                            .move => .move,
-                            .up => .up,
-                            .click => .click,
-                            .wheel => .wheel,
-                        },
-                        .x = event.x,
-                        .y = event.y,
-                    });
-                    defer workbench.window_events.endPointerInput();
-                    if (pointer_captured) {
-                        needs_render = true;
-                        continue;
-                    }
-                    // Only motion re-resolves the whole workbench: a press or
-                    // release keeps the shape the last move established, so a
-                    // click on a row does not flicker back to the arrow.
-                    if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
-                    if (terminal_workbench.handleDialogMouse(workbench, event)) continue;
-                    if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) continue;
-                    if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) continue;
-                    if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) continue;
-                    if (terminal_workbench.handleTabDragMouse(workbench, event)) continue;
-                    if (terminal_workbench.handleQuickAccessMouse(workbench, event)) continue;
-                    if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) continue;
-                    if (terminal_workbench.handleSashMouse(workbench, event)) continue;
-                    if (terminal_workbench.handleStatusbarMouse(workbench, event)) continue;
-                    if (terminal_workbench.handlePanelMouse(workbench, event)) continue;
-                    if (terminal_workbench.handleSidebarMouse(workbench, event)) {
-                        sidebar_event_count += 1;
-                        continue;
-                    }
-                    if (terminal_workbench.handleTabMouse(workbench, event)) continue;
-                    if (terminal_workbench.handleTerminalMouse(workbench, event)) continue;
-                    if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
-                        needs_render = true;
-                        continue;
-                    }
-
-                    // The editor pane resolves text/pointer/resize shapes from
-                    // the surface's style tree before the event is routed.
-                    terminal_workbench.updateMousePointer(workbench, event.*);
-                    var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse continue;
-                    const current = target.tab;
-                    const adjusted = &target.event;
-                    if (current.registered_pane) |pane| {
-                        if (event.kind == .down) workbench.focusEditor();
-                        if (try pane.mouse(pane.context, adjusted)) needs_render = true;
-                        continue;
-                    }
-                    if (current.isImage()) {
-                        const focus_gained = workbench.focus != .editor;
-                        if (event.kind == .down) workbench.focusEditor();
-                        switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
-                            .changed => {
-                                needs_render = true;
-                            },
-                            .open_text => {
-                                try workbench.openActiveImageAsText();
-                                needs_render = true;
-                            },
-                            .none => {},
-                        }
-                        continue;
-                    }
-                    if (event.kind == .down) {
-                        workbench.focusEditor();
-                        const modal_host = helix_runtime.host orelse vim_runtime.host;
-                        if (modal_host) |host| host.resetKeyInput();
-                    }
-                    if (terminal_markdown_preview.fromTab(current)) |preview| {
-                        if (preview.handleMouse(adjusted, now_ms)) |line| {
-                            try workbench.markdown_previews.showSource();
-                            if (workbench.activeTab()) |source| {
-                                try source.editor.setSelection(Range.init(line, 1, line, 1));
-                                _ = source.editor.revealLine(line, .CenterIfOutsideViewport);
-                            }
-                        }
-                        if (event.kind == .move) workbench.leaveEditorHover();
-                        needs_render = true;
-                        continue;
-                    }
-                    if (current.isDiff() or current.isMultiDiff()) {
-                        if (current.handleDiffMouse(adjusted) catch false) needs_render = true;
-                        continue;
-                    }
-                    try current.ensureControllers();
-                    handleMouseEvent(
-                        View.nativeView(current.view),
-                        null,
-                        null,
-                        current.editor,
-                        adjusted,
-                    ) catch |err| {
-                        current.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
-                    };
-                    // Deliver the click/drag caret change before the next key
-                    // reaches an extension that follows the selection.
-                    if (extension_host) |ext| {
-                        if (ext.pump()) needs_render = true;
-                    }
-                },
-            }
+            delivery.refresh_editor = false;
+            needs_render = false;
+            try tui.hideCursor(out);
+            try terminal_host.render();
         }
-        terminal_host.consume(batch.decoded.consumed);
-
-        // Explorer wheel/hover/selection events do not change the active
-        // editor. New/activated tabs and layout/focus changes already dirty
-        // their views, so only a batch containing a non-Explorer event needs
-        // the forced editor refresh.
-        if (events.items.len == 0 or sidebar_event_count < events.items.len) {
-            if (workbench.activeTab()) |current| {
-                if (!current.isImage()) {
-                    try current.refresh();
-                } else {
-                    try current.refresh();
-                }
-            }
-        }
-        try tui.hideCursor(out);
-        needs_render = false;
-        try terminal_host.render();
     }
 }
+
+const InputDelivery = struct {
+    workbench: *Workbench,
+    merge_session: ?*MergeEditorSession,
+    extension_host: *?*extensions.Extensions,
+    vim_runtime: *VimRuntime,
+    helix_runtime: *HelixRuntime,
+    shutdown: *ShutdownExit,
+    needs_render: *bool,
+    refresh_editor: bool = false,
+    failure: *?anyerror,
+
+    fn restore(self: *InputDelivery, timer: *@import("../vs/base/common/async.zig").WindowTimer, idle: bool) void {
+        timer.dispatch(idle) catch |err| {
+            self.failure.* = err;
+        };
+    }
+
+    fn quit(self: *InputDelivery) void {
+        self.shutdown.requested = true;
+    }
+
+    fn dispatch(self: *InputDelivery, decoded: input.Item, now_ms: i64) !void {
+        var item = decoded;
+        if (item == .key and item.key.key == .text)
+            item.key.key.text = try self.workbench.allocator.dupe(u8, item.key.key.text);
+        errdefer if (item == .key and item.key.key == .text) self.workbench.allocator.free(item.key.key.text);
+        try self.workbench.window_events.dispatchEvent(handle, .{ self, item, now_ms });
+    }
+
+    fn handle(self: *InputDelivery, decoded: input.Item, now_ms: i64) void {
+        defer if (decoded == .key and decoded.key.key == .text) self.workbench.allocator.free(decoded.key.key.text);
+        var item = decoded;
+        var context = @import("../vs/base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
+            .key => .keyboard,
+            .mouse => .mouse,
+            .focus => null,
+        } };
+        const scheduler = &self.workbench.async_io_state;
+        scheduler.setEventContext(&context);
+        defer scheduler.setEventContext(null);
+        self.route(&item, now_ms) catch |err| {
+            self.failure.* = err;
+        };
+        self.needs_render.* = true;
+    }
+
+    fn route(self: *InputDelivery, item: *input.Item, now_ms: i64) !void {
+        const workbench = self.workbench;
+        var refresh_editor = true;
+        defer if (refresh_editor) {
+            self.refresh_editor = true;
+        };
+        switch (item.*) {
+            .focus => |focused| {
+                try workbench.host_service.setFocus(focused);
+                if (!focused) {
+                    workbench.window_events.fireWindowEvent(.pointer_up);
+                    if (workbench.context_menu_service.current != null) {
+                        workbench.context_menu_service.hideContextMenu();
+                        self.needs_render.* = true;
+                    }
+                    if (workbench.editor_drop_target.cancelEditorDrag()) self.needs_render.* = true;
+                    if (workbench.cancelSashDrag()) self.needs_render.* = true;
+                }
+            },
+            .key => |*event| {
+                if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
+                    self.needs_render.* = true;
+                    return;
+                }
+                // Merge editor commands are active while the merge result
+                // tab is the launch session. They precede normal key
+                // dispatch so F7/F8/Alt+1/Alt+2 cannot be consumed as text.
+                if (self.merge_session) |merge| {
+                    if (handleMergeKey(merge, workbench, event.*)) {
+                        self.needs_render.* = true;
+                        return;
+                    }
+                }
+                // The save confirmation is modal: it owns every key,
+                // including the global quit shortcut.
+                if (terminal_workbench.handleDialogKey(workbench, event)) return;
+                if (workbench.context_menu_service.handleKey(event)) return;
+                if (terminal_workbench.handleBreadcrumbPopupKey(workbench, event)) return;
+                if (workbench.accessible_view.visible() and !workbench.quick_access.isOpen()) {
+                    if (event.key != .escape and try terminal_workbench.handleGlobalKey(workbench, event)) return;
+                    if (try workbench.accessible_view.handleKey(event)) return;
+                }
+                if (try terminal_workbench.handleQuitKeybinding(workbench, event)) return;
+                workbench.statusbar.main_part.clearHover();
+                const inline_completions = if (self.extension_host.*) |ext| &ext.inline_completions else null;
+                if (try handleQuickInputOrInlineCompletionKey(workbench, inline_completions, event, self.needs_render)) return;
+                if (workbench.core.notification_controller) |controller| if (controller.handleKey(event)) return;
+                if (workbench.handleTabFocus(event)) return;
+                if (try terminal_workbench.handleTerminalKey(workbench, event)) return;
+                if (try terminal_workbench.handlePanelKey(workbench, event)) return;
+                if (try terminal_workbench.handleSidebarKey(workbench, event)) {
+                    refresh_editor = false;
+                    return;
+                }
+                if (try terminal_workbench.handleStatusbarKey(workbench, event)) return;
+                if (terminal_workbench.handleSearchEditorKey(workbench, event)) {
+                    self.needs_render.* = true;
+                    return;
+                }
+
+                const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
+                if (modal_host) |host| {
+                    const editor_focused = workbench.focus == .editor;
+                    const normal_tab = if (workbench.activeTab()) |tab| !tab.isDiff() and !tab.isMultiDiff() and !tab.isImage() and tab.registered_pane == null and tab.markdown_preview == null and tab.terminal_control == null else false;
+                    if (!workbench.is_pasting and editor_focused and normal_tab and
+                        dispatchExtensionKey(workbench, host, event))
+                    {
+                        self.needs_render.* = true;
+                        return;
+                    }
+                }
+                if (try terminal_workbench.handleGlobalKey(workbench, event)) return;
+
+                switch (try terminal_workbench.handleTabKey(workbench, event)) {
+                    .quit => return self.quit(),
+                    .handled => return,
+                    .unhandled => {},
+                }
+                if (try terminal_workbench.handleBreadcrumbsKey(workbench, event)) return;
+                if (terminal_workbench.handleWatermarkKey(workbench, event)) return;
+
+                const current = workbench.activeTab() orelse return;
+                if (current.registered_pane) |pane| {
+                    if (try pane.key(pane.context, event)) self.needs_render.* = true;
+                    return;
+                }
+                if (terminal_markdown_preview.fromTab(current)) |preview| {
+                    preview.handleKey(event);
+                    return;
+                }
+                if (current.isImage()) {
+                    switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleKey(event)) {
+                        .changed => {
+                            self.needs_render.* = true;
+                        },
+                        .open_text => {
+                            try workbench.openActiveImageAsText();
+                            self.needs_render.* = true;
+                        },
+                        .none => {},
+                    }
+                    return;
+                }
+                if (current.isDiff() or current.isMultiDiff()) {
+                    if (current.handleDiffKey(event)) self.needs_render.* = true;
+                    return;
+                }
+                if (try current.handleEditorKey(event, &workbench.is_pasting, now_ms, null)) return self.quit();
+            },
+            .mouse => |*event| {
+                switch (event.kind) {
+                    .down => workbench.window_events.fireWindowEvent(.pointer_down),
+                    .up, .click => workbench.window_events.fireWindowEvent(.pointer_up),
+                    else => {},
+                }
+                // Deliver captured window gestures before any pane or
+                // overlay performs local hit testing. The owner consumes
+                // window coordinates just like a browser window listener.
+                const pointer_captured = workbench.window_events.beginPointerInput(.{
+                    .kind = switch (event.kind) {
+                        .down => .down,
+                        .move => .move,
+                        .up => .up,
+                        .click => .click,
+                        .wheel => .wheel,
+                    },
+                    .x = event.x,
+                    .y = event.y,
+                });
+                defer workbench.window_events.endPointerInput();
+                if (pointer_captured) {
+                    self.needs_render.* = true;
+                    return;
+                }
+                // Only motion re-resolves the whole workbench: a press or
+                // release keeps the shape the last move established, so a
+                // click on a row does not flicker back to the arrow.
+                if (event.kind == .move) terminal_workbench.beginMousePointer(workbench);
+                if (terminal_workbench.handleDialogMouse(workbench, event)) return;
+                if (workbench.context_menu_service.handleMouse(event, &workbench.pointer)) return;
+                if (terminal_workbench.handleBreadcrumbPopupMouse(workbench, event)) return;
+                if (!workbench.quick_access.isOpen() and try workbench.accessible_view.handleMouse(event, &workbench.pointer)) return;
+                if (terminal_workbench.handleTabDragMouse(workbench, event)) return;
+                if (terminal_workbench.handleQuickAccessMouse(workbench, event)) return;
+                if (workbench.core.notification_controller) |controller| if (controller.handleMouse(event)) return;
+                if (terminal_workbench.handleSashMouse(workbench, event)) return;
+                if (terminal_workbench.handleStatusbarMouse(workbench, event)) return;
+                if (terminal_workbench.handlePanelMouse(workbench, event)) return;
+                if (terminal_workbench.handleSidebarMouse(workbench, event)) {
+                    refresh_editor = false;
+                    return;
+                }
+                if (terminal_workbench.handleTabMouse(workbench, event)) return;
+                if (terminal_workbench.handleTerminalMouse(workbench, event)) return;
+                if (terminal_workbench.handleSearchEditorMouse(workbench, event)) {
+                    self.needs_render.* = true;
+                    return;
+                }
+
+                // The editor pane resolves text/pointer/resize shapes from
+                // the surface's style tree before the event is routed.
+                terminal_workbench.updateMousePointer(workbench, event.*);
+                var target = terminal_workbench.editorMouseEvent(workbench, event.*) orelse return;
+                const current = target.tab;
+                const adjusted = &target.event;
+                if (current.registered_pane) |pane| {
+                    if (event.kind == .down) workbench.focusEditor();
+                    if (try pane.mouse(pane.context, adjusted)) self.needs_render.* = true;
+                    return;
+                }
+                if (current.isImage()) {
+                    const focus_gained = workbench.focus != .editor;
+                    if (event.kind == .down) workbench.focusEditor();
+                    switch (@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(current).?.handleMouse(adjusted, focus_gained)) {
+                        .changed => {
+                            self.needs_render.* = true;
+                        },
+                        .open_text => {
+                            try workbench.openActiveImageAsText();
+                            self.needs_render.* = true;
+                        },
+                        .none => {},
+                    }
+                    return;
+                }
+                if (event.kind == .down) {
+                    workbench.focusEditor();
+                    const modal_host = self.helix_runtime.host orelse self.vim_runtime.host;
+                    if (modal_host) |host| host.resetKeyInput();
+                }
+                if (terminal_markdown_preview.fromTab(current)) |preview| {
+                    if (preview.handleMouse(adjusted, now_ms)) |line| {
+                        try workbench.markdown_previews.showSource();
+                        if (workbench.activeTab()) |source| {
+                            try source.editor.setSelection(Range.init(line, 1, line, 1));
+                            _ = source.editor.revealLine(line, .CenterIfOutsideViewport);
+                        }
+                    }
+                    if (event.kind == .move) workbench.leaveEditorHover();
+                    self.needs_render.* = true;
+                    return;
+                }
+                if (current.isDiff() or current.isMultiDiff()) {
+                    if (current.handleDiffMouse(adjusted) catch false) self.needs_render.* = true;
+                    return;
+                }
+                try current.ensureControllers();
+                handleMouseEvent(
+                    View.nativeView(current.view),
+                    null,
+                    null,
+                    current.editor,
+                    adjusted,
+                ) catch |err| {
+                    current.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
+                };
+                // Deliver the click/drag caret change before the next key
+                // reaches an extension that follows the selection.
+                if (self.extension_host.*) |ext| {
+                    if (ext.pump()) self.needs_render.* = true;
+                }
+            },
+        }
+    }
+};
 
 /// Quick Input owns keyboard focus while its overlay is visible. The
 /// remembered workbench part is only restored when it closes; in particular

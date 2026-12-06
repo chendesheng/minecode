@@ -946,10 +946,10 @@ pub const Repository = struct {
 
     fn cancelStatusJob(self: *Repository) void {
         const job = self.status_job orelse return;
-        job.future.cancel(job.completion.queue.?.io);
-        job.completion.schedule(null);
         self.status_job = null;
         self.refresh_after_status = false;
+        job.completion.detach();
+        job.future.cancel(job.completion.queue.?.io);
         job.destroy();
     }
 

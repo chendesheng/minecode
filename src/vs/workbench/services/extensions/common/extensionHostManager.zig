@@ -202,6 +202,7 @@ pub const HostManager = struct {
     control_waiter: ?*ControlWaiter = null,
     pending_control: ?u8 = null,
     eof: bool = false,
+    window_disconnected: bool = false,
     started: bool = false,
     stopped: bool = false,
     requested_activation_events: std.StringHashMapUnmanaged(void) = .empty,
@@ -365,6 +366,16 @@ pub const HostManager = struct {
         }
     }
 
+    pub fn disconnectWindow(self: *HostManager) void {
+        self.attachReadyTask(null);
+        self.window_disconnected = true;
+        self.failAwaiters();
+    }
+
+    pub fn isAwaitingReply(self: *const HostManager) bool {
+        return self.awaiting != null or self.control_waiter != null;
+    }
+
     pub fn hasEof(self: *HostManager) bool {
         self.queue_mutex.lockUncancelable(self.io);
         defer self.queue_mutex.unlock(self.io);
@@ -381,7 +392,8 @@ pub const HostManager = struct {
 
     pub fn pump(self: *HostManager) bool {
         var worked = false;
-        while (self.popFrame()) |frame| {
+        while (!self.window_disconnected) {
+            const frame = self.popFrame() orelse break;
             defer self.allocator.free(frame);
             if (frame.len == 1) {
                 self.deliverControl(frame[0]);
@@ -411,7 +423,7 @@ pub const HostManager = struct {
         const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
         while (!done(context)) {
             _ = self.pump();
-            if (self.hasEof()) return ExtensionHostError.HostExited;
+            if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
             if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
             self.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
@@ -421,7 +433,7 @@ pub const HostManager = struct {
         const deadline = time_compat.milliTimestamp(self.io) + timeout_ms;
         while (true) {
             if (self.popFrame()) |frame| return frame;
-            if (self.hasEof()) return ExtensionHostError.HostExited;
+            if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
             if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
             self.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
@@ -452,7 +464,7 @@ pub const HostManager = struct {
                 self.allocator.free(frame);
                 continue;
             }
-            if (self.hasEof()) return ExtensionHostError.HostExited;
+            if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
             if (time_compat.milliTimestamp(self.io) > deadline) return ExtensionHostError.HostTimeout;
             self.io.sleep(.fromMilliseconds(1), .awake) catch {};
         }
@@ -472,7 +484,7 @@ pub const HostManager = struct {
             if (byte != expected) return ExtensionHostError.HandshakeFailed;
             return;
         }
-        if (self.hasEof()) return ExtensionHostError.HostExited;
+        if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
         var waiter: ControlWaiter = .{ .io = window.io };
         self.control_waiter = &waiter;
         defer if (self.control_waiter == &waiter) {
@@ -531,7 +543,7 @@ pub const HostManager = struct {
     ) !std.json.Value {
         const cancellation = @import("../../../../base/common/cancellation.zig");
         if (!@import("ui").WorkerIo.inFiber(window.io)) return error.NotInWindowFiber;
-        if (self.hasEof()) return ExtensionHostError.HostExited;
+        if (self.window_disconnected or self.hasEof()) return ExtensionHostError.HostExited;
         const effective_token = token orelse cancellation.CancellationToken.None;
         try effective_token.throwIfCancellationRequested();
         var slot: AwaitSlot = .{

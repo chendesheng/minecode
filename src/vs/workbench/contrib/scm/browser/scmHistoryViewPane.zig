@@ -221,7 +221,7 @@ pub const SCMHistoryViewPane = struct {
     pub fn deinit(self: *SCMHistoryViewPane) void {
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
-        self.cancelPageJob();
+        if (self.takePageJob()) |job| job.cancel();
         self.list_focus.deinit();
         if (self.ref_picker != null) self.quick_input.?.hide();
         self.clearOwnedKeys(&self.expanded);
@@ -418,7 +418,8 @@ pub const SCMHistoryViewPane = struct {
         if (kind == .more) return self.fetchNextPage();
         // Explicit refresh restarts at the top, unlike a load-more update.
         if (kind == .reload) self.scroll = 0;
-        self.cancelPageJob();
+        const previous = self.takePageJob();
+        defer if (previous) |job| job.cancel();
         self.history_items = .empty;
         self.history_exhausted = false;
         const provider = self.provider orelse {
@@ -585,18 +586,22 @@ pub const SCMHistoryViewPane = struct {
             dispatch.workerCall(job.completion.queue.?.io, read, .{job}) catch {};
         }
 
+        fn cancel(job: *PageJob) void {
+            job.future.cancel(job.completion.queue.?.io);
+            job.destroy();
+        }
+
         fn destroy(job: *PageJob) void {
             job.arena.deinit();
             std.heap.page_allocator.destroy(job);
         }
     };
 
-    fn cancelPageJob(self: *SCMHistoryViewPane) void {
-        const job = self.page_job orelse return;
-        job.future.cancel(job.completion.queue.?.io);
-        job.completion.schedule(null);
+    fn takePageJob(self: *SCMHistoryViewPane) ?*PageJob {
+        const job = self.page_job orelse return null;
         self.page_job = null;
-        job.destroy();
+        job.completion.detach();
+        return job;
     }
 
     fn applyPageJob(context: *anyopaque, _: i64, _: bool) bool {

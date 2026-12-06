@@ -378,8 +378,8 @@ pub const ExtensionsListView = struct {
         self.search_delayer.schedule(null);
         const job = self.gallery_job orelse return;
         self.gallery_job = null;
+        job.completion.detach();
         const result = job.future.cancel(self.host.window.?.io);
-        job.completion.schedule(null);
         if (result) |page| {
             var owned = page;
             owned.deinit();
