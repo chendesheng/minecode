@@ -253,6 +253,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
             paintSashBackground(&workbench.frame.next, x, y, ui.cell.packColor(sashHoverStyle(workbench).background.?));
         };
     }
+    workbench.titlebar_part.paint(&workbench.frame.next, workbench.theme_palette);
     try paintOverlaysAndStatus(workbench);
     // Popups live on the dedicated overlay surface and paint after the UI
     // surface and the cell-content rects (terminal, images, border frames).
@@ -2072,6 +2073,15 @@ pub fn handleSidebarPaneHeader(
         .action => |id| self.runSidebarTitleAction(id, event),
         .context_menu => |id| self.sidebar_menus.show(container, .header, id, MenuAnchor.mouse(event)) catch {},
     }
+    return true;
+}
+
+pub fn handleTitlebarMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
+    const action = self.titlebar_part.manageRect();
+    if (action.h == 0 or event.y != ui.cell.snap(action.y)) return false;
+    const on_manage = WorkbenchGrid.Rects.inColumn(action, event.x);
+    self.pointer = if (on_manage) .pointer else .default;
+    if (on_manage and event.kind == .down and event.button == .left) showManageMenu(self, event) catch {};
     return true;
 }
 

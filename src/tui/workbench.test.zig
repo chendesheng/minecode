@@ -8248,17 +8248,13 @@ test "Workbench: centered layout narrows and centers the editor part" {
     try std.testing.expectEqual(area.w, workbench.part.viewport.w);
 }
 
-test "Workbench: activity bar top moves the composite bar into the side bar" {
+test "Workbench: Settings Manage gear moves to the title bar with the horizontal activity bar" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
-    try settings.writeStreamingAll(io, "{\"workbench.activityBar.location\": \"top\"}");
-    settings.close(io);
-
     const path = try seedFile(allocator, io, &tmp, "top_bar.txt", "alpha\n");
     defer allocator.free(path);
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
@@ -8267,6 +8263,9 @@ test "Workbench: activity bar top moves the composite bar into the side bar" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    const profile = try seedFile(allocator, io, &tmp, ".vscode/profile.json", "{\"workbench.activityBar.location\": \"top\"}");
+    defer allocator.free(profile);
+    try workbench.setUserSettingsPaths(&.{profile});
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
 
@@ -8278,16 +8277,16 @@ test "Workbench: activity bar top moves the composite bar into the side bar" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    // Row 0 is the composite bar, row 1 the title label, row 2 the content.
+    // The title toolbar is above the sidebar composite bar and title.
     const grid = workbench.frame.present();
-    try std.testing.expectEqual(@as(u32, 'E'), grid.cluster[grid.index(1, 0)]);
-    try std.testing.expectEqual(@as(u32, 'F'), grid.cluster[grid.index(4, 0)]);
-    const title_row = try grid.rowText(allocator, 1);
+    try std.testing.expectEqual(@as(u32, 'E'), grid.cluster[grid.index(1, 1)]);
+    try std.testing.expectEqual(@as(u32, 'F'), grid.cluster[grid.index(4, 1)]);
+    const title_row = try grid.rowText(allocator, 2);
     defer allocator.free(title_row);
     try std.testing.expect(std.mem.indexOf(u8, title_row, "EXPLORER") != null);
     // The tree is the first thing below the title (`.vscode` sorts first).
     var found_file = false;
-    for (2..5) |row| {
+    for (3..6) |row| {
         const content_row = try workbench.frame.present().rowText(allocator, row);
         defer allocator.free(content_row);
         if (std.mem.indexOf(u8, content_row, "top_bar.txt") != null) found_file = true;
@@ -8295,15 +8294,32 @@ test "Workbench: activity bar top moves the composite bar into the side bar" {
     try std.testing.expect(found_file);
 
     // Clicking a composite bar item switches the view container.
-    const search_click = ui.MouseEvent{ .kind = .down, .x = 4, .y = 0 };
+    const search_click = ui.MouseEvent{ .kind = .down, .x = 4, .y = 1 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &search_click));
     try std.testing.expectEqual(@as(usize, 1), workbench.activeActivity());
 
     out.clearRetainingCapacity();
     try renderFrame(workbench, &out.writer);
-    const search_title = try workbench.frame.present().rowText(allocator, 1);
+    const search_title = try workbench.frame.present().rowText(allocator, 2);
     defer allocator.free(search_title);
     try std.testing.expect(std.mem.indexOf(u8, search_title, "SEARCH") != null);
+
+    for ([_][]const u8{ "top", "bottom" }) |position| {
+        if (std.mem.eql(u8, position, "bottom")) {
+            try workbench.configuration_api.updateResourceValue("workbench.activityBar.location", .{ .string = position }, .{}, .USER);
+        }
+        try std.testing.expectEqualStrings(position, @tagName(workbench.sidebar_part.activity_bar_position));
+        try workbench.setSidebarVisible(false);
+        try renderFrame(workbench, &out.writer);
+        const action = workbench.titlebar_part.manageRect();
+        try std.testing.expectEqual(@as(f64, 70), action.right());
+        const gear_row = try workbench.frame.present().rowText(allocator, 0);
+        defer allocator.free(gear_row);
+        try std.testing.expect(std.mem.indexOf(u8, gear_row, "⚙") != null);
+        try std.testing.expect(terminal_workbench.handleTitlebarMouse(workbench, &.{ .kind = .down, .button = .left, .x = 68, .y = 0 }));
+        try chooseContextMenuItem(workbench, "Settings");
+        try std.testing.expectEqualStrings("Settings", workbench.activeTab().?.input.getName());
+    }
 }
 
 test "Workbench: list commands follow last focused list without a render or activity scan" {
@@ -11011,7 +11027,7 @@ test "workbench startup creates the live editor part and applies extraClasses be
     try std.testing.expect(main.hasClass(workbench_css.workbench.Class.monaco_workbench));
     try std.testing.expect(main.hasClass(extra));
     var child = main.first_child;
-    inline for (.{ .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
+    inline for (.{ .titlebar, .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
         const container = (try wb.layout.getPart(id)).getContainer().?;
         try std.testing.expectEqual(child, container);
         try std.testing.expect(container.hasClass(@field(workbench_css.part.Class, @tagName(id))));

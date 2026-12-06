@@ -1926,8 +1926,10 @@ Library constraints:
   Source Control and Extensions containers. There is no Settings container:
   upstream's
   Settings entry is the activity-bar gear action whose Settings item opens the
-  Settings editor as an editor tab, not a view container, and the port has no
-  Settings editor.
+  Settings editor as an editor tab. In the default layout Manage sits at the
+  foot of the rail. With the activity bar at the top or bottom it sits at
+  the right of a one-row title toolbar, including with the sidebar closed.
+  Native window decoration and title text remain with the terminal host.
   Problems is not an activity-bar container: it lives in the panel
   (`ViewContainerLocation.Panel`) like upstream. The model owns activity
   order, visibility, the active container and compact width. Containers are

@@ -69,6 +69,7 @@ const Editor = tui_editor_mod.Editor;
 const file_icon = @import("../vs/workbench/services/themes/browser/fileIconThemeData.zig");
 const Sidebar = @import("../vs/workbench/contrib/files/browser/views/explorerView.zig").Sidebar;
 const activity_bar_mod = @import("../vs/workbench/browser/parts/activitybar/activitybarPart.zig");
+const TitlebarPart = @import("../vs/workbench/browser/parts/titlebar/titlebarPart.zig").TitlebarPart;
 const ActivityBarPart = @import("../vs/workbench/browser/parts/activitybar/activitybarPart.zig").ActivityBarPart;
 const sidebar_part_mod = @import("../vs/workbench/browser/parts/sidebar/sidebarPart.zig");
 const SidebarPart = sidebar_part_mod.SidebarPart;
@@ -390,6 +391,7 @@ pub const TerminalWorkbench = struct {
     window_events: @import("../vs/base/common/windowDispatch.zig").Queue,
     search_window: search_view_mod.SearchWindow,
     layout: *Layout,
+    titlebar_part: TitlebarPart,
     activity_bar_part: ActivityBarPart,
     sidebar_part: SidebarPart,
     panel_part: PanelPart,
@@ -1767,6 +1769,8 @@ pub const TerminalWorkbench = struct {
             .apply_line_numbers = applyZenLineNumbers,
         };
         errdefer self.core.deinit();
+        self.titlebar_part = TitlebarPart.init(self.allocator);
+        errdefer self.titlebar_part.base.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
         errdefer self.activity_bar_part.deinit();
         self.sidebar_part = SidebarPart.init(self.allocator, self.async_io);
@@ -1776,6 +1780,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.panel_part.deinit();
         self.sidebar_part.base.resize_primary = SidebarPart.resizeWidth;
         const layout_service = self.layout.interface();
+        try self.titlebar_part.base.register(layout_service);
         try self.sidebar_part.base.register(layout_service);
         try self.panel_part.base.register(layout_service);
         try self.activity_bar_part.base.register(layout_service);
@@ -2034,6 +2039,7 @@ pub const TerminalWorkbench = struct {
         self.views_registry.deinit();
         self.view_containers_registry.deinit();
         self.activity_bar_part.deinit();
+        self.titlebar_part.base.deinit();
         self.core.deinit();
     }
 
@@ -6101,6 +6107,7 @@ pub const TerminalWorkbench = struct {
             self.layout.setSideBarPosition(values.sidebar_position) catch {};
         self.activity_bar_part.setCompact(values.activity_bar_compact) catch {};
         self.sidebar_part.setLayoutSettings(values) catch {};
+        self.layout.setPartHidden(!TitlebarPart.activityActionsEnabled(values.activity_bar_location), .titlebar) catch {};
         self.syncActivityBarVisibility() catch {};
         self.layoutAll();
     }
