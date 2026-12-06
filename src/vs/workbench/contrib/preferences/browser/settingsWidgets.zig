@@ -12,6 +12,33 @@ pub const Items = struct {
     setting: *const preferences.ISetting,
     value: ?*const Value,
 
+    scope_value: ?*const Value = null,
+    defaults: ?*const Value = null,
+
+    /// Include/exclude rows display enabled defaults overlaid with this scope.
+    /// Edits persist only overrides, including false for a removed default.
+    pub fn fromSetting(arena: Allocator, setting: *const preferences.ISetting, value: ?*const Value, defaults: ?*const Value, configured: bool) !?Items {
+        if (setting.value_type != .include and setting.value_type != .exclude) return from(setting, value);
+        const scope = if (configured) value else null;
+        var entries: std.json.ObjectMap = .empty;
+        for ([_]?*const Value{ defaults, scope }) |source| {
+            const object = source orelse continue;
+            if (object.* != .object) return null;
+            var it = object.object.iterator();
+            while (it.next()) |entry| {
+                if (entry.value_ptr.* == .bool and !entry.value_ptr.bool) {
+                    _ = entries.orderedRemove(entry.key_ptr.*);
+                } else try entries.put(arena, entry.key_ptr.*, entry.value_ptr.*);
+            }
+        }
+        const display = try arena.create(Value);
+        display.* = .{ .object = entries };
+        var items = from(setting, display) orelse return null;
+        items.scope_value = scope;
+        items.defaults = defaults;
+        return items;
+    }
+
     pub fn from(setting: *const preferences.ISetting, value: ?*const Value) ?Items {
         switch (setting.value_type) {
             .array => if (value) |v| {
@@ -31,7 +58,12 @@ pub const Items = struct {
             },
             else => return null,
         }
-        return .{ .setting = setting, .value = value };
+        return .{ .setting = setting, .value = value, .scope_value = value };
+    }
+
+    fn isDefaultPattern(self: Items, name: []const u8) bool {
+        const defaults = self.defaults orelse return false;
+        return defaults.* == .object and defaults.object.contains(name);
     }
 
     pub fn count(self: Items) usize {
@@ -43,7 +75,15 @@ pub const Items = struct {
         return self.setting.value_type == .array;
     }
 
-    fn patterns(self: Items) bool {
+    pub fn hasHeader(self: Items) bool {
+        return self.setting.value_type == .object;
+    }
+
+    pub fn itemValueText(self: Items, allocator: Allocator, index: usize) ![]const u8 {
+        return valueText(allocator, self.item(index));
+    }
+
+    pub fn patterns(self: Items) bool {
         return self.setting.value_type == .include or self.setting.value_type == .exclude;
     }
 
@@ -51,7 +91,7 @@ pub const Items = struct {
         return if (self.patterns()) "Add Pattern" else "Add Item";
     }
 
-    fn key(self: Items, index: usize) []const u8 {
+    pub fn key(self: Items, index: usize) []const u8 {
         return self.value.?.object.keys()[index];
     }
 
@@ -63,7 +103,10 @@ pub const Items = struct {
     pub fn label(self: Items, allocator: Allocator, index: usize) ![]const u8 {
         if (index == self.count()) return self.addLabel();
         const value = self.item(index);
-        if (self.patterns() and value == .bool and value.bool) return self.key(index);
+        if (self.patterns()) {
+            if (sibling(value)) |when| return std.fmt.allocPrint(allocator, "{s}   when: {s}", .{ self.key(index), when });
+            return self.key(index);
+        }
         const text = try valueText(allocator, value);
         return if (self.isArray()) text else try std.fmt.allocPrint(allocator, "{s}   {s}", .{ self.key(index), text });
     }
@@ -145,7 +188,16 @@ pub const ListSettingWidget = struct {
             .down => self.selected = @min(self.selected + 1, self.items.count()),
             .enter => try self.edit(self.selected),
             .backspace, .delete => if (self.selected < self.items.count()) return .remove,
-            .text => |s| if (std.mem.eql(u8, s, " ") and self.selected < self.items.count() and self.items.item(self.selected) == .bool) return .toggle,
+            .char, .text => {
+                const space = switch (event.key) {
+                    .char => |ch| ch == ' ',
+                    .text => |s| std.mem.eql(u8, s, " "),
+                    else => unreachable,
+                };
+                if (space) {
+                    if (self.selected == self.items.count()) try self.edit(self.selected) else if (!self.items.patterns() and self.items.item(self.selected) == .bool) return .toggle;
+                }
+            },
             .tab => return .cancel,
             else => {},
         }
@@ -156,8 +208,7 @@ pub const ListSettingWidget = struct {
         const text = self.input.getValue();
         const old = if (self.selected < self.items.count()) self.items.item(self.selected) else null;
         if (self.items.patterns()) {
-            if (text.len == 0 or std.mem.eql(u8, text, "true")) return .{ .bool = true };
-            if (std.mem.eql(u8, text, "false")) return .{ .bool = false };
+            if (text.len == 0) return .{ .bool = true };
             var value: std.json.ObjectMap = .empty;
             try value.put(arena, "when", .{ .string = text });
             return .{ .object = value };
@@ -206,6 +257,29 @@ pub const ListSettingWidget = struct {
         const new_key = if (action == .accept) self.key_input.getValue() else items.key(self.selected);
         if (action == .accept and (new_key.len == 0 or (items.value != null and items.value.?.object.contains(new_key) and
             (self.selected == items.count() or !std.mem.eql(u8, items.key(self.selected), new_key))))) return error.InvalidKey;
+        if (items.patterns()) {
+            if (items.scope_value) |scope| if (scope.* == .object) {
+                var iter = scope.object.iterator();
+                while (iter.next()) |entry| try object.put(arena, entry.key_ptr.*, entry.value_ptr.*);
+            };
+            if (self.selected < items.count()) {
+                const old_key = items.key(self.selected);
+                if (items.isDefaultPattern(old_key)) try object.put(arena, old_key, .{ .bool = false }) else _ = object.orderedRemove(old_key);
+            }
+            if (replacement) |new| {
+                if (items.isDefaultPattern(new_key) and new == .bool and new.bool) {
+                    _ = object.orderedRemove(new_key);
+                } else try object.put(arena, new_key, new);
+            }
+            const ByPattern = struct {
+                keys: []const []const u8,
+                pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+                    return std.ascii.lessThanIgnoreCase(ctx.keys[a], ctx.keys[b]);
+                }
+            };
+            object.sort(ByPattern{ .keys = object.keys() });
+            return .{ .object = object };
+        }
         for (0..items.count()) |i| {
             if (i == self.selected) {
                 if (replacement) |new| try object.put(arena, new_key, new);
@@ -272,4 +346,29 @@ test "Settings pattern editor round trips sibling conditions and removes a patte
     const removed = try widget.changedValue(a, .remove);
     try std.testing.expect(!removed.object.contains("**/*.js"));
     try std.testing.expect(removed.object.get("tmp").?.bool);
+}
+
+test "Settings patterns show enabled defaults and persist only scope overrides" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const defaults = try std.json.parseFromSliceLeaky(Value, a,
+        \\{"one":true,"two":true}
+    , .{});
+    const scope = try std.json.parseFromSliceLeaky(Value, a,
+        \\{"two":false,"three":true}
+    , .{});
+    const setting = preferences.ISetting{ .key = "files.exclude", .value_type = .exclude };
+    const items = (try Items.fromSetting(a, &setting, &scope, &defaults, true)).?;
+    try std.testing.expectEqual(@as(usize, 2), items.count());
+    try std.testing.expectEqualStrings("one", items.key(0));
+    var widget = ListSettingWidget.init(std.testing.allocator, items);
+    defer widget.deinit();
+    const removed = try widget.changedValue(a, .remove);
+    try std.testing.expect(!removed.object.get("one").?.bool);
+    try widget.edit(items.count());
+    try widget.key_input.setValue("two");
+    const restored = try widget.changedValue(a, .accept);
+    try std.testing.expectEqual(@as(usize, 1), restored.object.count());
+    try std.testing.expect(restored.object.get("three").?.bool);
 }

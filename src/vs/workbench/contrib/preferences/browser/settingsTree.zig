@@ -57,8 +57,14 @@ pub const Row = struct {
         row.description = lines.items;
         row.control_line = title_lines.len + if (row.boolean) @as(usize, 0) else lines.items.len;
         row.height = title_lines.len + (if (row.boolean) @max(lines.items.len, 1) else lines.items.len + 1) + 1;
-        row.items = Items.from(setting, element.value);
-        if (row.items) |items| row.height += items.count();
+        row.items = try Items.fromSetting(arena, setting, element.value, element.default_value, element.is_configured);
+        if (row.items) |items| {
+            if (items.hasHeader()) {
+                row.control_line += 1;
+                row.height += 1;
+            }
+            row.height += items.count();
+        }
         return row;
     }
 };

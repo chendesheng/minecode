@@ -288,13 +288,20 @@ pub const SettingsEditor2 = struct {
     }
 
     fn refreshRows(self: *SettingsEditor2) !void {
+        // A resize remeasures the display list, including its merged patterns.
+        // Keep the active draft and rebind its items to the new row storage.
+        const editing_setting = if (self.list_widget) |widget| widget.items.setting else null;
+        errdefer self.closeListWidget();
         self.open_enum_on_paint = false;
         self.enum_controls.clearRetainingCapacity();
         self.checkboxes.clearRetainingCapacity();
         _ = self.row_arena.reset(.retain_capacity);
         self.rows.clearRetainingCapacity();
         self.content_height = 0;
-        const root = self.tree.root orelse return;
+        const root = self.tree.root orelse {
+            self.closeListWidget();
+            return;
+        };
         const selected = if (self.toc.selected) |id| findGroup(root, id) else null;
         if (self.tree.search_root) |matches| {
             self.settings_count = matches.count;
@@ -307,6 +314,15 @@ pub const SettingsEditor2 = struct {
             try self.appendGroups(root, selected);
         }
         self.selected_row = @min(self.selected_row, self.rows.items.len -| 1);
+        if (editing_setting) |setting| {
+            if (self.currentRow()) |row| {
+                if (row.element.setting == setting and row.items != null) {
+                    const widget = &self.list_widget.?;
+                    widget.items = row.items.?;
+                    widget.selected = @min(widget.selected, widget.items.count());
+                } else self.closeListWidget();
+            } else self.closeListWidget();
+        }
         self.selected_toc = @min(self.selected_toc, self.toc.rows.items.len -| 1);
         self.clampScroll();
     }
@@ -615,7 +631,10 @@ pub const SettingsEditor2 = struct {
                     try addSpans(parent, x + inset, y, width -| inset, row.description[description_line], fg, .setting_item_description);
                 }
                 if (row.items) |items| {
-                    if (line >= row.control_line and line < row.height - 1) {
+                    if (items.hasHeader() and line + 1 == row.control_line) {
+                        try renderColumns(parent, x, y, width, "Item", "Value", fg, true);
+                    }
+                    if (line >= row.control_line and line <= row.control_line + items.count()) {
                         try self.renderListItem(parent, items, line - row.control_line, index, x, y, width, fg, accent, selection);
                     }
                 } else if (line == row.control_line and row.element.setting != null) {
@@ -674,10 +693,62 @@ pub const SettingsEditor2 = struct {
                 }
             }
         }
+        if (item == items.count()) {
+            const binding = try doc.arena.allocator().create(AddItemAction);
+            binding.* = .{ .pane = self, .row = row };
+            const label = items.addLabel();
+            const button_width = @min(width, doc.measureText(label) + 2);
+            const button = try ui.Button.create(parent, label, .{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(x) },
+                .top = .{ .cells = @floatFromInt(y) },
+                .width = .{ .cells = @floatFromInt(button_width -| 2) },
+                .height = .{ .cells = 1 },
+                .padding = .{ .left = 1, .right = 1 },
+                .overflow = .hidden,
+                .white_space = .pre,
+                .pointer = .pointer,
+                .background = self.themeColor("button.background", .{ 14, 99, 156 }),
+                .color = self.themeColor("button.foreground", .{ 255, 255, 255 }),
+            }, self.themeColor("button.hoverBackground", .{ 17, 119, 187 }), .{ .context = binding, .click = AddItemAction.run });
+            try button.setAttribute("id", items.setting.key);
+            return;
+        }
         const can_remove = current and item < items.count() and width > 16 and self.focus != .search;
-        const label = try items.label(doc.arena.allocator(), item);
-        try addText(parent, x, y, width -| (if (can_remove) @as(usize, 8) else 0), label, .{ .color = if (item == items.count()) accent else fg });
+        const available = width -| (if (can_remove) @as(usize, 8) else 0);
+        if (items.hasHeader()) {
+            try renderColumns(parent, x, y, width, items.key(item), try items.itemValueText(doc.arena.allocator(), item), fg, false);
+        } else {
+            try addText(parent, x, y, available, try items.label(doc.arena.allocator(), item), .{ .color = fg });
+        }
         if (can_remove) try addText(parent, x + width - 8, y, 8, "[Remove]", .{ .color = accent });
+    }
+
+    const AddItemAction = struct {
+        pane: *SettingsEditor2,
+        row: usize,
+
+        fn run(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+            const action: *@This() = @ptrCast(@alignCast(ctx.?));
+            event.preventDefault();
+            event.stopPropagation();
+            const pane = action.pane;
+            if (action.row >= pane.rows.items.len) return;
+            const items = pane.rows.items[action.row].items orelse return;
+            pane.cancelEdit();
+            pane.selected_row = action.row;
+            pane.beginEdit() catch return;
+            if (pane.list_widget) |*widget| {
+                widget.edit(items.count()) catch return;
+                pane.revealListItem();
+            }
+        }
+    };
+
+    fn renderColumns(parent: *ui.Node, x: usize, y: usize, width: usize, key: []const u8, value: []const u8, fg: ui.Color, bold: bool) !void {
+        const split = width * 2 / 5;
+        try addText(parent, x, y, split -| 1, key, .{ .color = fg, .bold = bold });
+        try addText(parent, x + split, y, width - split, value, .{ .color = fg, .bold = bold });
     }
 
     fn themeColor(self: *const SettingsEditor2, id: []const u8, fallback: [3]u8) ui.Color {
@@ -1166,7 +1237,9 @@ pub const SettingsEditor2 = struct {
                     else => return err,
                 };
                 const key = try arena.dupe(u8, widget.items.setting.key);
-                try self.updateValue(key, try configuration.cloneValue(arena, value));
+                if (widget.items.patterns() and value.object.count() == 0) {
+                    try self.resetValue(key);
+                } else try self.updateValue(key, try configuration.cloneValue(arena, value));
             },
         }
     }
@@ -1531,6 +1604,7 @@ pub const SettingsEditor2 = struct {
             try self.revealSetting(key);
         } else if (self.isControlHit(row, hit.line, event.x)) {
             if (row.element.setting.?.value_type == .enum_value) return true;
+            if (row.items) |items| if (hit.line == row.control_line + items.count()) return true;
             try self.beginEdit();
             if (self.list_widget) |*widget| {
                 const item = hit.line - row.control_line;

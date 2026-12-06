@@ -4083,14 +4083,23 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     try std.testing.expectEqualStrings("search.exclude", row.element.id);
     const items = row.items.?;
     try std.testing.expectEqualStrings("Add Pattern", items.addLabel());
-    const add = ui.MouseEvent{ .kind = .down, .x = 30, .y = 2 + row.control_line + items.count() };
-    try std.testing.expect(try pane.handleMouse(&add));
+    const registered = workbench.activeTab().?.registered_pane.?;
+    var add = ui.MouseEvent{ .kind = .down, .button = .left, .x = 30, .y = 2 + row.control_line + items.count() };
+    const grid = &workbench.frame.next;
+    try std.testing.expect(grid.bg[grid.index(add.x, add.y)] != grid.bg[grid.index(70, add.y)]);
+    const surface = pane.inputSurface().?;
+    const hit_button = (try surface.elementFromPoint(add.x, add.y)).?;
+    try std.testing.expectEqual(ui.dom.Tag.button, hit_button.asElement().tag);
+    try std.testing.expect(try registered.mouse(registered.context, &add));
+    try pane.paint(&workbench.frame, 0, 0, 105, 30);
+    add.kind = .up;
+    try std.testing.expect(try registered.mouse(registered.context, &add));
     try std.testing.expectEqual(.key, pane.list_widget.?.field);
     key = .{ .key = .{ .text = "**/dist" } };
     _ = try pane.handleKey(&key);
+    // Re-measuring the merged pattern list must preserve the in-progress draft.
+    try pane.paint(&workbench.frame, 0, 0, 85, 25);
     key = .{ .key = .enter };
-    _ = try pane.handleKey(&key);
-    key = .{ .key = .{ .text = "true" } };
     _ = try pane.handleKey(&key);
     key = .{ .key = .enter };
     _ = try pane.handleKey(&key);
@@ -4100,6 +4109,37 @@ test "Workbench: Settings object edits a pattern inline at the clicked row" {
     defer allocator.free(written);
     try std.testing.expect(std.mem.indexOf(u8, written, "**/node_modules") != null);
     try std.testing.expect(std.mem.indexOf(u8, written, "**/dist") != null);
+}
+
+test "Workbench: Settings object headers align with values and language overrides mark only their target" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 90, 32);
+    defer window.deinit();
+    const wb = window.workbench;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json",
+        \\{"editor.tabSize": 2, "[zig]": {"editor.tabSize": 8}, "test.map": {"sample": "visible"}}
+    );
+    defer allocator.free(path);
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.configuration.?.registry.registerConfiguration("test", &.{.{ .key = "test.map", .value_type = "object" }});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    pane.setOptions("@id:test.map", .user);
+    try pane.paint(&wb.frame, 0, 0, 80, 30);
+    const y = 2 + pane.rows.items[0].control_line;
+    const grid = &wb.frame.next;
+    const value_x = 1 + 78 * 2 / 5;
+    try std.testing.expectEqual(@as(u32, 'I'), grid.cluster[grid.index(1, y - 1)]);
+    try std.testing.expectEqual(@as(u32, 'V'), grid.cluster[grid.index(value_x, y - 1)]);
+    try std.testing.expectEqual(@as(u32, 's'), grid.cluster[grid.index(1, y)]);
+    try std.testing.expectEqual(@as(u32, 'v'), grid.cluster[grid.index(value_x, y)]);
+    pane.setOptions("@id:editor.tabSize @lang:zig @modified", .user);
+    try std.testing.expectEqual(@as(usize, 1), pane.rows.items.len);
+    try std.testing.expectEqual(@as(i64, 8), pane.rows.items[0].element.value.?.integer);
+    pane.setOptions("@id:editor.tabSize @lang:python @modified", .user);
+    try std.testing.expectEqual(@as(usize, 0), pane.rows.items.len);
 }
 
 test "Workbench: Settings search is debounced and flushes before navigation" {
