@@ -315,7 +315,7 @@ pub const Surface = struct {
     fn activationControl(target: *dom.Node) ?*dom.Node {
         var current: ?*dom.Node = target;
         while (current) |node| : (current = node.parent) {
-            if (node.isElement() and (node.asElement().tag == .button)) return node;
+            if (node.isElement() and (node.asElement().tag == .button or node.isCheckbox())) return node;
         }
         return null;
     }
