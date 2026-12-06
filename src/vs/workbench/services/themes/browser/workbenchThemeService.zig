@@ -120,6 +120,9 @@ pub const ThemeService = struct {
     active: *ColorThemeData,
     onDidColorThemeChange: Emitter(void),
     current_file_icon_theme: FileIconThemeData = .{},
+    file_icon_arena: std.heap.ArenaAllocator,
+    loaded_file_icon_path: ?[]const u8 = null,
+    loaded_file_icon_data: ?std.json.Value = null,
     onDidFileIconThemeChange: Emitter(FileIconThemeData),
     /// Selected product icon theme. The terminal has no custom icon-font
     /// renderer, so only the definition lookup (direct and inherited
@@ -201,6 +204,7 @@ pub const ThemeService = struct {
             .active_id = try allocator.dupe(u8, "vs-dark"),
             .active = active,
             .onDidColorThemeChange = Emitter(void).init(allocator),
+            .file_icon_arena = .init(allocator),
             .onDidFileIconThemeChange = .init(allocator),
             .current_product_icon_theme = ProductIconThemeData.init(allocator),
             .onDidProductIconThemeChange = .init(allocator),
@@ -231,6 +235,7 @@ pub const ThemeService = struct {
         }
         self.allocator.free(self.active_id);
         self.detachConfiguration();
+        self.file_icon_arena.deinit();
         self.onDidFileIconThemeChange.deinit();
         self.current_product_icon_theme.deinit();
         self.onDidProductIconThemeChange.deinit();
@@ -340,6 +345,18 @@ pub const ThemeService = struct {
         }
     }
 
+    fn resolveFileIconThemeEntry(catalog: ?*const ExtensionRegistry, id: ?[]const u8) ?extension_points.IconTheme {
+        const selected = id orelse return null;
+        const available = catalog orelse return null;
+        var index = available.icon_themes.len;
+        while (index > 0) {
+            index -= 1;
+            const theme = available.icon_themes[index];
+            if (std.mem.eql(u8, selected, theme.id)) return theme;
+        }
+        return null;
+    }
+
     fn restoreFileIconTheme(self: *ThemeService) void {
         var id: ?[]const u8 = "vs-seti";
         if (self.configuration) |config| {
@@ -352,9 +369,40 @@ pub const ThemeService = struct {
             }
         }
         const previous = self.current_file_icon_theme;
-        var data = FileIconThemeData.init(self.file_icon_registry, id, previous.variant, previous.foreground);
-        if (id != null and data.settings_id == null) {
-            data = FileIconThemeData.init(self.file_icon_registry, "vs-seti", previous.variant, previous.foreground);
+        var previous_arena: ?std.heap.ArenaAllocator = null;
+        defer if (previous_arena) |*arena| arena.deinit();
+
+        var data: FileIconThemeData = if (id == null) .{ .disabled = true } else .{};
+        if (id != null) {
+            const entry = resolveFileIconThemeEntry(self.file_icon_registry, id) orelse resolveFileIconThemeEntry(self.file_icon_registry, "vs-seti");
+            if (entry) |theme| {
+                const theme_data: ?std.json.Value = if (theme.data) |inline_data|
+                    inline_data
+                else if (theme.path.len == 0)
+                    null
+                else blk: {
+                    const full_path = std.fs.path.join(self.allocator, &.{ theme.root, theme.path }) catch break :blk null;
+                    defer self.allocator.free(full_path);
+                    if (previous.catalog == self.file_icon_registry and self.loaded_file_icon_path != null and std.mem.eql(u8, self.loaded_file_icon_path.?, full_path)) {
+                        break :blk self.loaded_file_icon_data;
+                    }
+                    var next_arena = std.heap.ArenaAllocator.init(self.allocator);
+                    const loaded = extension_points.loadIconThemeData(next_arena.allocator(), self.io, theme);
+                    const path_copy = next_arena.allocator().dupe(u8, full_path) catch null;
+                    previous_arena = self.file_icon_arena;
+                    self.file_icon_arena = next_arena;
+                    self.loaded_file_icon_path = path_copy;
+                    self.loaded_file_icon_data = loaded;
+                    break :blk loaded;
+                };
+                data = .{
+                    .catalog = self.file_icon_registry,
+                    .settings_id = theme.id,
+                    .theme = theme_data,
+                    .variant = previous.variant,
+                    .foreground = previous.foreground,
+                };
+            }
         }
         if (self.language_catalog) |catalog| data.language_definitions = catalog.languageDefinitions();
         self.current_file_icon_theme = data;

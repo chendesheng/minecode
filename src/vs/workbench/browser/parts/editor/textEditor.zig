@@ -83,7 +83,7 @@ pub const TextEditorConfiguration = struct {
         const language = language_id orelse return false;
         const settings = self.reader();
         const value = terminal_config.readInt(settings, "editor.maxTokenizationLineLength", language, resource) orelse @as(i64, text_mate.default_limit);
-        text_mate.ensureTokenizer(self.io, language);
+        text_mate.requestTokenizer(self.io, language);
         return text_mate.setLanguageLineLimit(language, @intCast(@max(value, 0)));
     }
 

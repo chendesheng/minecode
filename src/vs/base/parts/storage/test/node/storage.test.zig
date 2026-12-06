@@ -918,3 +918,30 @@ test "Storage Library: MigratingStorage keeps a readonly fallback intact" {
     try std.testing.expectEqualStrings("bar", fallback.get("foo").?);
     try std.testing.expectEqualStrings("bar", migrating.storage.get("foo").?);
 }
+
+test "Storage Library: reopening an initialized WAL DB preserves user_version, WAL mode and items" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tempPath(allocator, io, &tmp, "wal_reopen.db");
+    defer allocator.free(path);
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{ .use_wal = true, .busy_timeout_ms = 500 });
+        var storage = try Storage.create(allocator, database.interface(), .{}, null);
+        defer storage.deinit();
+        try storage.init();
+        try storage.set("hello", .{ .string = "world" }, false);
+        try storage.close();
+        database.deinit();
+    }
+
+    {
+        var database = try SQLiteStorageDatabase.open(allocator, io, path, .{ .use_wal = true, .busy_timeout_ms = 500 });
+        defer database.deinit();
+        var items = try database.getItems(allocator);
+        defer freeItems(allocator, &items);
+        try std.testing.expectEqualStrings("world", items.get("hello").?);
+    }
+}

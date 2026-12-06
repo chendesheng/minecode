@@ -234,25 +234,87 @@ pub fn scanAllExtensions(
     system_location: ?[]const u8,
     user_location: ?[]const u8,
 ) !ScanResult {
-    const system = if (system_location) |location|
-        try scanExtensionsFromLocation(allocator, io, location, .system)
-    else
-        try allocator.alloc(ScannedExtension, 0);
-    errdefer {
+    var system: []ScannedExtension = &.{};
+    var system_owned = false;
+    errdefer if (system_owned) {
         for (system) |*extension| extension.deinit(allocator);
         allocator.free(system);
-    }
-    const user = if (user_location) |location|
-        try scanExtensionsFromLocation(allocator, io, location, .user)
-    else
-        try allocator.alloc(ScannedExtension, 0);
-    errdefer {
+    };
+    var user: []ScannedExtension = &.{};
+    var user_owned = false;
+    errdefer if (user_owned) {
         for (user) |*extension| extension.deinit(allocator);
         allocator.free(user);
-    }
-
-    var profile: ?profiles.Profile = if (user_location) |location| try profiles.Profile.load(allocator, io, location) else null;
+    };
+    var profile: ?profiles.Profile = null;
     defer if (profile) |*value| value.deinit();
+
+    if (system_location != null and user_location != null) {
+        const ScanJob = struct {
+            result: []ScannedExtension = &.{},
+            owned: bool = false,
+            err: ?anyerror = null,
+            fn run(alloc: Allocator, worker_io: std.Io, location: []const u8, ext_type: ExtensionType, job: *@This()) void {
+                job.result = scanExtensionsFromLocation(alloc, worker_io, location, ext_type) catch |err| {
+                    job.err = err;
+                    return;
+                };
+                job.owned = true;
+            }
+        };
+        const ProfileJob = struct {
+            result: ?profiles.Profile = null,
+            err: ?anyerror = null,
+            fn run(alloc: Allocator, worker_io: std.Io, location: []const u8, job: *@This()) void {
+                job.result = profiles.Profile.load(alloc, worker_io, location) catch |err| {
+                    job.err = err;
+                    return;
+                };
+            }
+        };
+        var system_job: ScanJob = .{};
+        var user_job: ScanJob = .{};
+        var profile_job: ProfileJob = .{};
+        errdefer {
+            if (system_job.owned) {
+                for (system_job.result) |*extension| extension.deinit(allocator);
+                allocator.free(system_job.result);
+            }
+            if (user_job.owned) {
+                for (user_job.result) |*extension| extension.deinit(allocator);
+                allocator.free(user_job.result);
+            }
+            if (profile_job.result) |*value| value.deinit();
+        }
+        var group: std.Io.Group = .init;
+        group.async(io, ScanJob.run, .{ allocator, io, system_location.?, .system, &system_job });
+        group.async(io, ScanJob.run, .{ allocator, io, user_location.?, .user, &user_job });
+        group.async(io, ProfileJob.run, .{ allocator, io, user_location.?, &profile_job });
+        group.await(io) catch {};
+        if (system_job.err) |err| return err;
+        if (user_job.err) |err| return err;
+        if (profile_job.err) |err| return err;
+        system = system_job.result;
+        system_owned = system_job.owned;
+        system_job.owned = false;
+        user = user_job.result;
+        user_owned = user_job.owned;
+        user_job.owned = false;
+        profile = profile_job.result;
+        profile_job.result = null;
+    } else {
+        system = if (system_location) |location|
+            try scanExtensionsFromLocation(allocator, io, location, .system)
+        else
+            try allocator.alloc(ScannedExtension, 0);
+        system_owned = true;
+        user = if (user_location) |location|
+            try scanExtensionsFromLocation(allocator, io, location, .user)
+        else
+            try allocator.alloc(ScannedExtension, 0);
+        user_owned = true;
+        profile = if (user_location) |location| try profiles.Profile.load(allocator, io, location) else null;
+    }
     var merged: std.ArrayList(*const ScannedExtension) = .empty;
     errdefer merged.deinit(allocator);
     try merged.ensureTotalCapacity(allocator, system.len + user.len);

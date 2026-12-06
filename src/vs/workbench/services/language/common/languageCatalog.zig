@@ -44,7 +44,7 @@ pub const WorkbenchLanguageCatalog = struct {
     grammar_point: text_mate.GrammarExtensionPoint,
     bundled_languages: []const ILanguageExtensionPoint = &.{},
     contributed_languages: []const ILanguageExtensionPoint = &.{},
-    configurations: []const ConfigurationEntry = &.{},
+    configuration_cache: std.StringHashMapUnmanaged(?ConfigurationEntry) = .empty,
     interface_value: editor_catalog.LanguageCatalog = undefined,
 
     const ConfigurationSource = union(enum) {
@@ -88,7 +88,6 @@ pub const WorkbenchLanguageCatalog = struct {
             };
         }
         self.bundled_languages = registrations;
-        try self.rebuildConfigurations();
         self.interface_value = .{
             .context = self,
             .on_did_change = &self.on_did_change,
@@ -105,6 +104,7 @@ pub const WorkbenchLanguageCatalog = struct {
         self.on_will_dispose.deinit();
         self.grammar_point.deinit();
         self.on_did_change.deinit();
+        self.configuration_cache.deinit(self.allocator);
         self.installed_arena.deinit();
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -155,11 +155,9 @@ pub const WorkbenchLanguageCatalog = struct {
         }
         const previous_definitions = self.installed_languages;
         const previous_languages = self.contributed_languages;
-        const previous_configurations = self.configurations;
         errdefer {
             self.installed_languages = previous_definitions;
             self.contributed_languages = previous_languages;
-            self.configurations = previous_configurations;
         }
         self.installed_languages = definitions.items;
         try self.applyLanguages(definitions.items);
@@ -182,28 +180,27 @@ pub const WorkbenchLanguageCatalog = struct {
             };
         }
         self.contributed_languages = contributions;
-        try self.rebuildConfigurations();
+        self.configuration_cache.clearRetainingCapacity();
         self.on_did_change.fire({}) catch {};
     }
 
-    fn rebuildConfigurations(self: *WorkbenchLanguageCatalog) !void {
-        const arena = self.arena.allocator();
-        var entries: std.array_list.Managed(ConfigurationEntry) = .init(arena);
+    fn isKnownLanguage(self: *const WorkbenchLanguageCatalog, language_id: []const u8) bool {
         for (self.bundled_languages) |language| {
-            if (try self.configurationEntry(language.id)) |entry| try entries.append(entry);
+            if (std.mem.eql(u8, language.id, language_id)) return true;
         }
         for (self.contributed_languages) |language| {
-            var seen = false;
-            for (self.bundled_languages) |existing| {
-                if (std.mem.eql(u8, existing.id, language.id)) {
-                    seen = true;
-                    break;
-                }
-            }
-            if (seen) continue;
-            if (try self.configurationEntry(language.id)) |entry| try entries.append(entry);
+            if (std.mem.eql(u8, language.id, language_id)) return true;
         }
-        self.configurations = try entries.toOwnedSlice();
+        return false;
+    }
+
+    fn getOrLoadConfiguration(self: *WorkbenchLanguageCatalog, language_id: []const u8) !?ConfigurationEntry {
+        if (self.configuration_cache.get(language_id)) |cached| return cached;
+        if (!self.isKnownLanguage(language_id)) return null;
+        const entry = try self.configurationEntry(language_id);
+        const key = if (entry) |loaded| loaded.language_id else try self.arena.allocator().dupe(u8, language_id);
+        try self.configuration_cache.put(self.allocator, key, entry);
+        return entry;
     }
 
     /// Mirrors the editor's former lookup order: the extension's
@@ -245,13 +242,6 @@ pub const WorkbenchLanguageCatalog = struct {
         return text;
     }
 
-    fn configurationFor(self: *const WorkbenchLanguageCatalog, language_id: []const u8) ?ConfigurationEntry {
-        for (self.configurations) |entry| {
-            if (std.mem.eql(u8, entry.language_id, language_id)) return entry;
-        }
-        return null;
-    }
-
     fn registerLanguages(context: *anyopaque, language_service: *LanguageService) anyerror!void {
         const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
         try language_service.setDynamicLanguages(self.bundled_languages, self.contributed_languages);
@@ -261,11 +251,11 @@ pub const WorkbenchLanguageCatalog = struct {
         const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
         try self.grammar_point.recordLanguage(language_id);
         if (self.grammar_point.hasLiveCatalog()) {
-            text_mate.ensureTokenizer(self.io, language_id);
+            text_mate.requestTokenizer(self.io, language_id);
         } else if (self.registry) |registry| {
             if (registry.grammarForLanguage(language_id)) |grammar| self.registerGrammar(grammar);
         }
-        const entry = self.configurationFor(language_id) orelse return null;
+        const entry = (try self.getOrLoadConfiguration(language_id)) orelse return null;
         return switch (entry.source) {
             .text => |text| language_config_point.loadText(arena, text) catch null,
             .value => |value| value,
@@ -283,7 +273,7 @@ pub const WorkbenchLanguageCatalog = struct {
         text_mate.registerGrammar(self.io, grammar.language, grammar.scope, data);
         // Installs the tokenizer for the contributed grammar in the editor
         // registry, matching the former editor-side registration path.
-        text_mate.ensureTokenizer(self.io, grammar.language);
+        text_mate.requestTokenizer(self.io, grammar.language);
     }
 };
 
@@ -294,4 +284,49 @@ fn fallbackConfiguration(language_id: []const u8) ?LanguageConfiguration {
     config.folding = bundled.foldingRulesFor(language_id);
     if (config.comments == null and config.brackets == null and config.folding == null) return null;
     return config;
+}
+
+test "WorkbenchLanguageCatalog lazily loads and caches language configurations on demand" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "lang-a.json", .data = "{\"comments\":{\"lineComment\":\"//\"}}" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const langs = [_]extensions_registry.Language{
+        .{ .root = root, .id = "lazy-lang-a", .aliases = &.{}, .extensions = &.{}, .filenames = &.{}, .filename_patterns = &.{}, .configuration = "lang-a.json" },
+        .{ .root = root, .id = "lazy-lang-missing", .aliases = &.{}, .extensions = &.{}, .filenames = &.{}, .filename_patterns = &.{}, .configuration = "does-not-exist.json" },
+    };
+    const decl = extensions_registry.Registry{
+        .allocator = allocator,
+        .arena = arena,
+        .extensions = &.{},
+        .languages = &langs,
+        .grammars = &.{},
+        .themes = &.{},
+        .snippets = &.{},
+    };
+    // `arena` is owned by `decl` only if deinit is called; keep `decl` non-owning.
+    _ = &decl;
+
+    const catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    try std.testing.expectEqual(@as(usize, 0), catalog.configuration_cache.count());
+
+    try catalog.setDeclarative(&decl);
+    try std.testing.expectEqual(@as(usize, 0), catalog.configuration_cache.count());
+
+    var cfg_arena = std.heap.ArenaAllocator.init(allocator);
+    defer cfg_arena.deinit();
+    const loaded = (try catalog.interface().configure_language(catalog.interface().context, cfg_arena.allocator(), "lazy-lang-a")).?;
+    try std.testing.expectEqualStrings("//", loaded.comments.?.lineComment.?.comment);
+    try std.testing.expectEqual(@as(usize, 1), catalog.configuration_cache.count());
+    try std.testing.expect((try catalog.interface().configure_language(catalog.interface().context, cfg_arena.allocator(), "no-such-language")) == null);
+    try std.testing.expectEqual(@as(usize, 1), catalog.configuration_cache.count());
+    try std.testing.expect((try catalog.interface().configure_language(catalog.interface().context, cfg_arena.allocator(), "lazy-lang-missing")) != null);
+    try std.testing.expectEqual(@as(usize, 2), catalog.configuration_cache.count());
 }

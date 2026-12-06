@@ -251,7 +251,8 @@ pub const Theme = struct {
 pub const IconTheme = struct {
     root: []const u8 = "",
     id: []const u8,
-    data: std.json.Value,
+    path: []const u8 = "",
+    data: ?std.json.Value = null,
 };
 
 pub const Snippet = struct {
@@ -615,21 +616,33 @@ pub fn collectThemes(a: Allocator, io: std.Io, root: []const u8, items: std.json
 }
 
 pub fn collectIconThemes(a: Allocator, io: std.Io, root: []const u8, items: std.json.Value) ![]const IconTheme {
-    var temporary_arena = std.heap.ArenaAllocator.init(a);
-    defer temporary_arena.deinit();
-    const temporary = temporary_arena.allocator();
+    _ = io;
     var themes: std.ArrayList(IconTheme) = .empty;
     if (items == .array) for (items.array.items) |item| {
         if (item != .object) continue;
         const id = stringField(item.object, "id") orelse continue;
         const relative = stringField(item.object, "path") orelse continue;
-        const path = try std.fs.path.join(temporary, &.{ root, relative });
-        const raw = std.Io.Dir.cwd().readFileAlloc(io, path, temporary, .limited(8 * 1024 * 1024)) catch continue;
-        const json = configuration_models.stripJsoncCow(temporary, raw) catch continue;
-        const data = std.json.parseFromSliceLeaky(std.json.Value, a, json.slice, .{ .allocate = .alloc_always }) catch continue;
-        if (data == .object) try themes.append(a, .{ .root = try a.dupe(u8, root), .id = try a.dupe(u8, id), .data = data });
+        try themes.append(a, .{
+            .root = try a.dupe(u8, root),
+            .id = try a.dupe(u8, id),
+            .path = try a.dupe(u8, relative),
+            .data = null,
+        });
     };
     return themes.toOwnedSlice(a);
+}
+
+pub fn loadIconThemeData(a: Allocator, io: std.Io, theme: IconTheme) ?std.json.Value {
+    if (theme.data) |data| return data;
+    if (theme.path.len == 0) return null;
+    var temporary_arena = std.heap.ArenaAllocator.init(a);
+    defer temporary_arena.deinit();
+    const temporary = temporary_arena.allocator();
+    const path = std.fs.path.join(temporary, &.{ theme.root, theme.path }) catch return null;
+    const raw = std.Io.Dir.cwd().readFileAlloc(io, path, temporary, .limited(8 * 1024 * 1024)) catch return null;
+    const json = configuration_models.stripJsoncCow(temporary, raw) catch return null;
+    const data = std.json.parseFromSliceLeaky(std.json.Value, a, json.slice, .{ .allocate = .alloc_always }) catch return null;
+    return if (data == .object) data else null;
 }
 
 /// Shared snippet contribution parsing for the startup catalog and the
@@ -857,6 +870,46 @@ test "declarative scanner marks user descriptions and extracts their contributio
     try std.testing.expect(registry.language("user-lang") != null);
     try std.testing.expectEqual(@as(usize, 1), registry.snippets.len);
     try std.testing.expect(registry.extensions[0].configuration_defaults != null);
+}
+
+test "declarative scanner records icon theme paths without parsing JSON eagerly" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "ext/icons");
+    try writeTestManifestKind(&tmp, "ext",
+        \\{
+        \\  "name": "lazy-icons",
+        \\  "publisher": "pub",
+        \\  "version": "1.0.0",
+        \\  "engines": { "vscode": "*" },
+        \\  "contributes": {
+        \\    "iconThemes": [{ "id": "lazy-icon-theme", "path": "./icons/theme.json" }]
+        \\  }
+        \\}
+    );
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "ext/icons/theme.json",
+        .data = "{ /* comment */ \"iconDefinitions\": { \"_zig\": { \"fontColor\": \"#123456\" } }, \"fileExtensions\": { \"zig\": \"_zig\" } }",
+    });
+
+    const ext_root = try tmp.dir.realPathFileAlloc(io, "ext", allocator);
+    defer allocator.free(ext_root);
+    var registry = try scan(allocator, io, &.{ext_root});
+    defer registry.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), registry.icon_themes.len);
+    try std.testing.expectEqualStrings("lazy-icon-theme", registry.icon_themes[0].id);
+    try std.testing.expectEqualStrings("./icons/theme.json", registry.icon_themes[0].path);
+    try std.testing.expect(registry.icon_themes[0].data == null);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const loaded = loadIconThemeData(arena.allocator(), io, registry.icon_themes[0]) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(loaded == .object);
+    try std.testing.expect(loaded.object.get("iconDefinitions") != null);
 }
 
 fn writeTestManifestKind(tmp: *std.testing.TmpDir, directory: []const u8, text: []const u8) !void {

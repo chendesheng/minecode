@@ -42,6 +42,7 @@ const tokenization = @import("../../../../editor/common/languages/supports/token
 const toStandardTokenType = tokenization.toStandardTokenType;
 const vscode_syntax = @import("vscode-syntax");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
 // A grammar owns many small regex/capture and raw-grammar allocations.
 // Mapping a whole OS page for each one dominated memory and system calls in
 // the native allocation profile. The process-lifetime registry uses the
@@ -70,6 +71,32 @@ const LoaderContext = struct {
     }
 };
 var loader_context: LoaderContext = .{ .allocator = registry_allocator };
+var async_loader_io: ?std.Io = null;
+var async_loader_window: ?*dispatch.Queue = null;
+var catalog_generation: u64 = 0;
+var async_registries: std.ArrayList(*WorkerRegistry) = .empty;
+var pending_loads: std.ArrayList(*AsyncGrammarJob) = .empty;
+
+const AsyncLoadResult = union(enum) {
+    ready: struct {
+        worker_registry: *WorkerRegistry,
+        grammar: *tm_main.IGrammar,
+    },
+    empty,
+    err: anyerror,
+};
+
+const AsyncGrammarJob = struct {
+    language_id: []u8,
+    scope: []u8,
+    generation: u64,
+    io: std.Io,
+    grammars_arena: std.heap.ArenaAllocator,
+    grammars: []const scopes.Grammar,
+    theme_snapshot: ?SharedThemeSnapshot,
+    completion: dispatch.Task,
+    future: std.Io.Future(AsyncLoadResult),
+};
 
 /// Bind the immutable installed catalog before creating any models or workers.
 /// The composition root releases it after those workers stop.
@@ -81,10 +108,18 @@ pub fn setGrammarCatalog(grammars: []const scopes.Grammar) void {
     // The editor's process-wide language registry also caches the
     // TextMateSupport wrappers. They borrow the grammar and must be
     // unregistered before the old registry releases its compiled objects.
+    catalog_generation +%= 1;
+    cancelPendingLoads();
     @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance.unregisterMatching(isTextMate);
     if (registry) |active| active.dispose();
     registry = null;
     initialized = false;
+    for (async_registries.items) |async_registry| {
+        async_registry.deinit();
+        registry_allocator.destroy(async_registry);
+    }
+    async_registries.deinit(registry_allocator);
+    async_registries = .empty;
     loader_context.clear();
     loader_context.grammars = grammars;
 }
@@ -172,7 +207,7 @@ pub const GrammarExtensionPoint = struct {
         self.live_grammars = definitions.items;
         if (self.worker) |worker| worker.resume_worker(worker.context);
         var iterator = self.created_modes.keyIterator();
-        while (iterator.next()) |mode| ensureTokenizer(self.io, mode.*);
+        while (iterator.next()) |mode| requestTokenizer(self.io, mode.*);
     }
 };
 
@@ -315,6 +350,11 @@ pub fn setTheme(raw: *const tm_theme.RawTheme, color_map: []const []const u8) !v
         owned.release();
     }
     if (initialized) try registry.?.setTheme(&snapshot.get().raw, snapshot.get().color_map);
+    for (async_registries.items) |async_registry| {
+        async_registry.setTheme(snapshot.get()) catch {
+            async_registry.theme_target.has_theme = false;
+        };
+    }
     if (current_theme) |*previous| previous.release();
     current_theme = snapshot;
     main_theme_target.has_theme = true;
@@ -330,6 +370,9 @@ pub fn clearTheme() void {
     if (initialized) {
         const empty = tm_theme.RawTheme{};
         registry.?.setTheme(&empty, null) catch {};
+    }
+    for (async_registries.items) |async_registry| {
+        async_registry.setTheme(null) catch {};
     }
     for (theme_listeners.items) |listener| listener.accept_theme(listener.context, null);
 }
@@ -379,15 +422,13 @@ fn dynamicGrammarForScope(io: std.Io, scope: []const u8) ?DynamicGrammar {
 
 fn loadGrammar(context: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm_raw.RawGrammar {
     const loader: *LoaderContext = @ptrCast(@alignCast(context));
-    grammar_load_mutex.lockUncancelable(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
-    defer grammar_load_mutex.unlock(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
     const dynamic_data = if (dynamicGrammarForScope(io, scope)) |entry| entry.data else null;
     const allocator = loader.allocator;
     const grammar = scopes.forScope(loader.grammars, scope);
     // The vendored YAML fallback covers the upstream parser limitation
     // documented alongside the bundled syntax assets.
     const file = if (grammar != null and dynamic_data == null and !std.mem.eql(u8, scope, "source.yaml"))
-        std.Io.Dir.cwd().readFileAlloc(@import("../../../../base/common/windowDispatch.zig").backingIo(io), grammar.?.location, allocator, .unlimited) catch null
+        std.Io.Dir.cwd().readFileAlloc(dispatch.backingIo(io), grammar.?.location, allocator, .unlimited) catch null
     else
         null;
     defer if (file) |bytes| allocator.free(bytes);
@@ -396,7 +437,11 @@ fn loadGrammar(context: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm
     errdefer allocator.destroy(raw);
     raw.* = try tm.parseRawGrammar.parseRawGrammar(allocator, data, if (file != null) grammar.?.path else "embedded.json");
     errdefer raw.deinit();
-    if (std.mem.eql(u8, scope, "text.html.markdown")) try installMarkdownCodeFences(raw);
+    if (std.mem.eql(u8, scope, "text.html.markdown")) {
+        grammar_load_mutex.lockUncancelable(dispatch.backingIo(io));
+        defer grammar_load_mutex.unlock(dispatch.backingIo(io));
+        try installMarkdownCodeFences(raw);
+    }
     // Registry borrows raw grammars; the per-registry loader owns them.
     try loader.raw_grammars.append(allocator, raw);
     return raw;
@@ -668,12 +713,16 @@ pub const WorkerRegistry = struct {
     theme_target: ThemeTarget = .{},
 
     pub fn init(allocator: Allocator) !WorkerRegistry {
+        return initWithGrammars(allocator, loader_context.grammars);
+    }
+
+    pub fn initWithGrammars(allocator: Allocator, grammars: []const scopes.Grammar) !WorkerRegistry {
         const onig = try allocator.create(tm_main.OnigLib);
         errdefer allocator.destroy(onig);
         onig.* = tm_main.OnigLib.init(allocator);
         const loader = try allocator.create(LoaderContext);
         errdefer allocator.destroy(loader);
-        loader.* = .{ .allocator = allocator, .grammars = loader_context.grammars };
+        loader.* = .{ .allocator = allocator, .grammars = grammars };
         const worker_registry = try tm_main.Registry.init(allocator, .{
             .onig_lib = onig.interface(),
             .emit_fonts = false,
@@ -845,6 +894,223 @@ pub fn ensureTokenizer(io: std.Io, languageId: []const u8) void {
         .limit = limit,
     };
     registry_instance.register(languageId, limited.interface()) catch limited.interface().dispose();
+}
+
+pub fn attachAsyncLoader(io: std.Io, window: *dispatch.Queue) void {
+    detachAsyncLoader();
+    async_loader_io = io;
+    async_loader_window = window;
+}
+
+pub fn detachAsyncLoader() void {
+    cancelPendingLoads();
+    async_loader_io = null;
+    async_loader_window = null;
+}
+
+pub fn hasPendingLoads() bool {
+    return pending_loads.items.len > 0;
+}
+
+/// Port of upstream `TokenizationRegistry.registerFactory` / `getOrCreate`:
+/// queues grammar loading and initial rule compilation onto the worker pool
+/// when an async loader is attached, or falls back to synchronous
+/// `ensureTokenizer` in headless unit tests.
+pub fn requestTokenizer(io: std.Io, languageId: []const u8) void {
+    const registry_instance = &@import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance;
+    if (registry_instance.get(languageId) != null) return;
+    const loader_io = async_loader_io orelse {
+        ensureTokenizer(io, languageId);
+        return;
+    };
+    const window = async_loader_window orelse {
+        ensureTokenizer(io, languageId);
+        return;
+    };
+    for (pending_loads.items) |pending| {
+        if (std.mem.eql(u8, pending.language_id, languageId)) return;
+    }
+    const scope = grammarScope(io, languageId) orelse return;
+    const job = registry_allocator.create(AsyncGrammarJob) catch return;
+    var grammars_arena = std.heap.ArenaAllocator.init(registry_allocator);
+    const cloned_grammars = cloneGrammars(grammars_arena.allocator(), loader_context.grammars) catch {
+        grammars_arena.deinit();
+        registry_allocator.destroy(job);
+        return;
+    };
+    const language_copy = registry_allocator.dupe(u8, languageId) catch {
+        grammars_arena.deinit();
+        registry_allocator.destroy(job);
+        return;
+    };
+    const scope_copy = registry_allocator.dupe(u8, scope) catch {
+        registry_allocator.free(language_copy);
+        grammars_arena.deinit();
+        registry_allocator.destroy(job);
+        return;
+    };
+    job.* = .{
+        .language_id = language_copy,
+        .scope = scope_copy,
+        .generation = catalog_generation,
+        .io = loader_io,
+        .grammars_arena = grammars_arena,
+        .grammars = cloned_grammars,
+        .theme_snapshot = currentTheme(),
+        .completion = .{ .queue = window, .context = job, .run = finishGrammarLoadJob, .progress = true },
+        .future = undefined,
+    };
+    pending_loads.append(registry_allocator, job) catch {
+        destroyJob(job);
+        return;
+    };
+    job.future = loader_io.async(runGrammarLoadJob, .{job});
+}
+
+fn cloneGrammars(arena: Allocator, grammars: []const scopes.Grammar) ![]const scopes.Grammar {
+    const copy = try arena.alloc(scopes.Grammar, grammars.len);
+    for (grammars, copy) |grammar, *out| {
+        const inject_to = try arena.alloc([]const u8, grammar.inject_to.len);
+        for (grammar.inject_to, inject_to) |entry, *entry_out| entry_out.* = try arena.dupe(u8, entry);
+        const injections = try arena.alloc([]const u8, grammar.injections.len);
+        for (grammar.injections, injections) |entry, *entry_out| entry_out.* = try arena.dupe(u8, entry);
+        out.* = .{
+            .root = try arena.dupe(u8, grammar.root),
+            .language = try arena.dupe(u8, grammar.language),
+            .scope = try arena.dupe(u8, grammar.scope),
+            .path = try arena.dupe(u8, grammar.path),
+            .location = try arena.dupe(u8, grammar.location),
+            .inject_to = inject_to,
+            .injections = injections,
+        };
+    }
+    return copy;
+}
+
+fn destroyJob(job: *AsyncGrammarJob) void {
+    if (job.theme_snapshot) |*snapshot| snapshot.release();
+    job.grammars_arena.deinit();
+    registry_allocator.free(job.scope);
+    registry_allocator.free(job.language_id);
+    registry_allocator.destroy(job);
+}
+
+fn cancelPendingLoads() void {
+    for (pending_loads.items) |job| {
+        job.completion.detach();
+        const result = job.future.cancel(job.io);
+        switch (result) {
+            .ready => |ready| {
+                ready.worker_registry.deinit();
+                registry_allocator.destroy(ready.worker_registry);
+            },
+            .empty, .err => {},
+        }
+        destroyJob(job);
+    }
+    pending_loads.deinit(registry_allocator);
+    pending_loads = .empty;
+}
+
+fn runGrammarLoadJob(job: *AsyncGrammarJob) AsyncLoadResult {
+    defer job.completion.post();
+    const backing = dispatch.backingIo(job.io);
+    const worker_reg = registry_allocator.create(WorkerRegistry) catch |err| return .{ .err = err };
+    worker_reg.* = WorkerRegistry.initWithGrammars(registry_allocator, job.grammars) catch |err| {
+        registry_allocator.destroy(worker_reg);
+        return .{ .err = err };
+    };
+    if (job.theme_snapshot) |snap| {
+        worker_reg.setTheme(snap.get()) catch {
+            worker_reg.theme_target.has_theme = false;
+        };
+    }
+    const grammar = (worker_reg.registry.loadGrammarWithConfiguration(backing, job.scope, 0, grammarConfiguration()) catch |err| {
+        worker_reg.deinit();
+        registry_allocator.destroy(worker_reg);
+        return .{ .err = err };
+    }) orelse {
+        worker_reg.deinit();
+        registry_allocator.destroy(worker_reg);
+        return .empty;
+    };
+    worker_reg.loader.grammars = &.{};
+    // Pre-warm root rule, injections, and root Oniguruma scanner off-thread
+    // so the first repaint after registration does not stall the UI thread.
+    var warmup = std.heap.ArenaAllocator.init(registry_allocator);
+    defer warmup.deinit();
+    _ = grammar.tokenizeLine2Incremental(backing, "", null, null, 500, warmup.allocator()) catch {};
+    return .{ .ready = .{ .worker_registry = worker_reg, .grammar = grammar } };
+}
+
+fn finishGrammarLoadJob(context: *anyopaque, _: i64, _: bool) bool {
+    const job: *AsyncGrammarJob = @ptrCast(@alignCast(context));
+    for (pending_loads.items, 0..) |entry, index| {
+        if (entry == job) {
+            _ = pending_loads.swapRemove(index);
+            break;
+        }
+    }
+    const result = job.future.await(job.io);
+    const expected_theme_inner = if (job.theme_snapshot) |snap| snap.inner else null;
+    const current_theme_inner = if (current_theme) |cur| cur.inner else null;
+    const theme_changed = expected_theme_inner != current_theme_inner;
+    const ready = switch (result) {
+        .ready => |ready| ready,
+        .empty, .err => {
+            destroyJob(job);
+            return false;
+        },
+    };
+    const registry_instance = &@import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance;
+    if (job.generation != catalog_generation or registry_instance.get(job.language_id) != null) {
+        ready.worker_registry.deinit();
+        registry_allocator.destroy(ready.worker_registry);
+        destroyJob(job);
+        return false;
+    }
+    if (theme_changed) {
+        ready.worker_registry.setTheme(if (current_theme) |snap| snap.get() else null) catch {
+            ready.worker_registry.theme_target.has_theme = false;
+        };
+    }
+    async_registries.append(registry_allocator, ready.worker_registry) catch {
+        ready.worker_registry.deinit();
+        registry_allocator.destroy(ready.worker_registry);
+        destroyJob(job);
+        return false;
+    };
+    const support = createFromGrammarWithTheme(registry_allocator, job.language_id, ready.grammar, &ready.worker_registry.theme_target) catch {
+        _ = async_registries.pop();
+        ready.worker_registry.deinit();
+        registry_allocator.destroy(ready.worker_registry);
+        destroyJob(job);
+        return false;
+    };
+    const limited = registry_allocator.create(line_limit.TokenizationSupportWithLineLimit) catch {
+        support.dispose();
+        _ = async_registries.pop();
+        ready.worker_registry.deinit();
+        registry_allocator.destroy(ready.worker_registry);
+        destroyJob(job);
+        return false;
+    };
+    limited.* = .{
+        .allocator = registry_allocator,
+        .actual = support,
+        .encoded_language_id = .Null,
+        .limit = lineLimitForLanguage(job.language_id),
+    };
+    registry_instance.register(job.language_id, limited.interface()) catch {
+        limited.interface().dispose();
+        _ = async_registries.pop();
+        ready.worker_registry.deinit();
+        registry_allocator.destroy(ready.worker_registry);
+        destroyJob(job);
+        return false;
+    };
+    destroyJob(job);
+    return true;
 }
 
 test "textmate tokenizer: integrated through TextModel" {
@@ -1202,4 +1468,59 @@ test "textmate feature: configured line limit skips long lines and changing it r
         if (restored.getStandardTokenType(index) == .Comment) found_comment = true;
     }
     try std.testing.expect(found_comment);
+}
+
+test "textmate feature: async requestTokenizer loads off-thread and delivers via window queue" {
+    const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
+    const tokenization_registry = &@import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance;
+    const io = std.testing.io;
+
+    setGrammarCatalog(&.{});
+    defer setGrammarCatalog(&.{});
+    var queue = dispatch.Queue{ .io = io };
+    attachAsyncLoader(io, &queue);
+    defer detachAsyncLoader();
+
+    try std.testing.expect(tokenization_registry.get("zig") == null);
+    var ctx = try TestModel.init(std.testing.allocator, "const x = 1; // async", "zig");
+    defer ctx.deinit();
+
+    requestTokenizer(io, "zig");
+    try std.testing.expect(hasPendingLoads());
+    // Must not block the caller thread or populate synchronously before dispatch.
+    try std.testing.expect(tokenization_registry.get("zig") == null);
+
+    const deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (hasPendingLoads() and time_compat.milliTimestamp(io) < deadline) {
+        _ = queue.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 2);
+    }
+    try std.testing.expect(!hasPendingLoads());
+    try std.testing.expect(tokenization_registry.get("zig") != null);
+
+    ctx.model.forceTokenization(1);
+    var tokens = try ctx.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    var found_comment = false;
+    for (0..tokens.getCount()) |index| {
+        if (tokens.getStandardTokenType(index) == .Comment) found_comment = true;
+    }
+    try std.testing.expect(found_comment);
+}
+
+test "textmate feature: detachAsyncLoader cancels pending grammar loads cleanly" {
+    const tokenization_registry = &@import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry.instance;
+    const io = std.testing.io;
+
+    setGrammarCatalog(&.{});
+    defer setGrammarCatalog(&.{});
+    var queue = dispatch.Queue{ .io = io };
+    attachAsyncLoader(io, &queue);
+
+    requestTokenizer(io, "markdown");
+    try std.testing.expect(hasPendingLoads());
+    detachAsyncLoader();
+    try std.testing.expect(!hasPendingLoads());
+    _ = queue.dispatch(time_compat.milliTimestamp(io));
+    try std.testing.expect(tokenization_registry.get("markdown") == null);
 }

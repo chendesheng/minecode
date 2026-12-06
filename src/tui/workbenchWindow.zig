@@ -123,6 +123,7 @@ const theme_configuration_mod = @import("../vs/workbench/services/themes/common/
 const host_color_scheme_mod = @import("../vs/workbench/services/themes/common/hostColorSchemeService.zig");
 const syntax_theme_mod = @import("../vs/workbench/services/themes/browser/syntaxTheme.zig");
 const textmate_background_mod = @import("../vs/workbench/services/textMate/browser/backgroundTokenization/threadedBackgroundTokenizerFactory.zig");
+const textmate_feature_mod = @import("../vs/workbench/services/textMate/browser/textMateTokenizationFeature.zig");
 const TokenizationRegistry = @import("../vs/editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
 const icon_registry_mod = @import("../vs/platform/theme/common/iconRegistry.zig");
@@ -2318,6 +2319,7 @@ pub const TerminalWorkbench = struct {
     /// this after construction; tests leave it off so they keep the
     /// synchronous default background tokenizer.
     pub fn enableAsyncTokenization(self: *TerminalWorkbench) void {
+        textmate_feature_mod.attachAsyncLoader(self.worker_io, &self.window_events);
         if (self.textmate_background != null) return;
         const factory = textmate_background_mod.Factory.init(self.allocator) catch return;
         factory.attachWindow(&self.window_events);
@@ -2389,6 +2391,7 @@ pub const TerminalWorkbench = struct {
         self.view_state_storage = null;
         self.editor_drop_target.deinit();
         self.cancelAsyncJobs();
+        textmate_feature_mod.detachAsyncLoader();
         if (self.textmate_background) |factory| {
             TokenizationRegistry.instance.setBackgroundTokenizerFactory(null);
             factory.shutdown();

@@ -405,20 +405,84 @@ pub const SQLiteStorageDatabase = struct {
 
         // Create the DB if needed and validate that it is not corrupt (open()
         // alone does not throw otherwise).
-        var pragmas: std.Io.Writer.Allocating = .init(self.allocator);
-        defer pragmas.deinit();
-        try pragmas.writer.writeAll("PRAGMA user_version = 1;");
-        try pragmas.writer.writeAll("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);");
-        if (self.options.use_wal) try pragmas.writer.writeAll("PRAGMA journal_mode=WAL;");
+        // Native adaptation: probe user_version, ItemTable, and journal_mode
+        // read-only first so already-initialized DBs skip startup write
+        // transactions while still rejecting corrupt files.
         if (self.options.busy_timeout_ms) |timeout| {
-            try pragmas.writer.print("PRAGMA busy_timeout={d};", .{timeout});
+            var timeout_buf: [64]u8 = undefined;
+            const timeout_sql = try std.fmt.bufPrint(&timeout_buf, "PRAGMA busy_timeout={d};", .{timeout});
+            self.execRaw(&db, timeout_sql) catch |err| {
+                self.logger.errorFmt(self.allocator, "[storage {s}] open(): unable to initialize database: {s}", .{ self.name(), @errorName(err) });
+                return err;
+            };
         }
-        self.execRaw(&db, pragmas.written()) catch |err| {
+
+        const already_initialized = isSchemaInitialized(&db, self.options.use_wal) catch |err| {
             self.logger.errorFmt(self.allocator, "[storage {s}] open(): unable to initialize database: {s}", .{ self.name(), @errorName(err) });
             return err;
         };
+        if (!already_initialized.schema_ready) {
+            var pragmas: std.Io.Writer.Allocating = .init(self.allocator);
+            defer pragmas.deinit();
+            try pragmas.writer.writeAll("PRAGMA user_version = 1;");
+            try pragmas.writer.writeAll("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);");
+            if (self.options.use_wal and !already_initialized.is_wal) try pragmas.writer.writeAll("PRAGMA journal_mode=WAL;");
+            self.execRaw(&db, pragmas.written()) catch |err| {
+                self.logger.errorFmt(self.allocator, "[storage {s}] open(): unable to initialize database: {s}", .{ self.name(), @errorName(err) });
+                return err;
+            };
+        } else if (self.options.use_wal and !already_initialized.is_wal) {
+            self.execRaw(&db, "PRAGMA journal_mode=WAL;") catch |err| {
+                self.logger.errorFmt(self.allocator, "[storage {s}] open(): unable to initialize database: {s}", .{ self.name(), @errorName(err) });
+                return err;
+            };
+        }
 
         return .{ .db = db, .is_in_memory = std.mem.eql(u8, path, in_memory_path) };
+    }
+
+    const InitProbe = struct {
+        schema_ready: bool,
+        is_wal: bool,
+    };
+
+    fn isSchemaInitialized(db: *sqlite.Db, check_wal: bool) !InitProbe {
+        const user_version = try querySingleInt(db, "PRAGMA user_version;");
+        if (user_version != 1) return .{ .schema_ready = false, .is_wal = false };
+        const has_table = (try querySingleInt(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ItemTable';")) == 1;
+        if (!has_table) return .{ .schema_ready = false, .is_wal = false };
+        if (!check_wal) return .{ .schema_ready = true, .is_wal = false };
+        var mode_buf: [32]u8 = undefined;
+        const mode = try querySingleText(db, "PRAGMA journal_mode;", &mode_buf);
+        return .{ .schema_ready = true, .is_wal = std.ascii.eqlIgnoreCase(mode, "wal") };
+    }
+
+    fn querySingleInt(db: *sqlite.Db, sql: [:0]const u8) !i32 {
+        var statement: ?*sqlite.c.sqlite3_stmt = null;
+        const prep = sqlite.c.sqlite3_prepare_v2(db.db, sql.ptr, @intCast(sql.len), &statement, null);
+        if (statement != null and prep != sqlite.c.SQLITE_OK) _ = sqlite.c.sqlite3_finalize(statement.?);
+        if (prep != sqlite.c.SQLITE_OK or statement == null) return sqlite.errorFromResultCode(prep);
+        defer _ = sqlite.c.sqlite3_finalize(statement.?);
+        const step = sqlite.c.sqlite3_step(statement.?);
+        if (step == sqlite.c.SQLITE_DONE) return 0;
+        if (step != sqlite.c.SQLITE_ROW) return sqlite.errorFromResultCode(step);
+        return sqlite.c.sqlite3_column_int(statement.?, 0);
+    }
+
+    fn querySingleText(db: *sqlite.Db, sql: [:0]const u8, buffer: []u8) ![]const u8 {
+        var statement: ?*sqlite.c.sqlite3_stmt = null;
+        const prep = sqlite.c.sqlite3_prepare_v2(db.db, sql.ptr, @intCast(sql.len), &statement, null);
+        if (statement != null and prep != sqlite.c.SQLITE_OK) _ = sqlite.c.sqlite3_finalize(statement.?);
+        if (prep != sqlite.c.SQLITE_OK or statement == null) return sqlite.errorFromResultCode(prep);
+        defer _ = sqlite.c.sqlite3_finalize(statement.?);
+        const step = sqlite.c.sqlite3_step(statement.?);
+        if (step == sqlite.c.SQLITE_DONE) return "";
+        if (step != sqlite.c.SQLITE_ROW) return sqlite.errorFromResultCode(step);
+        const len: usize = @intCast(sqlite.c.sqlite3_column_bytes(statement.?, 0));
+        const ptr = sqlite.c.sqlite3_column_text(statement.?, 0) orelse return "";
+        const copied = @min(len, buffer.len);
+        @memcpy(buffer[0..copied], ptr[0..copied]);
+        return buffer[0..copied];
     }
 
     /// Raw `sqlite3_exec`, matching the node binding's `exec()`: multiple

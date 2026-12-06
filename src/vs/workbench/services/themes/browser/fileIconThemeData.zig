@@ -330,6 +330,26 @@ pub const FileIconThemeData = struct {
         return .{};
     }
 
+    pub fn load(arena: std.mem.Allocator, io: std.Io, catalog: ?*const registry.Registry, id: ?[]const u8, variant: []const u8, foreground: ui.Color) FileIconThemeData {
+        const selected = id orelse return .{ .disabled = true };
+        const available = catalog orelse return .{};
+        var index = available.icon_themes.len;
+        while (index > 0) {
+            index -= 1;
+            const theme = available.icon_themes[index];
+            if (std.mem.eql(u8, selected, theme.id)) {
+                return .{
+                    .catalog = available,
+                    .settings_id = theme.id,
+                    .theme = registry.loadIconThemeData(arena, io, theme),
+                    .variant = variant,
+                    .foreground = foreground,
+                };
+            }
+        }
+        return .{};
+    }
+
     fn association(self: FileIconThemeData, group: []const u8, key: ?[]const u8) ?[]const u8 {
         const theme = self.theme orelse return null;
         if (field(theme, self.variant)) |variant| {
@@ -426,9 +446,11 @@ test "fileIcon: shipped names override language mappings and color variants" {
         "vscode/extensions/theme-seti", "vscode/extensions/theme-modern-icons", "vscode/extensions/javascript",
     });
     defer catalog.deinit();
-    const seti = FileIconThemeData.init(&catalog, "vs-seti", "", default_file_color);
-    const modern = FileIconThemeData.init(&catalog, "vscode-modern-icons", "", default_file_color);
-    const light = FileIconThemeData.init(&catalog, "vs-seti", "light", default_file_color);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const seti = FileIconThemeData.load(arena.allocator(), io, &catalog, "vs-seti", "", default_file_color);
+    const modern = FileIconThemeData.load(arena.allocator(), io, &catalog, "vscode-modern-icons", "", default_file_color);
+    const light = FileIconThemeData.load(arena.allocator(), io, &catalog, "vs-seti", "light", default_file_color);
     const icon = seti.forFile("README.md", "markdown");
     try std.testing.expectEqual(@as(u21, 0xE66A), icon.glyph);
     try std.testing.expectEqual(ui.Color{ .r = 0x51, .g = 0x9A, .b = 0xBA }, icon.color);

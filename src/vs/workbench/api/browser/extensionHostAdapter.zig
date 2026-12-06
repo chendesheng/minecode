@@ -6211,6 +6211,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), workbench.terminal_service.?.profile_service.profiles.items.len);
             try std.testing.expect(!workbench.configuration.?.getBool("fixture.inactive.enabled", true));
             try std.testing.expectEqualStrings("fixture-live", workbench.activeTab().?.editor.languageId());
+            const text_mate = @import("../../services/textMate/browser/textMateTokenizationFeature.zig");
+            const token_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < token_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(!text_mate.hasPendingLoads());
             const model = workbench.activeTab().?.editor.model;
             model.forceTokenization(1);
             {
@@ -6226,7 +6233,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("fixture-live-icons", workbench.theme_service.?.file_icon_registry.?.icon_themes[0].id);
             {
                 const FileIconTheme = @import("../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
-                const icons = FileIconTheme.init(workbench.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
+                var icon_arena = std.heap.ArenaAllocator.init(allocator);
+                defer icon_arena.deinit();
+                const icons = FileIconTheme.load(icon_arena.allocator(), io, workbench.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
                 const icon = icons.forFile("sample.livex", null);
                 try std.testing.expectEqual(@as(u8, 0x12), icon.color.r);
                 try std.testing.expectEqual(@as(u8, 0x34), icon.color.g);
@@ -6255,6 +6264,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(workbench.commands.get("fixture.inactive.run") == null);
             try std.testing.expect(host.views_extension_point.?.getTreeView("fixture.inactive.tree") == null);
             try std.testing.expect(workbench.terminal_service.?.profile_service.profiles.items.len == 0);
+            const reset_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < reset_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            try std.testing.expect(!text_mate.hasPendingLoads());
             model.forceTokenization(1);
             {
                 var tokens = try model.tokenization().getLineTokens(1);

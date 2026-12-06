@@ -779,6 +779,21 @@ pub fn main(init: std.process.Init) !u8 {
         } else |err| report(log_service, "layout restore failed: {s}", .{@errorName(err)});
     }
     try workbench.layout.initializeSidebarVisibility(saved_layout);
+    // Color themes come from the enabled declarative catalog: the installed
+    // built-ins (including theme-defaults) followed by user extensions in
+    // scan order, so later registrations still win for duplicate theme ids. A
+    // missing submodule leaves only the fallback syntax theme installed by the
+    // workbench. Apply before opening files so async grammar warmups and new
+    // tabs start with the configured theme.
+    if (declarative) |*decl_ext| {
+        workbench.registerThemeSources(decl_ext.themes) catch |err| {
+            report(log_service, "extension themes unavailable: {s}", .{@errorName(err)});
+        };
+    }
+    workbench.applyThemeSettings();
+    infoLog(log_service, "startup: themes={d}ms", .{
+        std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
+    });
     const diff_request: ?struct { original: []const u8, modified: []const u8 } =
         if (files.items.len == 2 and folders.items.len == 0) .{ .original = files.items[0], .modified = files.items[1] } else null;
     var merge_session: ?*MergeEditorSession = null;
@@ -842,21 +857,6 @@ pub fn main(init: std.process.Init) !u8 {
         try vim_runtime.enable();
     }
     infoLog(log_service, "startup: settings-modal={d}ms", .{
-        std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
-    });
-
-    // Color themes come from the enabled declarative catalog: the installed
-    // built-ins (including theme-defaults) followed by user extensions in
-    // scan order, so later registrations still win for duplicate theme ids. A
-    // missing submodule leaves only the fallback syntax theme installed by the
-    // workbench.
-    if (declarative) |*decl_ext| {
-        workbench.registerThemeSources(decl_ext.themes) catch |err| {
-            report(log_service, "extension themes unavailable: {s}", .{@errorName(err)});
-        };
-    }
-    workbench.applyThemeSettings();
-    infoLog(log_service, "startup: themes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
 
