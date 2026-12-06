@@ -1058,7 +1058,7 @@ pub const SettingsEditor2 = struct {
     fn openJsonForSetting(self: *SettingsEditor2) !void {
         const arena = self.arena.allocator();
         const path = switch (self.target) {
-            .user => self.input.settings_path,
+            .user => self.input.settingsPath(),
             .workspace => blk: {
                 if (self.input.workspace) |workspace| {
                     if (workspace.getWorkspace().configuration) |settings_file| break :blk settings_file;
@@ -1066,7 +1066,7 @@ pub const SettingsEditor2 = struct {
                         break :blk try std.fs.path.join(arena, &.{ workspace.getWorkspace().folders.items[0].resource, ".vscode", "settings.json" });
                     }
                 }
-                break :blk self.input.settings_path;
+                break :blk self.input.settingsPath();
             },
             .folder => |folder| try std.fs.path.join(arena, &.{ folder, ".vscode", "settings.json" }),
         } orelse {

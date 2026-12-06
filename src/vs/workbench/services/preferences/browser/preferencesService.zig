@@ -101,7 +101,7 @@ pub const PreferencesService = struct {
         const model = try self.createSettings2EditorModel();
         const config = self.configuration orelse return error.PreferencesServiceUnavailable;
         self.cached_input = try preferencesInput.SettingsEditor2Input.init(self.allocator, model, config, self.workspace, self.editor_service.*);
-        if (self.settings_paths.*.len > 0) self.cached_input.?.settings_path = self.settings_paths.*[self.settings_paths.*.len - 1];
+        self.cached_input.?.settings_paths = self.settings_paths;
         self.cached_input.?.clipboard = self.clipboard;
         self.cached_input.?.context_menu = self.context_menu;
         return self.cached_input.?;

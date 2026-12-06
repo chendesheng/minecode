@@ -2407,11 +2407,6 @@ pub const TerminalWorkbench = struct {
         self.lifecycle.deinit();
         self.configuration_migrations.deinit();
         if (self.text_model_resolver.undo_store) |store| store.configuration_service = null;
-        self.configuration_binding.deinit();
-        for (self.configuration_point_handlers) |handler| handler.dispose();
-        if (self.configuration) |configuration| configuration.deinit();
-        freeOwnedPaths(self.allocator, self.user_settings_paths);
-        self.workspace.deinit();
         if (self.json_features) |features| features.deinit();
         self.json_features = null;
         if (self.markdown_open_link) |pending| pending.deinit();
@@ -2431,6 +2426,11 @@ pub const TerminalWorkbench = struct {
         }
         // The cached Settings editor input/model reference the configuration
         // registry; release them with the window, after the panes.
+        self.configuration_binding.deinit();
+        for (self.configuration_point_handlers) |handler| handler.dispose();
+        if (self.configuration) |configuration| configuration.deinit();
+        freeOwnedPaths(self.allocator, self.user_settings_paths);
+        self.workspace.deinit();
         self.preferences.deinit();
         if (self.configuration_registry) |registry| registry.deinit();
         if (self.document_semantic_tokens) |feature| feature.dispose();
@@ -2734,7 +2734,7 @@ pub const TerminalWorkbench = struct {
         self.configuration.?.attachWindow(&self.window_events);
         // The preferences service is constructed before the configuration
         // service; attach the settings-editor dependencies once they exist.
-        self.preferences.configuration = self.configuration.?.interface();
+        self.preferences.configuration = self.configuration_api;
         self.preferences.registry = self.configuration.?.registry;
         if (self.history_initialized) {
             self.history.setNavigationScope(historyNavigationScope(self.configuration.?));
