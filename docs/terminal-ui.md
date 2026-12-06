@@ -1356,7 +1356,9 @@ Library constraints:
   progress/beak prefix and truncation; `StatusbarPart` owns hit testing,
   hover/tooltip and command activation. The item max width is the cell
   equivalent of upstream's `40vw`. Upstream wraps the right group; the terminal
-  keeps it on one line and clips at the row edge. Standard values open the
+  keeps it on one line and clips within the bar's one-cell horizontal padding.
+  The padding uses the bar background and remains outside item hit areas.
+  Standard values open the
   corresponding quick picker; the file path stays in the tab/title, matching
   upstream's status bar. `Ctrl-Alt-S` is a TUI-specific
   focus toggle, and `Focus Status Bar` is available from the command palette.

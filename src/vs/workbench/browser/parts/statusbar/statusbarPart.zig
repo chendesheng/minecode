@@ -9,9 +9,10 @@
 //
 // Terminal adaptation: one row of `ui` cells instead of a 22px DOM part. The
 // status bar root uses the same flex rules as upstream (`left-items` grow,
-// `right-items` are row-reverse), with the right group kept on one line and
-// clipped at the row edge instead of wrapping. The item max width is the cell
-// equivalent of `max-width: 40vw`. CSS outline/pseudo-elements are replaced by
+// `right-items` are row-reverse), with one cell of outer horizontal padding
+// and the right group clipped within the padded row instead of wrapping.
+// The item max width is the cell equivalent of `max-width: 40vw`.
+// CSS outline/pseudo-elements are replaced by
 // underline/prefix glyphs; window focus events, auxiliary
 // parts and scoped services have no terminal counterpart.
 //
@@ -514,8 +515,8 @@ pub const StatusbarPart = struct {
         const root = try doc.createElement(.div);
         root.setStyle(.{
             .display = .flex,
-            .width = .{ .percent = 100 },
             .height = .{ .cells = 1 },
+            .padding = .{ .left = 1, .right = if (width > 1) 1 else 0 },
             .overflow = .hidden,
             .background = background,
             .color = foreground,
@@ -538,6 +539,7 @@ pub const StatusbarPart = struct {
             .flex_direction = .row_reverse,
             .flex_wrap = .nowrap,
             .flex_shrink = 0,
+            .max_width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .align_items = .center,
             .overflow = .hidden,
@@ -572,8 +574,11 @@ pub const StatusbarPart = struct {
         try grid.blit(self.surface.grid(), x, y, width, 1);
         for (self.nodes.items) |*node_entry| {
             const container_box = self.surface.box_tree.find(node_entry.container_node) orelse continue;
-            const hit_x = ui.cell.snap(container_box.rect.x);
-            const hit_width = ui.cell.snap(container_box.rect.w);
+            // Both item groups clip their children; hit only the visible cells.
+            const parent_box = container_box.parent orelse continue;
+            const hit_rect = ui.Rect.intersect(container_box.rect, parent_box.padding_rect);
+            const hit_x = ui.cell.snap(hit_rect.x);
+            const hit_width = ui.cell.snap(hit_rect.w);
             if (hit_width == 0) continue;
             node_entry.hit_x = hit_x;
             node_entry.hit_width = @min(width -| hit_x, hit_width);

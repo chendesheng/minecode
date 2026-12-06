@@ -2033,7 +2033,8 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   entries use upstream alignment/priority/compact rules and resolve the
   `statusBarItem.*` kind/hover colors (including the compact-group hover pair),
   the bar builds a one-row flex `ui` surface
-  (left items grow and right items are row-reverse), and the right side
+  (left items grow and right items are row-reverse), with one cell of outer
+  padding on both sides, and the right side
   shows selection, indentation, encoding, EOL and language. Clicking an entry
   focuses it and runs its command: selection opens Go to Line/Column, and the
   other values open the indentation, encoding, EOL and language pickers

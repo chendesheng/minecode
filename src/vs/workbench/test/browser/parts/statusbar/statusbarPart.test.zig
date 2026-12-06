@@ -18,6 +18,37 @@ fn rowText(grid: *ui.CellGrid, row: usize) ![]u8 {
     return grid.rowText(std.testing.allocator, row);
 }
 
+test "StatusbarPart: horizontal padding stays outside entry hit and hover areas" {
+    var part = try StatusbarPart.init(std.testing.allocator);
+    defer part.deinit();
+    const left = try part.addEntry(.{ .name = "left", .text = "L" }, "left", .left, .{ .number = 1 });
+    const right = try part.addEntry(.{ .name = "right", .text = "R" }, "right", .right, .{ .number = 1 });
+    _ = try part.addEntry(.{ .name = "second right", .text = "X" }, "other", .right, .{ .number = 2 });
+
+    var grid = try ui.CellGrid.init(std.testing.allocator, 24, 1);
+    defer grid.deinit();
+    const background = ui.cell.packColor(.{ .r = 0, .g = 122, .b = 204 });
+    for ([_]usize{ 24, 5, 2, 1 }) |width| {
+        for ([_]@TypeOf(left.handle){ left.handle, right.handle }) |handle| {
+            part.setHovered(handle);
+            try part.render(&grid, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = 1 }, .{});
+            const row = try rowText(&grid, 0);
+            defer std.testing.allocator.free(row);
+            for ([_]usize{ 0, width - 1 }) |column| {
+                try std.testing.expectEqual(@as(u8, ' '), row[column]);
+                try std.testing.expectEqual(background, grid.bg[grid.index(column, 0)]);
+                try std.testing.expectEqual(@as(part_mod.Hit, .part), (try part.hitAt(column, 0)).?);
+            }
+            if (width == 24) {
+                try std.testing.expectEqual(@as(u8, 'L'), row[1]);
+                try std.testing.expectEqual(@as(u8, 'R'), row[22]);
+                try std.testing.expectEqual(part_mod.Hit{ .entry = left.handle }, (try part.hitAt(1, 0)).?);
+                try std.testing.expectEqual(part_mod.Hit{ .entry = right.handle }, (try part.hitAt(22, 0)).?);
+            }
+        }
+    }
+}
+
 test "StatusbarPart: left/right order, compact location and hit testing" {
     var part = try StatusbarPart.init(std.testing.allocator);
     defer part.deinit();
@@ -251,9 +282,9 @@ test "StatusbarPart: compact hover highlights hovered item brighter, partners su
     const sync_col = std.mem.indexOfScalarPos(u8, row, main_col + 4, 'S').?;
     const prob_col = std.mem.indexOf(u8, row, "0 0").?;
 
-    // The far-left item attaches to column 0; every internal seam keeps 1-cell
-    // padding on both sides so adjacent icons and hover boxes stay clean.
-    try std.testing.expectEqual(@as(usize, 0), repo_col);
+    // The far-left item starts after the bar padding; every internal seam
+    // keeps 1-cell padding on both sides so adjacent hover boxes stay clean.
+    try std.testing.expectEqual(@as(usize, 1), repo_col);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col, 0)]);
     try std.testing.expectEqual(standard_hover, grid.bg[grid.index(repo_col + 4, 0)]);
 
