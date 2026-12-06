@@ -3728,6 +3728,55 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
 }
 
+test "Workbench: Settings paints section headings and hovers the entire setting row" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 100, 36);
+    defer window.deinit();
+    const wb = window.workbench;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "settings.json", "{}");
+    defer allocator.free(path);
+    try wb.setUserSettingsPaths(&.{path});
+    try wb.commands.execute("workbench.action.openSettings");
+    const tab = wb.activeTab().?;
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab).?;
+    const registered = tab.registered_pane.?;
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    const grid = &wb.frame.next;
+    const group = pane.rows.items[0];
+    const setting = pane.rows.items[1];
+    try std.testing.expectEqual(.group, group.kind);
+    try std.testing.expectEqual(.setting, setting.kind);
+    try std.testing.expectEqual(group.title.len + 1, setting.top);
+    try std.testing.expect(grid.cluster[grid.index(1, 2 + group.title.len)] <= ' ');
+    const title_y = 2 + setting.top;
+    const title_cell = grid.index(1, title_y);
+    const padding_cell = grid.index(70, title_y + setting.height - 1);
+    const next_cell = grid.index(1, title_y + setting.height);
+    try std.testing.expect(grid.fg[grid.index(1, 2)] != grid.fg[title_cell]);
+    const normal = grid.bg[padding_cell];
+    const selected_before = pane.selected_row;
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y }));
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    const hovered = grid.bg[padding_cell];
+    try std.testing.expect(hovered != normal);
+    try std.testing.expectEqual(hovered, grid.bg[title_cell]);
+    try std.testing.expectEqual(normal, grid.bg[next_cell]);
+    try std.testing.expectEqual(selected_before, pane.selected_row);
+    _ = try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = 1, .y = title_y });
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    const focused = grid.bg[padding_cell];
+    try std.testing.expect(focused != hovered);
+    _ = try registered.mouse(registered.context, &.{ .kind = .move, .x = 1, .y = title_y + setting.height });
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    try std.testing.expectEqual(focused, grid.bg[padding_cell]);
+    try std.testing.expectEqual(hovered, grid.bg[next_cell]);
+    terminal_workbench.beginMousePointer(wb);
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    try std.testing.expectEqual(normal, grid.bg[next_cell]);
+}
+
 test "Workbench: Settings category selection preserves the navigator and filters only the list" {
     const allocator = std.testing.allocator;
     var registry = color_utils.ColorRegistry.init(allocator);
@@ -3990,6 +4039,15 @@ test "Workbench: Settings row context menu resets a setting" {
     try workbench.commands.execute("workbench.action.openSettings");
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(workbench.activeTab().?) orelse return error.TestUnexpectedResult;
 
+    pane.setOptions("@id:editor.tabSize", .user);
+    try pane.paint(&workbench.frame, 0, 0, 80, 24);
+    const grid = &workbench.frame.next;
+    const setting_row = pane.rows.items[0];
+    for (2..2 + setting_row.height - 1) |y| try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(0, y)]);
+    try std.testing.expect(grid.cluster[grid.index(0, 2 + setting_row.height - 1)] != '│');
+    const input_y = 2 + setting_row.control_line;
+    try std.testing.expect(grid.bg[grid.index(8, input_y)] != grid.bg[grid.index(40, input_y)]);
+
     // Keep exercising keyboard navigation, but locate the row by its stable
     // setting ID rather than assuming a fixed number of registered settings.
     const target = for (pane.rows.items, 0..) |row, index| {
@@ -4007,6 +4065,9 @@ test "Workbench: Settings row context menu resets a setting" {
     _ = try pane.handleKey(&key);
     try std.testing.expect(workbench.context_menu_service.current != null);
     try chooseContextMenuItem(workbench, "Reset Setting");
+    try pane.paint(&workbench.frame, 0, 0, 80, 24);
+    try std.testing.expect(!pane.rows.items[0].element.is_configured);
+    try std.testing.expect(grid.cluster[grid.index(0, 3)] != '│');
 
     const written = try workbench.text_file_service.read(settings_path, allocator);
     defer allocator.free(written);

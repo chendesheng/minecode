@@ -423,7 +423,7 @@ pub const SettingsEditor2 = struct {
         const bg = if (palette) |p| p.colorOr("editor.background", p.background) else ui.Color{ .r = 30, .g = 30, .b = 33 };
         const fg = if (palette) |p| p.colorOr("editor.foreground", p.foreground) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const dim = if (palette) |p| p.color("disabledForeground", .{ 128, 128, 128 }) else ui.Color{ .r = 128, .g = 128, .b = 128 };
-        const selection = if (palette) |p| p.color("settings.focusedRowBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
+        const selection = if (palette) |p| p.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else ui.Color{ .r = 4, .g = 57, .b = 94 };
         const border = if (palette) |p| p.color("settings.headerBorder", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
         const accent = if (palette) |p| p.color("focusBorder", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
 
@@ -608,27 +608,56 @@ pub const SettingsEditor2 = struct {
         self.results_view = try self.createScrollView(doc, self.listX(), start, list_width, self.listHeight(), self.content_height, self.scroll_top);
         const view = &self.results_view.?;
         self.scroll_top = view.scrollTop();
-        const parent = view.contentNode();
         const x = 1;
         const width = list_width -| 2;
-        const heading = if (self.palette) |p| p.colorOr("settings.headerForeground", fg) else fg;
+        const heading = if (self.palette) |p| p.colorOr(row_colors.headerForeground, fg) else ui.Color{ .r = 231, .g = 231, .b = 231 };
+        const hovered_bg: ?ui.Color = if (self.palette) |p| if (p.rawColor(row_colors.rowHoverBackground)) |color| p.compositeColor(color) else null else .{ .r = 34, .g = 35, .b = 37 };
+        const focused_bg: ?ui.Color = if (self.palette) |p| if (p.rawColor(row_colors.focusedRowBackground)) |color| p.compositeColor(color) else null else .{ .r = 37, .g = 39, .b = 41 };
         for (self.rows.items, 0..) |row, index| {
             if (row.top + row.height <= self.scroll_top) continue;
             if (row.top >= self.scroll_top + self.listHeight()) break;
             const first = self.scroll_top -| row.top;
             const last = @min(row.height, self.scroll_top + self.listHeight() - row.top);
             const selected = index == self.selected_row and (self.focus == .tree or self.focus == .control);
-            if (selected) try addBox(parent, x - 1, row.top + first, width + 1, last - first, selection);
+            const parent = try doc.createElement(.div);
+            try parent.addClass(settingsCss.Class.settings_row_inner_container);
+            parent.setStyle(.{
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(row.top) },
+                .width = .{ .cells = @floatFromInt(view.viewportWidth()) },
+                .height = .{ .cells = @floatFromInt(row.height) },
+                .background = if (selected) focused_bg else null,
+            });
+            if (!selected) if (hovered_bg) |color| parent.setHoverStyle(.{ .background = color });
+            _ = try view.contentNode().appendChild(parent);
+            if (row.element.is_configured) {
+                const marker = try doc.createElement(.div);
+                try marker.addClass(settingsCss.Class.setting_item_modified_indicator);
+                try marker.setAttribute("title", "The setting has been configured in the current scope.");
+                marker.setStyle(.{
+                    .height = .{ .cells = @floatFromInt(row.height -| 1) },
+                    .border_color = if (self.palette) |p| p.color(row_colors.modifiedItemIndicator, .{ 12, 125, 157 }) else .{ .r = 12, .g = 125, .b = 157 },
+                });
+                _ = try parent.appendChild(marker);
+            }
             for (first..last) |line| {
-                const y = row.top + line;
+                const y = line;
                 if (line < row.title.len) {
-                    try addSpans(parent, x, y, width, row.title[line], heading, if (row.kind == .group) .settings_group_title_label else .setting_item_label);
+                    try addSpans(parent, x, y, width, row.title[line], if (row.kind == .group) heading else fg, if (row.kind == .group) .settings_group_title_label else .setting_item_label);
                     continue;
                 }
                 const description_line = line - row.title.len;
                 if (description_line < row.description.len) {
-                    const inset: usize = if (row.boolean) 4 else 0;
+                    const inset = row.descriptionInset();
                     try addSpans(parent, x + inset, y, width -| inset, row.description[description_line], fg, .setting_item_description);
+                }
+                const warning_start = row.height - 1 - row.deprecation.len;
+                if (line >= warning_start and line - warning_start < row.deprecation.len) {
+                    const info = std.mem.eql(u8, row.element.setting.?.deprecation_message_severity orelse "", "info");
+                    const color = if (info) fg else self.themeColor("errorForeground", .{ 244, 135, 113 });
+                    if (line == warning_start) try addText(parent, x, y, 1, if (info) "ⓘ" else "⚠", .{ .color = color });
+                    try addSpans(parent, x + 2, y, width -| 2, row.deprecation[line - warning_start], color, .setting_item_description);
+                    continue;
                 }
                 if (row.items) |items| {
                     if (items.hasHeader() and line + 1 == row.control_line) {
@@ -1404,7 +1433,7 @@ pub const SettingsEditor2 = struct {
 
     fn settingLinkAt(self: *SettingsEditor2, row: Row, line: usize, x: usize) ?[]const u8 {
         if (line < row.title.len or line - row.title.len >= row.description.len) return null;
-        var column = self.listX() + 1 + (if (row.boolean) @as(usize, 4) else 0);
+        var column = self.listX() + 1 + row.descriptionInset();
         if (x < column) return null;
         for (row.description[line - row.title.len]) |span| {
             column += markdown.textWidth(span.text);
@@ -1467,7 +1496,7 @@ pub const SettingsEditor2 = struct {
         if (isNumber(row) or row.element.setting.?.value_type == .string or row.element.setting.?.value_type == .multiline_string) {
             if (x >= self.listX() + 1 + fieldWidth(row, self.width -| (self.listX() + 2))) return false;
         }
-        return if (row.boolean or row.items != null) line >= row.control_line and line < row.height - 1 else line == row.control_line;
+        return if (row.boolean or row.items != null) line >= row.control_line and line < row.height - 1 - row.deprecation.len else line == row.control_line;
     }
 
     fn scrollView(self: *SettingsEditor2, toc: bool) ?*ui.ScrollView {

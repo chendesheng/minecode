@@ -20,43 +20,34 @@ pub const Row = struct {
     title: []const []const markdown.Span,
     description: []const []const markdown.Span = &.{},
     control_line: usize = 0,
+    deprecation: []const []const markdown.Span = &.{},
     boolean: bool = false,
     items: ?Items = null,
 
+    /// Reserve one cell for the checkbox and one space before its label.
+    pub fn descriptionInset(self: *const Row) usize {
+        return if (self.boolean) 2 else 0;
+    }
+
     pub fn measure(arena: std.mem.Allocator, io: std.Io, element: *Element, top: usize, width: usize) !Row {
-        var title = element.label;
-        if (element.kind == .setting) {
-            const indicator = try indicators.SettingsTreeIndicatorsLabel.label(arena, element);
-            if (indicator.len != 0) title = try std.fmt.allocPrint(arena, "{s}  {s}", .{ title, indicator });
-        }
-        const title_lines = try wrapText(arena, title, width);
+        const indicators_text = try indicators.SettingsTreeIndicatorsLabel.label(arena, element);
+        var title_parts = [_]markdown.Span{
+            .{ .text = element.label },
+            .{ .text = " " },
+            .{ .text = indicators_text, .style = .{ .italic = true, .bold = false } },
+        };
+        const title_lines = try markdown.wrapLine(arena, .{ .spans = if (indicators_text.len == 0) title_parts[0..1] else &title_parts }, width);
         var row: Row = .{ .kind = element.kind, .element = element, .top = top, .height = title_lines.len, .title = title_lines };
-        const setting = element.setting orelse return row;
+        const setting = element.setting orelse {
+            // One cell row of bottom padding replaces the larger group heading font.
+            row.height += 1;
+            return row;
+        };
         row.boolean = setting.value_type == .boolean;
-        const description_width = if (row.boolean) width -| 4 else width;
-        var lines: std.ArrayList([]const markdown.Span) = .empty;
-        if (setting.description_is_markdown and element.description.len > 0) {
-            const source = try std.mem.join(arena, "\n", element.description);
-            var content = try markdown.parseDocument(arena, io, try fixSettingLinks(arena, source), .{});
-            defer content.deinit();
-            for (content.lines) |line| {
-                const wrapped = try markdown.wrapLine(arena, line, description_width);
-                for (wrapped) |spans| {
-                    const copy = try arena.dupe(markdown.Span, spans);
-                    for (copy) |*span| {
-                        span.text = try arena.dupe(u8, span.text);
-                        if (span.link) |target| span.link = try arena.dupe(u8, target);
-                        span.image = null;
-                    }
-                    try lines.append(arena, copy);
-                }
-            }
-        } else if (element.description.len != 1 or element.description[0].len != 0) {
-            for (element.description) |line| try lines.appendSlice(arena, try wrapText(arena, line, description_width));
-        }
-        row.description = lines.items;
-        row.control_line = title_lines.len + if (row.boolean) @as(usize, 0) else lines.items.len;
-        row.height = title_lines.len + (if (row.boolean) @max(lines.items.len, 1) else lines.items.len + 1) + 1;
+        const description_width = width -| row.descriptionInset();
+        row.description = try descriptionLines(arena, io, element.description, setting.description_is_markdown, description_width);
+        row.control_line = title_lines.len + if (row.boolean) @as(usize, 0) else row.description.len;
+        row.height = title_lines.len + (if (row.boolean) @max(row.description.len, 1) else row.description.len + 1) + 1;
         row.items = try Items.fromSetting(arena, setting, element.value, element.default_value, element.is_configured);
         if (row.items) |items| {
             if (items.hasHeader()) {
@@ -65,9 +56,39 @@ pub const Row = struct {
             }
             row.height += items.count();
         }
+        if (setting.deprecation_message) |message| {
+            if (message.len > 0) {
+                row.deprecation = try descriptionLines(arena, io, &.{message}, setting.deprecation_message_is_markdown, width -| 2);
+                row.height += row.deprecation.len;
+            }
+        }
         return row;
     }
 };
+
+fn descriptionLines(arena: std.mem.Allocator, io: std.Io, description: []const []const u8, is_markdown: bool, width: usize) ![]const []const markdown.Span {
+    var lines: std.ArrayList([]const markdown.Span) = .empty;
+    if (is_markdown and description.len > 0) {
+        const source = try std.mem.join(arena, "\n", description);
+        var content = try markdown.parseDocument(arena, io, try fixSettingLinks(arena, source), .{});
+        defer content.deinit();
+        for (content.lines) |line| {
+            const wrapped = try markdown.wrapLine(arena, line, width);
+            for (wrapped) |spans| {
+                const copy = try arena.dupe(markdown.Span, spans);
+                for (copy) |*span| {
+                    span.text = try arena.dupe(u8, span.text);
+                    if (span.link) |target| span.link = try arena.dupe(u8, target);
+                    span.image = null;
+                }
+                try lines.append(arena, copy);
+            }
+        }
+    } else if (description.len != 1 or description[0].len != 0) {
+        for (description) |line| try lines.appendSlice(arena, try wrapText(arena, line, width));
+    }
+    return lines.items;
+}
 
 fn wrapText(arena: std.mem.Allocator, text: []const u8, width: usize) ![]const []const markdown.Span {
     var spans = [_]markdown.Span{.{ .text = text }};

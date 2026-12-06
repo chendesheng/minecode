@@ -175,6 +175,13 @@ pub const ThemeService = struct {
             .hc_dark = .{ .string = "#FFFFFF" },
             .hc_light = .{ .string = "foreground" },
         }, null, "Editor foreground color", false);
+        // listColors.ts supplies the base color for settings row backgrounds.
+        _ = try registry.registerColor("list.hoverBackground", .{
+            .dark = .{ .string = "#2A2D2E" },
+            .light = .{ .string = "#F0F0F0" },
+            .hc_dark = .{ .color = .{ .r = 255, .g = 255, .b = 255, .a = 0.1 } },
+            .hc_light = .{ .color = .{ .r = 15, .g = 74, .b = 133, .a = 0.1 } },
+        }, null, "List/Tree background when hovering over items using the mouse.", false);
         const service = try init(allocator, io, registry, storage);
         service.owns_colors = true;
         return service;
