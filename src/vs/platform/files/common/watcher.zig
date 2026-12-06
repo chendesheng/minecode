@@ -21,6 +21,7 @@ pub const PatternSource = glob.Source;
 pub const WatchRequest = struct {
     path: []const u8,
     recursive: bool,
+    initial_version: ?files.FileVersion = null,
     excludes: []const []const u8 = &.{},
     includes: []const PatternSource = &.{},
     correlationId: ?u32 = null,
@@ -79,6 +80,7 @@ pub fn copyRequests(allocator: Allocator, requests: []const WatchRequest) !*Owne
         copied[index] = .{
             .path = try arena.dupe(u8, request.path),
             .recursive = request.recursive,
+            .initial_version = request.initial_version,
             .excludes = excludes,
             .includes = includes,
             .correlationId = request.correlationId,

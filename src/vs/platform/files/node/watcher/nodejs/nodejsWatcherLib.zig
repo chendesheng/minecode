@@ -5,6 +5,8 @@
 // port running in non-recursive mode. A file request watches its parent
 // directory and filters by basename; a folder request watches the folder.
 // Atomic-save sequences are handled by the shared event coalescer.
+// A visible editor can read a file before the worker subscribes. Compare its
+// loaded version once after subscribing to catch writes during that interval.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -339,6 +341,19 @@ pub const NodeJSWatcher = struct {
         if (instance.reused == null) try instance.watchNative();
         errdefer if (instance.subscription) |sub| sub.unsubscribe();
         try self.instances.append(instance);
+        if (instance.watched_file) {
+            if (request.initial_version) |version| {
+                const current = Io.Dir.cwd().statFile(self.io, request.path, .{ .follow_symlinks = true }) catch |err| {
+                    if (err == error.FileNotFound) instance.enqueue(request.path, .DELETED);
+                    return;
+                };
+                if (version.mtime == null) {
+                    instance.enqueue(request.path, .ADDED);
+                } else if (current.size != version.size or !std.meta.eql(current.mtime, version.mtime.?)) {
+                    instance.enqueue(request.path, .UPDATED);
+                }
+            }
+        }
         if (self.verbose_logging) self.on_log.fire(.{ .type = .trace, .message = "[File Watcher (node.js)] Started watching" }) catch {};
     }
 

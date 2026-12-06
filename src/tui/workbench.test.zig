@@ -5054,14 +5054,18 @@ test "Workbench: standalone file watches follow tab and workspace changes" {
 }
 
 test "Workbench: AfterRestored watcher reloads a clean editor" {
-    try expectWatcherReload(true);
+    try expectWatcherReload(.workspace);
 }
 
 test "Workbench: standalone file watcher reloads a clean editor" {
-    try expectWatcherReload(false);
+    try expectWatcherReload(.standalone);
 }
 
-fn expectWatcherReload(in_workspace: bool) !void {
+test "Workbench: standalone file changes before native watch registration" {
+    try expectWatcherReload(.standalone_before_ready);
+}
+
+fn expectWatcherReload(scenario: enum { workspace, standalone, standalone_before_ready }) !void {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -5078,16 +5082,19 @@ fn expectWatcherReload(in_workspace: bool) !void {
     defer workbench_window.deinit();
     const tab = workbench.activeTab().?;
 
-    if (in_workspace) try workbench.setWorkspaceFolders(&.{root});
+    if (scenario == .workspace) try workbench.setWorkspaceFolders(&.{root});
     try workbench.lifecycle.setPhase(.Restored);
     const disk = &workbench.disk_resource_provider;
-
-    const ready_deadline = time_compat.milliTimestamp(std.testing.io) + 3000;
-    while (time_compat.milliTimestamp(std.testing.io) < ready_deadline and !disk.isWatchReady()) {
-        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        io.sleep(.fromMilliseconds(10), .awake) catch {};
+    if (scenario == .standalone_before_ready) {
+        try std.testing.expect(!disk.isWatchReady());
+    } else {
+        const ready_deadline = time_compat.milliTimestamp(io) + 3000;
+        while (time_compat.milliTimestamp(io) < ready_deadline and !disk.isWatchReady()) {
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            io.sleep(.fromMilliseconds(10), .awake) catch {};
+        }
+        try std.testing.expect(disk.isWatchReady());
     }
-    try std.testing.expect(disk.isWatchReady());
 
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "after" });
 

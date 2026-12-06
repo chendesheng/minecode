@@ -307,6 +307,7 @@ pub const DiskFileSystemProvider = struct {
         const owned = try watcher.copyRequests(self.allocator, &.{.{
             .path = resource,
             .recursive = options.recursive,
+            .initial_version = options.initial_version,
             .excludes = options.excludes,
             .includes = options.includes,
             .filter = options.filter,

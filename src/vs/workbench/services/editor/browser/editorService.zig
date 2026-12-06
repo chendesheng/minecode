@@ -82,7 +82,7 @@ pub const EditorService = struct {
         var scratch = std.heap.ArenaAllocator.init(a);
         defer scratch.deinit();
         const arena = scratch.allocator();
-        var visible: std.StringArrayHashMapUnmanaged(std.Uri) = .empty;
+        var visible: std.StringArrayHashMapUnmanaged(VisibleResource) = .empty;
         var panes = self.visibleEditorPanes();
         while (panes.next()) |tab| {
             const input = tab.editorInput();
@@ -93,10 +93,11 @@ pub const EditorService = struct {
             else
                 .{ input, null };
             for (sides) |side| {
-                const uri = (try self.canonicalResource(arena, side orelse continue, tab.imagePath())) orelse continue;
+                const resource = (try self.canonicalResource(arena, side orelse continue, tab.imagePath())) orelse continue;
+                const uri = resource.uri;
                 if (!state.files.hasProvider(uri)) continue;
                 if (std.mem.eql(u8, uri.scheme, "file") and state.workspace.isInsideWorkspace(try resource_uri.fsPath(uri, arena))) continue;
-                try visible.put(arena, try resource_uri.encodedResource(arena, uri), uri);
+                try visible.put(arena, try resource_uri.encodedResource(arena, uri), resource);
             }
         }
         var i = state.active.count();
@@ -108,30 +109,36 @@ pub const EditorService = struct {
             removed.value.dispose();
             a.free(removed.key);
         }
-        for (visible.keys(), visible.values()) |key, uri| {
+        for (visible.keys(), visible.values()) |key, resource| {
             if (state.active.contains(key)) continue;
             try state.active.ensureUnusedCapacity(a, 1);
             const owned = try a.dupe(u8, key);
             errdefer a.free(owned);
-            state.active.putAssumeCapacity(owned, try state.files.watch(uri, .{}));
+            state.active.putAssumeCapacity(owned, try state.files.watch(resource.uri, .{ .initial_version = resource.version }));
         }
     }
 
-    fn canonicalResource(self: *EditorService, arena: Allocator, input: *EditorInput, image_path: ?[]const u8) !?std.Uri {
+    const VisibleResource = struct {
+        uri: std.Uri,
+        version: ?file_types.FileVersion = null,
+    };
+
+    fn canonicalResource(self: *EditorService, arena: Allocator, input: *EditorInput, image_path: ?[]const u8) !?VisibleResource {
         if (std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) {
             const file: *FileEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
-            return file.document.model.uri();
+            return .{ .uri = file.document.model.uri(), .version = file.document.disk_version };
         }
         if (std.mem.eql(u8, input.type_id, text_diff_editor_mod.TextResourceEditorInput.ID)) {
             const resource: *text_diff_editor_mod.TextResourceEditorInput = @ptrCast(@alignCast(input.impl orelse return null));
-            return resource.resolve().model.uri();
+            const document = resource.resolve();
+            return .{ .uri = document.model.uri(), .version = document.disk_version };
         }
         const path = input.resource orelse return null;
-        if (std.fs.path.isAbsolute(path)) return .{ .scheme = "file", .path = .{ .raw = path } };
+        if (std.fs.path.isAbsolute(path)) return .{ .uri = .{ .scheme = "file", .path = .{ .raw = path } } };
         if (image_path) |image| {
-            return .{ .scheme = "file", .path = .{ .raw = try text_files.absolutePath(arena, self.opening.?.io, image) } };
+            return .{ .uri = .{ .scheme = "file", .path = .{ .raw = try text_files.absolutePath(arena, self.opening.?.io, image) } } };
         }
-        return std.Uri.parse(path) catch null;
+        return .{ .uri = std.Uri.parse(path) catch return null };
     }
 
     /// Upstream saveAll saves the modified editors of all groups, once per

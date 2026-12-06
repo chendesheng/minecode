@@ -445,7 +445,10 @@ Recursive subscription takes constant time. The stream compares file birth
 times with the watch start time to classify ambiguous modifications. It passes
 up to eight literal exclusions to CoreServices and applies the full exclude
 list in the worker. Single-file native watches use kqueue on the parent and
-target. Builds targeting macOS from a host without the SDK also use kqueue
+target. After subscribing to a visible file outside the workspace, the worker
+compares its size and modification time with the version the editor loaded.
+A change during registration goes through the normal file-change event.
+Builds targeting macOS from a host without the SDK also use kqueue
 for recursive watching and preserve the native spelling of Unicode paths.
 
 Linux shares inotify descriptors across overlapping watches and releases them

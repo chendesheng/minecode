@@ -490,6 +490,8 @@ pub const FileWatch = struct {
 };
 
 pub const IWatchOptions = struct {
+    /// Version already shown by a visible editor when requesting a file watch.
+    initial_version: ?FileVersion = null,
     includes: []const @import("watcher.zig").PatternSource = &.{},
     correlation_id: ?u32 = null,
     recursive: bool = false,
