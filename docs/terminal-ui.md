@@ -2037,7 +2037,7 @@ Library constraints:
   `configurationRegistry.zig` ports. It reads defaults, the VS Code profile's
   `User/settings.json`, the TUI profile's `<user-data-dir>/User/settings.json`,
   the workspace file's `settings` object and each folder's
-  `.vscode/settings.json`, with folder > workspace > terminal user > VS Code
+  `.minecode/settings.json`, with folder > workspace > terminal user > VS Code
   user > defaults precedence. `src/tui/vscodeProfile.zig` discovers the layers:
   the stable VS Code `Code/User` path has no override, and the TUI user data
   dir follows upstream `userDataPath.ts` (`MINECODE_PORTABLE`, `VSCODE_APPDATA`,

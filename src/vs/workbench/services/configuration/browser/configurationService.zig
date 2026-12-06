@@ -4,7 +4,7 @@
 // The terminal workbench has no profile, remote, policy, application or
 // extension-host services, so this port resolves the scopes it can read:
 // registered defaults, one user settings file, the workspace file's `settings`
-// block, and each workspace folder's `.vscode/settings.json`. Folder settings
+// block, and each workspace folder's `.minecode/settings.json`. Folder settings
 // override workspace settings, which override user settings, which override
 // defaults. `getValue`/`inspect` expose the same precedence through
 // `ConfigurationModel`.
@@ -22,6 +22,7 @@
 // `reload`.
 
 const std = @import("std");
+const workspace_config = @import("../common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -393,7 +394,7 @@ pub const ConfigurationService = struct {
             allocator.free(folders);
         }
         for (workspace_folders, 0..) |folder, index| {
-            const path = try std.fs.path.join(allocator, &.{ folder.resource, ".vscode", "settings.json" });
+            const path = try workspace_config.folderSettingsPath(allocator, folder.resource);
             defer allocator.free(path);
             folders[index] = .{
                 .text = try readSettingsFileOpt(allocator, io, path),
@@ -411,8 +412,6 @@ pub const ConfigurationService = struct {
         errdefer new_defaults.deinit();
         var new_user = try self.userModelFromSources(sources);
         errdefer new_user.deinit();
-        var new_workspace = try self.workspaceModelFromText(sources.workspace);
-        errdefer new_workspace.deinit();
 
         var new_folders = std.StringHashMap(*ConfigurationModel).init(self.allocator);
         errdefer deinitFolderModels(self.allocator, &new_folders);
@@ -428,6 +427,18 @@ pub const ConfigurationService = struct {
             errdefer model.deinit();
             try new_folders.put(folder.resource, model);
         }
+
+        // Upstream getWorkspaceConfigurationModel uses the folder model as the
+        // workspace model when the window opens a single folder directly.
+        const workspace_folder_model = if (self.workspace.getWorkspace().configuration == null and workspace_folders.len == 1)
+            new_folders.get(workspace_folders[0].resource)
+        else
+            null;
+        var new_workspace = if (workspace_folder_model) |model|
+            try mergeModels(self.allocator, &.{model})
+        else
+            try self.workspaceModelFromText(sources.workspace);
+        errdefer new_workspace.deinit();
 
         var new_user_consolidated = try mergeModels(self.allocator, &.{ &new_defaults, &new_user });
         errdefer new_user_consolidated.deinit();
@@ -743,7 +754,7 @@ pub const ConfigurationService = struct {
                 if (!allow_workspace) return error.UnsupportedConfigurationTarget;
                 const resource = overrides.resource orelse return error.NoWorkspaceFolder;
                 const selected = self.workspace.getWorkspaceFolder(resource) orelse return error.NoWorkspaceFolder;
-                const path = try std.fs.path.join(self.allocator, &.{ selected.resource, ".vscode", "settings.json" });
+                const path = try workspace_config.folderSettingsPath(self.allocator, selected.resource);
                 defer self.allocator.free(path);
                 try self.writeSettings(path, false, key, value, identifier);
             },
@@ -754,7 +765,7 @@ pub const ConfigurationService = struct {
                 } else {
                     const folders = self.workspace.getWorkspace().folders.items;
                     if (folders.len != 1) return error.NoWorkspaceFolder;
-                    const path = try std.fs.path.join(self.allocator, &.{ folders[0].resource, ".vscode", "settings.json" });
+                    const path = try workspace_config.folderSettingsPath(self.allocator, folders[0].resource);
                     defer self.allocator.free(path);
                     try self.writeSettings(path, false, key, value, identifier);
                 }
@@ -821,7 +832,7 @@ pub const ConfigurationService = struct {
         }
         for (self.workspace.getWorkspace().folders.items) |folder| {
             if (added_folder) |resource| if (!std.mem.eql(u8, folder.resource, resource)) continue;
-            const path = try std.fs.path.join(self.allocator, &.{ folder.resource, ".vscode", "settings.json" });
+            const path = try workspace_config.folderSettingsPath(self.allocator, folder.resource);
             defer self.allocator.free(path);
             changed = self.editConfigurationSource(path, false, editor) or changed;
         }
@@ -870,7 +881,7 @@ pub const ConfigurationService = struct {
             try paths.append(allocator, try allocator.dupe(u8, path));
         }
         for (self.workspace.getWorkspace().folders.items) |folder| {
-            const path = try std.fs.path.join(allocator, &.{ folder.resource, ".vscode", "settings.json" });
+            const path = try workspace_config.folderSettingsPath(allocator, folder.resource);
             try paths.append(allocator, path);
         }
         return try paths.toOwnedSlice(allocator);
@@ -986,7 +997,7 @@ pub const ConfigurationService = struct {
     }
 
     fn readFolderModel(self: *ConfigurationService, folder: []const u8) !ConfigurationModel {
-        const path = try std.fs.path.join(self.allocator, &.{ folder, ".vscode", "settings.json" });
+        const path = try workspace_config.folderSettingsPath(self.allocator, folder);
         defer self.allocator.free(path);
         const text = (try self.readSettingsFile(path)) orelse
             return ConfigurationModel.initEmpty(self.allocator);
@@ -1354,15 +1365,15 @@ test "SettingsWatcher: reloads when a settings file changes" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".vscode");
+    try tmp.dir.createDirPath(io, ".minecode");
 
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root_len = try tmp.dir.realPath(io, &path_buffer);
     const root = path_buffer[0..root_len];
-    const settings_path = try std.fs.path.join(allocator, &.{ root, ".vscode", "settings.json" });
+    const settings_path = try std.fs.path.join(allocator, &.{ root, ".minecode", "settings.json" });
     defer allocator.free(settings_path);
 
-    var file = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    var file = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try file.writeStreamingAll(io, "{\"editor.tabSize\": 2}");
     file.close(io);
 
@@ -1392,7 +1403,7 @@ test "SettingsWatcher: reloads when a settings file changes" {
         try io.sleep(.fromMilliseconds(5), .awake);
     }
     try std.testing.expect(disk.isWatchReady());
-    var file_write = try tmp.dir.createFile(io, ".vscode/settings.json", .{ .truncate = true });
+    var file_write = try tmp.dir.createFile(io, ".minecode/settings.json", .{ .truncate = true });
     try file_write.writeStreamingAll(io, "{\"editor.tabSize\": 6}");
     file_write.close(io);
 

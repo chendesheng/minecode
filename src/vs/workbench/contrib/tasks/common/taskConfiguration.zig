@@ -5,6 +5,7 @@
 // the problem collector; dependency/interactive variable resolution, legacy
 // configurations and declarative custom matchers remain gaps.
 const std = @import("std");
+const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const tasks = @import("tasks.zig");
 const jsonc = @import("../../../../platform/configuration/common/configurationModels.zig");
 const uri = @import("../../../../base/common/stdUri.zig");
@@ -21,7 +22,7 @@ pub fn load(a: Allocator, io: std.Io, context: *WorkspaceContext) ![]const Value
     for (workspace.folders.items, folders) |folder, *target| target.* = .{ .path = try a.dupe(u8, folder.resource), .name = try a.dupe(u8, folder.name) };
     var result: std.ArrayList(Value) = .empty;
     for (folders) |folder| {
-        const path = try std.fs.path.join(a, &.{ folder.path, ".vscode", "tasks.json" });
+        const path = try workspace_config.folderConfigPath(a, folder.path, "tasks.json");
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .unlimited) catch |err| switch (err) {
             error.FileNotFound => continue,
             else => return err,

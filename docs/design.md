@@ -1281,7 +1281,7 @@ in [terminal-ui.md](terminal-ui.md).
 - The configuration service (`src/vs/workbench/services/configuration/browser/configurationService.zig`)
   resolves defaults, the VS Code profile's user settings, the terminal's own
   user settings, the workspace file's `settings` block and each folder's
-  `.vscode/settings.json`, in that precedence order. It uses the ported
+  `.minecode/settings.json`, in that precedence order. It uses the ported
   `ConfigurationModel`/`ConfigurationRegistry` and accepts JSONC comments and
   trailing commas. The profile layer is the VS Code stable `User` directory
   (`~/Library/Application Support/Code/User` on macOS, `~/.config/Code/User` on
@@ -1293,7 +1293,7 @@ in [terminal-ui.md](terminal-ui.md).
   application-data directory (`~/Library/Application Support/minecode`,
   `$XDG_CONFIG_HOME/minecode`, `%APPDATA%\minecode`).
   `src/tui/vscodeProfile.zig` owns the discovery. The TUI watches every user
-  layer, the workspace file, each folder's `.vscode/settings.json` and the
+  layer, the workspace file, each folder's `.minecode/settings.json` and the
   keybinding files, and reloads automatically. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
   missing.
@@ -1503,7 +1503,7 @@ in [terminal-ui.md](terminal-ui.md).
   and drag-and-drop for tree views are not ported.
   `workbench.activityBar.location` (`default`/`top`/`bottom`/`hidden`),
   `workbench.activityBar.autoHide` and `workbench.activityBar.compact` are read
-  from settings (workspace `.vscode/settings.json` or the user setting files).
+  from settings (workspace `.minecode/settings.json` or the user setting files).
   For `top`/`bottom` the rail is hidden and the activity items move into the
   side bar as a one-row icon composite bar in the header/footer. Closing the
   side bar (`Ctrl-B`) keeps the rail visible and clickable, so an activity

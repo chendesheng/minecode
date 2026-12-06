@@ -5,6 +5,7 @@
 // browsing as well as searching in the terminal. Structured values use terminal
 // list/object editors and default settings use a read-only JSONC pane.
 const std = @import("std");
+const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const domViewSurface = @import("../../../../base/browser/ui/domViewSurface.zig");
@@ -1156,12 +1157,12 @@ pub const SettingsEditor2 = struct {
                 if (self.input.workspace) |workspace| {
                     if (workspace.getWorkspace().configuration) |settings_file| break :blk settings_file;
                     if (workspace.getWorkspace().folders.items.len > 0) {
-                        break :blk try std.fs.path.join(arena, &.{ workspace.getWorkspace().folders.items[0].resource, ".vscode", "settings.json" });
+                        break :blk try workspace_config.folderSettingsPath(arena, workspace.getWorkspace().folders.items[0].resource);
                     }
                 }
                 break :blk self.input.settingsPath();
             },
-            .folder => |folder| try std.fs.path.join(arena, &.{ folder, ".vscode", "settings.json" }),
+            .folder => |folder| try workspace_config.folderSettingsPath(arena, folder),
         } orelse {
             self.status_message = "No settings file is available for this target.";
             return;

@@ -529,8 +529,8 @@ Work:
 3. Resolve a target to the same paths the read path uses:
    - user → highest-precedence user settings file,
    - workspace → the `.code-workspace` `settings` key or the single-folder
-     `.vscode/settings.json`,
-   - folder → the selected folder's `.vscode/settings.json`.
+     `.minecode/settings.json`,
+   - folder → the selected folder's `.minecode/settings.json`.
    Reuse `settingsFilePaths()` and the workspace configuration path.
 4. Preserve the existing write queue semantics (started writes finish during
    shutdown; `cancelUpdates` still covers pending work). Dirty open models are

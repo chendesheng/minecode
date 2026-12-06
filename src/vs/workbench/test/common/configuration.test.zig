@@ -67,12 +67,12 @@ test "configuration migration: startup, late registration and added folder event
     defer a.free(folder_one);
     const folder_two = try std.fs.path.join(a, &.{ root, "two" });
     defer a.free(folder_two);
-    try tmp.dir.createDirPath(io, "one/.vscode");
-    try tmp.dir.createDirPath(io, "two/.vscode");
+    try tmp.dir.createDirPath(io, "one/.minecode");
+    try tmp.dir.createDirPath(io, "two/.minecode");
     try tmp.dir.writeFile(io, .{ .sub_path = "user.json", .data = "{\n // keep\n \"diffEditor.experimental.collapseUnchangedRegions\": true, \"late.old\": 42,\n}" });
     try tmp.dir.writeFile(io, .{ .sub_path = "work.code-workspace", .data = "{\"settings\":{\"diffEditor.experimental.collapseUnchangedRegions\": false}}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "one/.vscode/settings.json", .data = "{\"diffEditor.experimental.collapseUnchangedRegions\": true}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "two/.vscode/settings.json", .data = "{\"[zig]\":{\"diffEditor.experimental.collapseUnchangedRegions\": false}}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "one/.minecode/settings.json", .data = "{\"diffEditor.experimental.collapseUnchangedRegions\": true}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "two/.minecode/settings.json", .data = "{\"[zig]\":{\"diffEditor.experimental.collapseUnchangedRegions\": false}}" });
     const workspace = try Workspace.initWithFolders(a, "test", &.{folder_one});
     defer workspace.deinit();
     try workspace.setConfiguration(workspace_file);
@@ -95,7 +95,7 @@ test "configuration migration: startup, late registration and added folder event
     try std.testing.expectEqual(@as(i64, 42), config.getValue("late.new", .{}).?.integer);
     try workspace.addFolder(folder_two);
     try std.testing.expectEqual(false, config.getValue(current, .{ .resource = folder_two, .override_identifier = "zig" }).?.bool);
-    const second = try tmp.dir.readFileAlloc(io, "two/.vscode/settings.json", a, .limited(4096));
+    const second = try tmp.dir.readFileAlloc(io, "two/.minecode/settings.json", a, .limited(4096));
     defer a.free(second);
     try std.testing.expect(std.mem.indexOf(u8, second, legacy) == null);
 }

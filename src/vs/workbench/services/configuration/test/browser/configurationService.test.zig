@@ -55,8 +55,8 @@ test "ConfigurationService: workspace settings override user settings" {
         "user-settings.json",
         "{\"editor.tabSize\": 2, \"explorer.excludeGitIgnore\": false}",
     );
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"editor.tabSize\": 4}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 4}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -72,9 +72,8 @@ test "ConfigurationService: workspace settings override user settings" {
     });
     defer service.deinit();
 
-    // Without a resource, folder settings do not apply; only user and
-    // workspace scopes are visible. Explorer reads values with a resource.
-    try std.testing.expectEqual(@as(i64, 2), service.getValue("editor.tabSize", .{}).?.integer);
+    // A single folder supplies the Workspace target even without a resource.
+    try std.testing.expectEqual(@as(i64, 4), service.getValue("editor.tabSize", .{}).?.integer);
     try std.testing.expect(!service.getBool("explorer.excludeGitIgnore", true));
 
     const file_path = try std.fmt.allocPrint(allocator, "{s}/main.zig", .{root});
@@ -82,17 +81,17 @@ test "ConfigurationService: workspace settings override user settings" {
     var binding = service_mod.ConfigurationServiceBinding.init(allocator);
     defer binding.deinit();
     try binding.bind(service);
-    try std.testing.expectEqual(@as(i64, 2), binding.interface().getValue("editor.tabSize").?.integer);
+    try std.testing.expectEqual(@as(i64, 4), binding.interface().getValue("editor.tabSize").?.integer);
     try std.testing.expectEqual(@as(i64, 4), binding.interface().getValueWithOverrides("editor.tabSize", .{ .resource = file_path }).?.integer);
     const inspected = service.inspect("editor.tabSize", .{ .resource = file_path });
     try std.testing.expectEqual(@as(i64, 2), inspected.user.?.integer);
-    try std.testing.expect(inspected.workspace == null);
+    try std.testing.expectEqual(@as(i64, 4), inspected.workspace.?.integer);
     try std.testing.expectEqual(@as(i64, 4), inspected.workspace_folder.?.integer);
     try std.testing.expectEqual(@as(i64, 4), inspected.value.?.integer);
 
     const keys = service.keys();
     try std.testing.expectEqual(@as(usize, 2), keys.user.len);
-    try std.testing.expectEqual(@as(usize, 0), keys.workspace.len);
+    try std.testing.expectEqual(@as(usize, 1), keys.workspace.len);
 }
 
 test "ConfigurationService: later user layers override earlier ones" {
@@ -140,6 +139,41 @@ test "ConfigurationService: later user layers override earlier ones" {
     try std.testing.expectEqual(@as(i64, 3), inspected.user.?.integer);
 }
 
+test "ConfigurationService: single-folder settings use only the Minecode directory" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const vscode = "{\"editor.tabSize\": 17}";
+    try tmp.dir.createDirPath(io, ".vscode");
+    try writeFile(&tmp, io, ".vscode/settings.json", vscode);
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = try absoluteRoot(&tmp, io, &buffer);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    const service = try ConfigurationService.init(allocator, io, context, .{});
+    defer service.deinit();
+    const resource = try std.fs.path.join(allocator, &.{ root, "example.txt" });
+    defer allocator.free(resource);
+    const overrides = service_mod.Overrides{ .resource = resource };
+    try std.testing.expect(service.inspect("editor.tabSize", overrides).workspace_folder == null);
+    const watched = try service.settingsFilePaths(allocator);
+    defer service.freeSettingsFilePaths(allocator, watched);
+    const expected = try std.fs.path.join(allocator, &.{ root, ".minecode", "settings.json" });
+    defer allocator.free(expected);
+    try std.testing.expectEqual(@as(usize, 1), watched.len);
+    try std.testing.expectEqualStrings(expected, watched[0]);
+
+    try service.updateResourceValue("editor.tabSize", .{ .integer = 7 }, overrides, .WORKSPACE);
+    try std.testing.expectEqual(@as(i64, 7), service.inspect("editor.tabSize", overrides).workspace_folder.?.integer);
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 9}");
+    try service.reload();
+    try std.testing.expectEqual(@as(i64, 9), service.getValue("editor.tabSize", overrides).?.integer);
+    const original = try tmp.dir.readFileAlloc(io, ".vscode/settings.json", allocator, .limited(1024));
+    defer allocator.free(original);
+    try std.testing.expectEqualStrings(vscode, original);
+}
+
 test "ConfigurationService: workspace file settings and folder override" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -154,8 +188,8 @@ test "ConfigurationService: workspace file settings and folder override" {
         \\  }
         \\}
     );
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"editor.tabSize\": 5}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 5}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -196,8 +230,8 @@ test "ConfigurationService: reload emits a change event" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"editor.tabSize\": 2}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 2}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -216,7 +250,7 @@ test "ConfigurationService: reload emits a change event" {
         }
     }.changed);
 
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"editor.tabSize\": 6}");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 6}");
     try service.reload();
 
     try std.testing.expectEqual(@as(usize, 1), changes);
@@ -231,8 +265,8 @@ test "ConfigurationService: reload reports added removed updated and override ke
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{"files.associations":{"*.foo":"zig"}, "editor.tabSize":2, "editor.insertSpaces":true, "[zig]":{"editor.tabSize":4}}
     );
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -260,7 +294,7 @@ test "ConfigurationService: reload reports added removed updated and override ke
     try service.onDidChangeConfiguration(&listener, Listener.changed);
     try service.reload();
     try std.testing.expectEqual(@as(usize, 0), listener.count);
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{"editor.tabSize":6, "editor.insertSpaces":true, "files.eol":"lf", "[zig]":{"editor.tabSize":4,"editor.wordWrap":"on"}}
     );
     try service.reload();
@@ -275,8 +309,8 @@ test "ConfigurationService: settings files accept comments and trailing commas" 
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json",
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json",
         \\{
         \\  // editor settings
         \\  "editor.tabSize": 8,
@@ -305,8 +339,8 @@ test "ConfigurationService: language overrides from workspace settings" {
     defer tmp.cleanup();
 
     try writeFile(&tmp, io, "user-settings.json", "{\"editor.tabSize\": 2}");
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"[typescript]\": {\"editor.tabSize\": 4}}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"[typescript]\": {\"editor.tabSize\": 4}}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -343,8 +377,8 @@ test "ConfigurationService: untrusted workspaces ignore restricted workspace val
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"restricted.setting\": 8}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"restricted.setting\": 8}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -373,8 +407,8 @@ test "ConfigurationService: application and machine settings ignore workspace va
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try writeFile(&tmp, io, "user-settings.json", "{\"application.setting\": 2, \"machine.setting\": 2}");
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"application.setting\": 8, \"machine.setting\": 8}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"application.setting\": 8, \"machine.setting\": 8}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);
@@ -422,8 +456,8 @@ test "ConfigurationService: untrusted workspaces ignore unregistered workspace v
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try writeFile(&tmp, io, "user-settings.json", "{\"unregistered.setting\": \"userValue\"}");
-    try tmp.dir.createDirPath(io, ".vscode");
-    try writeFile(&tmp, io, ".vscode/settings.json", "{\"unregistered.setting\": \"workspaceValue\"}");
+    try tmp.dir.createDirPath(io, ".minecode");
+    try writeFile(&tmp, io, ".minecode/settings.json", "{\"unregistered.setting\": \"workspaceValue\"}");
 
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const root = try absoluteRoot(&tmp, io, &buffer);

@@ -4,6 +4,29 @@ const configuration = @import("../../common/taskConfiguration.zig");
 const task = @import("../../common/tasks.zig");
 const terminal = @import("../../browser/terminalTaskSystem.zig");
 
+test "TaskConfiguration: load tasks only from the Minecode directory" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const WorkspaceContext = @import("../../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
+    const workspace = try WorkspaceContext.initWithFolders(a, "test", &.{root});
+    defer workspace.deinit();
+    const contents = "{\"version\":\"2.0.0\",\"tasks\":[{\"label\":\"Build\",\"command\":\"zig build\"}]}";
+    try tmp.dir.createDirPath(io, ".vscode");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".vscode/tasks.json", .data = contents });
+    try std.testing.expectEqual(@as(usize, 0), (try configuration.load(a, io, workspace)).len);
+
+    try tmp.dir.createDirPath(io, ".minecode");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".minecode/tasks.json", .data = contents });
+    const loaded = try configuration.load(a, io, workspace);
+    try std.testing.expectEqual(@as(usize, 1), loaded.len);
+    try std.testing.expectEqualStrings("Build", task.string(loaded[0], "name").?);
+}
+
 test "TaskConfiguration: generated .NET process task resolves its folder and exact argv" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

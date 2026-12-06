@@ -87,6 +87,9 @@ commands, views and terminal profiles in the running window. See
 and extension setup, and [the command audit](docs/missing-commands.md) for
 implemented and remaining user-facing commands.
 
+Minecode reads folder settings, tasks, and extension recommendations from
+`.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
+
 Open this repository as a folder to highlight its `.e2e` test scripts. The
 TextMate grammar lives in `.minecode/extensions/minecode-e2e/`.
 

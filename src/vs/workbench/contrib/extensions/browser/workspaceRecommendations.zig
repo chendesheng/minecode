@@ -3,6 +3,7 @@
 // Reads explicit recommendations from workspace-folder extensions.json and
 // workspace configuration files. Other recommendation providers are separate.
 const std = @import("std");
+const workspace_config = @import("../../../services/configuration/common/configuration.zig");
 const Workspace = @import("../../../../platform/workspace/common/workspace.zig").Workspace;
 const config = @import("../../../../platform/configuration/common/configurationModels.zig");
 
@@ -18,7 +19,7 @@ pub fn read(allocator: std.mem.Allocator, io: std.Io, workspace: *const Workspac
         ids.deinit(allocator);
     }
     for (workspace.folders.items) |folder| {
-        const path = try std.fs.path.join(allocator, &.{ folder.resource, ".vscode", "extensions.json" });
+        const path = try workspace_config.folderConfigPath(allocator, folder.resource, "extensions.json");
         defer allocator.free(path);
         try addFile(allocator, io, path, false, &ids, &ignored);
     }

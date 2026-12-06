@@ -1569,8 +1569,8 @@ test "explorer tree sidebar: sort order comes from settings" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(io, "{\"explorer.sortOrder\": \"type\"}");
     settings.close(io);
     var zig_file = try tmp.dir.createFile(io, "a.zig", .{});
@@ -1592,7 +1592,7 @@ test "explorer tree sidebar: sort order comes from settings" {
     pumpSidebar(sidebar, io);
 
     try std.testing.expectEqual(explorer.SortOrder.Type, sidebar.sort_order);
-    try std.testing.expectEqualStrings(".vscode", sidebar.renderedItem(0).?.name);
+    try std.testing.expectEqualStrings(".minecode", sidebar.renderedItem(0).?.name);
     try std.testing.expectEqualStrings("z.txt", sidebar.renderedItem(1).?.name);
     try std.testing.expectEqualStrings("a.zig", sidebar.renderedItem(2).?.name);
 }
@@ -1691,8 +1691,8 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(io, "{\"explorer.compactFolders\": false}");
     settings.close(io);
     try tmp.dir.createDirPath(io, "a/b/c");
@@ -1712,7 +1712,7 @@ test "explorer tree sidebar: compactFolders false keeps folders separate" {
     pumpSidebar(sidebar, io);
 
     try std.testing.expect(!sidebar.compression_enabled);
-    // `.vscode` (which holds the setting) and `a` are the top-level rows.
+    // `.minecode` (which holds the setting) and `a` are the top-level rows.
     try std.testing.expectEqual(@as(usize, 2), sidebar.count());
 
     var grid = try ui.CellGrid.init(allocator, 24, 8);

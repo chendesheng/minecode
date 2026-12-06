@@ -2936,8 +2936,8 @@ test "Workbench: explorer.autoReveal false disables selection" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(io, "{\"explorer.autoReveal\": false}");
     settings.close(io);
     var file = try tmp.dir.createFile(io, "no_reveal.txt", .{});
@@ -5187,8 +5187,8 @@ test "Workbench: workspace watcher honors watcherExclude and watcherInclude" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.createDirPath(io, ".vscode");
-    var settings = try tmp.dir.createFile(io, ".vscode/settings.json", .{});
+    try tmp.dir.createDirPath(io, ".minecode");
+    var settings = try tmp.dir.createFile(io, ".minecode/settings.json", .{});
     try settings.writeStreamingAll(
         io,
         "{\"files.watcherExclude\": {\"ignored/**\": true}, \"files.watcherInclude\": [\"included\"]}",
