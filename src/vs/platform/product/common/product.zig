@@ -21,5 +21,5 @@ const build_options = @import("build_options");
 
 pub const name_long = "Minecode";
 pub const application_name = "minecode";
-pub const version = if (@hasDecl(build_options, "version")) build_options.version else "0.4.0";
+pub const version = if (@hasDecl(build_options, "version")) build_options.version else "0.5.0";
 pub const commit = if (@hasDecl(build_options, "commit")) build_options.commit else "Unknown commit";
