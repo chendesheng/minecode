@@ -214,6 +214,12 @@ test "TextFileEditorModel reopening a missing file loads empty and creates it on
 
     var buffer: [64]u8 = undefined;
     try testing.expectEqualStrings("hi", try tmp.dir.readFile(io, "new.txt", &buffer));
+    const saved = editor.document.disk_version.?;
+    const stat = try tmp.dir.statFile(io, "new.txt", .{});
+    try testing.expectEqual(stat.mtime, saved.mtime.?);
+    try editor.insertText("!");
+    try editor.save();
+    try testing.expectEqualStrings("hi!", try tmp.dir.readFile(io, "new.txt", &buffer));
 }
 
 test "TextFileEditorModel runs save participants before the snapshot" {

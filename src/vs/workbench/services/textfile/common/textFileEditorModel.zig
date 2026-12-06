@@ -165,7 +165,13 @@ pub const TextFileEditorModel = struct {
         var atomic = try cwd.createFileAtomic(io, path, .{ .replace = true });
         defer atomic.deinit(io);
         try atomic.file.writeStreamingAll(io, encoded);
-        const written = FileVersion.fromContents(try atomic.file.stat(io), encoded);
+        // Windows finalizes the modification time on close and the write-only
+        // handle cannot query file attributes. A replace-capable Atomic uses a
+        // named temporary file, so stat that snapshot before publishing it.
+        atomic.file.close(io);
+        atomic.file_open = false;
+        const temporary_name = std.fmt.hex(atomic.file_basename_hex);
+        const written = FileVersion.fromContents(try atomic.dir.statFile(io, &temporary_name, .{}), encoded);
 
         // Validate against the resolved version just before publishing. A save
         // can precede delivery of the native change event.
