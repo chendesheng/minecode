@@ -3443,8 +3443,18 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         const gallery_scanner = @import("../../../platform/extensionManagement/common/extensionsScannerService.zig");
         const declarative_registry = @import("../../services/extensions/common/extensionsRegistry.zig");
 
+        // The native loop immediately dispatches another turn when work is
+        // ready. Sleeping after every callback can starve nested RPC replies.
+        fn dispatchTestWindow(wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            _ = try wb.window_events.dispatchChecked(time_compat.milliTimestamp(io));
+            const delay = wb.window_events.nextTimeout(time_compat.milliTimestamp(io), 5);
+            if (delay > 0) time_compat.sleepMillis(io, delay);
+        }
+
         const ExtensionCommandProbe = struct {
             allocator: Allocator,
+            command_id: []const u8 = "",
             done: bool = false,
             failed: bool = false,
             result: std.json.Value = .null,
@@ -3465,14 +3475,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             }
 
-            fn start(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8) !u32 {
-                const io = std.testing.io;
-                const deadline = time_compat.milliTimestamp(io) + 60_000;
-                while (!host.commands_actor.?.registrations.contains(command) and time_compat.milliTimestamp(io) < deadline) {
-                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                    time_compat.sleepMillis(io, 10);
+            fn waitForRegistration(host: *Extensions, wb: *terminal_window_type, command: []const u8) !void {
+                const deadline = time_compat.milliTimestamp(std.testing.io) + manager.startup_timeout_ms;
+                while (!host.commands_actor.?.registrations.contains(command)) {
+                    if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.CommandRegistrationTimeout;
+                    try dispatchTestWindow(wb);
                 }
-                try std.testing.expect(host.commands_actor.?.registrations.contains(command));
+            }
+
+            fn start(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8) !u32 {
+                try waitForRegistration(host, wb, command);
+                self.command_id = command;
                 self.done = false;
                 self.failed = false;
                 self.result = .null;
@@ -3482,11 +3495,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             fn wait(self: *@This(), wb: *terminal_window_type, timeout: i64) !void {
                 const io = std.testing.io;
                 const deadline = time_compat.milliTimestamp(io) + timeout;
-                while (!self.done and time_compat.milliTimestamp(io) < deadline) {
-                    _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                    time_compat.sleepMillis(io, 10);
+                while (!self.done) {
+                    if (time_compat.milliTimestamp(io) >= deadline) {
+                        std.debug.print("Timed out waiting for extension command {s} after {d}ms\n", .{ self.command_id, timeout });
+                        return error.ExtensionCommandTimeout;
+                    }
+                    try dispatchTestWindow(wb);
                 }
-                try std.testing.expect(self.done and !self.failed);
+                if (self.failed) return error.ExtensionCommandFailed;
             }
         };
 
@@ -6436,17 +6452,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const scratch = arena.allocator();
             const source_uri = try std_uri.encodedResource(scratch, source.model.uri());
             const target_uri = try std_uri.encodedResource(scratch, target.model.uri());
-            const deadline = time_compat.milliTimestamp(io) + 5000;
-            while (!host.commands_actor.?.registrations.contains("fixture.executeReferences") and time_compat.milliTimestamp(io) < deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                time_compat.sleepMillis(io, 10);
-            }
-            try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.executeReferences"));
-            var references: ExtensionCommandProbe = .{ .allocator = scratch };
+            try ExtensionCommandProbe.waitForRegistration(host, wb, "fixture.executeReferences");
+            var references: ExtensionCommandProbe = .{ .allocator = scratch, .command_id = "fixture.executeReferences" };
             const request = try host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{ .{ .json = .{ .string = "fixture.executeReferences" } }, .{ .json = .{ .string = source_uri } }, .{ .json = .{ .string = target_uri } } }, null, .{ .context = &references, .callback = ExtensionCommandProbe.ready });
             defer if (!references.done) host.host.rpc.cancel(request);
             try references.wait(wb, 5000);
-            try std.testing.expect(references.result == .array and references.result.array.items.len == 3);
+            if (references.result != .array) return error.InvalidReferencesResult;
+            try std.testing.expectEqual(@as(usize, 3), references.result.array.items.len);
             const external_reference = references.result.array.items[2].object;
             // The extension host serializes URI.toString() with a normalized
             // drive letter and encoded colon on Windows. Compare resource
@@ -7398,9 +7410,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const request = try Extensions.requestActorAsync(host, protocol.ExtHostContext.ExtHostCommands, "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, .{ .context = &receiver, .callback = ready });
                     const deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
                     while (receiver.reply == null and !receiver.failed and time_compat.milliTimestamp(std.testing.io) < deadline) {
-                        _ = host.pump();
-                        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                        time_compat.sleepMillis(std.testing.io, 5);
+                        try dispatchTestWindow(wb);
                     }
                     if (receiver.reply == null and !receiver.failed) request.dispose();
                     return receiver.reply orelse error.MockLspCommandFailed;
@@ -7483,8 +7493,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             const completion_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while ((deferred_result.completion_item == null or deferred_result.symbol_name == null or deferred_result.highlight_count == null) and time_compat.milliTimestamp(std.testing.io) < completion_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             const completion_item = deferred_result.completion_item orelse return error.MockCompletionMissing;
             try std.testing.expectEqualStrings("(value)", completion_item.label_detail.?);
@@ -7544,8 +7553,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const hints = editor.getInstantiatedContribution(ParameterHintsController).?;
             const hints_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (hints.model.hints() == null and time_compat.milliTimestamp(std.testing.io) < hints_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             try std.testing.expectEqualStrings("alpha(value: number)", (hints.model.hints() orelse return error.MockSignatureMissing).signatures[0].label);
             try workbench.commands.execute("closeParameterHints");
@@ -7553,8 +7561,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inlay = editor.getInstantiatedContribution(InlayController).?;
             const features_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while ((!model.hasCompleteSemanticTokens() or inlay.parts.len == 0 or folding.FoldingController.get(editor).?.state.?.regionStartingAt(1) == null) and time_compat.milliTimestamp(std.testing.io) < features_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             try std.testing.expect(model.hasCompleteSemanticTokens() and model.hasSomeSemanticTokens());
             try std.testing.expect(inlay.parts.len > 0 and folding.FoldingController.get(editor).?.state.?.regionStartingAt(1) != null);
@@ -7612,8 +7619,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try smart_selection.growSelection(editor, true);
             const selection_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (editor.getContribution(smart_selection.SmartSelectContribution).?.controller.pending != null and time_compat.milliTimestamp(std.testing.io) < selection_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             const selected = try editor.getModelSelections();
             defer allocator.free(selected);
@@ -7638,8 +7644,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const action_request = (try actions_mod.getCodeActions(allocator, &features.code_action_provider, model, Range.init(1, 1, 1, 6), .{ .type = .Invoke, .trigger_action = .QuickFix, .filter = .{ .include = action_kinds.CodeActionKind.QuickFix } }, .None, .{ .context = &action_probe, .complete = ActionProbe.ready })).?;
             const action_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (action_probe.result == null and action_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < action_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             if (action_probe.result == null and action_probe.failure == null) action_request.dispose();
             const action_set = action_probe.result orelse return error.MockCodeActionMissing;
@@ -7650,8 +7655,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const apply_request = try workbench.bulk_edit_api.apply(action.edit orelse return error.MockActionEditMissing, .{ .editor = editor }, .{ .context = &action_probe, .complete = ActionProbe.appliedEdit });
             const apply_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (action_probe.applied == null and action_probe.failure == null and time_compat.milliTimestamp(std.testing.io) < apply_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             if (action_probe.applied == null and action_probe.failure == null) if (apply_request) |request| request.dispose();
             try std.testing.expect(action_probe.applied orelse false);
@@ -7663,8 +7667,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.formatDocument();
             const format_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (!(try lineStartsWith(model, 2, "    beta")) and time_compat.milliTimestamp(std.testing.io) < format_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             try expectLine(model, 2, "    beta");
             try editor.undo();
@@ -7675,16 +7678,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const rename = editor.getInstantiatedContribution(RenameController).?;
             const rename_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (!rename.widget.visible and time_compat.milliTimestamp(std.testing.io) < rename_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             try std.testing.expectEqualStrings("alpha", rename.widget.input.getValue());
             try rename.widget.input.setValue("renamed");
             try workbench.commands.execute("acceptRenameInput");
             const rename_edits_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (rename.state != .idle and time_compat.milliTimestamp(std.testing.io) < rename_edits_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                time_compat.sleepMillis(std.testing.io, 10);
+                try dispatchTestWindow(workbench);
             }
             try expectLine(model, 1, "renamed(1)");
             try editor.undo();
@@ -7705,6 +7706,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(std.testing.io, 10);
             }
             try std.testing.expect(saved);
+            // A disk write can finish before the client delivers didSave.
+            // Observe that notification before issuing the next workspace edit.
+            const notification_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (true) {
+                const current = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.status");
+                const text = current.object.get("lastSaveText").?;
+                if (text == .string) {
+                    try std.testing.expectEqualStrings("// mock save\nalpha(1)é\n  beta\n}\n", text.string);
+                    break;
+                }
+                if (time_compat.milliTimestamp(io) >= notification_deadline) return error.MockDidSaveTimeout;
+                try dispatchTestWindow(workbench);
+            }
             const applied = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.applyEdit");
             try std.testing.expect(applied == .bool and applied.bool);
             try expectLine(model, 1, "// nested edit");
@@ -7749,8 +7763,6 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(folders_seen);
             const final_status = try MockCommand.call(a, workbench, extension_host, "fixture.lsp.status");
-            const saved_text = final_status.object.get("lastSaveText").?.string;
-            try std.testing.expect(std.mem.startsWith(u8, saved_text, "// mock save\n") and std.mem.indexOf(u8, saved_text, "é") != null);
             const counts = final_status.object.get("counts").?.object;
             try std.testing.expect(counts.get("willSaveWaitUntil") != null and counts.get("save") != null and counts.get("applyEdit") != null);
             try std.testing.expect(counts.get("hover") != null and counts.get("signatureHelp") != null and counts.get("semanticFull") != null and counts.get("inlayHints") != null);
