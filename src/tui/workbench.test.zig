@@ -4215,6 +4215,14 @@ test "Workbench: Settings object headers align with values and language override
     try std.testing.expectEqual(@as(u32, 'V'), grid.cluster[grid.index(value_x, y - 1)]);
     try std.testing.expectEqual(@as(u32, 's'), grid.cluster[grid.index(1, y)]);
     try std.testing.expectEqual(@as(u32, 'v'), grid.cluster[grid.index(value_x, y)]);
+    pane.setOptions("@id:test.map", .workspace);
+    try pane.paint(&wb.frame, 0, 0, 80, 30);
+    const title = try grid.rowText(allocator, 2);
+    defer allocator.free(title);
+    const indicator = "(Modified in User)";
+    const start = std.mem.indexOf(u8, title, indicator) orelse return error.TestUnexpectedResult;
+    for (1..start) |x| try std.testing.expect(!grid_attr_italic(grid, x, 2));
+    for (start..start + indicator.len) |x| try std.testing.expect(grid_attr_italic(grid, x, 2));
     pane.setOptions("@id:editor.tabSize @lang:zig @modified", .user);
     try std.testing.expectEqual(@as(usize, 1), pane.rows.items.len);
     try std.testing.expectEqual(@as(i64, 8), pane.rows.items[0].element.value.?.integer);

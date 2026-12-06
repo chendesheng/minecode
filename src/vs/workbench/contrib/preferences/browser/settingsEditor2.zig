@@ -1700,6 +1700,7 @@ fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, text: []
         .color = style.color,
         .background = style.background,
         .bold = style.bold,
+        .italic = style.italic,
         .underline = style.underline,
         .dim = style.dim,
     });
