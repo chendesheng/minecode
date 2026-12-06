@@ -263,8 +263,8 @@ pub const SettingsTreeModel = struct {
             .level = level,
             .parent = parent,
             .setting = setting,
-            .value = inspected.inspected.value orelse setting.value,
-            .default_value = self.defaultValue(setting.key),
+            .value = try ownValue(arena, inspected.inspected.value) orelse setting.value,
+            .default_value = try ownValue(arena, self.defaultValue(setting.key)),
             .is_configured = inspected.is_configured,
             .overridden_scope_list = inspected.overridden_scope_list,
             .overridden_languages = inspected.overridden_languages,
@@ -274,6 +274,15 @@ pub const SettingsTreeModel = struct {
         const entry = try self.elements_by_key.getOrPut(stored_key);
         if (!entry.found_existing) entry.value_ptr.* = element;
         return element;
+    }
+
+    // Configuration reload replaces the inspected JSON storage independently
+    // of the visible tree. Keep values alive until these elements are rebuilt.
+    fn ownValue(arena: Allocator, borrowed: ?*const Value) !?*const Value {
+        const value = borrowed orelse return null;
+        const copy = try arena.create(Value);
+        copy.* = try configuration.cloneValue(arena, value.*);
+        return copy;
     }
 
     fn defaultValue(self: *SettingsTreeModel, key: []const u8) ?*const Value {
@@ -292,7 +301,7 @@ pub const SettingsTreeModel = struct {
             const setting = element.setting orelse continue;
             const inspected = try inspectSetting(self.arena.allocator(), setting.key, self.view_state.settings_target, self.view_state.language_filter, self.configuration_service);
             element.is_configured = inspected.is_configured;
-            element.value = inspected.inspected.value orelse setting.value;
+            element.value = try ownValue(self.arena.allocator(), inspected.inspected.value) orelse setting.value;
             element.overridden_languages = inspected.overridden_languages;
             element.overridden_scope_list = inspected.overridden_scope_list;
         }

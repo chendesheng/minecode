@@ -251,9 +251,12 @@ fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod
         break :blk try arena.dupe(u8, item_type.string);
     } else null;
 
+    // The registry hash map may move a property as extensions register settings.
+    const default = try arena.create(std.json.Value);
+    default.* = try configuration.cloneValue(arena, property.default);
     return .{
         .key = try arena.dupe(u8, key),
-        .value = &property.default,
+        .value = default,
         .description = description.items,
         .description_is_markdown = property.markdown_description != null,
         .keywords = property.keywords,

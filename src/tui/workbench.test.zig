@@ -3787,6 +3787,27 @@ test "Workbench: Settings category selection preserves the navigator and filters
     } else return error.TestUnexpectedResult;
 }
 
+test "Workbench: Settings repaints a default after the configuration registry grows" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 32);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{});
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    pane.setOptions("@id:editor.tabSize", .user);
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+
+    // Extension registration can relocate the properties between two frames.
+    const properties = wb.configuration.?.registry.getConfigurationProperties();
+    const original = @intFromPtr(properties.getPtr("editor.tabSize").?);
+    try properties.ensureTotalCapacity(properties.capacity() + 1);
+    try std.testing.expect(original != @intFromPtr(properties.getPtr("editor.tabSize").?));
+    try pane.paint(&wb.frame, 0, 0, 80, 32);
+    const y = 2 + pane.rows.items[0].control_line;
+    try std.testing.expectEqual(@as(u32, '4'), wb.frame.next.cluster[wb.frame.next.index(1, y)]);
+}
+
 test "Workbench: Settings wraps linked descriptions, reveals the target and commits an enum choice" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

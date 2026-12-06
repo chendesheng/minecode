@@ -67,8 +67,7 @@ pub const Range = struct {
 
 pub const ISetting = struct {
     key: []const u8,
-    /// The registry default value. Borrowed from the configuration registry;
-    /// the catalog is rebuilt when the registry changes.
+    /// The catalog owns its copy of the registry default value.
     value: ?*const Value = null,
     description: []const []const u8 = &.{},
     description_is_markdown: bool = false,
