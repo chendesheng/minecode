@@ -40,8 +40,8 @@ class FakeSession:
     def wait_for_exit(self, timeout):
         self.events.append(("exit", timeout))
 
-    def click(self, row, col):
-        self.events.append(("click", row, col))
+    def click(self, row, col, *, right=False):
+        self.events.append(("right-click" if right else "click", row, col))
 
     def picker_rows(self):
         return [(2, 12, "first"), (3, 12, "界pick result")]
@@ -259,7 +259,8 @@ class DSLTests(unittest.TestCase):
         self.assertIsNone(status.find(app, "Ln 1"))
 
     def test_click_defaults_to_the_screen_and_preserves_quoted_targets(self):
-        self.run_script('launch\nclick "Ready"\n')
+        self.run_script('launch\nclick "Ready"\nclick "Ready" --right\n')
+        self.assertIn(("right-click", 3, 6), self.fixture.sessions[0].events)
         self.assertIn(("click", 3, 6), self.fixture.sessions[0].events)
         for target in (".picker", ":2", "on-row=stockCount"):
             with self.subTest(target=target):

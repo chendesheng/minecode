@@ -59,7 +59,7 @@
     { "include": "#locator" },
     {
       "name": "variable.parameter.option.minecode-e2e",
-      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right-of|count|bg)(?=\\s|$)"
+      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right|right-of|count|bg)(?=\\s|$)"
     },
     {
       "name": "constant.numeric.minecode-e2e",

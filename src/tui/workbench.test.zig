@@ -9784,6 +9784,52 @@ test "Workbench: git scm integration stages selected inner changes through the d
     try std.testing.expectEqual(other, workbench.activeTab().?.diff.?.widget);
 }
 
+test "Workbench: git unstage selected ranges preserves other staged lines and the working file" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = root_buffer[0..try tmp.dir.realPath(io, &root_buffer)];
+    if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+    try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "anchor\none\ntwo\nthree\n" });
+    const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+    defer allocator.free(path);
+    try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
+    try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "seed" }));
+    const initial_index = "anchor\nONE\nTWO\nTHREE\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = initial_index });
+    try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt" }));
+    const working = "anchor\nONE\nTWO\nworking only\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = working });
+    const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    try workbench.initSidebar(root);
+    pumpSidebarForTests(workbench);
+    try workbench.initGit();
+    try workbench.openDiff(path, .head, .index);
+    try pumpDiffForTests(workbench);
+    const widget = workbench.activeTab().?.diff.?.widget;
+    const cli = workbench.git_model.repository.?.git.?;
+    for ([_]struct { selection: Range, expected: []const u8 }{
+        .{ .selection = Range.init(1, 2, 1, 2), .expected = initial_index },
+        .{ .selection = Range.init(3, 2, 4, 3), .expected = "anchor\nONE\ntwo\nthree\n" },
+        .{ .selection = Range.init(2, 2, 2, 2), .expected = "anchor\none\ntwo\nthree\n" },
+    }) |case| {
+        try widget.modified_editor.setSelection(case.selection);
+        _ = try workbench.commands.execute("git.unstageSelectedRanges");
+        try pumpDiffForTests(workbench);
+        const index = (try cli.readRef(root, "a.txt", .index)).?;
+        defer allocator.free(index);
+        try std.testing.expectEqualStrings(case.expected, index);
+    }
+    const contents = (try cli.readRef(root, "a.txt", .working)).?;
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings(working, contents);
+}
+
 test "Workbench: git scm integration, shared working files and read-only revision snapshots" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

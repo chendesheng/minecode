@@ -244,6 +244,10 @@ const unstage_quick_diff_visible = Expr{ .False = {} };
 const stageable_diff_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open, &stageable_diff }) };
 const git_command_visible = Expr{ .And = @constCast(&[_]*const Expr{ &git_enabled, &git_available, &git_repository_open }) };
 
+const unstage_ranges_palette = Expr{ .And = @constCast(&[_]*const Expr{ &git_command_visible, &.{ .Equals = .{ .key = "resourceScheme", .value = .{ .string = "git" } } } }) };
+const unstage_ranges_editor = Expr{ .And = @constCast(&[_]*const Expr{ &unstage_ranges_palette, &.{ .Defined = "isInDiffEditor" }, &.{ .Defined = "isInDiffRightEditor" }, &.{ .Not = "isEmbeddedDiffEditor" } }) };
+const unstage_ranges_title = Expr{ .And = @constCast(&[_]*const Expr{ &unstage_ranges_editor, &.{ .Not = "isSessionsWindow" } }) };
+
 pub const CommandContribution = struct {
     allocator: Allocator,
     model: *Model,
@@ -1591,6 +1595,56 @@ pub const CommandContribution = struct {
         try diff.runGutterHunk("git.diff.stageHunk");
     }
 
+    fn unstageSelectedRanges(context: *anyopaque, accessor: ServicesAccessor) !void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        const service = @import("../../../vs/editor/browser/services/codeEditorService.zig");
+        const editors = try accessor.get(service.code_editor_service_id);
+        const diff = editors.getFocusedDiffEditor() orelse return;
+        const modified = diff.getModifiedEditor() orelse return;
+        const active = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor();
+        if (!@TypeOf(modified).same(active, modified)) return;
+        const document = modified.getDocument() orelse return;
+        const index = modified.getModel() orelse return;
+        const original = (diff.getOriginalEditor() orelse return).getModel() orelse return;
+        var temp = std.heap.ArenaAllocator.init(self.allocator);
+        defer temp.deinit();
+        const a = temp.allocator();
+        if (!std.mem.eql(u8, original.uri().scheme, "git") or !std.mem.eql(u8, index.uri().scheme, "git")) return;
+        const git_uri = @import("uri.zig");
+        const head = try git_uri.fromGitUri(a, original.uri());
+        const params = try git_uri.fromGitUri(a, index.uri());
+        if (!std.mem.eql(u8, head.ref, "HEAD") or params.ref.len != 0) return;
+        const provider = self.model.getRepository(params.path) orelse return;
+        for (provider.groups[1].resources.items) |resource| {
+            if (try @import("util.zig").pathEquals(a, resource.absolute_path, params.path)) break;
+        } else return;
+
+        const result = diff.getDiffComputationResult() orelse return;
+        if (!result.up_to_date) return;
+        const selections = try modified.getSelections();
+        defer modified.allocator.free(selections);
+        const ranges = try staging.toLineRanges(a, selections, index);
+        var inverted: std.ArrayList(staging.LineChange) = .empty;
+        for (result.changes2) |mapping| {
+            const change = @import("../../../vs/editor/common/diff/legacyLinesDiffComputer.zig").toLineChange(mapping.line_range_mapping);
+            for (ranges) |range| {
+                if (staging.intersectDiffWithRange(index, change, range)) |selected| {
+                    try inverted.append(a, staging.invertLineChange(selected));
+                    break;
+                }
+            }
+        }
+        if (inverted.items.len == 0) {
+            self.status("The selection range does not contain any changes.", .{});
+            return;
+        }
+        const text = try staging.applyLineChanges(a, index, original, inverted.items);
+        const Encoding = @import("../../../vs/workbench/services/textfile/common/encoding.zig").Encoding;
+        try provider.stage(params.path, text, std.meta.stringToEnum(Encoding, document.encodingName()) orelse return error.InvalidEncoding);
+        self.host.refresh_resources(self.host.context);
+        try self.openRefDiff(params.path, head.path, head.ref, params.ref, "HEAD", "Index");
+    }
+
     fn diffStageWithoutContext(_: *anyopaque, _: ServicesAccessor) !void {}
 
     fn gitRef(allocator: Allocator, uri: std.Uri) !?[]const u8 {
@@ -1744,7 +1798,7 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn diffActions(self: *CommandContribution) [5]platform_actions.Action2 {
+    pub fn diffActions(self: *CommandContribution) [6]platform_actions.Action2 {
         return .{
             .{
                 .command = .{ .id = "git.diff.stageHunk", .title = "Stage Block", .category = "Git", .icon = "plus", .precondition = &stageable_diff_palette },
@@ -1761,6 +1815,16 @@ pub const CommandContribution = struct {
                 .context = self,
                 .run_fn = diffStageWithoutContext,
                 .run_with_argument_fn = diffStageHunkOrSelection,
+            },
+            .{
+                .command = .{ .id = "git.unstageSelectedRanges", .title = "Unstage Selected Ranges", .category = "Git", .precondition = &not_operation },
+                .menus = &.{
+                    .{ .id = platform_actions.menu_ids.CommandPalette, .when = &unstage_ranges_palette },
+                    .{ .id = platform_actions.menu_ids.EditorContext, .group = "2_git", .order = 2, .when = &unstage_ranges_editor },
+                    .{ .id = platform_actions.menu_ids.EditorTitle, .group = "2_git", .order = 4, .when = &unstage_ranges_title },
+                },
+                .context = self,
+                .run_fn = unstageSelectedRanges,
             },
             .{
                 .command = .{ .id = "git.stageChange", .title = "Stage Change", .category = "Git", .icon = "add", .precondition = &not_operation },

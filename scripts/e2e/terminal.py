@@ -284,9 +284,10 @@ class Session:
         while view:
             view = view[os.write(self.master, view):]
 
-    def click(self, row, col):
+    def click(self, row, col, *, right=False):
         # SGR mouse coordinates are 1-based; screen coordinates are 0-based.
-        self.send(f"\x1b[<0;{col + 1};{row + 1}M", f"\x1b[<0;{col + 1};{row + 1}m")
+        button = 2 if right else 0
+        self.send(f"\x1b[<{button};{col + 1};{row + 1}M", f"\x1b[<{button};{col + 1};{row + 1}m")
 
     def locate(self, text):
         self.expect(text)

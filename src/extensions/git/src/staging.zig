@@ -42,6 +42,64 @@ pub fn applyLineChanges(allocator: std.mem.Allocator, original: *TextModel, modi
     return result.toOwnedSlice(allocator);
 }
 
+const Selection = @import("../../../vs/editor/common/core/selection.zig").Selection;
+
+fn startsBefore(_: void, a: Range, b: Range) bool {
+    return a.startLineNumber < b.startLineNumber;
+}
+
+/// A cursor selects its entire line. Match the extension's intersection of
+/// overlapping selections and merge adjacent line ranges.
+pub fn toLineRanges(allocator: std.mem.Allocator, selections: []const Selection, model: *TextModel) ![]Range {
+    var ranges: std.ArrayList(Range) = .empty;
+    defer ranges.deinit(allocator);
+    for (selections) |s| try ranges.append(allocator, Range.init(s.startLineNumber, 1, s.endLineNumber, model.getLineMaxColumn(s.endLineNumber)));
+    std.mem.sort(Range, ranges.items, {}, startsBefore);
+    var count: usize = 0;
+    for (ranges.items) |range| {
+        if (count > 0) {
+            const last = &ranges.items[count - 1];
+            if (range.intersectRanges(last)) |intersection| {
+                last.* = intersection;
+                continue;
+            }
+            if (range.startLineNumber == last.endLineNumber + 1) {
+                last.* = last.plusRange(&range);
+                continue;
+            }
+        }
+        ranges.items[count] = range;
+        count += 1;
+    }
+    ranges.shrinkRetainingCapacity(count);
+    return ranges.toOwnedSlice(allocator);
+}
+
+fn getModifiedRange(model: *TextModel, change: LineChange) Range {
+    const start = change.modifiedStartLineNumber;
+    const end = change.modifiedEndLineNumber;
+    if (end != 0) return Range.init(start, 1, end, model.getLineMaxColumn(end));
+    if (start == 0) return Range.init(1, 1, 1, model.getLineMaxColumn(1));
+    const column = model.getLineMaxColumn(start);
+    if (start == model.getLineCount()) return Range.init(start, column, start, column);
+    return Range.init(start, column, start + 1, 1);
+}
+
+pub fn intersectDiffWithRange(model: *TextModel, change: LineChange, range: Range) ?LineChange {
+    const intersection = range.intersectRanges(&getModifiedRange(model, change)) orelse return null;
+    if (change.modifiedEndLineNumber == 0) return change;
+    var result = change;
+    result.modifiedStartLineNumber = intersection.startLineNumber;
+    result.modifiedEndLineNumber = intersection.endLineNumber;
+    if (change.originalEndLineNumber >= change.originalStartLineNumber and
+        change.originalEndLineNumber - change.originalStartLineNumber == change.modifiedEndLineNumber - change.modifiedStartLineNumber)
+    {
+        result.originalStartLineNumber += intersection.startLineNumber - change.modifiedStartLineNumber;
+        result.originalEndLineNumber = result.originalStartLineNumber + (intersection.endLineNumber - intersection.startLineNumber);
+    }
+    return result;
+}
+
 pub fn invertLineChange(change: LineChange) LineChange {
     return .{ .originalStartLineNumber = change.modifiedStartLineNumber, .originalEndLineNumber = change.modifiedEndLineNumber, .modifiedStartLineNumber = change.originalStartLineNumber, .modifiedEndLineNumber = change.originalEndLineNumber };
 }

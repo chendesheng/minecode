@@ -184,6 +184,12 @@ Set `editor.scrollbar.horizontal` to `hidden` to hide the bar without disabling
 horizontal scrolling; `editor.scrollbar.scrollByPage` makes track clicks page
 instead of jump.
 
+In Source Control, use the row’s `+` or `−` to stage or unstage a file. Open a
+working-tree diff and click a changed line to reveal its **Stage Block**
+(`+`) gutter button. To unstage lines, open the file under **Staged Changes**,
+select the lines on the right, then right-click and choose **Unstage Selected
+Ranges**. A right-click on a single changed line selects that line for the action.
+
 ## Extension tests
 
 When an enabled extension registers a test controller, Testing appears in the

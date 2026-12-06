@@ -22,6 +22,8 @@ const Position = @import("../common/core/position.zig").Position;
 const Range = @import("../common/core/range.zig").Range;
 
 pub const DiffComputationResult = struct {
+    /// A pending recomputation may still expose the previous mappings for display.
+    up_to_date: bool = true,
     identical: bool,
     quit_early: bool,
     /// Borrowed real detailed mappings; valid until the next diff update.

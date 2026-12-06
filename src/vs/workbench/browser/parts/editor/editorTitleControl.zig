@@ -58,6 +58,7 @@ pub const EditorTitleControl = struct {
     widget: ?*DiffWidget = null,
     multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    focused_side_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn attach(self: *EditorTitleControl, host: Host) !void {
         if (self.menu != null) return;
@@ -84,6 +85,8 @@ pub const EditorTitleControl = struct {
     fn detachWidget(self: *EditorTitleControl) void {
         if (self.widget_listener) |listener| listener.dispose();
         self.widget_listener = null;
+        if (self.focused_side_listener) |listener| listener.dispose();
+        self.focused_side_listener = null;
         self.widget = null;
         self.multi_view = null;
     }
@@ -93,7 +96,9 @@ pub const EditorTitleControl = struct {
         self.detachWidget();
         if (widget) |value| {
             self.widget = value;
+            errdefer self.detachWidget();
             self.widget_listener = try value.on_did_change_context.listenSignal(self, onWidgetChanged);
+            self.focused_side_listener = try value.on_did_change_focused_side.listenSignal(self, onWidgetChanged);
         }
         try self.refresh();
     }
@@ -153,6 +158,9 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, key, "diffEditorAutomaticRenderSideBySide")) return .{ .boolean = if (widget) |value| value.context_state.automatic_side_by_side else true };
         if (std.mem.eql(u8, key, "diffEditorTemporaryInlineMode")) return .{ .boolean = if (widget) |value| value.context_state.temporary_inline_mode else false };
         if (widget) |value| {
+            if (std.mem.eql(u8, key, "isInDiffRightEditor")) return .{ .boolean = value.focused == .modified };
+            if (std.mem.eql(u8, key, "isEmbeddedDiffEditor")) return .{ .boolean = value.interface().is_embedded };
+            if (std.mem.eql(u8, key, "resourceScheme")) return value.focusedEditor().interface().getContextKeyValue(key) orelse .undefined_value;
             const state = value.context_state;
             if (std.mem.eql(u8, key, "config.diffEditor.renderSideBySide")) return .{ .boolean = state.render_side_by_side };
             if (std.mem.eql(u8, key, "config.diffEditor.useInlineViewWhenSpaceIsLimited")) return .{ .boolean = state.auto_inline };

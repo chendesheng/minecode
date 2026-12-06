@@ -1886,6 +1886,10 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   superseded or disposed-model requests. Pooled child editors retain their
   Find, word highlighting, Sticky Scroll, CodeLens, Hover and Suggest
   contribution instances, detaching model-bound requests and view nodes.
+  Working-tree diffs expose **Stage Block** in the gutter. In staged diffs,
+  **Unstage Selected Ranges** intersects the modified-side line selections
+  with the HEAD-to-index changes and writes the result to the index. A right
+  click on diff content resolves the editor context menu for that pane.
   Git is registered as a read-only, case-sensitive filesystem provider:
   raw buffers, stat, merge-stage and submodule resources, and exact change
   events use the shared file service. Multiple workspace repositories and

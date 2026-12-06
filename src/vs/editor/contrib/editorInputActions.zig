@@ -107,6 +107,19 @@ pub fn handleMouseEvent(
     if (event.kind == .down and target.type != .content_widget) {
         if (suggest) |controller| controller.cancel();
     }
+    if (event.kind == .down and event.button == .right and editor.in_diff_editor) {
+        if (editor.contribution_services) |services| {
+            const surface = view.surfaceContext();
+            if (try services.invokeFunction(@import("contextmenu/browser/contextmenu.zig").showDiffEditorMenu, .{
+                editor, target,
+                @import("../../platform/contextview/browser/contextMenuService.zig").Anchor{
+                    .x = surface.x + event.x,
+                    .y = surface.y + event.y,
+                    .opening_press = true,
+                },
+            })) return true;
+        }
+    }
     return view.dispatchMouse(event);
 }
 

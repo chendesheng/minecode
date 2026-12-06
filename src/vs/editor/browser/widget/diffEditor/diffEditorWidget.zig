@@ -337,7 +337,7 @@ pub const DiffEditorWidget = struct {
     fn getDiffComputationResult(context: *anyopaque) ?@import("../../editorBrowser.zig").DiffComputationResult {
         const self: *Self = @ptrCast(@alignCast(context));
         const value = self.state() orelse return null;
-        return .{ .identical = value.identical, .quit_early = value.quit_early, .changes2 = value.mappings };
+        return .{ .up_to_date = self.view_model.isDiffUpToDate(), .identical = value.identical, .quit_early = value.quit_early, .changes2 = value.mappings };
     }
 
     fn getMaxComputationTime(context: *anyopaque) i64 {

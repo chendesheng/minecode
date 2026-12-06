@@ -198,7 +198,7 @@ SPECS = {
     "expect app stopped": (0, 0, TIMEOUT), "expect children stopped": (0, 0, TIMEOUT),
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
-    "click": (1, 1, TIMEOUT),
+    "click": (1, 1, {**TIMEOUT, "right": None}),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
     "expect file": (3, 3, TIMEOUT), "expect extension-host ready": (0, 0, TIMEOUT),
     "expect log": (3, None, TIMEOUT),
@@ -557,7 +557,7 @@ class Interpreter:
         if cmd == "expect git staged":
             return self.git("diff", "--cached", "--name-only").splitlines() == args
         if cmd == "expect git status":
-            return self.git("status", "--porcelain") == args[0]
+            return self.git("--no-optional-locks", "status", "--porcelain") == args[0]
         raise step.error("not an assertion")
 
     def wait(self, step, predicate, description=None, default=20):
@@ -621,7 +621,7 @@ class Interpreter:
             self.app.resize(*args)
         elif cmd == "click":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
-            self.app.click(*step.locator.find(self.app, args[0]))
+            self.app.click(*step.locator.find(self.app, args[0]), right=options.get("right", False))
         elif cmd == "remember-row":
             def capture():
                 rows = list(Locator(row=args[1]).rows(self.app))
@@ -632,12 +632,13 @@ class Interpreter:
             self.wait(step, capture)
         elif cmd == "git-init":
             self.git("init", "-q")
+            self.git("config", "user.name", "E2E Fixture")
+            self.git("config", "user.email", "e2e@example.invalid")
         elif cmd == "git-add":
             self.git("add", "--", *(self.workspace_path(arg).relative_to(self.fixture.workspace).as_posix()
                                   for arg in args))
         elif cmd == "git-commit":
-            self.git("-c", "user.name=E2E Fixture", "-c", "user.email=e2e@example.invalid",
-                     "commit", "-qm", args[0])
+            self.git("commit", "-qm", args[0])
         elif cmd == "expect-all":
             def all_ready():
                 return all(self.predicate(child) for child in step.children)

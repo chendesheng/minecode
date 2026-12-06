@@ -105,10 +105,10 @@ expect screen() "Python"
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
-| `click [locator] "text" [--timeout N]` | Wait for the first matching location and click its terminal cell. |
+| `click [locator] "text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
-| `git-init` | Initialize a Git repository in the fixture workspace. |
+| `git-init` | Initialize a Git repository with a repository-local test author in the fixture workspace. |
 | `git-add paths...` | Stage specified fixture files. |
 | `git-commit "message"` | Create a commit using the isolated test identity. |
 

@@ -1,0 +1,81 @@
+# Two distant changes in the same file distinguish hunk actions from file actions.
+git-init
+file whole.txt "whole before\n"
+file hunks.txt "keep before\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave before\n"
+git-add whole.txt hunks.txt
+git-commit "Seed changes"
+file whole.txt "whole after\n"
+file hunks.txt "keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n"
+settings {"scm.alwaysShowActions":true}
+launch whole.txt --cols 180 --rows 45
+expect screen(.editor) "whole after"
+# Wait for the bundled Git provider to finish discovering the local repository.
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "[OperationManager][end] Status"
+type Ctrl+P ">Show Source Control"
+click .picker "Show Source Control"
+click .sidebar, on-row="whole.txt" "+"
+expect git() status " M hunks.txt\nM  whole.txt\n"
+click .sidebar, on-row="whole.txt" "−"
+expect git() staged
+click .sidebar, on-row="whole.txt" "+"
+expect git() staged whole.txt
+
+click .sidebar "hunks.txt"
+expect-all
+    expect screen(.editor) "keep before"
+    expect screen(.editor) "keep after"
+    expect screen(.editor) "leave before"
+    expect screen(.editor) "leave after"
+end
+click .editor "keep after"
+click .editor, on-row="keep after" "+"
+expect git() status "MM hunks.txt\nM  whole.txt\n"
+expect-all
+    expect-not screen(.editor) "keep before"
+    expect screen(.editor) "leave before"
+end
+# The staged row has a minus button. The working-tree row has a plus.
+click .sidebar, on-row="−" "hunks.txt"
+expect-all
+    expect screen(.editor) "keep before"
+    expect screen(.editor) "keep after"
+    expect-not screen(.editor) "leave after"
+end
+click .sidebar, on-row="+" "hunks.txt"
+click .editor "leave after"
+click .editor, on-row="leave after" "+"
+expect git() status "M  hunks.txt\nM  whole.txt\n"
+click .sidebar, on-row="−" "hunks.txt"
+expect-all
+    expect screen(.editor) "keep before"
+    expect screen(.editor) "leave after"
+end
+click .editor "leave after" --right
+click "Unstage Selected Ranges"
+expect-all
+    expect git() status "MM hunks.txt\nM  whole.txt\n"
+    expect screen(.editor) "keep before"
+    expect-not screen(.editor) "leave after"
+    expect file("hunks.txt") equals "keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n"
+end
+click .sidebar "Message"
+type "Ship"
+expect screen(.sidebar) "Ship"
+click .sidebar "Commit"
+expect screen(.sidebar, exclude-row="Message") "◉ Ship"
+expect git() status " M hunks.txt\n"
+click .sidebar "Ship"
+type Right
+expect screen(.sidebar) "whole.txt"
+click .sidebar "whole.txt"
+expect-all
+    expect screen(.editor) "whole before"
+    expect screen(.editor) "whole after"
+end
+# The outstanding working-tree row also names hunks.txt.
+click .sidebar, exclude-row="+" "hunks.txt"
+expect-all
+    expect screen(.editor) "keep before"
+    expect screen(.editor) "keep after"
+    expect-not screen(.editor) "leave after"
+end
