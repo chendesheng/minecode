@@ -142,7 +142,7 @@ pub fn run(
         command.installExtensions(
             args.install_extension orelse &.{},
             args.install_builtin_extension orelse &.{},
-            .{ .pre_release = args.pre_release, .force = args.force },
+            .{ .pre_release = args.pre_release, .force = args.force, .git_args = args.git_arg orelse &.{}, .npm_script = args.npm_script },
         )
     else if (args.uninstall_extension != null)
         command.uninstallExtensions(args.uninstall_extension.?, args.force)

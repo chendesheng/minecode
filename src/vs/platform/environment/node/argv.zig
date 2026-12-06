@@ -175,7 +175,9 @@ pub const OPTIONS = [_]Entry{
     string("agents-extensions-dir", .{}),
     flag("show-versions", .{ .cat = .extensions_management, .description = "Show versions of installed extensions, when using --list-extensions." }),
     string("category", .{ .allow_empty_value = true, .cat = .extensions_management, .description = "Filters installed extensions by provided category, when using --list-extensions.", .args = &.{"category"} }),
-    strings("install-extension", .{ .cat = .extensions_management, .args = &.{"ext-id | path"}, .description = "Installs or updates an extension. The argument is either an extension id or a path to a VSIX. The identifier of an extension is '${publisher}.${name}'. Use '--force' argument to update to latest version. To install a specific version provide '@${version}'. For example: 'vscode.csharp@1.2.3'." }),
+    strings("install-extension", .{ .cat = .extensions_management, .args = &.{"ext-id | path | git-url"}, .description = "Installs or updates an extension. The argument is an extension id, a path to a VSIX, or an HTTPS or SSH Git repository URL. The identifier of an extension is '${publisher}.${name}'. Use '--force' argument to update to latest version. To install a specific version provide '@${version}'. For example: 'vscode.csharp@1.2.3'." }),
+    strings("git-arg", .{ .cat = .extensions_management, .args = &.{"arg"}, .description = "Pass one argument to git clone for Git extension installs. Repeat for additional arguments." }),
+    string("npm-script", .{ .cat = .extensions_management, .args = &.{"name"}, .description = "Run this repository npm script to produce the extension VSIX." }),
     flag("pre-release", .{ .cat = .extensions_management, .description = "Installs the pre-release version of the extension, when using --install-extension" }),
     strings("uninstall-extension", .{ .cat = .extensions_management, .args = &.{"ext-id"}, .description = "Uninstalls an extension." }),
     flag("update-extensions", .{ .cat = .extensions_management, .description = "Update the installed extensions." }),
@@ -906,6 +908,8 @@ pub fn parseNativeArgs(allocator: Allocator, args: []const []const u8, reporter:
     result.show_versions = parsed.getBool("show-versions");
     result.category = parsed.getString("category");
     result.install_extension = parsed.getStrings("install-extension");
+    result.git_arg = parsed.getStrings("git-arg");
+    result.npm_script = parsed.getString("npm-script");
     result.pre_release = parsed.getBool("pre-release");
     result.install_builtin_extension = parsed.getStrings("install-builtin-extension");
     result.uninstall_extension = parsed.getStrings("uninstall-extension");

@@ -41,7 +41,8 @@ minecode -d <original> <modified>
 minecode -m <input1> <input2> <base> <result>
 minecode --help | --version
 minecode --list-extensions [--show-versions] [--category <name>]
-minecode --install-extension <id|vsix>... [--pre-release] [--force]
+minecode --install-extension <id|vsix|git-url>... [--pre-release] [--force]
+minecode --install-extension <git-url> [--git-arg=<arg>]... [--npm-script <name>]
 minecode --uninstall-extension <id|vsix>... [--force]
 minecode --update-extensions
 minecode [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
@@ -93,13 +94,38 @@ profile's extensions directory and the same `--extensions-dir` override as an
 interactive launch. `--list-extensions` sorts and deduplicates IDs;
 `--show-versions` appends `@<version>`; `--category ''` lists the valid
 categories and an invalid category prints the upstream message. Install accepts
-repeated IDs or VSIX paths, exact `@<version>` selectors, `@prerelease` and
+repeated IDs, VSIX paths or Git remotes, exact `@<version>` selectors, `@prerelease` and
 `--pre-release`. Update queries the Open VSX gallery for compatible versions,
 honors each installed extension's release channel and reports per-extension
 outcomes. Uninstall accepts IDs or VSIX paths and refuses system extensions and
 user-installed extensions marked built-in unless `--force` is given. The native
 `tunnel`, `serve-web`, `agent` and `chat` subcommands are not supported and are
 rejected with the upstream message.
+
+To install an extension from its Git repository, use either address form:
+
+```sh
+minecode --install-extension git@github.com:roc-lang/roc-vscode.git
+minecode --install-extension https://github.com/roc-lang/roc-vscode.git
+```
+
+Minecode shallow-clones the default branch and initializes declared submodules.
+Use `--git-arg=--branch=<branch-or-tag>` to choose a revision by name. Each
+`--git-arg` contributes one argument to `git clone` in the supplied order.
+
+The repository root must contain an extension `package.json`. Minecode installs
+build dependencies using the declared package manager or lockfile (npm by
+default). It runs the named npm script, defaulting to `vscode:package` when
+present and then `package`. The script must produce one VSIX in the checkout.
+For example, `--npm-script package:pre-release` selects a repository's
+prerelease packaging script. These options apply to each Git URL in the command.
+
+Source installs execute the repository's scripts with your account's permissions.
+They require Git, Node.js, npm, and the project's build tools on PATH.
+
+The CLI installs the resulting VSIX into the selected profile. Run the Git
+install command again to build a newer commit, including one with the same
+manifest version. `--update-extensions` queries the configured gallery.
 
 The TUI user-data directory is selected in upstream order: `MINECODE_PORTABLE`
 (`<portable>/user-data`), `VSCODE_APPDATA` (`<appdata>/minecode`),

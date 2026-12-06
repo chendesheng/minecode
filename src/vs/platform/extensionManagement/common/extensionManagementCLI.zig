@@ -6,6 +6,7 @@
 // `uninstallExtensions` and `updateExtensions`).
 //
 // Terminal/headless adaptations:
+// - Explicit Git remotes are shallow-cloned and packaged before VSIX install.
 // - Upstream writes through an `ILogger` and throws `Error` objects. This port
 //   writes every message through the supplied `Output` and returns errors that
 //   only communicate the process exit status; the headless entry must not print
@@ -35,6 +36,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const scanner = @import("extensionsScannerService.zig");
+const git_package = @import("../node/gitExtensionPackage.zig");
 const management = @import("../node/extensionManagementService.zig");
 const util = @import("extensionManagementUtil.zig");
 const extensions = @import("../../extensions/common/extensions.zig");
@@ -105,6 +107,8 @@ pub const Gallery = struct {
 };
 
 pub const InstallOptions = struct {
+    git_args: []const []const u8 = &.{},
+    npm_script: ?[]const u8 = null,
     pre_release: bool = false,
     force: bool = false,
 };
@@ -177,21 +181,21 @@ pub const ExtensionManagementCLI = struct {
             self.output.info("Installing extensions...");
         }
 
-        var vsix_paths: std.ArrayList([]const u8) = .empty;
-        defer vsix_paths.deinit(self.allocator);
+        var package_inputs: std.ArrayList([]const u8) = .empty;
+        defer package_inputs.deinit(self.allocator);
         var gallery_installs: std.array_list.Managed(GalleryInstall) = .init(self.allocator);
         defer {
             for (gallery_installs.items) |install| install.deinit(self.allocator);
             gallery_installs.deinit();
         }
 
-        for (gallery_input) |input| try self.parseInstall(input, false, options, &vsix_paths, &gallery_installs);
-        for (builtin_input) |input| try self.parseInstall(input, true, options, &vsix_paths, &gallery_installs);
+        for (gallery_input) |input| try self.parseInstall(input, false, options, &package_inputs, &gallery_installs);
+        for (builtin_input) |input| try self.parseInstall(input, true, options, &package_inputs, &gallery_installs);
 
         var inventory = try scanner.scanAllExtensions(self.allocator, self.io, self.location.system, self.location.user);
         defer inventory.deinit(self.allocator);
 
-        self.installBatch(vsix_paths.items, gallery_installs.items, inventory.all, options.force, &failed) catch |err| {
+        self.installBatch(package_inputs.items, gallery_installs.items, inventory.all, options, &failed) catch |err| {
             // Mirrors the outer catch in `installExtensions`: log, then
             // rethrow so the process exits with a failure status.
             try self.errorFmt("Error while installing extensions: {s}", .{@errorName(err)});
@@ -342,11 +346,11 @@ pub const ExtensionManagementCLI = struct {
         input: []const u8,
         is_builtin: bool,
         options: InstallOptions,
-        vsix_paths: *std.ArrayList([]const u8),
+        package_inputs: *std.ArrayList([]const u8),
         gallery_installs: *std.array_list.Managed(GalleryInstall),
     ) !void {
-        if (isVSIXPath(input)) {
-            try vsix_paths.append(self.allocator, input);
+        if (isVSIXPath(input) or (!is_builtin and git_package.isRepository(input))) {
+            try package_inputs.append(self.allocator, input);
             return;
         }
         var parsed = try util.getIdAndVersion(self.allocator, input);
@@ -370,28 +374,41 @@ pub const ExtensionManagementCLI = struct {
 
     fn installBatch(
         self: *ExtensionManagementCLI,
-        vsix_paths: []const []const u8,
+        package_inputs: []const []const u8,
         installs: []const GalleryInstall,
         installed: []const *const scanner.ScannedExtension,
-        force: bool,
+        options: InstallOptions,
         failed: *std.ArrayList([]const u8),
     ) !void {
-        for (vsix_paths) |path| try self.installVSIX(path, force, installed, failed);
-        try self.installGallery(installs, installed, force, failed);
+        for (package_inputs) |input| {
+            const package = if (git_package.isRepository(input))
+                git_package.prepare(self.allocator, self.io, self.location.user, input, options.git_args, options.npm_script) catch |err| {
+                    try self.errorFmt("Error preparing extension {s}: {s}", .{ input, @errorName(err) });
+                    try failed.append(self.allocator, input);
+                    continue;
+                }
+            else
+                null;
+            defer if (package) |p| p.deinit(self.allocator, self.io);
+            try self.installVSIX(input, package, options.force, installed, failed);
+        }
+        try self.installGallery(installs, installed, options.force, failed);
     }
 
     fn installVSIX(
         self: *ExtensionManagementCLI,
-        path: []const u8,
+        input: []const u8,
+        package: ?git_package.Package,
         force: bool,
         installed: []const *const scanner.ScannedExtension,
         failed: *std.ArrayList([]const u8),
     ) !void {
+        const path = if (package) |p| p.path else input;
         const identity = management.readVSIXIdentity(self.allocator, self.io, path) catch |err| {
             // Upstream `getManifest` failure is logged and the path is
             // collected; the identifier is not known at this point.
-            try self.errorFmt("Error while installing extension {s}: {s}", .{ path, @errorName(err) });
-            try failed.append(self.allocator, path);
+            try self.errorFmt("Error while installing extension {s}: {s}", .{ input, @errorName(err) });
+            try failed.append(self.allocator, input);
             return;
         };
         defer identity.deinit(self.allocator);
@@ -403,12 +420,12 @@ pub const ExtensionManagementCLI = struct {
             }
         }
 
-        management.installVSIXFile(self.allocator, self.io, self.location.user, self.location.system, "", path) catch |err| {
+        management.installVSIXFileWithRevision(self.allocator, self.io, self.location.user, self.location.system, "", path, if (package) |p| p.revision else null) catch |err| {
             try self.errorFmt("Error while installing extension {s}: {s}", .{ identity.identifier, @errorName(err) });
-            try failed.append(self.allocator, path);
+            try failed.append(self.allocator, input);
             return;
         };
-        try self.infoFmt("Extension '{s}' was successfully installed.", .{std.fs.path.basename(path)});
+        try self.infoFmt("Extension '{s}' was successfully installed.", .{if (package != null) identity.identifier else std.fs.path.basename(path)});
     }
 
     const PendingInstall = struct {

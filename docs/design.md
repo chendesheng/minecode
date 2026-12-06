@@ -3482,6 +3482,12 @@ hand-written in the terminal shell:
   uses `extensionsScannerService`, the transactional installer and the Open VSX
   adapter. List/install/uninstall/update precedence, messages, exact versions,
   prerelease channels, force behavior and partial outcomes follow upstream.
+  Git URL installation is a Minecode CLI addition. It shallow-clones the
+  default branch and submodules, installs dependencies and builds a VSIX with
+  the project's npm packaging script in a temporary checkout. The caller may
+  pass clone arguments and select the script. The local VSIX transaction
+  validates and publishes the package. Its profile location includes the commit so different revisions with
+  the same manifest version can be selected independently.
 
 ## Observable library
 

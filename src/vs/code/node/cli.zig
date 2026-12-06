@@ -50,6 +50,8 @@ const supported_help_options = [_][]const u8{
     "show-versions",
     "category",
     "install-extension",
+    "git-arg",
+    "npm-script",
     "pre-release",
     "uninstall-extension",
     "update-extensions",

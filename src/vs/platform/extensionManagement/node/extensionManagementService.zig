@@ -79,6 +79,7 @@ const Transaction = struct {
     prefer_prerelease: bool,
     pin_root: bool,
     unattended: bool,
+    git_revision: ?[]const u8 = null,
     packages: std.ArrayList(Stage) = .empty,
 
     fn contains(self: *const Transaction, id: []const u8) bool {
@@ -113,7 +114,13 @@ const Transaction = struct {
         if (verify) if (self.source) |source| if (source.verify) |verify_package| try verify_package(source.context, self.allocator, self.io, dir, id, manifest.value.version, target_platform, bytes);
         if (self.contains(id)) return error.DuplicateExtensionPackage;
         const version_copy = try allocator.dupe(u8, manifest.value.version);
-        var destination = try std.fmt.allocPrint(allocator, "{s}-{s}", .{ id, version_copy });
+        // Commits often share a manifest version. Keep each checkout's build
+        // independently selectable through the existing profile location.
+        const revision = if (self.packages.items.len == 0) self.git_revision else null;
+        var destination = if (revision) |sha|
+            try std.fmt.allocPrint(allocator, "{s}-{s}-git-{s}", .{ id, version_copy, sha })
+        else
+            try std.fmt.allocPrint(allocator, "{s}-{s}", .{ id, version_copy });
         var reuse = false;
         for (self.inventory.user) |installed| {
             if (!util.areSameExtensions(installed.identifier, id) or !std.mem.eql(u8, installed.version, version_copy)) continue;
@@ -192,10 +199,16 @@ pub fn installVSIX(allocator: Allocator, io: std.Io, location: []const u8, bytes
 /// publish them together. Failed publication moves only transaction-created
 /// versions back to staging; preexisting extension versions are untouched.
 pub fn installWithSource(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, bytes: []const u8, expected_identifier: ?[]const u8, expected_version: ?[]const u8, source: ?PackageSource, prefer_prerelease: bool) !void {
-    return installWithOptions(allocator, io, location, system_location, bytes, expected_identifier, expected_version, source, prefer_prerelease, false, null, null, false, false);
+    return installWithOptions(allocator, io, location, system_location, bytes, expected_identifier, expected_version, source, prefer_prerelease, false, null, null, .{});
 }
 
-fn installWithOptions(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, bytes: []const u8, expected_identifier: ?[]const u8, expected_version: ?[]const u8, source: ?PackageSource, prefer_prerelease: bool, pin_root: bool, target_platform: ?[]const u8, uuid: ?[]const u8, verify_root: bool, unattended: bool) !void {
+const InstallOrigin = struct {
+    verify: bool = false,
+    unattended: bool = false,
+    git_revision: ?[]const u8 = null,
+};
+
+fn installWithOptions(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, bytes: []const u8, expected_identifier: ?[]const u8, expected_version: ?[]const u8, source: ?PackageSource, prefer_prerelease: bool, pin_root: bool, target_platform: ?[]const u8, uuid: ?[]const u8, origin: InstallOrigin) !void {
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, location);
     var root = try cwd.openDir(io, location, .{});
@@ -215,9 +228,9 @@ fn installWithOptions(allocator: Allocator, io: std.Io, location: []const u8, sy
     defer allocator.free(absolute);
     var profile = try profiles.Profile.load(allocator, io, location);
     defer profile.deinit();
-    var transaction: Transaction = .{ .allocator = allocator, .io = io, .root = root, .stage = stage, .location = absolute, .profile = &profile, .arena = .init(allocator), .inventory = inventory, .source = source, .prefer_prerelease = prefer_prerelease, .pin_root = pin_root, .unattended = unattended };
+    var transaction: Transaction = .{ .allocator = allocator, .io = io, .root = root, .stage = stage, .location = absolute, .profile = &profile, .arena = .init(allocator), .inventory = inventory, .source = source, .prefer_prerelease = prefer_prerelease, .pin_root = pin_root, .unattended = origin.unattended, .git_revision = origin.git_revision };
     defer transaction.arena.deinit();
-    try transaction.collect(bytes, expected_identifier, expected_version, target_platform, uuid, verify_root);
+    try transaction.collect(bytes, expected_identifier, expected_version, target_platform, uuid, origin.verify);
     try transaction.publish();
 }
 
@@ -337,17 +350,21 @@ pub fn installFromGallery(allocator: Allocator, io: std.Io, location: []const u8
 /// publication using the source's verification callback.
 pub fn installGalleryPackageWithSource(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, bytes: []const u8, identifier: []const u8, version: []const u8, source: PackageSource, prerelease: bool, pinned: bool, target_platform: ?[]const u8, uuid: ?[]const u8, require_verified: bool) !void {
     if (source.verify == null) return error.MissingGalleryVerifier;
-    try installWithOptions(allocator, io, location, system_location, bytes, identifier, version, source, prerelease, pinned, target_platform, uuid, true, require_verified);
+    try installWithOptions(allocator, io, location, system_location, bytes, identifier, version, source, prerelease, pinned, target_platform, uuid, .{ .verify = true, .unattended = require_verified });
 }
 
 /// Local installation through the workbench file-selection command. The
 /// selected VSIX itself chooses the exact version; the gallery is optional
 /// for resolving its dependency and pack manifests.
 pub fn installVSIXFile(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, path: []const u8) !void {
+    return installVSIXFileWithRevision(allocator, io, location, system_location, service_url, path, null);
+}
+
+pub fn installVSIXFileWithRevision(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, path: []const u8, git_revision: ?[]const u8) !void {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(gallery.max_vsix_bytes));
     defer allocator.free(bytes);
     var source: GallerySource = .{ .service_url = service_url };
-    try installWithOptions(allocator, io, location, system_location, bytes, null, null, if (service_url.len > 0) .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify } else null, false, true, null, null, false, false);
+    try installWithOptions(allocator, io, location, system_location, bytes, null, null, if (service_url.len > 0) .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify } else null, false, true, null, null, .{ .git_revision = git_revision });
 }
 
 /// Remove the selected identifiers from the default profile together. The
