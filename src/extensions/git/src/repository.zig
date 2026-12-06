@@ -498,6 +498,7 @@ pub const Repository = struct {
     operations: operation_mod.OperationManager,
     operation_queue: std.array_list.Managed(*QueuedOperation),
     operation_job: ?*OperationJob = null,
+    operation_completion_idle: std.Io.Event = .is_set,
     operation_observer: ?OperationObserver = null,
     host: Host,
     groups: [3]GitScmGroup,
@@ -734,6 +735,7 @@ pub const Repository = struct {
     /// delegate. The handler is consumed on success.
     pub fn startOperation(self: *Repository, operation: operation_mod.Operation, request: OperationRequest, handler: OperationHandler) !void {
         if (self.git == null) return error.NoGit;
+        if (self.status_timer.detached) return error.RepositoryDisposed;
         const queued = try QueuedOperation.create(self.allocator, operation, request, handler);
         if (self.operation_job != null) {
             errdefer queued.destroy(self.allocator);
@@ -772,16 +774,21 @@ pub const Repository = struct {
     fn applyOperationJob(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Repository = @ptrCast(@alignCast(context));
         const job = self.operation_job orelse return false;
-        job.future.await(job.completion.queue.?.io);
-        self.operation_job = null;
+        const io = job.io;
+        self.operation_completion_idle.reset();
+        defer self.operation_completion_idle.set(io);
+        job.future.await(io);
         const result: anyerror!void = if (job.canceled) error.CancellationError else if (job.result) |err| err else {};
-        self.operations.end(job.queued.operation);
         const queued = job.queued;
-        std.heap.page_allocator.destroy(job);
-        self.updateOperationUi();
+        // Repository.run awaits the model refresh before ending the operation.
+        // The handler can suspend here while joining a watcher status request.
         queued.handler.complete(queued.handler.context, result);
+        self.operations.end(queued.operation);
+        self.operation_job = null;
+        std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
-        self.startNextOperation();
+        self.updateOperationUi();
+        if (!self.status_timer.detached) self.startNextOperation();
         return true;
     }
 
@@ -793,6 +800,7 @@ pub const Repository = struct {
     /// this through `git.cancelOperation`.
     pub fn cancelOperation(self: *Repository) bool {
         const job = self.operation_job orelse return false;
+        if (!self.operation_completion_idle.isSet()) return false;
         job.canceled = true;
         // Terminate the running child directly. This does not cancel the
         // WorkerIo future, so the window thread never waits on backing I/O.
@@ -955,6 +963,17 @@ pub const Repository = struct {
 
     pub fn destroy(self: *Repository) void {
         const allocator = self.allocator;
+        self.status_timer.detach();
+        if (self.status_timer.queue) |window| self.operation_completion_idle.waitUncancelable(window.io);
+        if (self.operation_job) |job| {
+            job.completion.detach();
+            job.cancellation.cancel();
+            job.future.await(job.io);
+            job.queued.handler.dispose(job.queued.handler.context);
+            job.queued.destroy(allocator);
+            std.heap.page_allocator.destroy(job);
+            self.operation_job = null;
+        }
         self.history_provider_observable.destroy();
         self.status_bar_commands_observable.destroy();
         self.context_value_observable.destroy();
@@ -962,7 +981,6 @@ pub const Repository = struct {
         self.count_observable.destroy();
         if (self.host_focus_listener) |listener| listener.dispose();
         self.detachConfiguration();
-        self.status_timer.schedule(null);
         self.cancelStatusJob();
         if (self.file_listener) |listener| self.file_service.?.on_did_files_change.unlisten(listener);
         if (self.upstream_watcher) |w| w.dispose();
@@ -987,15 +1005,6 @@ pub const Repository = struct {
         self.on_groups.deinit();
         self.branch_protection.deinit();
         for (&self.status_bar_arenas) |*arena| arena.deinit();
-        if (self.operation_job) |job| {
-            job.canceled = true;
-            job.cancellation.cancel();
-            if (self.status_timer.queue) |window| job.future.await(window.io);
-            job.queued.handler.dispose(job.queued.handler.context);
-            job.queued.destroy(self.allocator);
-            std.heap.page_allocator.destroy(job);
-            self.operation_job = null;
-        }
         for (self.operation_queue.items) |queued| {
             queued.handler.dispose(queued.handler.context);
             queued.destroy(self.allocator);
@@ -1786,6 +1795,57 @@ test "repository: file changes debounce status, wait for focus and respect autor
     try testing.expect(!window.dispatch(due + 4999));
     try testing.expect(window.dispatch(due + 5000));
     try testing.expectEqual(@as(usize, 2), host.refreshes);
+}
+
+test "repository: operation stays pending while its completion is suspended" {
+    const allocator = testing.allocator;
+    var fake: FakeDelegate = .{};
+    fake.init();
+    const repository = try GitRepository.create(allocator, test_root, .{}, &fake.base);
+    defer repository.destroy();
+    const git = try Git.init(allocator, .{ .io = testing.io });
+    defer git.deinit();
+    var scheduler = try @import("ui").WorkerIo.init(allocator, testing.io, .{});
+    defer scheduler.deinit();
+    var window = dispatch.Queue.initWithWorkerIo(&scheduler);
+    defer window.joinHandlers();
+    var host: TestHost = .{};
+    const provider = try Repository.create(allocator, git, repository, test_root, .{ .context = &host, .open_change = TestHost.openChange });
+    defer provider.destroy();
+    provider.attachWindow(&window);
+
+    const Probe = struct {
+        io: std.Io,
+        entered: bool = false,
+        finished: bool = false,
+        release: std.Io.Event = .unset,
+
+        fn complete(ctx: *anyopaque, result: anyerror!void) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            result catch return;
+            self.entered = true;
+            self.release.waitUncancelable(self.io);
+            self.finished = true;
+        }
+        fn dispose(_: *anyopaque) void {}
+    };
+    var probe: Probe = .{ .io = window.io };
+    try provider.startOperation(operation_mod.sync, .{ .sync_check = .{ .fetch_on_pull = false, .ignore_rebase_warning = true } }, .{
+        .context = &probe,
+        .complete = Probe.complete,
+        .dispose = Probe.dispose,
+    });
+    const deadline = time.milliTimestamp(testing.io) + 5000;
+    while (!probe.entered and time.milliTimestamp(testing.io) < deadline) {
+        _ = window.dispatch(time.milliTimestamp(testing.io));
+    }
+    const pending = provider.hasPendingOperations();
+    const idle = provider.isOperationIdle();
+    probe.release.set(window.io);
+    while (probe.entered and !probe.finished) _ = window.dispatch(time.milliTimestamp(testing.io));
+    try testing.expect(probe.entered and probe.finished);
+    try testing.expect(pending and !idle);
+    try testing.expect(!provider.hasPendingOperations() and provider.isOperationIdle());
 }
 
 test "repository: automatic status publishes detached reads on the window and coalesces changes" {
