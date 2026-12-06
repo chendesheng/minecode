@@ -234,7 +234,12 @@ fn tokenize(allocator: std.mem.Allocator, input: []const u8) !Tokenized {
                 }
             },
             .esc => {
-                if (chr == '[') {
+                if (chr == ESC) {
+                    // Deliver the first Escape and start the next sequence.
+                    try result.append(allocator, .{ .key = .{ .key = .escape } });
+                    sequence_start = pos;
+                    last_pos = pos + 1;
+                } else if (chr == '[') {
                     state = .esc_parameter;
                     last_pos = pos + 1;
                 } else if (chr == 'O') {

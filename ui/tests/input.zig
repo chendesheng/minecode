@@ -44,6 +44,21 @@ test "input: named keys and modifiers" {
     for ([_]usize{ 1, 3, 5 }) |i| try std.testing.expectEqual(Modifiers{}, events.items[i].mods);
 }
 
+test "input: Escape followed by Home in the same read" {
+    const allocator = std.testing.allocator;
+    var keys = try decodeKeys(allocator, "\x1b\x1b[H");
+    defer keys.deinit(allocator);
+    try std.testing.expectEqual(2, keys.items.len);
+    try std.testing.expect(keys.items[0].key == .escape);
+    try std.testing.expect(keys.items[1].key == .home);
+
+    var partial = try decodeWithRemainder(allocator, "\x1b\x1b[");
+    defer partial.items.deinit(allocator);
+    try std.testing.expectEqual(1, partial.consumed);
+    try std.testing.expectEqual(1, partial.items.items.len);
+    try std.testing.expect(partial.items.items[0].key.key == .escape);
+}
+
 test "input: Shift+Tab moves focus backward and Alt+Shift+Z keeps focus" {
     const allocator = std.testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 2 });
