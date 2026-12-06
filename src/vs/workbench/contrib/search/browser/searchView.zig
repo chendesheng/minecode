@@ -76,13 +76,9 @@ pub const Widget = struct {
 
 pub const Host = struct {
     context: *anyopaque,
-    window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
-    model_version: ?*const fn (*anyopaque, []const u8) ?u32 = null,
+    replace_service: ReplaceService,
     open_match: *const fn (context: *anyopaque, path: []const u8, range: ?Range, preserve_focus: bool, side_by_side: bool) anyerror!void,
     highlight_range: *const fn (context: *anyopaque, path: []const u8, range: ?Range) void,
-    apply_edits: *const fn (context: *anyopaque, path: []const u8, edits: []const replace_service_mod.Edit) anyerror!void,
-    save_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
-    request_save_file: ?*const fn (*anyopaque, []const u8, SaveCompletion) anyerror!void = null,
     active_selection_text: *const fn (context: *anyopaque, allocator: Allocator) anyerror!?[]u8,
     extra_files: *const fn (context: *anyopaque, allocator: Allocator) anyerror![][]u8,
     free_paths: *const fn (context: *anyopaque, allocator: Allocator, paths: [][]u8) void,
@@ -174,14 +170,7 @@ pub const SearchView = struct {
             .widget = widget,
             .viewer = viewer,
             .model = model,
-            .replace_service = ReplaceService.init(allocator, .{
-                .context = host.context,
-                .window = host.window,
-                .model_version = host.model_version,
-                .apply_edits = host.apply_edits,
-                .save_file = host.save_file,
-                .request_save_file = host.request_save_file,
-            }),
+            .replace_service = host.replace_service,
             .view_mode = view_mode,
             .messages = std.array_list.Managed(Message).init(allocator),
         };
@@ -505,7 +494,7 @@ pub const SearchView = struct {
         // result changes. Unlike the GC-owned upstream nodes, terminal rows
         // borrow pointers into the result tree. Refresh them synchronously
         // before clearing input fields can emit widget/title-action callbacks.
-        if (change.force_update_model or change.clearing_all) {
+        if (change.removed or change.force_update_model or change.clearing_all) {
             self.updateSearchResultCount(self.state == .idle and !change.clearing_all);
             self.viewer.refreshView();
         }
@@ -621,10 +610,11 @@ pub const SearchView = struct {
             .match => |match| {
                 const range = match.range();
                 try self.host.open_match(self.host.context, match.parent_file.path, range, preserve_focus, false);
-                if (preserve_focus) self.host.highlight_range(self.host.context, match.parent_file.path, range);
+                self.host.highlight_range(self.host.context, match.parent_file.path, if (preserve_focus) range else null);
             },
             .file => |file| {
                 try self.host.open_match(self.host.context, file.path, null, preserve_focus, false);
+                self.host.highlight_range(self.host.context, file.path, null);
             },
             else => {},
         }

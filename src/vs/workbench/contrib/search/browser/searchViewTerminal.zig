@@ -51,7 +51,8 @@ const FolderMatch = tree.FolderMatch;
 const Match = tree.Match;
 const ChangeEvent = tree.ChangeEvent;
 const replace_service = @import("./replaceService.zig");
-const Edit = replace_service.Edit;
+const BulkEditService = @import("../../../../editor/browser/services/bulkEditService.zig").IBulkEditService;
+const WorkingCopyService = @import("../../../services/workingCopy/common/workingCopyService.zig").WorkingCopyService;
 const css = @import("media/searchview_css.zig");
 const dom_view_surface = @import("../../../../base/browser/ui/domViewSurface.zig");
 const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zig");
@@ -83,17 +84,13 @@ pub const Action = enum { unhandled, handled, focus_editor };
 /// workbench; the terminal shell implements these callbacks.
 pub const Host = struct {
     context: *anyopaque,
-    window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
-    model_version: ?*const fn (*anyopaque, []const u8) ?u32 = null,
+    replace_service: replace_service.ReplaceService,
     open_results: *const fn (context: *anyopaque, config: search_editor_view.Config, snapshot: search_editor.Snapshot) anyerror!void,
     open_match: *const fn (context: *anyopaque, path: []const u8, range: ?Range) anyerror!void,
     highlight_range: *const fn (context: *anyopaque, path: []const u8, range: ?Range) void,
     read_file: *const fn (context: *anyopaque, allocator: Allocator, path: []const u8) anyerror!?[]u8,
     extra_files: *const fn (context: *anyopaque, allocator: Allocator) anyerror![][]u8,
     free_paths: *const fn (context: *anyopaque, allocator: Allocator, paths: [][]u8) void,
-    apply_edits: *const fn (context: *anyopaque, path: []const u8, edits: []const Edit) anyerror!void,
-    save_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
-    request_save_file: ?*const fn (*anyopaque, []const u8, @import("../../../services/workingCopy/common/workingCopy.zig").SaveCompletion) anyerror!void = null,
     active_selection_text: *const fn (context: *anyopaque, allocator: Allocator) anyerror!?[]u8,
     confirm_replace_all: *const fn (context: *anyopaque, message: []const u8) anyerror!void,
 };
@@ -243,11 +240,7 @@ pub const SearchView = struct {
                 .context = self,
                 .open_match = hostOpenMatch,
                 .highlight_range = hostHighlightRange,
-                .apply_edits = hostApplyEdits,
-                .window = host.window,
-                .model_version = hostModelVersion,
-                .save_file = hostSaveFile,
-                .request_save_file = hostRequestSaveFile,
+                .replace_service = host.replace_service,
                 .active_selection_text = hostActiveSelectionText,
                 .extra_files = hostExtraFiles,
                 .free_paths = hostFreePaths,
@@ -354,7 +347,7 @@ pub const SearchView = struct {
         self.setResultsFocused(false);
         self.focus_field = .search;
         self.widget.focusField(.search);
-        self.widget.focused = true;
+        self.widget.setFocused(true);
         self.controller.setPanelFocused(true);
         self.controller.focus = .search;
         self.controller.last_focus_input = true;
@@ -372,7 +365,7 @@ pub const SearchView = struct {
         self.setResultsFocused(false);
         self.setReplaceVisible(true);
         self.widget.focusField(.replace);
-        self.widget.focused = true;
+        self.widget.setFocused(true);
         self.focus_field = .replace;
         self.controller.setPanelFocused(true);
         self.controller.focus = .replace;
@@ -386,7 +379,7 @@ pub const SearchView = struct {
     pub fn blur(self: *SearchView) void {
         self.panel_focused = false;
         self.setResultsFocused(false);
-        self.widget.focused = false;
+        self.widget.setFocused(false);
         self.controller.setPanelFocused(false);
     }
 
@@ -404,7 +397,7 @@ pub const SearchView = struct {
     pub fn focusResults(self: *SearchView) void {
         self.panel_focused = true;
         self.setResultsFocused(true);
-        self.widget.focused = false;
+        self.widget.setFocused(false);
         self.controller.setPanelFocused(true);
         self.controller.focus = .results;
         self.controller.last_focus_input = false;
@@ -1097,7 +1090,7 @@ pub const SearchView = struct {
             if (self.widget.handleMouse(local.x, local.y, &local) and activating) {
                 self.panel_focused = true;
                 self.setResultsFocused(false);
-                self.widget.focused = true;
+                self.widget.setFocused(true);
                 self.focus_field = self.widget.focus_field;
                 self.setControllerFocusFromField();
             }
@@ -1242,7 +1235,7 @@ pub const SearchView = struct {
 
         // The caret belongs to the field only while the view owns input focus;
         // results navigation and leaving the side bar both hide it.
-        self.widget.focused = self.panel_focused and !self.results_focused;
+        self.widget.setFocused(self.panel_focused and !self.results_focused);
         self.widget.cell_borders = options.cell_borders;
         self.widget.colors = resolveWidgetColors(self.theme, background, foreground);
         self.widget.colors.icons = if (self.theme) |palette| palette.icons else null;
@@ -1960,35 +1953,12 @@ fn hostOpenMatch(context: *anyopaque, path: []const u8, range: ?Range, preserve_
     _ = side_by_side;
     const self: *SearchView = @ptrCast(@alignCast(context));
     try self.host.open_match(self.host.context, path, range);
-    if (preserve_focus) self.host.highlight_range(self.host.context, path, range);
+    _ = preserve_focus;
 }
 
 fn hostHighlightRange(context: *anyopaque, path: []const u8, range: ?Range) void {
     const self: *SearchView = @ptrCast(@alignCast(context));
     self.host.highlight_range(self.host.context, path, range);
-}
-
-fn hostApplyEdits(context: *anyopaque, path: []const u8, edits: []const Edit) anyerror!void {
-    const self: *SearchView = @ptrCast(@alignCast(context));
-    return self.host.apply_edits(self.host.context, path, edits);
-}
-
-fn hostModelVersion(context: *anyopaque, path: []const u8) ?u32 {
-    const self: *SearchView = @ptrCast(@alignCast(context));
-    const version = self.host.model_version orelse return null;
-    return version(self.host.context, path);
-}
-
-fn hostRequestSaveFile(context: *anyopaque, path: []const u8, completion: @import("../../../services/workingCopy/common/workingCopy.zig").SaveCompletion) anyerror!void {
-    const self: *SearchView = @ptrCast(@alignCast(context));
-    if (self.host.request_save_file) |request| return request(self.host.context, path, completion);
-    try self.host.save_file(self.host.context, path);
-    completion.complete(completion.context, true);
-}
-
-fn hostSaveFile(context: *anyopaque, path: []const u8) anyerror!void {
-    const self: *SearchView = @ptrCast(@alignCast(context));
-    return self.host.save_file(self.host.context, path);
 }
 
 fn hostActiveSelectionText(context: *anyopaque, allocator: Allocator) anyerror!?[]u8 {
@@ -2207,8 +2177,6 @@ const NativeEditorPart = @import("../../../browser/parts/editor/editorPart.zig")
 const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
 const EditorOpening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
 const SearchEditorFactory = @import("../../searchEditor/browser/searchEditor.contribution.zig").SearchEditorFactory;
-const NativeReplaceHost = @import("replaceService.zig").NativeEditorHost;
-const NativeReplaceEdit = @import("replaceService.zig").Edit;
 const NativeDialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const DialogService = @import("../../../services/dialogs/common/dialogService.zig").DialogService;
 const NativeEditorBrowser = @import("../../../../editor/browser/editorBrowser.zig");
@@ -2217,6 +2185,8 @@ const NativeEditorBrowser = @import("../../../../editor/browser/editorBrowser.zi
 /// focus/layout/configuration dependencies; the Search view owns its service,
 /// editor factory, activity registration and editor/file query adapters.
 pub const SearchWindow = struct {
+    bulk_edit: BulkEditService,
+    working_copies: *WorkingCopyService,
     lists: *list_service.ListService,
     allocator: Allocator,
     io: std.Io,
@@ -2318,24 +2288,6 @@ pub const SearchWindow = struct {
         try self.factory.openResults(config, snapshot);
     }
 
-    fn searchApplyEdits(context: *anyopaque, path: []const u8, edits: []const NativeReplaceEdit) !void {
-        const self: *SearchWindow = @ptrCast(@alignCast(context));
-        var host = NativeReplaceHost{ .allocator = self.allocator, .io = self.io, .part = self.part, .window = self.window };
-        try host.applyEdits(path, edits);
-    }
-
-    fn searchRequestSaveFile(context: *anyopaque, path: []const u8, completion: @import("../../../services/workingCopy/common/workingCopy.zig").SaveCompletion) !void {
-        const self: *SearchWindow = @ptrCast(@alignCast(context));
-        var host = NativeReplaceHost{ .allocator = self.allocator, .io = self.io, .part = self.part };
-        try host.requestSaveFile(path, completion);
-    }
-
-    fn searchSaveFile(context: *anyopaque, path: []const u8) !void {
-        const self: *SearchWindow = @ptrCast(@alignCast(context));
-        var host = NativeReplaceHost{ .allocator = self.allocator, .io = self.io, .part = self.part };
-        try host.saveFile(path);
-    }
-
     pub fn initFromWorkspace(self: *SearchWindow) !void {
         self.destroy();
         const service = try self.allocator.create(NativeSearchService);
@@ -2355,17 +2307,20 @@ pub const SearchWindow = struct {
             service.interface(),
             .{
                 .context = self,
-                .window = self.window,
-                .model_version = searchModelVersion,
+                .replace_service = .{
+                    .io = self.io,
+                    .allocator = self.allocator,
+                    .bulk_edit = self.bulk_edit,
+                    .working_copies = self.working_copies,
+                    .version_context = self,
+                    .model_version = searchModelVersion,
+                },
                 .open_match = searchOpenMatch,
                 .open_results = searchOpenResults,
                 .highlight_range = searchHighlightRange,
                 .read_file = searchReadFile,
                 .extra_files = searchExtraFiles,
                 .free_paths = searchFreePaths,
-                .apply_edits = searchApplyEdits,
-                .save_file = searchSaveFile,
-                .request_save_file = searchRequestSaveFile,
                 .active_selection_text = searchActiveSelectionText,
                 .confirm_replace_all = searchConfirmReplaceAll,
             },
@@ -2401,7 +2356,6 @@ pub const SearchWindow = struct {
             if (range) |value| try tab.editor.setSelection(value);
             tab.focusEditor();
         }
-        if (range) |value| searchHighlightRange(context, path, value) else searchHighlightRange(context, path, null);
     }
 
     fn searchHighlightRange(context: *anyopaque, path: []const u8, range: ?Range) void {

@@ -296,6 +296,33 @@ class Session:
                 return row, col
         raise AssertionError(f"Missing {text!r}")
 
+    def pane_rows(self, region):
+        # The default PTY layout draws rounded frames around the primary
+        # sidebar and editor group. The activity bar is outside those frames.
+        screen = self.screen
+        top = "".join(screen.buffer[0][x].data for x in range(screen.columns))
+        frames = list(re.finditer("╭─+╮", top))
+        if len(frames) == 1 and region == "editor":
+            frame = frames[0]
+        elif len(frames) == 2:
+            if frames[0].start() > 0 and frames[1].end() == screen.columns:
+                sidebar, editor = frames
+            elif frames[0].start() == 0 and frames[1].end() < screen.columns:
+                editor, sidebar = frames
+            else:
+                return []
+            frame = sidebar if region == "sidebar" else editor
+        else:
+            return []
+        left, right = frame.start(), frame.end() - 1
+        rows = []
+        for y in range(1, screen.lines):
+            cells = screen.buffer[y]
+            if cells[left].data == "╰" and cells[right].data == "╯":
+                return rows
+            rows.append((y, left + 1, "".join(cells[x].data for x in range(left + 1, right))))
+        return []
+
     def picker_rows(self):
         # Quick Access is centered on the top row. Return result text with its
         # screen coordinates so assertions and mouse input use the same cells.

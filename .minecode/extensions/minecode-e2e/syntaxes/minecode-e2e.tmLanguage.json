@@ -59,7 +59,7 @@
     { "include": "#locator" },
     {
       "name": "variable.parameter.option.minecode-e2e",
-      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right-of|count)(?=\\s|$)"
+      "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|timeout|right-of|count|bg)(?=\\s|$)"
     },
     {
       "name": "constant.numeric.minecode-e2e",
@@ -80,7 +80,7 @@
       "patterns": [
         {
           "name": "variable.parameter.locator.minecode-e2e",
-          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
+          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status|sidebar|editor)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
         },
         {
           "name": "variable.parameter.filter.minecode-e2e",

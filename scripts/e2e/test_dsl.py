@@ -192,6 +192,39 @@ class DSLTests(unittest.TestCase):
         self.assertEqual(Locator().find(app, "a"), (0, 2))
         self.assertEqual(list(Locator(max_col=3).rows(app)), [(0, 0, "界a")])
 
+    def test_pane_locators_and_match_background(self):
+        app = Session.__new__(Session)
+        terminal = TerminalScreen(36, 6)
+        app.screen = terminal.screen
+        interpreter = Interpreter(self.fixture)
+        interpreter.app = app
+
+        def draw(width):
+            terminal.feed(b"\x1b[2J\x1b[H")
+            right = app.screen.columns - width - 6
+            for y, line in enumerate([
+                "   ╭" + "─" * width + "╮╭" + "─" * (right - 1) + "╮",
+                "   │" + "界hit hit".ljust(width - 1) + "││hit",
+                "   ╰" + "─" * width + "╯╰" + "─" * (right - 1) + "╯",
+            ], 1):
+                terminal.feed(f"\x1b[{y};1H{line}".encode())
+            terminal.feed(b"\x1b[2;7H\x1b[48;2;18;86;171mhit\x1b[0m ")
+            terminal.feed(b"\x1b[48;2;18;86;171mhi\x1b[0mt")
+
+        for width, columns in [(10, 36), (16, 56)]:
+            app.screen.resize(6, columns)
+            draw(width)
+            self.assertEqual(Locator.parse(".sidebar").find(app, "hit"), (1, 6))
+            self.assertEqual(Locator.parse(".editor").find(app, "hit"), (1, width + 6))
+            for step in self.parse(
+                    'launch\nexpect screen(.sidebar) "hit" --count 2\n'
+                    'expect screen(.sidebar) "hit" --bg "#1256AB" --count 1\n'
+                    'expect-not screen(.editor) "hit" --bg "#1256ab"\n'
+                    'expect-not screen(.editor, on-row="界") "hit"\n')[1:]:
+                self.assertTrue(interpreter.predicate(step), step.source)
+        with self.assertRaisesRegex(ScriptError, "RGB color"):
+            self.parse('launch\nexpect screen(.editor) "hit" --bg red\n')
+
     def test_picker_locator_uses_visible_result_cells(self):
         terminal = TerminalScreen(32, 6)
         for y, line in enumerate([

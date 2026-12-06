@@ -181,6 +181,19 @@ pub const SearchWidget = struct {
     pub fn focusField(self: *SearchWidget, field: Field) void {
         self.focus_field = field;
         self.focus_control = null;
+        self.updateInputFocus();
+    }
+
+    pub fn setFocused(self: *SearchWidget, focused: bool) void {
+        self.focused = focused;
+        self.updateInputFocus();
+    }
+
+    fn updateInputFocus(self: *SearchWidget) void {
+        inline for ([_]Field{ .search, .replace, .includes, .excludes }) |target| {
+            self.input(target).focused = self.focused and self.focus_control == null and self.focus_field == target;
+        }
+        self.context_lines.focused = self.focused and self.focus_control == .context_lines;
     }
 
     const FocusTarget = union(enum) {
@@ -228,7 +241,10 @@ pub const SearchWidget = struct {
         const next = if (backwards) (index + count - 1) % count else (index + 1) % count;
         switch (targets[next]) {
             .field => |field| self.focusField(field),
-            .control => |control| self.focus_control = control,
+            .control => |control| {
+                self.focus_control = control;
+                self.updateInputFocus();
+            },
         }
         return true;
     }
@@ -268,10 +284,7 @@ pub const SearchWidget = struct {
         surface.setCellBorders(self.cell_borders);
         const doc = surface.document();
         doc.clear();
-        self.search.focused = false;
-        self.replace.focused = false;
-        self.includes.focused = false;
-        self.excludes.focused = false;
+        self.updateInputFocus();
         self.nodes = @splat(null);
         self.controls = @splat(null);
 
@@ -387,7 +400,6 @@ pub const SearchWidget = struct {
             .border_color = if (self.focused and self.focus_control == .context_lines) self.colors.focus_border else self.colors.border,
         });
         try number_box.addClass(search_editor_css.Class.context_lines_input);
-        self.context_lines.focused = self.focused and self.focus_control == .context_lines;
         self.context_lines.color = self.colors.input_foreground;
         const number = try self.context_lines.build(doc, search_editor_css.context_width);
         _ = try number_box.appendChild(number);
@@ -456,7 +468,6 @@ pub const SearchWidget = struct {
     fn appendInput(self: *SearchWidget, doc: *ui.Document, parent: *ui.Node, field: Field, width: usize) !void {
         if (width == 0) return;
         const box = self.input(field);
-        box.focused = self.focused and self.focus_control == null and self.focus_field == field;
         box.color = self.colors.input_foreground;
         box.placeholder_color = self.colors.placeholder;
         const holder = try appendElement(doc, parent, null, .{
@@ -532,7 +543,10 @@ pub const SearchWidget = struct {
             if (!contains(node, x, y)) continue;
             const control: Control = @fromBackingInt(@intCast(index));
             if (control == .context_lines) {
-                if (activating) self.focus_control = .context_lines;
+                if (activating) {
+                    self.focus_control = .context_lines;
+                    self.updateInputFocus();
+                }
                 _ = self.context_lines.handleMouse(event);
             } else if (activating) self.activate(control);
             return true;
@@ -737,6 +751,9 @@ test "SearchWidget: hover does not move input focus, press does" {
     var down = ui.MouseEvent{ .kind = .down, .x = 3, .y = widget.layout.search_y, .button = .left };
     try std.testing.expect(widget.handleMouse(down.x, down.y, &down));
     try std.testing.expectEqual(Field.search, widget.focus_field);
+    var key = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try std.testing.expect(widget.handleKey(&key));
+    try std.testing.expectEqualStrings("x", widget.value(.search));
     try widget.render(28);
     try std.testing.expect(widget.search.focused);
     try std.testing.expect(!widget.replace.focused);

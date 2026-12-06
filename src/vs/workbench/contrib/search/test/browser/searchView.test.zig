@@ -73,8 +73,19 @@ const SearchDomFixture = struct {
     fn freePaths(_: *anyopaque, allocator: std.mem.Allocator, paths: [][]u8) void {
         allocator.free(paths);
     }
-    fn applyEdits(_: *anyopaque, _: []const u8, _: []const @import("../../browser/replaceService.zig").Edit) anyerror!void {}
-    fn saveFile(_: *anyopaque, _: []const u8) anyerror!void {}
+    const bulk = @import("../../../../../editor/browser/services/bulkEditService.zig");
+    fn applyEdits(_: *anyopaque, _: @import("../../../../../editor/common/languages.zig").WorkspaceEdit, _: bulk.IBulkEditOptions, _: bulk.EditListener) anyerror!?@import("../../../../../base/common/lifecycle.zig").IDisposable {
+        return error.UnexpectedEdit;
+    }
+    fn hasPreview(_: *anyopaque) bool {
+        return false;
+    }
+    fn setPreview(_: *anyopaque, _: bulk.IBulkEditPreviewHandler) anyerror!@import("../../../../../base/common/lifecycle.zig").IDisposable {
+        return error.UnexpectedPreview;
+    }
+    fn version(_: *anyopaque, _: []const u8) ?u32 {
+        return null;
+    }
     fn activeSelectionText(_: *anyopaque, _: std.mem.Allocator) anyerror!?[]u8 {
         return null;
     }
@@ -93,6 +104,8 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     var query = try search.TextQuery.init(allocator, "alpha", &.{"/root"}, "", "", &.{});
     defer query.deinit();
 
+    var copies = @import("../../../../services/workingCopy/common/workingCopyService.zig").WorkingCopyService.init(allocator);
+    defer copies.deinit();
     const search_view = try terminal_view.SearchView.init(
         allocator,
         std.testing.io,
@@ -107,8 +120,14 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
             .read_file = SearchDomFixture.readFile,
             .extra_files = SearchDomFixture.extraFiles,
             .free_paths = SearchDomFixture.freePaths,
-            .apply_edits = SearchDomFixture.applyEdits,
-            .save_file = SearchDomFixture.saveFile,
+            .replace_service = .{
+                .io = std.testing.io,
+                .allocator = allocator,
+                .bulk_edit = .{ .context = &SearchDomFixture.context_byte, .apply_fn = SearchDomFixture.applyEdits, .has_preview_handler_fn = SearchDomFixture.hasPreview, .set_preview_handler_fn = SearchDomFixture.setPreview },
+                .working_copies = &copies,
+                .version_context = &SearchDomFixture.context_byte,
+                .model_version = SearchDomFixture.version,
+            },
             .active_selection_text = SearchDomFixture.activeSelectionText,
             .confirm_replace_all = SearchDomFixture.confirmReplaceAll,
         },

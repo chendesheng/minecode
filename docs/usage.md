@@ -341,6 +341,7 @@ lists every registered command. All of these can be rebound in
 | Command palette | `F1`, `Alt-P` |
 | Find / replace in editor | `Ctrl-F` / `Ctrl-R` |
 | Find in files | `Ctrl-Shift-F`, `Alt-F` |
+| Undo a workspace Replace All | `Ctrl-Z` in any affected editor |
 | Toggle side bar / panel | `Ctrl-B` / `Ctrl-J` |
 | Focus side bar / status bar | `Ctrl-0` / `Ctrl-Alt-S` |
 | Next / previous tab | `Ctrl-PgDn` / `Ctrl-PgUp`, `Alt-1..9` by position |

@@ -682,8 +682,8 @@ test "TextSearch: upstream context, multi-match and Unicode ranges" {
     defer unicode_result.deinit();
     const source = unicode_result.files[0].first_source.?;
     try std.testing.expectEqual(@as(usize, 0), source.start_line_number);
-    try std.testing.expectEqual(@as(usize, 1), source.start_column);
-    try std.testing.expectEqual(@as(usize, 2), source.end_column);
+    try std.testing.expectEqual(@as(usize, "汉".len), source.start_column);
+    try std.testing.expectEqual(@as(usize, "汉语".len), source.end_column);
 }
 
 test "TextSearch: multiroot fixtures and global excludes" {

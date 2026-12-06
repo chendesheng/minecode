@@ -29,7 +29,7 @@ class Locator:
     def parse(cls, token=None, **filters):
         if token is None:
             return cls(**filters)
-        match = re.fullmatch(r"(?:\.(screen|picker|status))?(?::([0-9]+|last))?", token)
+        match = re.fullmatch(r"(?:\.(screen|picker|status|sidebar|editor))?(?::([0-9]+|last))?", token)
         if not match or not any(match.groups()):
             raise ValueError(f"invalid screen locator {token!r}")
         region, row = match.groups()
@@ -40,6 +40,8 @@ class Locator:
     def rows(self, app):
         if self.region == "picker":
             rows = app.picker_rows()
+        elif self.region in {"sidebar", "editor"}:
+            rows = app.pane_rows(self.region)
         elif self.region == "status":
             # Layout.statusBarRect spans the bottom row of a workbench at least two rows tall.
             display = app.screen.display
@@ -58,12 +60,16 @@ class Locator:
                 continue
             yield y, x, clip_columns(line, self.max_col)
 
+    @staticmethod
+    def occurrences(rows, text):
+        for y, x, line in rows:
+            start = 0
+            while (index := line.find(text, start)) >= 0:
+                yield y, x + cell_width(line[:index])
+                start = index + len(text)
+
     def find(self, app, text):
-        for y, x, line in self.rows(app):
-            col = line.find(text)
-            if col >= 0:
-                return y, x + cell_width(line[:col])
-        return None
+        return next(self.occurrences(self.rows(app), text), None)
 
 
 @dataclass
@@ -171,12 +177,18 @@ def path_name(name):
     return name
 
 
+def rgb(value):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError("expected an RGB color such as #1256ab")
+    return value[1:].lower()
+
+
 # Option types and positional arities are checked for the entire script before
 # a fixture or terminal is launched.
 TIMEOUT = {"timeout": number}
 REGION = {"from-row": integer, "max-col": integer,
           "on-row": str, "exclude-row": str}
-SCREEN = {**TIMEOUT, "right-of": str, "count": lambda value: integer(value, 0)}
+SCREEN = {**TIMEOUT, "bg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
 SPECS = {
     "file": (2, 2, {}), "settings": (1, 1, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
@@ -476,6 +488,7 @@ class Interpreter:
         self.fixture = fixture
         self.app = None
         self.remembered = {}
+        self.color_observations = {}
         self.closed_session = None
 
     def workspace_path(self, name):
@@ -493,16 +506,38 @@ class Interpreter:
     def predicate(self, step):
         return self.matches(step) != step.negated
 
+    def styled_occurrences(self, step, rows):
+        text = step.args[0]
+        width = cell_width(text)
+        locations = []
+        observed = []
+        for y, x in step.locator.occurrences(rows, text):
+            row = self.app.screen.buffer[y]
+            cells = (row[col] for col in range(x, x + width))
+            backgrounds = {cell.fg if cell.reverse else cell.bg for cell in cells}
+            if backgrounds == {step.options["bg"]}:
+                locations.append((y, x))
+            elif len(observed) < 4:
+                observed.append(f"row {y + 1}, col {x + 1}: {', '.join(sorted(backgrounds))}")
+        self.color_observations[step.line] = "; ".join(observed) or f"{len(locations)} matching spans"
+        return locations
+
     def matches(self, step):
         cmd, args, options = step.command, step.args, step.options
         if cmd == "expect":
             rows = list(step.locator.rows(self.app))
             if not rows:
                 return False
-            count = "\n".join(line for _, _, line in rows).count(args[0])
+            if "bg" in options:
+                locations = self.styled_occurrences(step, rows)
+                count = len(locations)
+                target = next(iter(locations), None)
+            else:
+                count = "\n".join(line for _, _, line in rows).count(args[0])
+                if "right-of" in options:
+                    target = next(Locator.occurrences(rows, args[0]), None)
             if "right-of" in options:
-                target = step.locator.find(self.app, args[0])
-                anchor = step.locator.find(self.app, options["right-of"])
+                anchor = next(Locator.occurrences(rows, options["right-of"]), None)
                 if target is None or anchor is None or target[1] <= anchor[1]:
                     return False
             return count == options["count"] if "count" in options else count > 0
@@ -528,7 +563,14 @@ class Interpreter:
     def wait(self, step, predicate, description=None, default=20):
         description = description or step.source.strip()
         if self.app is not None:
-            self.app.wait(predicate, description, step.options.get("timeout", default))
+            self.color_observations.clear()
+            try:
+                self.app.wait(predicate, description, step.options.get("timeout", default))
+            except AssertionError as error:
+                if self.color_observations:
+                    details = "\n".join(f"line {line}: {value}" for line, value in self.color_observations.items())
+                    raise AssertionError(f"{error}\nObserved backgrounds:\n{details}") from error
+                raise
         elif not predicate():
             raise AssertionError(description)
 

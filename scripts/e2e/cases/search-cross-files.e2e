@@ -1,0 +1,88 @@
+file src/alpha.txt "A header\nalpha: needle!\nomit: needle!\n"
+file src/beta.txt "B header\n\nb: needle!\n"
+file src/skip.txt "略过: needle!\n"
+file other.txt "out: needle!\n"
+settings {"workbench.colorCustomizations":{"editor.findMatchHighlightBackground":"#1256ab","editor.selectionBackground":"#345678"}}
+launch
+expect screen(.sidebar) "EXPLORER"
+type Alt+F
+expect screen(.sidebar) "SEARCH"
+type "needle" Enter
+expect-all
+    expect screen(.sidebar) "5 results in 4 files"
+    expect screen(.sidebar, on-row="alpha:") "needle" --bg "#1256ab"
+    expect screen(.sidebar, on-row="略过:") "needle" --bg "#1256ab"
+    expect-not screen(.sidebar, on-row="alpha:") " " --bg "#1256ab"
+    expect-not screen(.sidebar, on-row="alpha:") "!" --bg "#1256ab"
+end
+
+click .sidebar "…"
+click .sidebar "src/**/includ"
+type "src/**"
+expect screen(.sidebar, exclude-row="e.g.") "src/**"
+type Enter
+expect-all
+    expect screen(.sidebar) "4 results in 3 files"
+    expect screen(.sidebar) "skip.txt"
+    expect-not screen(.sidebar) "other.txt"
+end
+click .sidebar "src/**/exc"
+type "**/skip.txt"
+expect screen(.sidebar) "**/skip.txt"
+type Enter
+expect-all
+    expect screen(.sidebar) "3 results in 2 files"
+    expect screen(.sidebar) "alpha.txt"
+    expect screen(.sidebar) "beta.txt"
+    expect-not screen(.sidebar) "略过: needle"
+end
+
+click .sidebar "alpha: needle"
+expect-all
+    expect screen(.editor) "alpha.txt"
+    expect screen(.editor) "A header"
+    expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"
+    expect screen(.status) "Ln 2, Col 14 (6 selected)"
+end
+click .sidebar "b: needle"
+expect-all
+    expect screen(.editor) "beta.txt"
+    expect screen(.editor) "B header"
+    expect screen(.editor, on-row="b:") "needle" --bg "#345678"
+    expect screen(.status) "Ln 3, Col 10 (6 selected)"
+end
+
+click .sidebar "›"
+click .sidebar "Replace"
+type "updated"
+click .sidebar "omit:"
+click .sidebar, on-row="omit:" "×"
+expect-all
+    expect screen(.sidebar) "2 results in 2 files"
+    expect-not screen(.sidebar) "omit:"
+    expect screen(.sidebar) "alpha:"
+    expect file("src/alpha.txt") equals "A header\nalpha: needle!\nomit: needle!\n"
+end
+click .sidebar "⇄"
+expect screen() "2 occurrences"
+type Enter
+expect-all
+    expect file("src/alpha.txt") equals "A header\nalpha: updated!\nomit: needle!\n"
+    expect file("src/beta.txt") equals "B header\n\nb: updated!\n"
+    expect file("src/skip.txt") equals "略过: needle!\n"
+    expect file("other.txt") equals "out: needle!\n"
+end
+
+click .editor "A header"
+type Ctrl+Z
+expect screen(.editor) "alpha: needle!"
+click .editor:1 "beta.txt"
+expect screen(.editor) "b: needle!"
+type Alt+Q
+expect screen() "Save All"
+type Enter
+expect app() stopped
+expect file("src/alpha.txt") equals "A header\nalpha: needle!\nomit: needle!\n"
+expect file("src/beta.txt") equals "B header\n\nb: needle!\n"
+expect file("src/skip.txt") equals "略过: needle!\n"
+expect file("other.txt") equals "out: needle!\n"

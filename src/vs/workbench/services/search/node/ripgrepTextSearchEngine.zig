@@ -4,7 +4,8 @@
 // The TUI resolves `rg` from `PATH` (with an injectable path for tests) instead
 // of `rgDiskPath()`. Argument construction, JSON parsing, preview ranges,
 // surrounding-context rows, exclude-exception runs, symlink-loop retry and
-// stderr error mapping follow upstream. Extension-provider routing, remote
+// stderr error mapping follow upstream. Match columns use native UTF-8 byte
+// offsets, as do open-buffer matches and preview slices. Extension-provider routing, remote
 // folders and explicit file-encoding conversion are outside this module.
 
 const std = @import("std");
@@ -343,21 +344,8 @@ fn numLinesAndLastLineLength(text: []const u8) LineStats {
     const start = if (last_newline) |index| index + 1 else 0;
     return .{
         .num_lines = num_lines,
-        .last_line_length = utf16Length(text[start..]),
+        .last_line_length = text.len - start,
     };
-}
-
-fn utf16Length(text: []const u8) usize {
-    var index: usize = 0;
-    var length: usize = 0;
-    while (index < text.len) {
-        const sequence_length = std.unicode.utf8ByteSequenceLength(text[index]) catch return length;
-        if (index + sequence_length > text.len) return length;
-        const code_point = std.unicode.utf8Decode(text[index .. index + sequence_length]) catch return length;
-        length += if (code_point > 0xFFFF) 2 else 1;
-        index += sequence_length;
-    }
-    return length;
 }
 
 fn bytesOrTextToString(arena: Allocator, value: std.json.Value) ?[]const u8 {

@@ -1936,7 +1936,9 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   `Enter` opens a match or toggles a folder/file. `Left` / `Right`
   collapse or expand, `Delete` dismisses, and `Alt-Enter` replaces the
   selection while Replace is active. The Replace All icon and `Ctrl-Alt-Enter`
-  open a Replace/Cancel dialog. Match highlights and the struck-through
+  open a Replace/Cancel dialog. Search applies all targeted matches as one
+  workspace edit and saves the affected text working copies. One Undo in an
+  affected editor restores the changes across files. Match highlights and the struck-through
   original text and inserted replacement use theme colors from the port of
   `searchview.css`. The terminal uses one-line input boxes and cell-sized
   spacing. Results stream incrementally and follow

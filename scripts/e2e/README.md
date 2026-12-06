@@ -175,8 +175,14 @@ Use `click "text"` to search the whole screen. Quote literal targets such as `".
 | `:2` | The second screen row. |
 | `.picker` | The visible Quick Access result rows, excluding the query field. |
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
+| `.sidebar` | Inside the primary sidebar frame, excluding the activity bar. |
+| `.editor` | Inside the editor group frame, including its tabs and breadcrumbs. |
 | `.status` | The workbench status bar area across the bottom of the terminal. |
 | `:last` or `.picker:last` | The last row of the screen or of the picker results. |
+
+The pane locators read the rounded borders drawn by the default installed-test
+layout. They follow the visible sash after resizing and support one editor group
+with the sidebar beside the activity bar. An unrecognized layout yields no rows.
 
 A click waits for a match, then clicks its first terminal cell. For example,
 `click .picker "View: Close Editor Group"` selects that result even when it
@@ -193,6 +199,9 @@ locator inside `screen(...)` for assertions.
 Comparison and wait options follow the target text:
 
 - `--count N` compares the number of occurrences to N. With `expect-not`, any other count matches.
+- `--bg "#RRGGBB"` counts only occurrences whose entire visible span has that
+  background in the completed frame. Set an opaque fixture theme color to assert
+  a specific highlight, e.g. `expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"`.
 - `--timeout N`: override the wait deadline.
 
 For example:
