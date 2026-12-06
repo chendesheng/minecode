@@ -3698,6 +3698,10 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Settings") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Text Editor") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "editor.detectIndentation") != null);
+    try std.testing.expect(tab.cursorCell() == null);
+    try std.testing.expect(tab.codeEditorControl() == null);
+    try std.testing.expect(tab.interface().getControl() == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "Ln 1, Col 1") == null);
     const activity_bar = pane.catalog.getSetting("workbench.activityBar.location") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@import("../vs/workbench/services/preferences/common/preferences.zig").SettingValueType.enum_value, activity_bar.value_type);
     try std.testing.expect(activity_bar.description.len > 0);

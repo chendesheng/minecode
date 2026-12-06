@@ -376,7 +376,7 @@ pub const Tab = struct {
     }
 
     pub fn hasCustomControl(self: *const Tab) bool {
-        return if (self.registered_pane) |pane| pane.editor_control != null else false;
+        return self.registered_pane != null;
     }
 
     pub fn initRegisteredPane(factory: EditorViewFactory, allocator: Allocator, io: Io, input: *EditorInput, width: usize, height: usize, path: []const u8, hide_status: bool, pane: ?RegisteredPane) !*Tab {
@@ -557,10 +557,8 @@ pub const Tab = struct {
     }
 
     pub fn refresh(self: *Tab) !void {
-        if (self.registered_pane) |pane| {
-            if (pane.focus) |focus| focus(pane.context);
-            return;
-        }
+        // A registered pane paints its own surface on the next workbench frame.
+        if (self.registered_pane != null) return;
         if (self.markdown_preview != null) return;
         if (self.terminal_control != null) return;
         if (self.image_preview) |pane| {
@@ -877,7 +875,7 @@ pub const Tab = struct {
             .get_control_fn = struct {
                 fn get(context: *anyopaque) ?*anyopaque {
                     const tab: *Tab = @ptrCast(@alignCast(context));
-                    if (tab.registered_pane) |pane| if (pane.editor_control) |custom| return custom;
+                    if (tab.registered_pane) |pane| return pane.editor_control;
                     if (tab.image_preview) |pane| return pane.context;
                     if (tab.markdown_preview) |pane| return pane.context;
                     if (tab.multi_diff) |multi| return multi.widget;
