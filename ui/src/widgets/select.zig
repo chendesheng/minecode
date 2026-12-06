@@ -629,7 +629,9 @@ pub const Select = struct {
         return true;
     }
 
-    fn openPopup(self: *Select) bool {
+    /// Opens the options of a laid-out control, including from host focus navigation.
+    pub fn openPopup(self: *Select) bool {
+        if (!self.enabled) return false;
         if (self.open) return true;
         const element = self.liveElement() orelse return false;
         const doc = element.document;
@@ -733,7 +735,13 @@ pub const Select = struct {
         return true;
     }
 
-    fn closePopup(self: *Select) void {
+    pub fn containsTarget(self: *const Select, target: *Node) bool {
+        if (self.liveElement()) |element| if (isInclusiveAncestor(element, target)) return true;
+        if (self.livePopup()) |popup| return isInclusiveAncestor(popup, target);
+        return false;
+    }
+
+    pub fn closePopup(self: *Select) void {
         self.active = null;
         self.first_visible = 0;
         self.visible_rows = 0;
@@ -917,13 +925,7 @@ fn onRootMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
     if (!self.open) return;
     const target = event.target orelse return;
-    if (self.liveElement()) |element| {
-        if (isInclusiveAncestor(element, target)) return;
-    }
-    if (self.livePopup()) |popup| {
-        if (isInclusiveAncestor(popup, target)) return;
-    }
-    self.closePopup();
+    if (!self.containsTarget(target)) self.closePopup();
 }
 
 fn isInclusiveAncestor(ancestor: *Node, node: *Node) bool {
