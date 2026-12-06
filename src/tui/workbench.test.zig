@@ -18225,3 +18225,241 @@ test "Workbench: markdown extract rename command opens rename at the definition"
     }
     try std.testing.expectEqual(@as(usize, 3), tab.editor.getSelection().positionLineNumber);
 }
+
+fn pumpConfigUpdatesForTests(wb: *Workbench) !void {
+    const config = wb.configuration orelse return;
+    const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (config.updates.items.len != 0 or config.update_group.token.load(.acquire) != null) {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;
+        std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+    _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+}
+
+fn chooseContextMenuItemWithMods(wb: *Workbench, label: []const u8, mods: ui.Modifiers) !void {
+    const service = &wb.context_menu_service;
+    try std.testing.expect(service.handleKey(&.{ .key = .home }));
+    const count = service.current.?.items.items.len;
+    for (0..count) |_| {
+        if (service.current.?.popup.?.focusedItem()) |item| {
+            if (std.mem.eql(u8, item.label, label)) {
+                try std.testing.expect(service.handleKey(&.{ .key = .enter, .mods = mods }));
+                return;
+            }
+        }
+        try std.testing.expect(service.handleKey(&.{ .key = .down }));
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn chooseContextMenuSubmenuItem(wb: *Workbench, submenu_label: []const u8, item_label: []const u8) !void {
+    const service = &wb.context_menu_service;
+    try std.testing.expect(service.handleKey(&.{ .key = .home }));
+    const count = service.current.?.items.items.len;
+    var opened = false;
+    for (0..count) |_| {
+        if (service.current.?.popup.?.focusedItem()) |item| {
+            if (std.mem.eql(u8, item.label, submenu_label)) {
+                try std.testing.expect(service.handleKey(&.{ .key = .right }));
+                opened = true;
+                break;
+            }
+        }
+        try std.testing.expect(service.handleKey(&.{ .key = .down }));
+    }
+    if (!opened) return error.TestUnexpectedResult;
+
+    for (0..16) |_| {
+        if (service.current.?.popup.?.focusedItem()) |item| {
+            if (std.mem.eql(u8, item.label, item_label)) {
+                try std.testing.expect(service.handleKey(&.{ .key = .enter }));
+                return;
+            }
+        }
+        try std.testing.expect(service.handleKey(&.{ .key = .down }));
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor and Markdown Preview" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const md_path = try seedFile(allocator, io, &tmp, "notes.md", "# Heading\n\nBody text\n");
+    defer allocator.free(md_path);
+    const txt_path = try seedFile(allocator, io, &tmp, "plain.txt", "plain text\n");
+    defer allocator.free(txt_path);
+    const settings_path = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings_path);
+
+    const window = try TestWindow.init(allocator, io, &.{ md_path, txt_path }, 80, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+
+    // Activate notes.md (first tab): dropdown renders "Text Editor ⌄" at the right of the breadcrumbs row.
+    const pane = wb.activePane().?;
+    try pane.activateTab(pane.tabs.items[0]);
+    try renderFrame(wb, &out.writer);
+
+    const control = wb.breadcrumbs.getControl(pane).?;
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+    const hit = control.editor_type_hit.?;
+    const breadcrumb_y = ui.cell.snap(pane.rect.y) + pane.titleHeight();
+    const row_text = try wb.frame.prev.rowText(allocator, breadcrumb_y);
+    defer allocator.free(row_text);
+    try std.testing.expect(std.mem.indexOf(u8, row_text, "Text Editor") != null);
+
+    // Switch to plain.txt: no dropdown is shown.
+    try pane.activateTab(pane.tabs.items[1]);
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(control.editor_type_label == null);
+    try std.testing.expect(control.editor_type_hit == null);
+
+    // Switch back to notes.md and click the dropdown button.
+    try pane.activateTab(pane.tabs.items[0]);
+    try renderFrame(wb, &out.writer);
+    const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = hit.start + 1, .y = breadcrumb_y };
+    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
+    try std.testing.expect(wb.context_menu_service.current != null);
+    // Focus stays away from breadcrumbs bar when opening the editor-type picker.
+    try std.testing.expect(wb.focus != .breadcrumbs);
+
+    const menu_items = wb.context_menu_service.current.?.items.items;
+    try std.testing.expectEqual(@as(usize, 4), menu_items.len);
+    try std.testing.expectEqualStrings("Text Editor", menu_items[0].label);
+    try std.testing.expect(menu_items[0].checked);
+    try std.testing.expectEqualStrings("Markdown Preview", menu_items[1].label);
+    try std.testing.expect(!menu_items[1].checked);
+    try std.testing.expectEqual(ui.ContextMenuItemType.separator, menu_items[2].type);
+    try std.testing.expectEqual(ui.ContextMenuItemType.submenu, menu_items[3].type);
+    try std.testing.expectEqualStrings("Set Default for '*.md'", menu_items[3].label);
+    try std.testing.expectEqual(@as(usize, 2), menu_items[3].submenu.len);
+    try std.testing.expect(menu_items[3].submenu[0].checked);
+    try std.testing.expect(!menu_items[3].submenu[1].checked);
+
+    // Pick Markdown Preview: switches in-place and updates dropdown label.
+    try chooseContextMenuItem(wb, "Markdown Preview");
+    const md_tab = pane.tabs.items[0];
+    try std.testing.expect(md_tab.markdown_preview != null);
+    try std.testing.expectEqualStrings("vscode.markdown.preview.editor", md_tab.input.editor_id.?);
+    try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
+
+    try renderFrame(wb, &out.writer);
+    const preview_row = try wb.frame.prev.rowText(allocator, breadcrumb_y);
+    defer allocator.free(preview_row);
+    try std.testing.expect(std.mem.indexOf(u8, preview_row, "Markdown Preview") != null);
+
+    // Reopen picker: Markdown Preview is now checked.
+    const preview_hit = control.editor_type_hit.?;
+    const click_preview = ui.MouseEvent{ .kind = .down, .button = .left, .x = preview_hit.start + 1, .y = breadcrumb_y };
+    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click_preview));
+    const reopened_items = wb.context_menu_service.current.?.items.items;
+    try std.testing.expect(!reopened_items[0].checked);
+    try std.testing.expect(reopened_items[1].checked);
+
+    // Pick Text Editor: switches back to source editor.
+    try chooseContextMenuItem(wb, "Text Editor");
+    try std.testing.expect(md_tab.markdown_preview == null);
+    try std.testing.expectEqualStrings("default", md_tab.input.editor_id.?);
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+    // Ctrl+Shift+V (markdown.togglePreview) also updates the dropdown label.
+    var toggle_key = ui.KeyEvent{ .key = .{ .char = 'v' }, .mods = .{ .ctrl = true, .shift = true } };
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &toggle_key));
+    try std.testing.expect(md_tab.markdown_preview != null);
+    try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
+    try std.testing.expect(try terminal_workbench.handleGlobalKey(wb, &toggle_key));
+    try std.testing.expect(md_tab.markdown_preview == null);
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+}
+
+test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, showEditorType and Alt open to side" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const first_md = try seedFile(allocator, io, &tmp, "first.md", "# First\n");
+    defer allocator.free(first_md);
+    const second_md = try seedFile(allocator, io, &tmp, "second.md", "# Second\n");
+    defer allocator.free(second_md);
+    const settings_path = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings_path);
+
+    const window = try TestWindow.init(allocator, io, &.{first_md}, 80, 16);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings_path});
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+
+    const pane = wb.activePane().?;
+    const control = wb.breadcrumbs.getControl(pane).?;
+    const breadcrumb_y = ui.cell.snap(pane.rect.y) + pane.titleHeight();
+
+    // Open picker and choose Set Default for '*.md' -> Markdown Preview.
+    const hit1 = control.editor_type_hit.?;
+    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit1.start + 1, .y = breadcrumb_y }));
+    try chooseContextMenuSubmenuItem(wb, "Set Default for '*.md'", "Markdown Preview");
+    try pumpConfigUpdatesForTests(wb);
+
+    try std.testing.expect(pane.tabs.items[0].markdown_preview != null);
+    try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
+
+    // Opening a second .md file opens directly in Markdown Preview.
+    try wb.openPath(second_md);
+    const second_tab = pane.activeTab().?;
+    try std.testing.expectEqualStrings(second_md, second_tab.editor.path);
+    try std.testing.expect(second_tab.markdown_preview != null);
+    try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
+
+    // Setting workbench.editor.hiddenEditorTypes hides the dropdown only when not active.
+    var hidden_arr = std.json.Array.init(allocator);
+    defer hidden_arr.deinit();
+    try hidden_arr.append(.{ .string = "vscode.markdown.preview.editor" });
+    try wb.setUserConfigurationValue("workbench.editor.hiddenEditorTypes", .{ .array = hidden_arr });
+    // Still visible because current tab is Markdown Preview.
+    try std.testing.expectEqualStrings("Markdown Preview", control.editor_type_label.?);
+
+    // Restore Set Default for '*.md' -> Text Editor.
+    try renderFrame(wb, &out.writer);
+    const hit2 = control.editor_type_hit.?;
+    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit2.start + 1, .y = breadcrumb_y }));
+    try chooseContextMenuSubmenuItem(wb, "Set Default for '*.md'", "Text Editor");
+    try pumpConfigUpdatesForTests(wb);
+
+    try std.testing.expect(second_tab.markdown_preview == null);
+    // Now hidden because current tab is Text Editor and preview is in hiddenEditorTypes.
+    try std.testing.expect(control.editor_type_label == null);
+
+    // Clear hiddenEditorTypes -> dropdown returns.
+    try wb.setUserConfigurationValue("workbench.editor.hiddenEditorTypes", null);
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+    // breadcrumbs.showEditorType = false hides the dropdown.
+    try wb.setUserConfigurationValue("breadcrumbs.showEditorType", .{ .bool = false });
+    try std.testing.expect(control.editor_type_label == null);
+    try wb.setUserConfigurationValue("breadcrumbs.showEditorType", null);
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+    // Alt-activating Markdown Preview opens it in a side group while keeping Text Editor in original group.
+    try renderFrame(wb, &out.writer);
+    const hit3 = control.editor_type_hit.?;
+    try std.testing.expect(terminal_workbench.handleTabMouse(wb, &.{ .kind = .down, .button = .left, .x = hit3.start + 1, .y = breadcrumb_y }));
+    try chooseContextMenuItemWithMods(wb, "Markdown Preview", .{ .alt = true });
+
+    try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
+    const side_pane = wb.activePane().?;
+    try std.testing.expect(side_pane != pane);
+    try std.testing.expect(side_pane.activeTab().?.markdown_preview != null);
+    try std.testing.expect(second_tab.markdown_preview == null);
+}

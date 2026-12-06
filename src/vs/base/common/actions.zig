@@ -304,6 +304,11 @@ pub const SubmenuAction = struct {
     label: []const u8,
     actions: []const IAction,
 
+    pub fn from(action: IAction) ?*SubmenuAction {
+        if (action.get_id != getId) return null;
+        return @ptrCast(@alignCast(action.context));
+    }
+
     pub fn interface(self: *SubmenuAction) IAction {
         return .{
             .context = self,

@@ -359,4 +359,6 @@ comptime {
 comptime {
     _ = @import("./vs/workbench/services/themes/test/browser/productIconThemeData.test.zig");
     _ = @import("./vs/workbench/services/themes/test/browser/iconPresentation.test.zig");
+    _ = @import("./vs/workbench/services/editor/test/browser/editorResolverService.test.zig");
+    _ = @import("./vs/workbench/test/browser/parts/editor/editorTypePicker.test.zig");
 }

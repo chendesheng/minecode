@@ -8,9 +8,10 @@
 // and owns the anchored picker through the group control collection. Resource
 // opening and native focus are supplied by the host.
 //
-// Not ported here (documented in README/docs/terminal-ui.md): the editor-type
-// dropdown, drag data, hover tooltips and browser-only context-view geometry.
-// The picker uses the terminal cell geometry and the ported async data tree.
+// Not ported here (documented in README/docs/terminal-ui.md): drag data, hover
+// tooltips and browser-only context-view geometry. The editor-type dropdown
+// uses the right-aligned cell button and context menu; the picker uses the
+// terminal cell geometry and the ported async data tree.
 //
 // `update()` is called when the active editor/group changes or settings are
 // reloaded. Focus/selection reset on update, matching upstream's new widget
@@ -45,6 +46,11 @@ const Item = widget_mod.Item;
 const ItemKind = widget_mod.ItemKind;
 const file_icon_mod = @import("../../../services/themes/browser/fileIconThemeData.zig");
 const picker_mod = @import("breadcrumbsPicker.zig");
+const editor_type_picker = @import("editorTypePicker.zig");
+const resolver_common = @import("../../../services/editor/common/editorResolverService.zig");
+const IEditorResolverService = resolver_common.IEditorResolverService;
+const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const Capabilities = @import("../../../common/editor.zig").EditorInputCapabilities;
 
 pub const SelectMode = enum { pick, reveal };
 
@@ -70,6 +76,8 @@ pub const Host = struct {
     reveal_element: *const fn (context: *anyopaque, outline: *IOutline, element: *anyopaque) anyerror!void,
     request_render: *const fn (context: *anyopaque) void,
     focus_editor: *const fn (context: *anyopaque) void,
+    active_editor_info: ?*const fn (context: *anyopaque) ?editor_type_picker.ActiveEditorInfo = null,
+    open_editor_type_picker: ?*const fn (context: *anyopaque, anchor_x: usize, opening_press: bool) anyerror!void = null,
 };
 
 const base_background = ui.cell.PaintStyle{
@@ -118,6 +126,11 @@ pub const BreadcrumbsControl = struct {
     theme: ?*const theme_colors_mod.ThemeColors = null,
     /// Retained DOM row under the group title node. The document owns it.
     dom_row: ?*ui.Node = null,
+    editor_resolver: ?IEditorResolverService = null,
+    show_editor_type_picker: bool = true,
+    editor_type_label: ?[]u8 = null,
+    editor_type_hit: ?struct { start: usize, end: usize } = null,
+    editor_type_hovered: bool = false,
 
     pub fn init(
         allocator: Allocator,
@@ -145,9 +158,60 @@ pub const BreadcrumbsControl = struct {
 
     pub fn deinit(self: *BreadcrumbsControl) void {
         self.disposeModel();
+        self.clearEditorTypeLabel();
         self.widget.deinit();
         self.dom_row = null;
         self.allocator.destroy(self);
+    }
+
+    fn clearEditorTypeLabel(self: *BreadcrumbsControl) void {
+        if (self.editor_type_label) |label| {
+            self.allocator.free(label);
+            self.editor_type_label = null;
+        }
+        self.editor_type_hit = null;
+        self.editor_type_hovered = false;
+    }
+
+    pub fn updateEditorTypeControl(self: *BreadcrumbsControl) !void {
+        if (self.editor_type_label) |label| {
+            self.allocator.free(label);
+            self.editor_type_label = null;
+        }
+        if (!self.visible or !self.show_editor_type_picker or !self.settings.show_editor_type) {
+            self.editor_type_hit = null;
+            self.editor_type_hovered = false;
+            return;
+        }
+        const resolver = self.editor_resolver orelse {
+            self.editor_type_hit = null;
+            self.editor_type_hovered = false;
+            return;
+        };
+        const get_info = self.host.active_editor_info orelse {
+            self.editor_type_hit = null;
+            self.editor_type_hovered = false;
+            return;
+        };
+        const info = get_info(self.host.context);
+
+        var hidden_arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer hidden_arena.deinit();
+        const hidden = readHiddenEditorTypes(hidden_arena.allocator(), self.configuration);
+
+        var available = (try editor_type_picker.getAvailableEditorTypes(self.allocator, info, resolver, hidden)) orelse {
+            self.editor_type_hit = null;
+            self.editor_type_hovered = false;
+            return;
+        };
+        defer available.deinit();
+
+        const label: []const u8 = for (available.editors) |editor| {
+            if (std.mem.eql(u8, editor.id, available.current_id)) {
+                break editor_type_picker.editorTypeDisplayLabel(editor, available.is_diff_editor);
+            }
+        } else available.current_id;
+        self.editor_type_label = try self.allocator.dupe(u8, label);
     }
 
     pub fn setGroup(self: *BreadcrumbsControl, group: GroupIdentifier) void {
@@ -184,11 +248,13 @@ pub const BreadcrumbsControl = struct {
     pub fn update(self: *BreadcrumbsControl) !void {
         if (!self.settings.enabled) {
             self.disposeModel();
+            self.clearEditorTypeLabel();
             self.visible = false;
             return;
         }
         const resource = self.host.active_resource(self.host.context) orelse {
             self.disposeModel();
+            self.clearEditorTypeLabel();
             self.visible = false;
             return;
         };
@@ -213,6 +279,7 @@ pub const BreadcrumbsControl = struct {
 
         try self.rebuildItems();
         self.visible = true;
+        try self.updateEditorTypeControl();
     }
 
     pub fn rebuildItems(self: *BreadcrumbsControl) !void {
@@ -355,6 +422,61 @@ pub const BreadcrumbsControl = struct {
             .background = ui.cell.unpackColor(base.bg),
         });
         doc.destroyChildren(row);
+        self.editor_type_hit = null;
+        if (self.editor_type_label) |label| {
+            const chevron = if (self.theme) |colors|
+                colors.icon(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"))
+            else
+                "⌄";
+            const chevron_w = widget_mod.textWidth(chevron);
+            const overhead: usize = 3 + chevron_w; // " " + label + " " + chevron + " "
+            const max_button_w = @min(width, @max(@as(usize, 4), (width * 40) / 100));
+            if (max_button_w > overhead) {
+                const max_label_w = max_button_w - overhead;
+                const full_w = widget_mod.textWidth(label);
+                var display_label: []const u8 = label;
+                var truncated = false;
+                if (full_w > max_label_w) {
+                    if (max_label_w >= 1) {
+                        display_label = widget_mod.truncateText(label, max_label_w - 1);
+                        truncated = true;
+                    } else {
+                        display_label = "";
+                    }
+                }
+                const display_w = widget_mod.textWidth(display_label) + @as(usize, @intFromBool(truncated));
+                const button_w = overhead + display_w;
+                const breadcrumbs_w = width -| button_w;
+                try self.widget.drawDom(doc, row, x, breadcrumbs_w, style, self.focused);
+                self.editor_type_hit = .{ .start = x + breadcrumbs_w, .end = x + breadcrumbs_w + button_w };
+
+                const button_text = try std.fmt.allocPrint(self.allocator, " {s}{s} {s} ", .{
+                    display_label,
+                    if (truncated) "…" else "",
+                    chevron,
+                });
+                defer self.allocator.free(button_text);
+
+                const btn = try doc.createElement(.div);
+                btn.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(breadcrumbs_w) },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .cells = @floatFromInt(button_w) },
+                    .height = .{ .cells = 1 },
+                    .white_space = .nowrap,
+                    .overflow = .hidden,
+                    .background = ui.cell.unpackColor(base.bg),
+                    .pointer = .pointer,
+                });
+                const btn_color = if (self.editor_type_hovered and active_group) focused_style.fg else base.fg;
+                const text_node = try doc.createText(button_text);
+                text_node.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                _ = try btn.appendChild(text_node);
+                _ = try row.appendChild(btn);
+                return;
+            }
+        }
         try self.widget.drawDom(doc, row, x, width, style, self.focused);
     }
 
@@ -362,17 +484,37 @@ pub const BreadcrumbsControl = struct {
         return self.widget.hitAt(x);
     }
 
+    pub fn hitEditorTypeAt(self: *const BreadcrumbsControl, x: usize) bool {
+        const hit = self.editor_type_hit orelse return false;
+        return x >= hit.start and x < hit.end;
+    }
+
+    pub fn isHoveredItem(self: *const BreadcrumbsControl, x: usize) bool {
+        return self.hitAt(x) != null or self.hitEditorTypeAt(x);
+    }
+
     pub fn hover(self: *BreadcrumbsControl, x: usize) void {
-        const next = self.widget.hitAt(x);
-        if (next == self.widget.hovered) return;
-        self.widget.hovered = next;
+        const next_editor_type = self.hitEditorTypeAt(x);
+        const next_item = if (next_editor_type) null else self.widget.hitAt(x);
+        if (next_item == self.widget.hovered and next_editor_type == self.editor_type_hovered) return;
+        self.widget.hovered = next_item;
+        self.editor_type_hovered = next_editor_type;
         self.host.request_render(self.host.context);
     }
 
     pub fn clearHover(self: *BreadcrumbsControl) void {
-        if (self.widget.hovered == null) return;
+        if (self.widget.hovered == null and !self.editor_type_hovered) return;
         self.widget.hovered = null;
+        self.editor_type_hovered = false;
         self.host.request_render(self.host.context);
+    }
+
+    pub fn clickEditorType(self: *BreadcrumbsControl, x: usize, opening_press: bool) !bool {
+        if (!self.hitEditorTypeAt(x)) return false;
+        const open_fn = self.host.open_editor_type_picker orelse return false;
+        const hit = self.editor_type_hit.?;
+        try open_fn(self.host.context, hit.start, opening_press);
+        return true;
     }
 
     pub fn click(self: *BreadcrumbsControl, x: usize) !bool {
@@ -475,6 +617,25 @@ pub const BreadcrumbsControl = struct {
     }
 };
 
+fn readHiddenEditorTypes(arena: Allocator, configuration: ?*ConfigurationService) []const []const u8 {
+    const config = configuration orelse return &.{};
+    const value = config.getValue(resolver_common.hidden_editor_types_setting_id, .{}) orelse return &.{};
+    if (value.* != .array) return &.{};
+    var list: std.ArrayList([]const u8) = .empty;
+    for (value.array.items) |item| {
+        if (item == .string) {
+            list.append(arena, item.string) catch return &.{};
+        }
+    }
+    return list.toOwnedSlice(arena) catch &.{};
+}
+
+fn optionalStrEql(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
 fn basenameAny(path: []const u8) []const u8 {
     var end = path.len;
     while (end > 0 and (path[end - 1] == '/' or path[end - 1] == '\\')) end -= 1;
@@ -513,6 +674,7 @@ pub const BreadcrumbsControlCollection = struct {
     picker: ?*picker_mod.Picker = null,
     add_listener: ?usize = null,
     remove_listener: ?usize = null,
+    editor_reg_listener: ?usize = null,
     suspended: bool = false,
     host: CollectionHost,
 
@@ -524,6 +686,11 @@ pub const BreadcrumbsControlCollection = struct {
         focus_editor: *const fn (*anyopaque) void,
         focus_breadcrumbs: *const fn (*anyopaque) void,
         layout_changed: *const fn (*anyopaque) void,
+        editor_resolver: ?IEditorResolverService = null,
+        context_menu: ?context_menus.IContextMenuService = null,
+        reopen_editor_with: ?*const fn (*anyopaque, GroupIdentifier, ?usize, []const u8) anyerror!void = null,
+        open_editor_to_side: ?*const fn (*anyopaque, GroupIdentifier, []const u8, []const u8) anyerror!void = null,
+        open_resource: ?*const fn (*anyopaque, []const u8) anyerror!void = null,
     };
 
     pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: *OutlineService, home: ?[]const u8, host: CollectionHost) !void {
@@ -531,10 +698,17 @@ pub const BreadcrumbsControlCollection = struct {
         errdefer self.deinit();
         self.add_listener = try part.on_did_add_group.listen(self, onAddGroup);
         self.remove_listener = try part.on_did_remove_group.listen(self, onRemoveGroup);
+        if (host.editor_resolver) |resolver| {
+            self.editor_reg_listener = try resolver.on_did_change_editor_registrations.listen(self, onEditorRegistrationsChanged);
+        }
         for (part.group_views.items) |pane| try self.addGroup(pane);
     }
 
     pub fn deinit(self: *BreadcrumbsControlCollection) void {
+        if (self.editor_reg_listener) |id| {
+            if (self.host.editor_resolver) |resolver| resolver.on_did_change_editor_registrations.unlisten(id);
+            self.editor_reg_listener = null;
+        }
         if (self.add_listener) |id| self.part.on_did_add_group.unlisten(id);
         if (self.remove_listener) |id| self.part.on_did_remove_group.unlisten(id);
         self.detachServices();
@@ -567,13 +741,30 @@ pub const BreadcrumbsControlCollection = struct {
         while (it.next()) |entry| try entry.*.sync();
     }
 
-    fn onConfigurationChanged(change: configuration_types.Change, self: *BreadcrumbsControlCollection) !void {
-        if (!configuration_types.affectsConfiguration(change, "breadcrumbs")) return;
-        self.settings = Settings.load(self.configuration);
-        self.closePicker();
+    fn onEditorRegistrationsChanged(_: void, self: *BreadcrumbsControlCollection) !void {
         var it = self.factories.valueIterator();
-        while (it.next()) |entry| try entry.*.sync();
-        self.host.layout_changed(self.host.context);
+        while (it.next()) |entry| {
+            if (entry.*.control) |control| try control.updateEditorTypeControl();
+        }
+        self.host.request_render(self.host.context);
+    }
+
+    fn onConfigurationChanged(change: configuration_types.Change, self: *BreadcrumbsControlCollection) !void {
+        const affects_breadcrumbs = configuration_types.affectsConfiguration(change, "breadcrumbs");
+        const affects_editor_types = configuration_types.affectsConfiguration(change, resolver_common.hidden_editor_types_setting_id) or
+            configuration_types.affectsConfiguration(change, resolver_common.editors_associations_setting_id) or
+            configuration_types.affectsConfiguration(change, resolver_common.diff_editors_associations_setting_id);
+        if (!affects_breadcrumbs and !affects_editor_types) return;
+        if (affects_breadcrumbs) {
+            self.settings = Settings.load(self.configuration);
+            self.closePicker();
+            var it = self.factories.valueIterator();
+            while (it.next()) |entry| try entry.*.sync();
+            self.host.layout_changed(self.host.context);
+        } else {
+            var it = self.factories.valueIterator();
+            while (it.next()) |entry| if (entry.*.control) |control| try control.updateEditorTypeControl();
+        }
         self.host.request_render(self.host.context);
     }
 
@@ -724,6 +915,91 @@ pub const BreadcrumbsControlCollection = struct {
         self.host.request_render(self.host.context);
     }
 
+    pub fn showEditorTypePicker(self: *BreadcrumbsControlCollection, pane: *GroupPane, anchor_x: usize, opening_press: bool) !void {
+        const active_tab = pane.panes.activePane() orelse return;
+        if (active_tab.isImage() or active_tab.terminal_control != null or active_tab.text_editor_header != null or active_tab.markdown_panel != null) return;
+        const info = BreadcrumbsControlFactory.activeEditorInfoForTab(active_tab) orelse return;
+        const resolver = self.host.editor_resolver orelse return;
+        const context_menu = self.host.context_menu orelse return;
+
+        var hidden_arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer hidden_arena.deinit();
+        const hidden = readHiddenEditorTypes(hidden_arena.allocator(), self.configuration);
+
+        var available = (try editor_type_picker.getAvailableEditorTypes(self.allocator, info, resolver, hidden)) orelse return;
+        defer available.deinit();
+
+        const PickerMenuContext = struct {
+            collection: *BreadcrumbsControlCollection,
+            group_id: GroupIdentifier,
+            editor_index: ?usize,
+            resource: []const u8,
+            resolver: IEditorResolverService,
+
+            fn run(_: *@This(), _: []const u8) anyerror!void {}
+
+            fn focusOnHide(ptr: *anyopaque) void {
+                const ctx: *@This() = @ptrCast(@alignCast(ptr));
+                ctx.collection.host.focus_editor(ctx.collection.host.context);
+            }
+
+            fn reopen(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
+                const ctx: *@This() = @ptrCast(@alignCast(ptr));
+                const cb = ctx.collection.host.reopen_editor_with orelse return;
+                try cb(ctx.collection.host.context, ctx.group_id, ctx.editor_index, editor_id);
+            }
+
+            fn openToSide(ptr: *anyopaque, editor_id: []const u8) anyerror!void {
+                const ctx: *@This() = @ptrCast(@alignCast(ptr));
+                const cb = ctx.collection.host.open_editor_to_side orelse return;
+                try cb(ctx.collection.host.context, ctx.group_id, ctx.resource, editor_id);
+            }
+
+            fn setDefault(ptr: *anyopaque, resource: []const u8, editor_id: []const u8, for_diff_editor: bool) anyerror!void {
+                const ctx: *@This() = @ptrCast(@alignCast(ptr));
+                try ctx.resolver.setDefaultEditor(resource, editor_id, for_diff_editor);
+            }
+
+            fn openResource(ptr: *anyopaque, resource: []const u8) anyerror!void {
+                const ctx: *@This() = @ptrCast(@alignCast(ptr));
+                const cb = ctx.collection.host.open_resource orelse return;
+                try cb(ctx.collection.host.context, resource);
+            }
+        };
+
+        const editor_index = pane.group.model.indexOf(.{ .input = active_tab.input });
+        const menu = try context_menus.Menu.init(self.allocator, PickerMenuContext{
+            .collection = self,
+            .group_id = pane.group.id,
+            .editor_index = editor_index,
+            .resource = "",
+            .resolver = resolver,
+        }, PickerMenuContext.run);
+        errdefer menu.deinit();
+
+        const ctx = menu.getActionsContext(PickerMenuContext).?;
+        ctx.resource = try menu.arena.allocator().dupe(u8, available.resource);
+        menu.on_hide = PickerMenuContext.focusOnHide;
+
+        const actions = try editor_type_picker.createEditorTypeActions(
+            menu.arena.allocator(),
+            &available,
+            info.is_singleton,
+            info.can_open_to_side,
+            .{
+                .context = ctx,
+                .reopen_active_editor_with = PickerMenuContext.reopen,
+                .open_to_side = PickerMenuContext.openToSide,
+                .set_default_editor = PickerMenuContext.setDefault,
+                .open_resource = if (self.host.open_resource != null) PickerMenuContext.openResource else null,
+            },
+        );
+        try menu.appendActions(actions);
+
+        const anchor_y = ui.cell.snap(pane.rect.y) + pane.titleHeight() + 1;
+        try context_menu.showContextMenu(menu, .{ .x = anchor_x, .y = anchor_y, .opening_press = opening_press });
+    }
+
     pub fn drawDom(self: *const BreadcrumbsControlCollection, doc: *ui.Document, pane: *GroupPane, rect: ui.Rect, active_group: bool) !void {
         if (!self.settings.enabled or rect.w == 0) return;
         const dom = pane.dom orelse return;
@@ -755,6 +1031,7 @@ pub const BreadcrumbsControlFactory = struct {
     control: ?*BreadcrumbsControl = null,
     registration: ?IDisposable = null,
     input: ?*EditorInput = null,
+    editor_id: ?[]const u8 = null,
     listener: ?usize = null,
 
     fn destroy(self: *BreadcrumbsControlFactory) void {
@@ -770,6 +1047,7 @@ pub const BreadcrumbsControlFactory = struct {
         if (self.control) |control| control.deinit();
         self.control = null;
         self.input = null;
+        self.editor_id = null;
     }
 
     fn currentTab(self: *BreadcrumbsControlFactory) ?*Tab {
@@ -789,13 +1067,20 @@ pub const BreadcrumbsControlFactory = struct {
             return;
         }
         const input = if (self.currentTab()) |tab| tab.editorInput() else null;
+        const editor_id = if (input) |value| value.editor_id else null;
         if (self.control) |control| {
+            control.editor_resolver = owner.host.editor_resolver;
             if (self.input != input) {
                 if (owner.part.activeView() == self.pane) owner.closePicker();
                 control.disposeModel();
                 control.setFocused(false);
                 self.input = input;
+                self.editor_id = editor_id;
                 try control.update();
+                owner.host.request_render(owner.host.context);
+            } else if (!optionalStrEql(self.editor_id, editor_id)) {
+                self.editor_id = editor_id;
+                try control.updateEditorTypeControl();
                 owner.host.request_render(owner.host.context);
             }
             if (!std.meta.eql(control.settings, owner.settings)) try control.setSettings(owner.settings);
@@ -812,14 +1097,67 @@ pub const BreadcrumbsControlFactory = struct {
             .reveal_element = revealElement,
             .request_render = requestRender,
             .focus_editor = focusEditor,
+            .active_editor_info = activeEditorInfo,
+            .open_editor_type_picker = openEditorTypePicker,
         }, owner.workspace, owner.configuration, owner.outline_service, owner.home);
         errdefer control.deinit();
         control.setGroup(self.pane.group.id);
         control.setThemeColors(owner.theme);
+        control.editor_resolver = owner.host.editor_resolver;
+        try control.updateEditorTypeControl();
         self.registration = try owner.service.register(self.pane.group.id, control);
         self.control = control;
         self.input = input;
+        self.editor_id = editor_id;
         owner.host.request_render(owner.host.context);
+    }
+
+    pub fn activeEditorInfoForTab(tab: *const Tab) ?editor_type_picker.ActiveEditorInfo {
+        if (tab.diff) |diff| {
+            const original = diff.original_input.interface().resource;
+            const modified = diff.modified_input.interface().resource;
+            return .{
+                .resource = modified orelse original,
+                .editor_id = tab.input.editor_id,
+                .is_diff_editor = true,
+                .original_resource = original,
+                .modified_resource = modified,
+                .is_singleton = tab.input.hasCapability(Capabilities.Singleton),
+                .can_open_to_side = true,
+            };
+        }
+        if (tab.file_input) |file_input| {
+            return .{
+                .resource = file_input.document.path,
+                .editor_id = tab.input.editor_id,
+                .is_diff_editor = false,
+                .is_untitled = std.mem.eql(u8, file_input.document.model.uri().scheme, "untitled"),
+                .has_text_model = true,
+                .is_singleton = tab.input.hasCapability(Capabilities.Singleton),
+                .can_open_to_side = true,
+            };
+        }
+        if (tab.input.resource) |resource| {
+            return .{
+                .resource = resource,
+                .editor_id = tab.input.editor_id,
+                .is_diff_editor = false,
+                .is_singleton = tab.input.hasCapability(Capabilities.Singleton),
+                .can_open_to_side = true,
+            };
+        }
+        return null;
+    }
+
+    fn activeEditorInfo(context: *anyopaque) ?editor_type_picker.ActiveEditorInfo {
+        const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
+        const tab = self.currentTab() orelse return null;
+        return activeEditorInfoForTab(tab);
+    }
+
+    fn openEditorTypePicker(context: *anyopaque, anchor_x: usize, opening_press: bool) anyerror!void {
+        const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
+        try self.owner.showEditorTypePicker(self.pane, anchor_x, opening_press);
     }
 
     fn activeResource(context: *anyopaque) ?[]const u8 {

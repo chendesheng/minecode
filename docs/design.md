@@ -1166,8 +1166,10 @@ in [terminal-ui.md](terminal-ui.md).
   substitutions: the browser chevron/codicon is `>`, the file icon theme is the
   Explorer's Nerd Font file icon, the context view is an anchored cell overlay
   with a box-drawing frame, and overflow clips leading segments behind an
-  ellipsis instead of a horizontal scrollbar. The editor-type dropdown,
-  breadcrumb
+  ellipsis instead of a horizontal scrollbar. The right-aligned editor-type
+  dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
+  `EditorResolverService`) is ported for switching between Text Editor and
+  Markdown Preview (and configuring `workbench.editorAssociations`). Breadcrumb
   drag-and-drop, tab context menus/actions toolbar and the symbol-kind filters
   are not ported.
 

@@ -17,8 +17,15 @@ const FileEditorInput = @import("../../../../vs/workbench/contrib/files/browser/
 const ConfigurationService = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
 const ThemeColors = @import("../../../../vs/workbench/browser/themeColors.zig").ThemeColors;
 const MarkdownPreviewConfig = @import("../../../../vs/workbench/contrib/markdown/browser/markdownPreviewConfig.zig").MarkdownPreviewConfig;
+const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
+const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
+const resolver_common = @import("../../../../vs/workbench/services/editor/common/editorResolverService.zig");
 
 pub const MarkdownPreviewManager = struct {
+    pub const custom_editor_view_type = "vscode.markdown.preview.editor";
+    pub const custom_editor_display_name = "Markdown Preview";
+    pub const custom_editor_glob = "*.{md,mkd,mkdn,mdwn,mdown,markdown,markdn,mdtxt,mdtext,litcoffee,ron,ronn,workbook}";
+
     allocator: std.mem.Allocator,
     part: *EditorPart,
     configuration: *const ?*ConfigurationService,
@@ -109,6 +116,28 @@ pub const MarkdownPreviewManager = struct {
         }
     }
 
+    pub fn registerCustomEditor(resolver: resolver_common.IEditorResolverService) !IDisposable {
+        return resolver.registerEditor(custom_editor_glob, .{
+            .id = custom_editor_view_type,
+            .label = custom_editor_display_name,
+            .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
+            .priority = resolver_common.toRegisteredEditorPriorityInfo(.option),
+        }, .{}, false);
+    }
+
+    pub fn setPreviewMode(self: *MarkdownPreviewManager, pane: *GroupPane, tab: *Tab, preview: bool) !void {
+        if (tab.markdown_panel != null) return;
+        const active_preview = tab.markdown_preview != null;
+        if (active_preview == preview) return;
+        if (preview and !tab.isMarkdown()) return;
+        tab.setImageRuntime(self.copy_host.images);
+        tab.setAsyncIo(self.copy_host.async_io);
+        try terminal_markdown_preview.toggleMarkdownEditor(tab, self.getConfiguration(), self.theme_palette.*);
+        pane.layout();
+        pane.on_did_change_active_editor_pane.fire(pane.panes.activePane()) catch {};
+        if (pane == self.part.activeView()) self.focus_editor(self.copy_host.context);
+    }
+
     pub fn togglePreview(self: *MarkdownPreviewManager, pane: *GroupPane) !void {
         const tab = pane.activeTab() orelse return;
         if (tab.markdown_panel != null) return;
@@ -116,11 +145,7 @@ pub const MarkdownPreviewManager = struct {
             tab.editor.setMessage("Markdown preview is available for Markdown files only.", .{});
             return;
         }
-        tab.setImageRuntime(self.copy_host.images);
-        tab.setAsyncIo(self.copy_host.async_io);
-        try terminal_markdown_preview.toggleMarkdownEditor(tab, self.getConfiguration(), self.theme_palette.*);
-        pane.layout();
-        self.focus_editor(self.copy_host.context);
+        try self.setPreviewMode(pane, tab, tab.markdown_preview == null);
     }
 
     fn onDidMountTextEditor(_: void, self: *MarkdownPreviewManager) anyerror!void {

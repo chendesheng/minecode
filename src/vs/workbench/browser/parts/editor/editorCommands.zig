@@ -7,6 +7,15 @@ const Tab = @import("editorPane.zig").Tab;
 const GroupView = @import("editorGroupView.zig").EditorGroupView(*Tab);
 const GroupActions = @import("editorActions.zig").GroupActions;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
+
+pub const REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID = "reopenActiveEditorWith";
+
+pub const ReopenActiveEditorWithArgs = struct {
+    editor_id: []const u8,
+    group_id: ?GroupIdentifier = null,
+    editor_index: ?usize = null,
+};
 
 const MoveTo = enum { first, last, left, right, up, down, center, position, previous, next };
 

@@ -1168,9 +1168,11 @@ pub fn toggleMarkdownEditor(self: *Tab, config: MarkdownPreviewConfig, palette: 
     if (fromTab(self)) |preview| {
         preview.deinit();
         self.markdown_preview = null;
+        if (self.file_input != null) self.input.editor_id = "default";
     } else {
         const preview = try createMarkdownPreview(self, self.editor, config, palette);
         self.markdown_preview = preview.surfaceInterface();
+        if (self.file_input != null) self.input.editor_id = "vscode.markdown.preview.editor";
         self.view.detach();
     }
     self.layoutCells(self.last_width, self.last_height);

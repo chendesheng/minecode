@@ -36,6 +36,8 @@ pub const OpenOptions = struct {
     preserve_focus: bool = false,
     /// Explicit text editor override for image files.
     force_text: bool = false,
+    /// Optional editor-id override (e.g. "vscode.markdown.preview.editor" or "default").
+    override_editor_id: ?[]const u8 = null,
     /// Location DTOs use one-based UTF-16 columns. Convert after the file's
     /// actual model resolves, not at the caller or against a different model.
     selection_utf16: ?Position = null,

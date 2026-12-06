@@ -38,6 +38,8 @@ const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/b
 const editor_contrib_css = @import("../vs/editor/contrib/editorContribCss.zig");
 const std = @import("std");
 const terminal_markdown_preview = @import("../vs/workbench/contrib/markdown/browser/markdownPreview.zig");
+const editor_resolver_common = @import("../vs/workbench/services/editor/common/editorResolverService.zig");
+const editor_resolver_impl = @import("../vs/workbench/services/editor/browser/editorResolverService.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -510,6 +512,10 @@ pub const TerminalWorkbench = struct {
     /// Terminal Outline side panel (`outline` view container).
     outline_view: ?*OutlinePane = null,
     breadcrumbs: breadcrumbs_control_mod.BreadcrumbsControlCollection,
+    editor_resolver: editor_resolver_impl.EditorResolverService,
+    editor_resolver_api: editor_resolver_common.IEditorResolverService,
+    default_editor_registration: IDisposable = .none,
+    markdown_preview_registration: IDisposable = .none,
     home_path: ?[]u8 = null,
     symbol_navigation: go_to_commands.SymbolNavigationActionHost,
     symbol_quick_access: goto_symbol_quick_access.GotoSymbolQuickAccessProvider,
@@ -787,6 +793,7 @@ pub const TerminalWorkbench = struct {
         self.frame_scheduler = null;
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
+        self.context_menu_api = self.context_menu_service.interface();
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
@@ -853,6 +860,7 @@ pub const TerminalWorkbench = struct {
         try @import("../vs/workbench/workbench.common.main.zig").registerConfigurationMigrations(&self.configuration_migrations.registry);
         self.configuration_binding = .init(allocator);
         errdefer self.configuration_binding.deinit();
+        self.configuration_api = self.configuration_binding.interface();
         self.settings_watcher = null;
         self.workspace_watcher = null;
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
@@ -948,6 +956,21 @@ pub const TerminalWorkbench = struct {
         try self.part.base.register(self.layout.interface());
         self.frame = try ui.Frame.init(allocator, self.cols, self.rows);
         errdefer self.frame.deinit();
+        self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
+            .context = self,
+            .get_extension = untitledExtensionForResource,
+        });
+        errdefer self.editor_resolver.deinit();
+        self.editor_resolver_api = self.editor_resolver.interface();
+        self.default_editor_registration = try self.editor_resolver_api.registerEditor("*", .{
+            .id = @import("../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION.id,
+            .label = @import("../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION.display_name,
+            .detail = @import("../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
+            .priority = editor_resolver_common.toRegisteredEditorPriorityInfo(.builtin),
+        }, .{}, true);
+        errdefer self.default_editor_registration.dispose();
+        self.markdown_preview_registration = try MarkdownPreviewManager.registerCustomEditor(self.editor_resolver_api);
+        errdefer self.markdown_preview_registration.dispose();
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, self.home_path, .{
             .context = self,
             .file_icon_theme = struct {
@@ -976,6 +999,16 @@ pub const TerminalWorkbench = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                     host.layoutAll();
+                }
+            }.run,
+            .editor_resolver = self.editor_resolver_api,
+            .context_menu = self.context_menu_api,
+            .reopen_editor_with = reopenEditorWithArgs,
+            .open_editor_to_side = openEditorTypeToSide,
+            .open_resource = struct {
+                fn run(context: *anyopaque, path: []const u8) anyerror!void {
+                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                    host.requestOpenPath(path);
                 }
             }.run,
         });
@@ -1139,6 +1172,7 @@ pub const TerminalWorkbench = struct {
             .allocator = allocator,
             .part = self.part,
             .group_actions = &self.group_actions,
+            .editor_resolver = self.editor_resolver_api,
             .io = self.io,
             .view_factory = self.view_factory,
             .images = &self.images,
@@ -1169,6 +1203,12 @@ pub const TerminalWorkbench = struct {
                         host.maybeStartJsonLanguageServer(editor);
                     }
                 }.configure,
+                .apply_editor_override = struct {
+                    fn apply(context: *anyopaque, pane: *GroupPane, tab: *Tab, editor_id: []const u8) !void {
+                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+                        try host.applyEditorOverride(pane, tab, editor_id);
+                    }
+                }.apply,
                 .configure_tab = struct {
                     fn rendererDeinit(context: *anyopaque) void {
                         const Renderer = @import("../vs/workbench/contrib/preferences/browser/settingsJsonRenderer.zig").Renderer;
@@ -1544,6 +1584,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.tab_focus.on_did_change_tab_focus.listen(self, onTabFocusChanged);
         self.context_menu_api = self.context_menu_service.interface();
         _ = try self.services.set(context_menus.context_menu_service_id, &self.context_menu_api);
+        _ = try self.services.set(editor_resolver_common.editor_resolver_service_id, &self.editor_resolver_api);
         _ = try self.services.set(@import("../vs/platform/actionWidget/browser/actionWidget.zig").action_widget_service_id, &self.action_widget_api);
         _ = try self.services.set(@import("../vs/platform/clipboard/common/clipboardService.zig").clipboard_service_id, &self.clipboard_api);
         self.statusbar_api = self.statusbar.interface();
@@ -2197,6 +2238,16 @@ pub const TerminalWorkbench = struct {
             .run_fn = runChangeDropTypeAction,
         });
         try self.commands.platform.register(.{
+            .id = @import("../vs/workbench/browser/parts/editor/editorCommands.zig").REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
+            .context = self,
+            .run = struct {
+                fn run(_: *anyopaque) !void {
+                    return error.InvalidArguments;
+                }
+            }.run,
+            .run_with_argument = executeReopenActiveEditorWith,
+        });
+        try self.commands.platform.register(.{
             .id = "vscodeMarkdownLanguageservice.rename",
             .context = self,
             .run = struct {
@@ -2332,6 +2383,9 @@ pub const TerminalWorkbench = struct {
             factory.shutdown();
         }
         self.breadcrumbs.deinit();
+        self.markdown_preview_registration.dispose();
+        self.default_editor_registration.dispose();
+        self.editor_resolver.deinit();
         self.symbol_navigation.deinit();
         self.symbol_quick_access.deinit();
         if (self.outline_creator) |*creator| creator.dispose();
@@ -6190,6 +6244,71 @@ pub const TerminalWorkbench = struct {
 
     pub fn ensureBreadcrumbsControl(self: *TerminalWorkbench, pane: *GroupPane) !*BreadcrumbsControl {
         return self.breadcrumbs.getControl(pane) orelse error.NoActiveTab;
+    }
+
+    fn untitledExtensionForResource(context: ?*anyopaque, resource: []const u8) ?[]const u8 {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return null));
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                const file_input = tab.file_input orelse continue;
+                if (std.mem.eql(u8, file_input.document.path, resource)) {
+                    if (Tab.isMarkdownLanguage(tab.editor.languageId())) return ".md";
+                }
+            }
+        }
+        return null;
+    }
+
+    fn reopenEditorWithArgs(context: *anyopaque, group_id: @import("../vs/workbench/common/editor.zig").GroupIdentifier, editor_index: ?usize, editor_id: []const u8) !void {
+        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const editor_commands = @import("../vs/workbench/browser/parts/editor/editorCommands.zig");
+        const commands = @import("../vs/platform/commands/common/commands.zig");
+        const args = editor_commands.ReopenActiveEditorWithArgs{
+            .editor_id = editor_id,
+            .group_id = group_id,
+            .editor_index = editor_index,
+        };
+        _ = try host.commands.platform.executeWithArgument(
+            editor_commands.REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
+            commands.CommandArgument.from(editor_commands.ReopenActiveEditorWithArgs, &args),
+        );
+    }
+
+    fn openEditorTypeToSide(context: *anyopaque, group_id: @import("../vs/workbench/common/editor.zig").GroupIdentifier, resource: []const u8, editor_id: []const u8) !void {
+        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (host.service.getGroup(group_id)) |group| host.service.activateGroup(group);
+        try host.editor_opening.requestOpenEditor(resource, .{
+            .pinned = true,
+            .preserve_focus = false,
+            .override_editor_id = editor_id,
+        }, .side);
+        host.updateContextKeys();
+        host.requestFrame();
+    }
+
+    fn executeReopenActiveEditorWith(context: *anyopaque, argument: @import("../vs/platform/commands/common/commands.zig").CommandArgument) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        const editor_commands = @import("../vs/workbench/browser/parts/editor/editorCommands.zig");
+        const args = argument.as(editor_commands.ReopenActiveEditorWithArgs) orelse return error.InvalidArguments;
+        const target_pane = (if (args.group_id) |gid|
+            if (self.service.getGroup(gid)) |group| self.part.viewForGroup(group) else null
+        else
+            self.activePane()) orelse return;
+        const target_tab = (if (args.editor_index) |index|
+            if (target_pane.group.model.getEditorByIndex(index)) |input| target_pane.tabForInput(input) else target_pane.activeTab()
+        else
+            target_pane.activeTab()) orelse return;
+        try self.applyEditorOverride(target_pane, target_tab, args.editor_id);
+    }
+
+    fn applyEditorOverride(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab, editor_id: []const u8) !void {
+        if (std.mem.eql(u8, editor_id, MarkdownPreviewManager.custom_editor_view_type)) {
+            try self.markdown_previews.setPreviewMode(pane, tab, true);
+        } else if (std.mem.eql(u8, editor_id, @import("../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION.id)) {
+            try self.markdown_previews.setPreviewMode(pane, tab, false);
+        }
+        self.updateContextKeys();
+        self.requestFrame();
     }
 
     fn ensureOutlineView(self: *TerminalWorkbench) !*OutlinePane {

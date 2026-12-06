@@ -401,7 +401,7 @@ pub fn itemWidth(item: Item) usize {
     return width + @as(usize, if (width > 0) 1 else 0) + textWidth(item.label);
 }
 
-fn truncateText(text: []const u8, max_cells: usize) []const u8 {
+pub fn truncateText(text: []const u8, max_cells: usize) []const u8 {
     var width: usize = 0;
     var offset: usize = 0;
     while (offset < text.len) {

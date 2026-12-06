@@ -32,6 +32,12 @@ pub const IResourceMultiDiffEditorInput = struct {
 
 pub const GroupIdentifier = u32;
 
+pub const DEFAULT_EDITOR_ASSOCIATION = struct {
+    pub const id = "default";
+    pub const display_name = "Text Editor";
+    pub const provider_display_name = "Built-in";
+};
+
 /// Mirrors upstream `EditorInputCapabilities`. Upstream uses a const enum with
 /// bit flags; Zig has no flag enums, so the values are plain integers.
 pub const EditorInputCapabilities = struct {

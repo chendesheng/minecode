@@ -146,3 +146,140 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
     try std.testing.expect(!control.isFocused());
     try std.testing.expectEqual(@as(usize, 1), State.focused_editor);
 }
+
+test "BreadcrumbsControl: editor-type dropdown appears for markdown files and handles hover/click" {
+    const allocator = std.testing.allocator;
+    const ui = @import("ui");
+    const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
+    const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
+    const resolver_common = @import("../../../../services/editor/common/editorResolverService.zig");
+    const EditorResolverService = @import("../../../../services/editor/browser/editorResolverService.zig").EditorResolverService;
+    const editor_type_picker = @import("../../../../browser/parts/editor/editorTypePicker.zig");
+
+    const EmptyConfig = struct {
+        fn interface() configuration.IConfigurationService {
+            return .{
+                .context = @constCast(&{}),
+                .get_value = struct {
+                    fn get(_: *anyopaque, _: []const u8) ?*const configuration.Value {
+                        return null;
+                    }
+                }.get,
+            };
+        }
+    };
+    var resolver = EditorResolverService.init(allocator, EmptyConfig.interface(), null);
+    defer resolver.deinit();
+
+    const r0 = try resolver.registerEditor("*", .{
+        .id = DEFAULT_EDITOR_ASSOCIATION.id,
+        .label = DEFAULT_EDITOR_ASSOCIATION.display_name,
+        .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
+        .priority = resolver_common.toRegisteredEditorPriorityInfo(.builtin),
+    }, .{}, true);
+    defer r0.dispose();
+    const r1 = try resolver.registerEditor("*.md", .{
+        .id = "vscode.markdown.preview.editor",
+        .label = "Markdown Preview",
+        .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
+        .priority = resolver_common.toRegisteredEditorPriorityInfo(.option),
+    }, .{}, false);
+    defer r1.dispose();
+
+    const State = struct {
+        resource: []const u8 = "/repo/README.md",
+        editor_id: []const u8 = DEFAULT_EDITOR_ASSOCIATION.id,
+        opened_anchor_x: ?usize = null,
+
+        fn activeResource(ctx: *anyopaque) ?[]const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.resource;
+        }
+        fn activeLanguage(ctx: *anyopaque) []const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return if (std.mem.endsWith(u8, self.resource, ".md")) "markdown" else "plaintext";
+        }
+        fn outlineEditor(_: *anyopaque) ?OutlineEditor {
+            return null;
+        }
+        fn fileIcon(ctx: *anyopaque) ?file_icon.Icon {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return file_icon.file(std.fs.path.basename(self.resource));
+        }
+        fn symbol(_: *anyopaque, _: ?u32) []const u8 {
+            return "◇";
+        }
+        fn open(_: *anyopaque, _: Selection, _: SelectMode, _: control_mod.Anchor) !void {}
+        fn reveal(_: *anyopaque, _: *IOutline, _: *anyopaque) !void {}
+        fn render(_: *anyopaque) void {}
+        fn focus(_: *anyopaque) void {}
+        fn activeEditorInfo(ctx: *anyopaque) ?editor_type_picker.ActiveEditorInfo {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return .{ .resource = self.resource, .editor_id = self.editor_id };
+        }
+        fn openEditorTypePicker(ctx: *anyopaque, anchor_x: usize, _: bool) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.opened_anchor_x = anchor_x;
+        }
+    };
+
+    var workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{"/repo"});
+    defer workspace.deinit();
+
+    var state = State{};
+    const control = try BreadcrumbsControl.init(allocator, .{
+        .context = &state,
+        .active_resource = State.activeResource,
+        .active_language = State.activeLanguage,
+        .outline_editor = State.outlineEditor,
+        .file_icon = State.fileIcon,
+        .symbol_icon = State.symbol,
+        .open_element = State.open,
+        .reveal_element = State.reveal,
+        .request_render = State.render,
+        .focus_editor = State.focus,
+        .active_editor_info = State.activeEditorInfo,
+        .open_editor_type_picker = State.openEditorTypePicker,
+    }, workspace, null, null, null);
+    defer control.deinit();
+
+    control.editor_resolver = resolver.interface();
+    try control.updateEditorTypeControl();
+    try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+    var surface = try ui.Surface.init(allocator, .{ .cols = 60, .rows = 4 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    try control.drawDom(doc, root, 0, 0, 60, true);
+    const hit = control.editor_type_hit orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 60), hit.end);
+    try std.testing.expect(hit.start > 0 and hit.start < 60);
+    // Breadcrumbs item hit stops before the editor-type button.
+    try std.testing.expect(control.widget.hitEnd(0).? <= hit.start);
+
+    control.hover(hit.start);
+    try std.testing.expect(control.editor_type_hovered);
+    try std.testing.expect(control.isHoveredItem(hit.start));
+    control.clearHover();
+    try std.testing.expect(!control.editor_type_hovered);
+
+    try std.testing.expect(try control.clickEditorType(hit.start, true));
+    try std.testing.expectEqual(@as(?usize, hit.start), state.opened_anchor_x);
+
+    // Hiding via setting removes the dropdown.
+    var hidden_settings = control.settings;
+    hidden_settings.show_editor_type = false;
+    try control.setSettings(hidden_settings);
+    try std.testing.expect(control.editor_type_label == null);
+    try control.drawDom(doc, root, 0, 0, 60, true);
+    try std.testing.expect(control.editor_type_hit == null);
+
+    // Non-markdown files have no dropdown even when show_editor_type is true.
+    hidden_settings.show_editor_type = true;
+    state.resource = "/repo/notes.txt";
+    try control.setSettings(hidden_settings);
+    try std.testing.expect(control.editor_type_label == null);
+}

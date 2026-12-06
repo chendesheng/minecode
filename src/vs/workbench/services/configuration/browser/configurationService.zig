@@ -1028,7 +1028,7 @@ pub const ConfigurationServiceBinding = struct {
     }
 
     pub fn interface(self: *ConfigurationServiceBinding) configuration.IConfigurationService {
-        return .{ .context = self, .get_value = getValue, .get_value_with_overrides = getValueWithOverrides, .get_scope = getScope, .update_value = updateValue, .update_resource_value = updateResourceValue, .request_update = requestUpdate, .on_did_change_configuration = &self.on_did_change_configuration };
+        return .{ .context = self, .get_value = getValue, .get_value_with_overrides = getValueWithOverrides, .get_scope = getScope, .inspect_fn = inspect, .update_value = updateValue, .update_resource_value = updateResourceValue, .request_update = requestUpdate, .on_did_change_configuration = &self.on_did_change_configuration };
     }
 
     fn getValue(context: *anyopaque, key: []const u8) ?*const Value {
@@ -1041,6 +1041,12 @@ pub const ConfigurationServiceBinding = struct {
         const self: *ConfigurationServiceBinding = @ptrCast(@alignCast(context));
         const service = self.service orelse return null;
         return service.interface().getScope(key);
+    }
+
+    fn inspect(context: *anyopaque, key: []const u8, overrides: configuration.Overrides) configuration.ConfigurationValue {
+        const self: *ConfigurationServiceBinding = @ptrCast(@alignCast(context));
+        const service = self.service orelse return .{};
+        return service.inspect(key, overrides);
     }
 
     fn getValueWithOverrides(context: *anyopaque, key: []const u8, overrides: configuration.Overrides) ?*const Value {

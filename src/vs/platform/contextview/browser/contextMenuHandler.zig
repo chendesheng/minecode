@@ -26,6 +26,7 @@ pub const Menu = struct {
     context_type: []const u8,
     run: *const fn (*anyopaque, []const u8) anyerror!void,
     selected: ?*Entry = null,
+    selected_event: ui.ContextMenuEvent = .{},
     on_hide: ?*const fn (*anyopaque) void = null,
     on_focus: ?*const fn (*anyopaque, ?[]const u8) void = null,
     focused_entry: ?*Entry = null,
@@ -36,9 +37,10 @@ pub const Menu = struct {
         owner: *Menu,
         action: union(enum) { command: []const u8, registered: IAction },
 
-        fn click(context: ?*anyopaque, _: ui.ContextMenuEvent) void {
+        fn click(context: ?*anyopaque, event: ui.ContextMenuEvent) void {
             const entry: *Entry = @ptrCast(@alignCast(context.?));
             entry.owner.selected = entry;
+            entry.owner.selected_event = event;
         }
     };
 
@@ -110,6 +112,10 @@ pub const Menu = struct {
         try self.items.append(self.arena.allocator(), .{ .type = .separator });
     }
 
+    pub fn appendActions(self: *Menu, entries: []const IAction) !void {
+        try self.createMenu(&self.items, entries);
+    }
+
     pub fn appendMenuActions(self: *Menu, service: *api.MenuService, id: @import("../../actions/common/actions.zig").MenuId, context: @import("../../contextkey/common/contextkey.zig").IContext, exclude_navigation: bool) !void {
         return self.appendMenuActionsWithOptions(service, id, context, exclude_navigation, .{});
     }
@@ -162,6 +168,11 @@ pub const Menu = struct {
             try self.createMenu(&children, submenu.actions);
             return .{ .type = .submenu, .label = try self.nativeLabel(action.label()), .enabled = action.enabled(), .submenu = children.items };
         }
+        if (@import("../../../base/common/actions.zig").SubmenuAction.from(action)) |submenu| {
+            var children: std.ArrayList(ui.ContextMenuItem) = .empty;
+            try self.createMenu(&children, submenu.actions);
+            return .{ .type = .submenu, .label = try self.nativeLabel(action.label()), .enabled = action.enabled(), .submenu = children.items };
+        }
         const checked = action.checked();
         const registered = api.MenuItemAction.from(action);
         const radio = if (registered) |item| if (item.item.toggled) |expr| expr.* == .Equals else false else false;
@@ -189,7 +200,11 @@ pub const Menu = struct {
         const entry = self.selected orelse return;
         switch (entry.action) {
             .command => |id| try self.run(self.context, id),
-            .registered => |action| try action.execute(null),
+            .registered => |action| {
+                const actions = @import("../../../base/common/actions.zig");
+                const target = actions.getActionForAltMode(action, self.selected_event.alt_key, self.selected_event.shift_key);
+                try target.execute(null);
+            },
         }
     }
 

@@ -1219,6 +1219,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
         if (pane.breadcrumbsVisible() and event.y == breadcrumb_y and self.activePane() == pane) {
             if (self.ensureBreadcrumbsControl(pane)) |control| {
                 control.hover(event.x);
+                self.pointer = if (control.isHoveredItem(event.x)) .pointer else .default;
                 return true;
             } else |_| {}
         }
@@ -1234,11 +1235,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     if (event.y == breadcrumb_y and pane.breadcrumbsVisible()) {
         if (event.kind == .down and pane.tabs.items.len > 0) {
             self.service.activateGroup(pane.group);
-            self.setFocus(.breadcrumbs);
-            self.statusbar.main_part.clearFocus();
-            if (self.search_window.view) |view| view.blur();
             if (self.ensureBreadcrumbsControl(pane)) |control| {
-                control.setFocused(true);
                 // Populate the hit rectangles before handling the click;
                 // the inactive pane's row was painted by a short-lived
                 // control whose hits are gone.
@@ -1248,6 +1245,15 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                     .w = pane.rect.w,
                     .h = 1,
                 }, true) catch {};
+                if (event.button == .left and control.hitEditorTypeAt(event.x)) {
+                    _ = control.clickEditorType(event.x, true) catch {};
+                    self.requestFrame();
+                    return true;
+                }
+                self.setFocus(.breadcrumbs);
+                self.statusbar.main_part.clearFocus();
+                if (self.search_window.view) |view| view.blur();
+                control.setFocused(true);
                 _ = control.click(event.x) catch {};
                 self.requestFrame();
             } else |_| {}

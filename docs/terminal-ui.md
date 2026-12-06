@@ -951,8 +951,11 @@ Symbol segments require an `IOutlineCreator` registered with the ported
 `OutlineService`. The built-in TypeScript extension and the JSON language
 client register document-symbol providers; other languages show the file path
 alone until a provider is registered. The breadcrumb model/widget tests
-register fake creators to cover the symbol path. The browser editor-type
-dropdown, hover tooltips, drag data and symbol-kind filters are not ported.
+register fake creators to cover the symbol path. The right-aligned editor-type
+dropdown (`editorTypePicker.zig` + `EditorResolverService`) switches between
+available editors (such as Text Editor and Markdown Preview) and updates
+`workbench.editorAssociations` via its context menu. Hover tooltips, drag data
+and symbol-kind filters are not ported.
 Creating a short-lived control to paint an inactive group's breadcrumbs is a
 terminal adaptation of the browser's one widget per group; it keeps the visible
 content correct without a per-group DOM lifetime.

@@ -593,6 +593,7 @@ pub const EditorOpening = struct {
     images: *ui.image.Runtime,
     window_events: *@import("../../../../base/common/windowDispatch.zig").Queue,
     panes: ?*editor_pane_registry.Registry = null,
+    editor_resolver: ?@import("../common/editorResolverService.zig").IEditorResolverService = null,
     text_file_service: *text_files.TextFileService,
     text_model_resolver: *TextModelResolverService,
     history: *HistoryService,
@@ -602,6 +603,7 @@ pub const EditorOpening = struct {
         context: *anyopaque,
         configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
+        apply_editor_override: ?*const fn (*anyopaque, *GroupView, *Tab, []const u8) anyerror!void = null,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
         dispose_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) void = null,
         register_working_copy: *const fn (*anyopaque, *Tab) void,
@@ -1163,6 +1165,19 @@ pub const EditorOpening = struct {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
             if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
+            if (self.host.apply_editor_override) |apply_override| {
+                if (options.override_editor_id) |override_id| {
+                    try apply_override(self.host.context, opened.pane, tab, override_id);
+                } else if (!options.force_text and opened.is_new) {
+                    if (self.editor_resolver) |resolver| {
+                        const resolved_id = try resolver.resolveDefaultEditorId(self.allocator, path, false);
+                        defer self.allocator.free(resolved_id);
+                        if (!std.mem.eql(u8, resolved_id, "default")) {
+                            try apply_override(self.host.context, opened.pane, tab, resolved_id);
+                        }
+                    }
+                }
+            }
             if (!opened.is_new and !options.preserve_focus) tab.focusEditor();
         }
         try self.history.add(path);
@@ -1289,6 +1304,11 @@ pub const EditorOpening = struct {
                         try active.ensureControllers();
                         if (options.selection_model) |selection| try active.editor.setSelection(selection);
                         if (options.selection_range_utf16) |selection| try revealUtf16Range(active.editor, selection);
+                        if (options.override_editor_id) |override_id| {
+                            if (self.host.apply_editor_override) |apply_override| {
+                                try apply_override(self.host.context, destination, active, override_id);
+                            }
+                        }
                         if (options.on_text_editor_opened) |opened| opened(active.editor.interface());
                     }
                     destination.focus();

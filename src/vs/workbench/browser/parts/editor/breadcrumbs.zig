@@ -20,6 +20,7 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{ .key = "breadcrumbs.filePath", .value_type = "string", .description = "Controls whether and how file paths are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
     .{ .key = "breadcrumbs.symbolPath", .value_type = "string", .description = "Controls whether and how symbols are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
     .{ .key = "breadcrumbs.icons", .value_type = "boolean", .description = "Render breadcrumb items with icons.", .default = .{ .bool = true } },
+    .{ .key = "breadcrumbs.showEditorType", .value_type = "boolean", .description = "Controls whether the breadcrumbs bar shows a dropdown to switch between the editors that can open the current file (for example the text editor and a custom editor). The dropdown only appears when a more specialized editor is available.", .default = .{ .bool = true } },
 };
 
 pub const height: usize = 1;
@@ -31,6 +32,7 @@ pub const Settings = struct {
     file_path: PathMode = .on,
     symbol_path: PathMode = .on,
     icons: bool = true,
+    show_editor_type: bool = true,
 
     /// Reads the terminal breadcrumb settings with upstream defaults.
     pub fn load(configuration: ?*ConfigurationService) Settings {
@@ -47,6 +49,9 @@ pub const Settings = struct {
         }
         if (config.getValue("breadcrumbs.icons", .{})) |value| {
             if (value.* == .bool) settings.icons = value.bool;
+        }
+        if (config.getValue("breadcrumbs.showEditorType", .{})) |value| {
+            if (value.* == .bool) settings.show_editor_type = value.bool;
         }
         return settings;
     }
