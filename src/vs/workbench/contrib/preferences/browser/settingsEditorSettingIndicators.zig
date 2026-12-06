@@ -3,7 +3,7 @@
 //
 // The browser class owns a DOM label with hover cards and clickable scope
 // links. The terminal keeps the same indicator precedence and text in one
-// compact suffix, because rows have a single description line and no hover.
+// compact suffix beside the setting name.
 // Trust, sync and policy indicators are omitted with the services that own
 // them; modified/scope/language/preview/experimental/advanced/deprecation
 // indicators are preserved.
