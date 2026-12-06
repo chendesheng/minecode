@@ -590,9 +590,12 @@ Minecode discovers repository extensions in `.minecode/extensions/` under
 each startup workspace folder. The workspace convention replaces upstream's
 explicit installation of workspace extension locations. The declarative
 registry merges their languages, TextMate grammars, snippets and themes with
-enabled installed contributions before resolving grammar injections. Installed
-IDs take precedence, followed by workspace folder order. The Node host,
-profile management and configuration defaults use installed extensions only.
+enabled installed contributions before resolving grammar injections. Matching
+VS Code's `dedupExtensions` (`system < user < workspace`), workspace
+extensions overwrite enabled installed extensions with the same ID (while
+explicitly disabled installed IDs keep their disabled state), followed by
+workspace folder order. The Node host, profile management and configuration
+defaults use installed extensions only.
 
 The workbench owns the language catalog. `WorkbenchLanguageCatalog`
 (`services/language/common/languageCatalog.zig`) registers the bundled language

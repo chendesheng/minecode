@@ -563,7 +563,12 @@ pub const ThemeService = struct {
         defer scratch.deinit();
         const a = scratch.allocator();
         var themes: std.ArrayList(extension_points.Theme) = .empty;
-        for (users) |user| try themes.appendSlice(a, try extension_points.collectThemes(a, self.io, user.description.location, user.value));
+        for (users) |user| {
+            if (self.base_file_icon_registry) |catalog| {
+                if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
+            }
+            try themes.appendSlice(a, try extension_points.collectThemes(a, self.io, user.description.location, user.value));
+        }
         if (self.base_file_icon_registry) |catalog| {
             for (catalog.themes) |theme| {
                 const extension = catalog.extensionForRoot(theme.root) orelse continue;
@@ -592,7 +597,12 @@ pub const ThemeService = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         var themes: std.ArrayList(extension_points.IconTheme) = .empty;
-        for (users) |user| try themes.appendSlice(a, try extension_points.collectIconThemes(a, self.io, user.description.location, user.value));
+        for (users) |user| {
+            if (self.base_file_icon_registry) |catalog| {
+                if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
+            }
+            try themes.appendSlice(a, try extension_points.collectIconThemes(a, self.io, user.description.location, user.value));
+        }
         if (self.base_file_icon_registry) |catalog| {
             for (catalog.icon_themes) |theme| {
                 const extension = catalog.extensionForRoot(theme.root) orelse continue;

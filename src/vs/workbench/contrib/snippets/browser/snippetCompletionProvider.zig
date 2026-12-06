@@ -42,7 +42,12 @@ pub const SnippetCompletionProvider = struct {
         errdefer next.deinit();
         const a = next.allocator();
         var files: std.ArrayList(registry.Snippet) = .empty;
-        for (users) |user| try files.appendSlice(a, try registry.collectSnippets(a, user.description.location, user.value));
+        for (users) |user| {
+            if (self.catalog) |catalog| {
+                if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
+            }
+            try files.appendSlice(a, try registry.collectSnippets(a, user.description.location, user.value));
+        }
         const next_files = try files.toOwnedSlice(a);
         self.contributions.deinit();
         self.contributions = next;

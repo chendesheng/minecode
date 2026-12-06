@@ -141,7 +141,12 @@ pub const WorkbenchLanguageCatalog = struct {
         errdefer next.deinit();
         const a = next.allocator();
         var definitions: std.ArrayList(extensions_registry.Language) = .empty;
-        for (users) |user| try definitions.appendSlice(a, try extensions_registry.collectLanguages(a, user.description.location, user.value));
+        for (users) |user| {
+            if (self.registry) |registry| {
+                if (registry.hasWorkspaceExtension(user.description.identifier)) continue;
+            }
+            try definitions.appendSlice(a, try extensions_registry.collectLanguages(a, user.description.location, user.value));
+        }
         if (self.registry) |registry| {
             for (registry.languages) |language| {
                 const extension = registry.extensionForRoot(language.root) orelse continue;

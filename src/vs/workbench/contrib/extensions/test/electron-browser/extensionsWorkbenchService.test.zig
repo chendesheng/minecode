@@ -392,3 +392,40 @@ test "workspace extensions: folder contributions stay out of the installed inven
     defer disabled.deinit();
     try testing.expect(disabled.language("example-lang") == null);
 }
+
+test "workspace extensions: workspace contributions override enabled user extensions" {
+    const a = testing.allocator;
+    var fixture = try Fixture.init(a);
+    defer fixture.deinit();
+    const user_manifest =
+        \\{"name":"syntax","publisher":"example","version":"1.0.0","engines":{"vscode":"*"},
+        \\ "main":"./entry.js","contributes":{"languages":[{"id":"user-only-lang"}]}}
+    ;
+    const workspace_manifest =
+        \\{"name":"syntax","publisher":"example","version":"1.0.0","engines":{"vscode":"*"},
+        \\ "main":"./entry.js","contributes":{"languages":[{"id":"workspace-lang"}]}}
+    ;
+    try fixture.write(false, "syntax", user_manifest);
+    try fixture.tmp.dir.createDirPath(io, ".minecode/extensions/syntax");
+    try fixture.tmp.dir.writeFile(io, .{ .sub_path = ".minecode/extensions/syntax/package.json", .data = workspace_manifest });
+
+    const enablement = try ExtensionEnablementService.init(a, null);
+    defer enablement.deinit();
+    const service = try ExtensionsWorkbenchService.init(a, io, .{ .user_location = fixture.user, .enablement = enablement });
+    defer service.deinit();
+
+    var workspace = try service.scanDeclarative(&.{fixture.root});
+    defer workspace.deinit();
+    try testing.expect(workspace.language("workspace-lang") != null);
+    try testing.expect(workspace.language("user-only-lang") == null);
+    try testing.expect(workspace.hasWorkspaceExtension("example.syntax"));
+    try testing.expectEqual(@as(usize, 1), workspace.extensions.len);
+    try testing.expect(workspace.extensions[0].is_workspace);
+
+    // Explicit profile disablement continues to suppress workspace contributions.
+    try testing.expect(try service.setEnablement("example.syntax", .DisabledGlobally));
+    var disabled = try service.scanDeclarative(&.{fixture.root});
+    defer disabled.deinit();
+    try testing.expect(disabled.language("workspace-lang") == null);
+    try testing.expect(!disabled.hasWorkspaceExtension("example.syntax"));
+}

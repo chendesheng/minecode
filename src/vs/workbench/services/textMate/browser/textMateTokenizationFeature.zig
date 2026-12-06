@@ -150,7 +150,12 @@ pub const GrammarExtensionPoint = struct {
         errdefer next.deinit();
         const a = next.allocator();
         var definitions: std.ArrayList(scopes.Grammar) = .empty;
-        for (users) |user| try definitions.appendSlice(a, try extension_points.collectGrammars(a, user.description.location, user.value));
+        for (users) |user| {
+            if (self.base_catalog) |catalog| {
+                if (catalog.hasWorkspaceExtension(user.description.identifier)) continue;
+            }
+            try definitions.appendSlice(a, try extension_points.collectGrammars(a, user.description.location, user.value));
+        }
         if (self.base_catalog) |catalog| {
             for (catalog.grammars) |grammar| {
                 const extension = catalog.extensionForRoot(grammar.root) orelse continue;

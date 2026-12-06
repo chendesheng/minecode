@@ -323,6 +323,14 @@ pub const Registry = struct {
         }
         return null;
     }
+
+    pub fn hasWorkspaceExtension(self: *const Registry, identifier: []const u8) bool {
+        const needle = identifier[0 .. std.mem.lastIndexOfScalar(u8, identifier, '@') orelse identifier.len];
+        for (self.extensions) |item| {
+            if (item.is_workspace and std.ascii.eqlIgnoreCase(item.id(), needle)) return true;
+        }
+        return false;
+    }
 };
 
 const Contributions = struct {
@@ -372,9 +380,17 @@ pub fn scanDescriptions(
     return scanWorkspaceDescriptions(allocator, io, extensions, extensions, &.{});
 }
 
+fn lowerId(allocator: Allocator, id: []const u8) ![]const u8 {
+    const copy = try allocator.alloc(u8, id.len);
+    for (id, copy) |ch, *out| out.* = std.ascii.toLower(ch);
+    return copy;
+}
+
 /// Minecode also discovers declarative extensions in each startup workspace
-/// folder. Installed IDs (including disabled ones) keep their profile state.
-/// Within the workspace the first folder providing an ID wins.
+/// folder. Matching VS Code's `dedupExtensions` (`system < user < workspace`),
+/// workspace extensions overwrite enabled installed extensions with the same
+/// identifier, while explicitly disabled profile IDs remain disabled. Within
+/// the workspace the first folder providing an ID wins.
 pub fn scanWorkspaceDescriptions(
     allocator: Allocator,
     io: std.Io,
@@ -401,24 +417,55 @@ pub fn scanWorkspaceDescriptions(
         .snippets = &snippets,
     };
 
-    for (enabled) |extension| try collectContributions(allocator, io, scratch, extension, contributions, .installed);
-
     if (folders.len > 0) {
-        var seen = std.StringHashMap(void).init(scratch);
-        for (installed) |extension| try seen.put(extension.identifier, {});
+        var enabled_ids = std.StringHashMap(void).init(scratch);
+        for (enabled) |extension| try enabled_ids.put(try lowerId(scratch, extension.identifier), {});
+
+        var disabled_ids = std.StringHashMap(void).init(scratch);
+        for (installed) |extension| {
+            const key = try lowerId(scratch, extension.identifier);
+            if (!enabled_ids.contains(key)) try disabled_ids.put(key, {});
+        }
+
+        var workspace_ids = std.StringHashMap(void).init(scratch);
+        var workspace_extensions: std.ArrayList(scanner.ScannedExtension) = .empty;
+        defer {
+            for (workspace_extensions.items) |*extension| extension.deinit(allocator);
+            workspace_extensions.deinit(allocator);
+        }
+
         for (folders) |folder| {
             const location = try std.fs.path.join(scratch, &.{ folder, product.data_folder_name, "extensions" });
             const local = try scanner.scanExtensionsFromLocation(allocator, io, location, .user);
-            defer {
-                for (local) |*extension| extension.deinit(allocator);
+            var taken: usize = 0;
+            errdefer {
+                for (local[taken..]) |*extension| extension.deinit(allocator);
                 allocator.free(local);
             }
             for (local) |*extension| {
-                if (seen.contains(extension.identifier)) continue;
-                try seen.put(try scratch.dupe(u8, extension.identifier), {});
-                try collectContributions(allocator, io, scratch, extension, contributions, .workspace);
+                const key = try lowerId(scratch, extension.identifier);
+                if (disabled_ids.contains(key) or workspace_ids.contains(key)) {
+                    extension.deinit(allocator);
+                    taken += 1;
+                    continue;
+                }
+                try workspace_extensions.append(allocator, extension.*);
+                taken += 1;
+                try workspace_ids.put(key, {});
             }
+            allocator.free(local);
         }
+
+        for (enabled) |extension| {
+            const key = try lowerId(scratch, extension.identifier);
+            if (workspace_ids.contains(key)) continue;
+            try collectContributions(allocator, io, scratch, extension, contributions, .installed);
+        }
+        for (workspace_extensions.items) |*extension| {
+            try collectContributions(allocator, io, scratch, extension, contributions, .workspace);
+        }
+    } else {
+        for (enabled) |extension| try collectContributions(allocator, io, scratch, extension, contributions, .installed);
     }
 
     try scopes.resolveInjections(scratch, grammars.items);
