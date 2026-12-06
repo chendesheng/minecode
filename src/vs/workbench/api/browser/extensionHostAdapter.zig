@@ -253,6 +253,18 @@ pub const Extensions = struct {
         self.save_participant_registered = true;
     }
 
+    /// Upstream ExtensionHostManager constructs its RPC customers only after
+    /// LocalProcessExtensionHost has received Initialized. Native actors can
+    /// be allocated earlier, but must not subscribe to outgoing events until
+    /// that same handshake barrier (the first payload must be init JSON).
+    fn attachActorListeners(self: *Extensions) !void {
+        try self.task_actor.attach();
+        if (self.output_actor) |*actor| try actor.attach();
+        if (self.file_events_actor) |*actor| try actor.attach();
+        if (self.testing_actor) |*actor| try actor.attach();
+        if (self.scm_actor) |*actor| try actor.attach();
+    }
+
     /// Non-blocking startup handle for interactive workbench launches: runs
     /// manifest loading, `globalStorage` setup, Node process spawn, socket
     /// accept, and `Ready` handshake on `worker_io`, then completes the RPC
@@ -794,7 +806,6 @@ pub const Extensions = struct {
         try self.task_service.execution_context.bind((try services.context_keys(services.common.context)).interface());
         self.task_actor = .{ .allocator = allocator, .host = self.host, .window = services.window, .service = self.task_service.interface() };
         errdefer self.task_actor.deinit();
-        try self.task_actor.attach();
         for (self.descriptions) |extension| {
             if (!std.ascii.eqlIgnoreCase(extension.identifier, "vscode.terminal-suggest")) continue;
             self.terminal_completion_provider = .{ .host = self.host, .allocator = allocator };
@@ -828,10 +839,8 @@ pub const Extensions = struct {
         errdefer self.languages_actor.?.deinit();
         self.output_actor = .init(allocator, services.output_service, services.views, .{ .context = self, .set_visible_channel = setVisibleOutputChannel });
         errdefer self.output_actor.?.deinit();
-        try self.output_actor.?.attach();
         self.file_events_actor = .init(allocator, services.file_service, .{ .context = self, .notify = notifyFileEvents });
         errdefer self.file_events_actor.?.deinit();
-        try self.file_events_actor.?.attach();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
         errdefer self.progress_actor.?.deinit();
         self.views_extension_point = ViewsExtensionPoint.init(allocator, services.view_registration_service, try services.context_keys(services.common.context), services.common.commands, .{ .context = self, .activate = activateTreeView, .changed = requestTerminalFrame });
@@ -852,10 +861,8 @@ pub const Extensions = struct {
         errdefer self.debug_actor.?.deinit();
         self.testing_actor = .{ .allocator = allocator, .window = services.window, .service = services.testing_service, .host = .{ .context = self, .run = runControllerTests, .notify = testingNotify, .refresh = refreshControllerTests } };
         errdefer self.testing_actor.?.deinit();
-        try self.testing_actor.?.attach();
         self.scm_actor = .{ .allocator = allocator, .io = io, .service = services.scm_service, .view_service = services.scm_view_service, .host = .{ .context = self, .notify = scmNotify } };
         errdefer self.scm_actor.?.deinit();
-        try self.scm_actor.?.attach();
         self.registerActors();
         // The same extension-point dispatch handles startup and live deltas.
         // Configuration is available before $initializeConfiguration.
@@ -2063,6 +2070,7 @@ pub const Extensions = struct {
         });
         try self.host.sendInitData(init_data);
         try self.host.expectControl(1, manager.startup_timeout_ms);
+        try self.attachActorListeners();
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
         try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
@@ -2147,6 +2155,7 @@ pub const Extensions = struct {
         });
         try self.host.sendInitData(init_data);
         try self.host.expectControlAwait(self.services.window, 1, manager.startup_timeout_ms);
+        try self.attachActorListeners();
         try self.attachWindowListeners();
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
@@ -7113,6 +7122,31 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(model.hasSomeSemanticTokens());
             try std.testing.expect(!model.hasCompleteSemanticTokens());
+        }
+
+        test "Extensions: file events cannot precede the initialization payload" {
+            if (!build_options.e2e) return error.SkipZigTest;
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+            defer a.free(root);
+            const window = try TestWindow.init(a, io, &.{}, 100, 30);
+            defer window.deinit();
+            const services = window.workbench.extensionHostServices();
+            const ext = try Extensions.create(a, io, services, &.{.{ .path = "host/test-fixtures/transport", .is_under_development = true }}, root, "host/dist", .{});
+            defer ext.deinit();
+            const files = @import("../../../platform/files/common/files.zig");
+            var event = try files.FileChangesEvent.init(a, &.{.{ .type = .UPDATED, .resource = "file:///startup.txt" }}, false);
+            defer event.deinit();
+            // A workspace watcher can deliver this while the async startup
+            // fiber has not sent its first (JSON) frame yet.
+            try services.file_service.on_did_files_change.fire(event);
+            try ext.boot("host/dist");
+            try std.testing.expect(ext.file_events_actor.?.listener != null);
+            try services.file_service.on_did_files_change.fire(event);
         }
 
         test "Extensions: eager activation does not block workbench startup" {
