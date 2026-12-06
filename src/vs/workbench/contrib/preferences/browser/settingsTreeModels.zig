@@ -11,6 +11,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const preferences = @import("../../../services/preferences/common/preferences.zig");
+const wordifyKey = @import("../common/preferences.zig").wordifyKey;
 const preferencesModels = @import("../../../services/preferences/common/preferencesModels.zig");
 const settingsLayout = @import("./settingsLayout.zig");
 
@@ -213,7 +214,7 @@ pub const SettingsTreeModel = struct {
         const stored_key = try arena.dupe(u8, setting.key);
         element.* = .{
             .id = stored_key,
-            .label = setting.key,
+            .label = try displayTitle(arena, setting, parent.id),
             .kind = .setting,
             .level = level,
             .parent = parent,
@@ -252,6 +253,85 @@ pub const SettingsTreeModel = struct {
         }
     }
 };
+
+pub fn settingKeyToDisplayFormat(allocator: std.mem.Allocator, key: []const u8, group_id: []const u8, language_tag: bool) !struct { category: []const u8, label: []const u8 } {
+    const dot = std.mem.lastIndexOfScalar(u8, key, '.');
+    const final_key = if (dot) |n| key[n + 1 ..] else key;
+    var label: ?[]const u8 = null;
+    if (language_tag) {
+        const tags = std.mem.trim(u8, final_key, "[]");
+        const plain = try std.mem.replaceOwned(u8, allocator, tags, "][", ", ");
+        defer allocator.free(plain);
+        return .{ .category = "", .label = try std.fmt.allocPrint(allocator, "[] {s}", .{plain}) };
+    }
+    const overrides = .{
+        .{ "chat.agent.sandbox.network.allowNetwork", "Allow Outbound Connections" },
+        .{ "chat.agent.sandbox.allowUnsandboxedCommands", "Allow Sandbox Bypass" },
+        .{ "chat.agent.sandbox.mcpServers", "Sandbox MCP Servers" },
+        .{ "chat.agent.sandbox.lspServers", "Sandbox LSP Servers" },
+        .{ "chat.agent.sandbox.credentials.authenticategit", "Authenticate git" },
+        .{ "chat.agent.sandbox.credentials.authenticategh", "Authenticate gh" },
+        .{ "chat.agent.sandbox.credentials.envVars", "Masked environment variables" },
+        .{ "chat.agent.sandbox.fileSystem.userConfiguredPaths", "User-Configured Paths" },
+    };
+    inline for (overrides) |item| {
+        if (std.mem.eql(u8, key, item[0])) label = item[1];
+    }
+    const group = try allocator.dupe(u8, group_id);
+    defer allocator.free(group);
+    std.mem.replaceScalar(u8, group, '/', '.');
+    var category = key[0 .. dot orelse 0];
+    var parts: []const u8 = group;
+    if (!std.ascii.endsWithIgnoreCase(category, "insiders") and std.ascii.endsWithIgnoreCase(parts, "insiders")) {
+        parts = std.mem.trimEnd(u8, parts[0 .. parts.len - "insiders".len], "-");
+    }
+    const normalized = try allocator.dupe(u8, parts);
+    defer allocator.free(normalized);
+    var used: usize = 0;
+    var it = std.mem.splitScalar(u8, parts, '.');
+    while (it.next()) |part| {
+        if (used != 0) {
+            normalized[used] = '.';
+            used += 1;
+        }
+        const start = used;
+        for (part) |c| {
+            if (c != '-') {
+                normalized[used] = c;
+                used += 1;
+            }
+        }
+        if (!std.ascii.eqlIgnoreCase(normalized[start..used], category)) {
+            @memcpy(normalized[start..][0..part.len], part);
+            used = start + part.len;
+        }
+    }
+    const group_parts = normalized[0..used];
+    for ([_]bool{ true, false }) |forward| {
+        var prefix = group_parts;
+        while (prefix.len > 0) {
+            if (std.ascii.startsWithIgnoreCase(category, prefix) and (category.len == prefix.len or category[prefix.len] == '.')) {
+                category = category[@min(category.len, prefix.len + 1)..];
+                break;
+            }
+            if (forward) {
+                prefix = prefix[0 .. std.mem.lastIndexOfScalar(u8, prefix, '.') orelse break];
+            } else {
+                prefix = prefix[(std.mem.indexOfScalar(u8, prefix, '.') orelse break) + 1 ..];
+            }
+        }
+        if (category.len != (dot orelse 0)) break;
+    }
+    const display_category = try wordifyKey(allocator, category);
+    errdefer allocator.free(display_category);
+    return .{ .category = display_category, .label = if (label) |override| try allocator.dupe(u8, override) else try wordifyKey(allocator, final_key) };
+}
+
+fn displayTitle(arena: Allocator, setting: *const ISetting, group_id: []const u8) ![]const u8 {
+    const parts = try settingKeyToDisplayFormat(arena, setting.key, group_id, setting.is_language_tag_setting);
+    if (parts.category.len == 0) return parts.label;
+    return std.fmt.allocPrint(arena, "{s}: {s}", .{ parts.category, parts.label });
+}
 
 fn startsWithCategory(category: []const u8, id: []const u8) bool {
     return category.len > id.len and std.mem.startsWith(u8, category, id) and category[id.len] == '/';
@@ -618,4 +698,23 @@ test "settingsTreeModels: wildcard setting patterns are case-insensitive" {
     try std.testing.expect(settingMatches("editor.*suggest*", "editor.quickSuggestions"));
     try std.testing.expect(!settingMatches("files.*", "editor.fontSize"));
     try std.testing.expect(settingMatches("EDITOR.FONT*", "editor.fontSize"));
+}
+
+test "Settings display format uses group paths, acronyms and known terms" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][4][]const u8{
+        .{ "foo.bar.etc", "foo/bar", "", "Etc" },
+        .{ "foo.bar.etc", "something/foo", "Bar", "Etc" },
+        .{ "fooBar.etcSomething", "foo", "Foo Bar", "Etc Something" },
+        .{ "foo.1Leading.number", "", "Foo › 1 Leading", "Number" },
+        .{ "powershell.somePowerShellSetting", "", "PowerShell", "Some PowerShell Setting" },
+        .{ "css.someCssSetting", "", "CSS", "Some CSS Setting" },
+        .{ "ocaml.server.extendedHover", "", "OCaml › Server", "Extended Hover" },
+        .{ "chat.agent.sandbox.credentials.authenticategit", "chat.agent.sandbox.credentials", "", "Authenticate git" },
+    }) |example| {
+        const display = try settingKeyToDisplayFormat(arena.allocator(), example[0], example[1], false);
+        try std.testing.expectEqualStrings(example[2], display.category);
+        try std.testing.expectEqualStrings(example[3], display.label);
+    }
 }

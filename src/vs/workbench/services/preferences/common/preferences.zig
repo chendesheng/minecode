@@ -237,54 +237,6 @@ pub const IPreferencesService = struct {
     }
 };
 
-/// Upstream `settingKeyToDisplayFormat`: the label shown for a setting key.
-/// `group_id` is the settings group id (for example `editor`); the terminal
-/// uses the same last-path-segment/prefix splitting.
-pub fn settingKeyToDisplayFormat(allocator: std.mem.Allocator, key: []const u8, group_id: []const u8) !struct { category: []const u8, label: []const u8 } {
-    const without_group = if (group_id.len > 0 and std.mem.startsWith(u8, key, group_id) and key.len > group_id.len + 1)
-        key[group_id.len + 1 ..]
-    else
-        key;
-    const cut = std.mem.lastIndexOfScalar(u8, without_group, '.') orelse 0;
-    if (cut == 0) {
-        const label = try camelCaseToWords(allocator, without_group);
-        return .{ .category = "", .label = label };
-    }
-    const category = try camelCaseToWords(allocator, without_group[0..cut]);
-    const label = try camelCaseToWords(allocator, without_group[cut + 1 ..]);
-    return .{ .category = category, .label = label };
-}
-
-fn camelCaseToWords(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-    for (text, 0..) |char, index| {
-        if (index > 0 and std.ascii.isUpper(char) and !std.ascii.isUpper(text[index - 1])) {
-            try result.append(allocator, ' ');
-            try result.append(allocator, std.ascii.toLower(char));
-        } else if (char == '_' or char == '-') {
-            try result.append(allocator, ' ');
-        } else {
-            try result.append(allocator, char);
-        }
-    }
-    return result.toOwnedSlice(allocator);
-}
-
-test "preferences: settingKeyToDisplayFormat splits the last path segment" {
-    const allocator = std.testing.allocator;
-    const editor = try settingKeyToDisplayFormat(allocator, "editor.fontSize", "editor");
-    defer allocator.free(editor.category);
-    defer allocator.free(editor.label);
-    try std.testing.expectEqualStrings("font size", editor.label);
-    try std.testing.expectEqualStrings("", editor.category);
-
-    const scm = try settingKeyToDisplayFormat(allocator, "scm.diffDecorationsGutterWidth", "scm");
-    defer allocator.free(scm.category);
-    defer allocator.free(scm.label);
-    try std.testing.expectEqualStrings("diff decorations gutter width", scm.label);
-}
-
 test "preferences: schema value type mapping" {
     try std.testing.expectEqual(SettingValueType.enum_value, SettingValueType.fromSchema("string", true, false, false));
     try std.testing.expectEqual(SettingValueType.multiline_string, SettingValueType.fromSchema("string", false, true, false));
