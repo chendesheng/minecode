@@ -5,6 +5,7 @@
 
 /// Thread-affine cooperative fiber executor for event loops and worker threads.
 pub const WorkerIo = @import("worker_io.zig").WorkerIo;
+pub const TimerWheel = @import("timer_wheel.zig").TimerWheel;
 
 /// Cross-worker messaging primitives (Node.js-style `MessageChannel`,
 /// `MessagePort`, `Worker`) plus zero-copy `Shared`/`Transfer` handles.

@@ -88,6 +88,134 @@ fn timersScheduleCancelStep(state: *RuntimeState, _: usize) !void {
     }
 }
 
+fn sleepFibers256CancelStep(state: *RuntimeState, _: usize) !void {
+    const serial = state.worker_io.io();
+    const Probe = struct {
+        fn sleep(io: Io, seconds: i64) Io.Cancelable!void {
+            try io.sleep(.fromSeconds(seconds), .awake);
+        }
+    };
+    var group: Io.Group = .init;
+    defer group.cancel(serial);
+    for (0..256) |i| {
+        try group.concurrent(serial, Probe.sleep, .{ serial, @as(i64, @intCast(60 + (i % 16))) });
+    }
+    for (0..256) |_| {
+        if (!state.worker_io.dispatch()) return error.ExpectedTask;
+    }
+    group.cancel(serial);
+}
+
+const TimerScaleState = struct {
+    const count: usize = 10_000;
+    const Clock = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+
+    allocator: std.mem.Allocator,
+    vtable: Io.VTable,
+    worker_io: WorkerIo = undefined,
+    timers: []WorkerIo.Timer,
+    churn_timers: []WorkerIo.Timer,
+    fired: usize = 0,
+    initialized: bool = false,
+
+    fn onFire(ctx: *anyopaque) void {
+        const self: *@This() = @ptrCast(@alignCast(ctx));
+        self.fired += 1;
+    }
+
+    fn init(allocator: std.mem.Allocator, backing: Io) !TimerScaleState {
+        Clock.now_ns = 1_000_000_000;
+        var vtable = backing.vtable.*;
+        vtable.now = Clock.now;
+        const timers = try allocator.alloc(WorkerIo.Timer, count);
+        errdefer allocator.free(timers);
+        @memset(timers, .{});
+        const churn_timers = try allocator.alloc(WorkerIo.Timer, count);
+        errdefer allocator.free(churn_timers);
+        @memset(churn_timers, .{});
+        return .{
+            .allocator = allocator,
+            .vtable = vtable,
+            .timers = timers,
+            .churn_timers = churn_timers,
+        };
+    }
+
+    fn initInPlace(self: *TimerScaleState, backing: Io) !void {
+        const backend: Io = .{ .userdata = backing.userdata, .vtable = &self.vtable };
+        try self.worker_io.initInPlace(self.allocator, backend, .{});
+        self.initialized = true;
+    }
+
+    fn armChurnBackground(self: *TimerScaleState) !void {
+        const serial = self.worker_io.io();
+        const base = Clock.now_ns;
+        for (self.churn_timers, 0..) |*timer, i| {
+            const delay_ns = @as(i96, @intCast(60_000 + (i % 60_000))) * std.time.ns_per_ms;
+            try timer.startWithNow(serial, base + delay_ns, base, self, onFire);
+        }
+    }
+
+    fn disarmAll(self: *TimerScaleState) void {
+        for (self.timers) |*timer| _ = timer.cancel();
+        for (self.churn_timers) |*timer| _ = timer.cancel();
+    }
+
+    fn deinit(self: *TimerScaleState) void {
+        if (self.initialized) {
+            self.disarmAll();
+            self.worker_io.deinit();
+            self.initialized = false;
+        }
+        self.allocator.free(self.churn_timers);
+        self.allocator.free(self.timers);
+    }
+};
+
+fn timers10kStartCancelStep(state: *TimerScaleState, _: usize) !void {
+    const serial = state.worker_io.io();
+    const base = TimerScaleState.Clock.now_ns;
+    for (state.timers, 0..) |*timer, i| {
+        const delay_ns = @as(i96, @intCast((i % 60_000) + 1)) * std.time.ns_per_ms;
+        try timer.startWithNow(serial, base + delay_ns, base, state, TimerScaleState.onFire);
+    }
+    for (state.timers) |*timer| {
+        if (!timer.cancel()) return error.ExpectedTimer;
+    }
+}
+
+fn timers10kStartFireStep(state: *TimerScaleState, _: usize) !void {
+    const serial = state.worker_io.io();
+    const base = TimerScaleState.Clock.now_ns;
+    state.fired = 0;
+    for (state.timers, 0..) |*timer, i| {
+        const delay_ns = @as(i96, @intCast((i % 10_000) + 1)) * std.time.ns_per_ms;
+        try timer.startWithNow(serial, base + delay_ns, base, state, TimerScaleState.onFire);
+    }
+    TimerScaleState.Clock.now_ns = base + 10_001 * std.time.ns_per_ms;
+    _ = state.worker_io.nextTimeoutMs(-1);
+    if (state.fired != TimerScaleState.count) return error.BadFireCount;
+}
+
+fn timers10kSteadyChurnStep(state: *TimerScaleState, _: usize) !void {
+    const serial = state.worker_io.io();
+    const base = TimerScaleState.Clock.now_ns;
+    for (state.churn_timers, 0..) |*timer, i| {
+        if (!timer.cancel()) return error.ExpectedTimer;
+        const delay_ns = @as(i96, @intCast(60_000 + ((i * 37) % 60_000))) * std.time.ns_per_ms;
+        try timer.startWithNow(serial, base + delay_ns, base, state, TimerScaleState.onFire);
+        if ((i & 63) == 0) {
+            _ = state.worker_io.hasReady();
+            _ = state.worker_io.nextTimeoutMs(100);
+        }
+    }
+}
+
 fn workerCallStep(state: *RuntimeState, index: usize) !void {
     const Probe = struct {
         fn work(v: u64) u64 {
@@ -357,7 +485,18 @@ fn run(ctx: *harness.Context) !void {
         try ctx.measure("runtime: 1000 fibers spawn+await", &state, fiberSpawnAwaitStep);
         try ctx.measure("runtime: 1024 group tasks fan-out/join", &state, groupFanOutStep);
         try ctx.measure("runtime: 1024 timers schedule+cancel", &state, timersScheduleCancelStep);
+        try ctx.measure("runtime: 256 concurrent sleep fibers cancel", &state, sleepFibers256CancelStep);
         try ctx.measure("runtime: 500 workerCall round-trips", &state, workerCallStep);
+    }
+
+    {
+        var state = try TimerScaleState.init(alloc, ctx.io);
+        try state.initInPlace(ctx.io);
+        defer state.deinit();
+        try ctx.measure("runtime: 10000 timers start+cancel", &state, timers10kStartCancelStep);
+        try ctx.measure("runtime: 10000 timers start+fire", &state, timers10kStartFireStep);
+        try state.armChurnBackground();
+        try ctx.measure("runtime: 10000 timers steady-state churn", &state, timers10kSteadyChurnStep);
     }
 
     {

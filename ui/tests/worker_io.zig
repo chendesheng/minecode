@@ -809,3 +809,517 @@ test "WorkerIo timer heap cancels many concurrent sleeps and sleep(.none) withou
     try std.testing.expect(runtime.dispatch());
     try std.testing.expectError(error.Canceled, forever.cancel(io));
 }
+
+test "WorkerIo timer wheel cascades across all 6 levels and overflow" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+        fn sleep(_: ?*anyopaque, _: Io.Timeout) Io.Cancelable!void {
+            @panic("backing sleep should not be called");
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    vtable.sleep = ClockState.sleep;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const offsets_ms = [_]i64{
+        0,
+        1,
+        63,
+        64,
+        65,
+        4096,
+        262_144,
+        16_777_216,
+        1_073_741_824,
+        70_000_000_000, // > 2.18 years -> overflow
+    };
+    const Entry = struct {
+        id: usize,
+        fired: *std.ArrayList(usize),
+        timer: WorkerIo.Timer = .{},
+
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.fired.append(std.testing.allocator, self.id) catch unreachable;
+        }
+    };
+
+    var fired: std.ArrayList(usize) = .empty;
+    defer fired.deinit(std.testing.allocator);
+    var entries: [offsets_ms.len]Entry = undefined;
+    // Schedule in reverse order to exercise out-of-order insertion across all levels.
+    var i: usize = offsets_ms.len;
+    while (i > 0) {
+        i -= 1;
+        entries[i] = .{ .id = i, .fired = &fired };
+        const deadline = ClockState.now_ns + @as(i96, offsets_ms[i]) * std.time.ns_per_ms;
+        try entries[i].timer.start(io, deadline, &entries[i], Entry.onFire);
+        try std.testing.expect(entries[i].timer.isActive());
+    }
+
+    // Immediate 0ms timer fires on the first nextTimeoutMs check.
+    try std.testing.expect(runtime.hasReady());
+    try std.testing.expectEqual(@as(?i32, 1), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 1), fired.items.len);
+    try std.testing.expectEqual(@as(usize, 0), fired.items[0]);
+    try std.testing.expect(!entries[0].timer.isActive());
+
+    const base_ns = ClockState.now_ns;
+    for (offsets_ms[1..], 1..) |ms, idx| {
+        const target_ns = base_ns + @as(i96, ms) * std.time.ns_per_ms;
+        ClockState.now_ns = target_ns - 1;
+        try std.testing.expect(!runtime.hasReady());
+        const remaining = runtime.nextTimeoutMs(-1);
+        try std.testing.expect(remaining != null and remaining.? >= 1);
+
+        ClockState.now_ns = target_ns;
+        try std.testing.expect(runtime.hasReady());
+        _ = runtime.nextTimeoutMs(-1);
+        try std.testing.expectEqual(idx + 1, fired.items.len);
+        try std.testing.expectEqual(idx, fired.items[idx]);
+    }
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+}
+
+test "WorkerIo timer wheel honors sub-millisecond deadlines without early firing or busy-spin" {
+    const ClockState = struct {
+        var now_ns: i96 = 5_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 5_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Probe = struct {
+        order: *std.ArrayList(u8),
+        id: u8,
+        timer: WorkerIo.Timer = .{},
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.order.append(std.testing.allocator, self.id) catch unreachable;
+        }
+    };
+
+    var order: std.ArrayList(u8) = .empty;
+    defer order.deinit(std.testing.allocator);
+    const delays_ns = [_]i96{ 100_000, 500_000, 900_000, 1_000_000 };
+    var probes: [delays_ns.len]Probe = undefined;
+    for (delays_ns, 0..) |d, idx| {
+        probes[idx] = .{ .order = &order, .id = @intCast(idx) };
+        try probes[idx].timer.start(io, ClockState.now_ns + d, &probes[idx], Probe.onFire);
+    }
+
+    try std.testing.expect(!runtime.hasReady());
+    try std.testing.expectEqual(@as(?i32, 1), runtime.nextTimeoutMs(100));
+
+    // Advance 100us -> only id 0 fires; remaining sub-ms timers must report 1ms (no busy-spin).
+    ClockState.now_ns = 5_100_000;
+    try std.testing.expect(runtime.hasReady());
+    try std.testing.expectEqual(@as(?i32, 1), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqualSlices(u8, &.{0}, order.items);
+    try std.testing.expect(!runtime.hasReady());
+
+    // Advance 500us -> id 1 fires.
+    ClockState.now_ns = 5_500_000;
+    try std.testing.expectEqual(@as(?i32, 1), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1 }, order.items);
+
+    // Advance 900us -> id 2 fires.
+    ClockState.now_ns = 5_900_000;
+    try std.testing.expectEqual(@as(?i32, 1), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 2 }, order.items);
+
+    // Advance 1ms -> id 3 fires, wheel is empty.
+    ClockState.now_ns = 6_000_000;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 2, 3 }, order.items);
+}
+
+test "WorkerIo timer wheel handles large clock jumps and empty re-anchoring" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Counter = struct {
+        count: usize = 0,
+        timer: WorkerIo.Timer = .{},
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.count += 1;
+        }
+    };
+
+    var near: Counter = .{};
+    var far: Counter = .{};
+    try near.timer.start(io, ClockState.now_ns + 50 * std.time.ns_per_ms, &near, Counter.onFire);
+    try far.timer.start(io, ClockState.now_ns + 900 * 365 * 24 * std.time.ns_per_hour, &far, Counter.onFire);
+
+    // Jump +10 days: near fires, far stays armed.
+    ClockState.now_ns += 10 * 24 * std.time.ns_per_hour;
+    try std.testing.expect(runtime.nextTimeoutMs(-1) != null);
+    try std.testing.expectEqual(@as(usize, 1), near.count);
+    try std.testing.expectEqual(@as(usize, 0), far.count);
+
+    // Jump +1000 years: overflow timer fires, wheel becomes empty.
+    ClockState.now_ns += 1000 * 365 * 24 * std.time.ns_per_hour;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 1), far.count);
+
+    // Re-anchor on empty wheel after mock clock resets backward.
+    ClockState.now_ns = 10_000_000;
+    var reanchored: Counter = .{};
+    try reanchored.timer.start(io, ClockState.now_ns + 25 * std.time.ns_per_ms, &reanchored, Counter.onFire);
+    try std.testing.expectEqual(@as(?i32, 25), runtime.nextTimeoutMs(100));
+    ClockState.now_ns += 25 * std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 1), reanchored.count);
+}
+
+test "WorkerIo timer wheel preserves equal-deadline FIFO firing order" {
+    const ClockState = struct {
+        var now_ns: i96 = 10_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 10_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Item = struct {
+        id: usize,
+        order: *std.ArrayList(usize),
+        timer: WorkerIo.Timer = .{},
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.order.append(std.testing.allocator, self.id) catch unreachable;
+        }
+    };
+
+    var order: std.ArrayList(usize) = .empty;
+    defer order.deinit(std.testing.allocator);
+    var items: [100]Item = undefined;
+    const deadline = ClockState.now_ns + 100 * std.time.ns_per_ms;
+    for (&items, 0..) |*item, idx| {
+        item.* = .{ .id = idx, .order = &order };
+        try item.timer.start(io, deadline, item, Item.onFire);
+    }
+
+    ClockState.now_ns = deadline;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 100), order.items.len);
+    for (order.items, 0..) |id, idx| {
+        try std.testing.expectEqual(idx, id);
+    }
+}
+
+test "WorkerIo timer wheel handles cancel-during-fire and <= now re-entrant reschedule" {
+    const ClockState = struct {
+        var now_ns: i96 = 100_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 100_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const State = struct {
+        runtime: *WorkerIo,
+        io: Io,
+        a_fires: usize = 0,
+        b_fires: usize = 0,
+        timer_a: WorkerIo.Timer = .{},
+        timer_b: WorkerIo.Timer = .{},
+        nested_has_ready: bool = false,
+        nested_timeout: ?i32 = null,
+
+        fn onA(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.a_fires += 1;
+            if (self.a_fires == 1) {
+                // Cancel peer timer B which is already in the firing queue.
+                tryAssert(self.timer_b.cancel());
+                tryAssert(!self.timer_b.isActive());
+                // Reschedule self with <= now: must not loop infinitely in this pass.
+                self.timer_a.start(self.io, ClockState.now_ns, self, onA) catch unreachable;
+                self.nested_has_ready = self.runtime.hasReady();
+                self.nested_timeout = self.runtime.nextTimeoutMs(100);
+            }
+        }
+
+        fn onB(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.b_fires += 1;
+        }
+
+        fn tryAssert(cond: bool) void {
+            if (!cond) @panic("unexpected timer state");
+        }
+    };
+
+    var state: State = .{ .runtime = &runtime, .io = io };
+    const deadline = ClockState.now_ns + 5 * std.time.ns_per_ms;
+    try state.timer_a.start(io, deadline, &state, State.onA);
+    try state.timer_b.start(io, deadline, &state, State.onB);
+
+    ClockState.now_ns = deadline;
+    // First pass fires A once, cancels B, and leaves rescheduled A for the next turn.
+    try std.testing.expectEqual(@as(?i32, 0), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqual(@as(usize, 1), state.a_fires);
+    try std.testing.expectEqual(@as(usize, 0), state.b_fires);
+    try std.testing.expect(state.nested_has_ready);
+    try std.testing.expectEqual(@as(?i32, 0), state.nested_timeout);
+
+    // Second pass fires rescheduled A and leaves the wheel empty.
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 2), state.a_fires);
+    try std.testing.expectEqual(@as(usize, 0), state.b_fires);
+}
+
+test "WorkerIo timer wheel handles >64-node coarse bucket min_node invalidation and maxInt(i96)" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Item = struct {
+        fired: *usize,
+        timer: WorkerIo.Timer = .{},
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.fired.* += 1;
+        }
+    };
+
+    // 200 timers in the same Level 2 slot [4096ms, 8192ms).
+    var fired: usize = 0;
+    var items: [200]Item = undefined;
+    for (&items, 0..) |*item, idx| {
+        item.* = .{ .fired = &fired };
+        const deadline = ClockState.now_ns + @as(i96, 4200 + @as(i64, @intCast(idx))) * std.time.ns_per_ms;
+        try item.timer.start(io, deadline, item, Item.onFire);
+    }
+
+    try std.testing.expectEqual(@as(usize, 64), @sizeOf(WorkerIo.Timer));
+    try std.testing.expect(@sizeOf(@TypeOf(runtime.timers.?.*)) <= 6400);
+
+    // Sequentially cancel the earliest 136 timers (leaving exactly 64 in the bucket).
+    for (0..136) |idx| {
+        try std.testing.expect(items[idx].timer.cancel());
+        const t = runtime.nextTimeoutMs(-1) orelse return error.ExpectedTimeout;
+        const true_min_ms: i32 = @intCast(4200 + idx + 1);
+        try std.testing.expect(t > 0 and t <= true_min_ms);
+    }
+
+    // With exactly 64 timers remaining in the bucket, nextTimeoutMs is exact.
+    try std.testing.expectEqual(@as(?i32, 4336), runtime.nextTimeoutMs(-1));
+
+    // Cancel 14 more (leaving 50).
+    for (136..150) |idx| {
+        try std.testing.expect(items[idx].timer.cancel());
+        const t = runtime.nextTimeoutMs(-1) orelse return error.ExpectedTimeout;
+        const true_min_ms: i32 = @intCast(4200 + idx + 1);
+        try std.testing.expectEqual(true_min_ms, t);
+    }
+
+    // Fire remaining 50.
+    ClockState.now_ns += 5000 * std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 50), fired);
+
+    // Overflow-safe maxInt(i96) deadline + Timer.reset.
+    var extreme: Item = .{ .fired = &fired };
+    try extreme.timer.start(io, std.math.maxInt(i96), &extreme, Item.onFire);
+    try std.testing.expect(extreme.timer.isActive());
+    try std.testing.expectEqual(@as(?i32, 100), runtime.nextTimeoutMs(100));
+    try std.testing.expectEqual(@as(?i32, std.math.maxInt(i32)), runtime.nextTimeoutMs(-1));
+
+    try extreme.timer.reset(io, ClockState.now_ns + 5 * std.time.ns_per_ms, &extreme, Item.onFire);
+    ClockState.now_ns += 5 * std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, 51), fired);
+}
+
+test "WorkerIo batches wake notifications across bulk timer expiry and group cancel" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+        fn sleep(_: ?*anyopaque, _: Io.Timeout) Io.Cancelable!void {
+            @panic("backing sleep should not be called");
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    vtable.sleep = ClockState.sleep;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    const WakeProbe = struct {
+        signals: std.atomic.Value(usize) = .init(0),
+        fn notify(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            _ = self.signals.fetchAdd(1, .monotonic);
+        }
+    };
+    var wake: WakeProbe = .{};
+    var runtime: WorkerIo = undefined;
+    try runtime.initInPlace(std.testing.allocator, backend, .{
+        .wake = .{ .context = &wake, .notify = WakeProbe.notify },
+    });
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Probe = struct {
+        fn sleeper(serial: Io, ms: i64, done: *usize) Io.Cancelable!void {
+            serial.sleep(.fromMilliseconds(ms), .awake) catch |err| return err;
+            done.* += 1;
+        }
+        fn cancelableSleeper(serial: Io, canceled: *usize) Io.Cancelable!void {
+            serial.sleep(.fromSeconds(60), .awake) catch |err| {
+                if (err == error.Canceled) canceled.* += 1;
+                return err;
+            };
+        }
+    };
+
+    // 1. 200 sleeping fibers expire at once -> at most 1 wake notification.
+    var done: usize = 0;
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (0..200) |_| {
+        try group.concurrent(io, Probe.sleeper, .{ io, @as(i64, 10), &done });
+    }
+    for (0..200) |_| try std.testing.expect(runtime.dispatch());
+    wake.signals.store(0, .monotonic);
+    ClockState.now_ns += 10 * std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(?i32, 0), runtime.nextTimeoutMs(-1));
+    try std.testing.expect(wake.signals.load(.monotonic) <= 1);
+    for (0..200) |_| try std.testing.expect(runtime.dispatch());
+    try group.await(io);
+    try std.testing.expectEqual(@as(usize, 200), done);
+
+    // 2. 200 sleeping fibers canceled together -> at most 1 wake notification.
+    var canceled: usize = 0;
+    var cancel_group: Io.Group = .init;
+    for (0..200) |_| {
+        try cancel_group.concurrent(io, Probe.cancelableSleeper, .{ io, &canceled });
+    }
+    for (0..200) |_| try std.testing.expect(runtime.dispatch());
+    wake.signals.store(0, .monotonic);
+    cancel_group.cancel(io);
+    try std.testing.expect(wake.signals.load(.monotonic) <= 1);
+    try std.testing.expectEqual(@as(usize, 200), canceled);
+}
+
+test "WorkerIo high-scale stress: 20000 timers start, partial cancel, and fire without leaks" {
+    const ClockState = struct {
+        var now_ns: i96 = 1_000_000_000;
+        fn now(_: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+            return .fromNanoseconds(now_ns);
+        }
+    };
+    ClockState.now_ns = 1_000_000_000;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = ClockState.now;
+    const backend: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+
+    var runtime = try WorkerIo.init(std.testing.allocator, backend, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+
+    const Item = struct {
+        fired: *usize,
+        timer: WorkerIo.Timer = .{},
+        fn onFire(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.fired.* += 1;
+        }
+    };
+
+    const total: usize = 20_000;
+    const items = try std.testing.allocator.alloc(Item, total);
+    defer std.testing.allocator.free(items);
+
+    var fired: usize = 0;
+    for (items, 0..) |*item, i| {
+        item.* = .{ .fired = &fired };
+        // Spread deadlines across sub-ms, ms, seconds, minutes, and hours.
+        const delay_ns: i96 = switch (i % 5) {
+            0 => @as(i96, @intCast((i % 63) + 1)) * std.time.ns_per_ms,
+            1 => @as(i96, @intCast((i % 4000) + 64)) * std.time.ns_per_ms,
+            2 => @as(i96, @intCast((i % 300) + 5)) * std.time.ns_per_s,
+            3 => @as(i96, @intCast((i % 120) + 1)) * 60 * std.time.ns_per_s,
+            else => @as(i96, @intCast((i % 10) + 1)) * std.time.ns_per_hour + @as(i96, @intCast(i % 999)) * 1000,
+        };
+        try item.timer.start(io, ClockState.now_ns + delay_ns, item, Item.onFire);
+    }
+
+    // Cancel all even-indexed timers (10,000 cancels).
+    for (items, 0..) |*item, i| {
+        if ((i & 1) == 0) {
+            try std.testing.expect(item.timer.cancel());
+            try std.testing.expect(!item.timer.isActive());
+        }
+    }
+
+    // Advance in stages and fire all remaining 10,000 timers.
+    ClockState.now_ns += 65 * std.time.ns_per_ms;
+    _ = runtime.nextTimeoutMs(-1);
+    ClockState.now_ns += 5 * std.time.ns_per_s;
+    _ = runtime.nextTimeoutMs(-1);
+    ClockState.now_ns += 10 * 60 * std.time.ns_per_s;
+    _ = runtime.nextTimeoutMs(-1);
+    ClockState.now_ns += 12 * std.time.ns_per_hour;
+    try std.testing.expectEqual(@as(?i32, null), runtime.nextTimeoutMs(-1));
+    try std.testing.expectEqual(@as(usize, total / 2), fired);
+}

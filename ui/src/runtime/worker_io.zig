@@ -19,6 +19,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 const native = @import("worker_fiber.zig");
+const TimerWheel = @import("timer_wheel.zig").TimerWheel;
 
 pub const WorkerIo = struct {
     const Self = @This();
@@ -33,7 +34,11 @@ pub const WorkerIo = struct {
     free_tasks: ?*Task = null,
     free_task_count: usize = 0,
     free_group_state: ?*GroupState = null,
-    timers: std.ArrayListUnmanaged(*Timer) = .empty,
+    timers: ?*TimerWheel = null,
+    firing_timers: bool = false,
+    batch_depth: usize = 0,
+    batch_head: ?*Task = null,
+    batch_tail: ?*Task = null,
     mutex: Io.Mutex = .init,
     ready: Io.Condition = .init,
     head: ?*Task = null,
@@ -76,8 +81,11 @@ pub const WorkerIo = struct {
     pub fn deinit(self: *Self) void {
         self.assertOwner();
         self.setWake(null);
-        std.debug.assert(self.current == null and self.live == 0 and self.head == null and self.timers.items.len == 0);
-        self.timers.deinit(self.allocator);
+        std.debug.assert(self.current == null and self.live == 0 and self.head == null and self.batch_head == null and !self.hasTimers());
+        if (self.timers) |wheel| {
+            self.allocator.destroy(wheel);
+            self.timers = null;
+        }
         var free = self.free_tasks;
         while (free) |task| {
             free = task.next;
@@ -261,44 +269,64 @@ pub const WorkerIo = struct {
         return self.head != null;
     }
 
+    inline fn hasTimers(self: *const Self) bool {
+        const wheel = self.timers orelse return false;
+        return !wheel.isEmpty();
+    }
+
+    fn ensureTimerWheel(self: *Self) Allocator.Error!*TimerWheel {
+        if (self.timers) |wheel| return wheel;
+        const wheel = try self.allocator.create(TimerWheel);
+        wheel.* = TimerWheel.init();
+        self.timers = wheel;
+        return wheel;
+    }
+
     /// Whether an event-loop turn can run a fiber (or expired timer) without
     /// blocking.
     pub fn hasReady(self: *Self) bool {
-        if (self.owner == std.Thread.getCurrentId() and self.timers.items.len > 0) {
-            const now = Io.Clock.awake.now(self.backing).toNanoseconds();
-            if (self.timers.items[0].deadline_ns <= now) return true;
+        if (self.owner == std.Thread.getCurrentId()) {
+            if (self.batch_head != null) return true;
+            if (self.timers) |wheel| {
+                if (!wheel.isEmpty()) {
+                    const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                    if (wheel.hasExpired(now)) return true;
+                }
+            }
         }
         return self.hasQueuedReady();
     }
 
     /// Returns milliseconds until the next runnable work or timer deadline,
     /// clamped to `[0, max_ms]` when `max_ms >= 0` (unclamped when
-    /// `max_ms < 0`). Returns `null` when both the ready queue and timer heap
+    /// `max_ms < 0`). Returns `null` when both the ready queue and timer wheel
     /// are empty. Host event loops (`poll` / `terminal_host.wait`) should pass
     /// this as their wait timeout so `WorkerIo` timers fire without spawning
     /// backing threads.
     pub fn nextTimeoutMs(self: *Self, max_ms: i32) ?i32 {
         self.assertOwner();
-        self.fireExpiredTimers();
-        if (self.hasQueuedReady()) return 0;
-        if (self.timers.items.len == 0) return null;
-        const earliest = self.timers.items[0].deadline_ns;
-        const now = Io.Clock.awake.now(self.backing).toNanoseconds();
-        if (earliest <= now) return 0;
-        const diff_ns = earliest - now;
-        const diff_ms_i96 = @divTrunc(diff_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms);
-        const max_i96: i96 = if (max_ms >= 0) max_ms else std.math.maxInt(i32);
-        return @intCast(@min(diff_ms_i96, max_i96));
+        if (self.timers) |wheel| {
+            if (!wheel.isEmpty()) {
+                const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                self.fireExpiredTimersAt(now, true);
+                if (self.batch_head != null or self.hasQueuedReady()) return 0;
+                return wheel.nextTimeoutMs(now, max_ms);
+            }
+        }
+        return if (self.batch_head != null or self.hasQueuedReady()) 0 else null;
     }
 
-    /// Owner-thread timer node stored on the waiting fiber's stack and tracked
-    /// in `WorkerIo`'s binary min-heap for O(log N) scheduling and cancelation.
+    /// Owner-thread timer node tracked in `WorkerIo`'s intrusive hierarchical
+    /// timing wheel for O(1) scheduling and cancelation.
     pub const Timer = struct {
         scheduler: *Self = undefined,
-        deadline_ns: i96 = 0,
         context: *anyopaque = undefined,
         on_fire: *const fn (*anyopaque) void = undefined,
-        heap_index: ?usize = null,
+        node: TimerWheel.Node = .{},
+
+        pub inline fn isActive(self: *const Timer) bool {
+            return self.node.isActive();
+        }
 
         pub fn start(
             self: *Timer,
@@ -309,96 +337,118 @@ pub const WorkerIo = struct {
         ) Allocator.Error!void {
             const scheduler = fromOpaque(serial.userdata);
             scheduler.assertOwner();
-            std.debug.assert(self.heap_index == null);
+            std.debug.assert(!self.node.isActive());
+            const now_hint: ?i96 = if (scheduler.timers == null or scheduler.timers.?.isEmpty())
+                Io.Clock.awake.now(scheduler.backing).toNanoseconds()
+            else
+                null;
+            try self.startWithNow(serial, deadline_ns, now_hint, context, on_fire);
+        }
+
+        pub fn startWithNow(
+            self: *Timer,
+            serial: Io,
+            deadline_ns: i96,
+            now_hint_ns: ?i96,
+            context: *anyopaque,
+            on_fire: *const fn (*anyopaque) void,
+        ) Allocator.Error!void {
+            const scheduler = fromOpaque(serial.userdata);
+            scheduler.assertOwner();
+            std.debug.assert(!self.node.isActive());
+            const wheel = try scheduler.ensureTimerWheel();
             self.* = .{
                 .scheduler = scheduler,
-                .deadline_ns = deadline_ns,
                 .context = context,
                 .on_fire = on_fire,
-                .heap_index = null,
+                .node = .{},
             };
-            try scheduler.pushTimer(self);
+            wheel.insert(&self.node, deadline_ns, now_hint_ns);
+        }
+
+        pub fn reset(
+            self: *Timer,
+            serial: Io,
+            deadline_ns: i96,
+            context: *anyopaque,
+            on_fire: *const fn (*anyopaque) void,
+        ) Allocator.Error!void {
+            _ = self.cancel();
+            try self.start(serial, deadline_ns, context, on_fire);
         }
 
         pub fn cancel(self: *Timer) bool {
-            if (self.heap_index == null) return false;
+            if (!self.node.isActive()) return false;
             self.scheduler.assertOwner();
-            return self.scheduler.removeTimer(self);
+            return self.scheduler.timers.?.cancel(&self.node);
         }
     };
 
-    fn siftUp(self: *Self, start: usize) void {
-        var idx = start;
-        const node = self.timers.items[idx];
-        while (idx > 0) {
-            const parent_idx = (idx - 1) / 2;
-            const parent = self.timers.items[parent_idx];
-            if (node.deadline_ns >= parent.deadline_ns) break;
-            self.timers.items[idx] = parent;
-            parent.heap_index = idx;
-            idx = parent_idx;
+    fn beginEnqueueBatch(self: *Self) void {
+        self.batch_depth += 1;
+    }
+
+    fn endEnqueueBatch(self: *Self, notify_wake: bool) void {
+        std.debug.assert(self.batch_depth > 0);
+        self.batch_depth -= 1;
+        if (self.batch_depth == 0) {
+            self.flushEnqueueBatch(notify_wake);
         }
-        self.timers.items[idx] = node;
-        node.heap_index = idx;
     }
 
-    fn siftDown(self: *Self, start: usize) void {
-        const len = self.timers.items.len;
-        var idx = start;
-        const node = self.timers.items[idx];
-        while (true) {
-            const left = idx * 2 + 1;
-            if (left >= len) break;
-            const right = left + 1;
-            var smallest = left;
-            if (right < len and self.timers.items[right].deadline_ns < self.timers.items[left].deadline_ns) {
-                smallest = right;
-            }
-            const child = self.timers.items[smallest];
-            if (node.deadline_ns <= child.deadline_ns) break;
-            self.timers.items[idx] = child;
-            child.heap_index = idx;
-            idx = smallest;
+    fn enqueueOwner(self: *Self, task: *Task) void {
+        if (self.batch_depth == 0) {
+            self.enqueue(task);
+            return;
         }
-        self.timers.items[idx] = node;
-        node.heap_index = idx;
-    }
-
-    fn pushTimer(self: *Self, timer: *Timer) Allocator.Error!void {
-        const idx = self.timers.items.len;
-        try self.timers.append(self.allocator, timer);
-        timer.heap_index = idx;
-        self.siftUp(idx);
-    }
-
-    fn removeTimer(self: *Self, timer: *Timer) bool {
-        const idx = timer.heap_index orelse return false;
-        timer.heap_index = null;
-        const last_idx = self.timers.items.len - 1;
-        const last = self.timers.pop().?;
-        if (idx == last_idx) return true;
-        self.timers.items[idx] = last;
-        last.heap_index = idx;
-        if (idx > 0 and last.deadline_ns < self.timers.items[(idx - 1) / 2].deadline_ns) {
-            self.siftUp(idx);
+        if (task.batch_queued) return;
+        task.batch_queued = true;
+        task.batch_next = null;
+        if (self.batch_tail) |tail| {
+            tail.batch_next = task;
         } else {
-            self.siftDown(idx);
+            self.batch_head = task;
         }
-        return true;
+        self.batch_tail = task;
     }
 
-    fn popMinTimer(self: *Self) ?*Timer {
-        if (self.timers.items.len == 0) return null;
-        const min_timer = self.timers.items[0];
-        _ = self.removeTimer(min_timer);
-        return min_timer;
+    fn flushEnqueueBatch(self: *Self, notify_wake: bool) void {
+        var head: ?*Task = self.batch_head orelse return;
+        self.batch_head = null;
+        self.batch_tail = null;
+
+        self.mutex.lockUncancelable(self.backing);
+        var enqueued_any = false;
+        while (head) |task| {
+            head = task.batch_next;
+            task.batch_next = null;
+            task.batch_queued = false;
+            if (!task.queued) {
+                task.queued = true;
+                if (self.tail) |tail| tail.next = task else self.head = task;
+                self.tail = task;
+                enqueued_any = true;
+            }
+        }
+        const wake = if (notify_wake and enqueued_any) self.wake else null;
+        self.mutex.unlock(self.backing);
+        if (wake) |w| w.notify(w.context);
     }
 
-    fn fireExpiredTimers(self: *Self) void {
-        if (self.timers.items.len == 0) return;
-        const now = Io.Clock.awake.now(self.backing).toNanoseconds();
-        while (self.timers.items.len > 0 and self.timers.items[0].deadline_ns <= now) {
-            const timer = self.popMinTimer().?;
+    fn fireExpiredTimersAt(self: *Self, now_ns: i96, notify_wake: bool) void {
+        if (self.firing_timers) return;
+        const wheel = self.timers orelse return;
+        if (wheel.isEmpty()) return;
+        _ = wheel.prepareExpired(now_ns);
+        if (!wheel.hasFiring()) return;
+
+        self.firing_timers = true;
+        defer self.firing_timers = false;
+        self.beginEnqueueBatch();
+        defer self.endEnqueueBatch(notify_wake);
+
+        while (wheel.popFiring()) |node| {
+            const timer: *Timer = @fieldParentPtr("node", node);
             timer.on_fire(timer.context);
         }
     }
@@ -438,34 +488,47 @@ pub const WorkerIo = struct {
     }
 
     fn next(self: *Self, wait: bool) ?*Task {
-        self.fireExpiredTimers();
+        var now: i96 = 0;
+        var has_now = false;
+        if (self.hasTimers()) {
+            now = Io.Clock.awake.now(self.backing).toNanoseconds();
+            has_now = true;
+            self.fireExpiredTimersAt(now, false);
+        }
         self.mutex.lockUncancelable(self.backing);
         defer self.mutex.unlock(self.backing);
         while (self.head == null) {
             if (!wait) return null;
-            if (self.timers.items.len > 0) {
-                const earliest = self.timers.items[0].deadline_ns;
-                const now = Io.Clock.awake.now(self.backing).toNanoseconds();
-                if (earliest <= now) {
+            if (self.timers) |wheel| {
+                if (!wheel.isEmpty()) {
+                    if (!has_now) {
+                        now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                        has_now = true;
+                    }
+                    const earliest = wheel.earliestDeadlineNs(now).?;
+                    if (earliest <= now) {
+                        self.mutex.unlock(self.backing);
+                        now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                        self.fireExpiredTimersAt(now, false);
+                        self.mutex.lockUncancelable(self.backing);
+                        continue;
+                    }
+                    const old = self.backing.swapCancelProtection(.blocked);
+                    defer _ = self.backing.swapCancelProtection(old);
+                    self.ready.waitTimeout(self.backing, &self.mutex, .{
+                        .deadline = .{ .raw = .fromNanoseconds(earliest), .clock = .awake },
+                    }) catch |err| switch (err) {
+                        error.Timeout => {},
+                        error.Canceled => unreachable,
+                    };
                     self.mutex.unlock(self.backing);
-                    self.fireExpiredTimers();
+                    now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                    self.fireExpiredTimersAt(now, false);
                     self.mutex.lockUncancelable(self.backing);
                     continue;
                 }
-                const old = self.backing.swapCancelProtection(.blocked);
-                defer _ = self.backing.swapCancelProtection(old);
-                self.ready.waitTimeout(self.backing, &self.mutex, .{
-                    .deadline = .{ .raw = .fromNanoseconds(earliest), .clock = .awake },
-                }) catch |err| switch (err) {
-                    error.Timeout => {},
-                    error.Canceled => unreachable,
-                };
-                self.mutex.unlock(self.backing);
-                self.fireExpiredTimers();
-                self.mutex.lockUncancelable(self.backing);
-            } else {
-                self.ready.waitUncancelable(self.backing, &self.mutex);
             }
+            self.ready.waitUncancelable(self.backing, &self.mutex);
         }
         const task = self.head.?;
         self.head = task.next;
@@ -558,6 +621,8 @@ pub const WorkerIo = struct {
         },
         next: ?*Task = null,
         queued: bool = false,
+        batch_next: ?*Task = null,
+        batch_queued: bool = false,
         done: bool = false,
         cancel_state: CancelState = .none,
         cancel_protection: Io.CancelProtection = .unblocked,
@@ -587,7 +652,7 @@ pub const WorkerIo = struct {
             switch (self.waiting) {
                 .none => {},
                 .future => |task| task.requestCancel(),
-                .group => |group| group.requestCancel(),
+                .group => |group| group.requestCancel(self.scheduler),
                 .worker => |worker| worker.cancel(worker.context),
             }
         }
@@ -718,8 +783,10 @@ pub const WorkerIo = struct {
         waiter: ?*Task = null,
         canceled: bool = false,
 
-        fn requestCancel(self: *GroupState) void {
+        fn requestCancel(self: *GroupState, scheduler: *Self) void {
             self.canceled = true;
+            scheduler.beginEnqueueBatch();
+            defer scheduler.endEnqueueBatch(true);
             var task = self.head;
             while (task) |item| : (task = item.group_next) item.requestCancel();
         }
@@ -820,7 +887,7 @@ pub const WorkerIo = struct {
             if (propagate_cancel) {
                 current.waiting = .{ .group = state };
                 if (current.cancel_state == .canceling and current.cancel_protection == .unblocked) {
-                    state.requestCancel();
+                    state.requestCancel(self);
                 }
             }
             self.suspendFiber();
@@ -842,7 +909,7 @@ pub const WorkerIo = struct {
         const self = fromOpaque(context);
         self.assertOwner();
         const state: *GroupState = @ptrCast(@alignCast(token));
-        state.requestCancel();
+        state.requestCancel(self);
         self.waitGroup(group, state, false);
     }
 
@@ -935,7 +1002,7 @@ pub const WorkerIo = struct {
             return self.backing.vtable.sleep(self.backing.userdata, timeout);
         }
         const current = self.current orelse {
-            if (self.live == 0 and self.timers.items.len == 0) {
+            if (self.live == 0 and !self.hasTimers()) {
                 return self.backing.vtable.sleep(self.backing.userdata, timeout);
             }
             const RootSleep = struct {
@@ -962,7 +1029,7 @@ pub const WorkerIo = struct {
                 const w: *@This() = @ptrCast(@alignCast(ctx));
                 if (w.canceled) return;
                 w.fired = true;
-                w.scheduler.enqueue(w.task);
+                w.scheduler.enqueueOwner(w.task);
             }
 
             fn onCancel(ctx: *anyopaque) void {
@@ -970,16 +1037,19 @@ pub const WorkerIo = struct {
                 if (w.fired or w.canceled) return;
                 _ = w.timer.cancel();
                 w.canceled = true;
-                w.scheduler.enqueue(w.task);
+                w.scheduler.enqueueOwner(w.task);
             }
         };
 
+        var now_hint_ns: ?i96 = null;
         const deadline_ns: ?i96 = switch (timeout) {
             .none => null,
             .duration => |d| switch (d.clock) {
                 .awake, .boot, .real => blk: {
                     if (d.raw.nanoseconds <= 0) return;
-                    break :blk Io.Clock.awake.now(self.backing).toNanoseconds() + d.raw.nanoseconds;
+                    const now = Io.Clock.awake.now(self.backing).toNanoseconds();
+                    now_hint_ns = now;
+                    break :blk now + d.raw.nanoseconds;
                 },
                 else => return self.forward("sleep", .{ context, timeout }),
             },
@@ -987,6 +1057,7 @@ pub const WorkerIo = struct {
                 .awake => blk: {
                     const now = Io.Clock.awake.now(self.backing).toNanoseconds();
                     if (ts.raw.nanoseconds <= now) return;
+                    now_hint_ns = now;
                     break :blk ts.raw.nanoseconds;
                 },
                 else => return self.forward("sleep", .{ context, timeout }),
@@ -995,7 +1066,7 @@ pub const WorkerIo = struct {
 
         var wait_node: SleepWait = .{ .scheduler = self, .task = current };
         if (deadline_ns) |deadline| {
-            wait_node.timer.start(self.io(), deadline, &wait_node, SleepWait.onFire) catch {
+            wait_node.timer.startWithNow(self.io(), deadline, now_hint_ns, &wait_node, SleepWait.onFire) catch {
                 return self.forward("sleep", .{ context, timeout });
             };
         }
@@ -1034,7 +1105,11 @@ pub const WorkerIo = struct {
         task: *Task,
 
         pub fn wake(self: FiberWaiter) void {
-            self.scheduler.enqueue(self.task);
+            if (self.scheduler.owner == std.Thread.getCurrentId() and self.scheduler.batch_depth > 0) {
+                self.scheduler.enqueueOwner(self.task);
+            } else {
+                self.scheduler.enqueue(self.task);
+            }
         }
     };
 

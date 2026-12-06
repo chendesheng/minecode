@@ -946,10 +946,12 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
 
         pub fn receiveTimeout(self: *Self, io: Io, timeout: Io.Duration) ReceiveTimeoutError!T {
             const backing = WorkerIo.backingIo(io);
-            const deadline_ns: ?i96 = if (timeout.nanoseconds > 0)
-                Io.Clock.awake.now(backing).toNanoseconds() + timeout.nanoseconds
-            else
-                null;
+            var start_now_ns: i96 = 0;
+            const deadline_ns: ?i96 = if (timeout.nanoseconds > 0) blk: {
+                start_now_ns = Io.Clock.awake.now(backing).toNanoseconds();
+                break :blk start_now_ns + timeout.nanoseconds;
+            } else null;
+            var first_iter = true;
             self.state_mutex.lockUncancelable(backing);
             while (true) {
                 if (self.popOneLocked()) |item| {
@@ -971,7 +973,9 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
                         self.state_mutex.unlock(backing);
                         return err;
                     };
-                    if (Io.Clock.awake.now(backing).toNanoseconds() >= deadline) {
+                    const now_ns = if (first_iter) start_now_ns else Io.Clock.awake.now(backing).toNanoseconds();
+                    first_iter = false;
+                    if (now_ns >= deadline) {
                         self.state_mutex.unlock(backing);
                         return error.Timeout;
                     }
@@ -981,7 +985,7 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
                         .waiter = waiter,
                         .list = &self.read_fiber_waiters,
                     };
-                    if (wait_node.timer.start(io, deadline, &wait_node, FiberWait.onTimeout)) |_| {
+                    if (wait_node.timer.startWithNow(io, deadline, now_ns, &wait_node, FiberWait.onTimeout)) |_| {
                         self.read_fiber_waiters.append(&wait_node.node);
                         WorkerIo.armPark(io, &wait_node, FiberWait.cancel);
                         self.state_mutex.unlock(backing);

@@ -2277,9 +2277,12 @@ to its first suspension before the driver accepts the next event. A handler
 that waits for cancellation keeps its own input bytes and pointer context.
 Frame requests are serviced between turns while that handler is suspended.
 Shutdown joins the window's handler group before disposing its services.
-Blocking I/O, timers and futex waits within a fiber are forwarded to the backing
-pool; completion schedules the waiting fiber and wakes the native input
-wait. Cancellation joins the underlying worker before releasing the fiber's
+Owner-thread timers (`io.sleep`, `MessagePort.receiveTimeout`, `WorkerIo.Timer`)
+are scheduled in a lazy intrusive 6-level hierarchical XOR timing wheel
+(`ui/src/runtime/timer_wheel.zig`) with O(1) scheduling/cancelation and batched
+owner-thread wakeups. Blocking I/O and futex waits within a fiber are forwarded
+to the backing pool; completion schedules the waiting fiber and wakes the native
+input wait. Cancellation joins the underlying worker before releasing the fiber's
 stack or its borrowed buffers. Root-level blocking waits (including
 `Future.await`, `WorkerIo.run`, and `Io.Select.await`) can drain the runtime
 for standalone structured scopes, but interactive event handling spawns fibers
