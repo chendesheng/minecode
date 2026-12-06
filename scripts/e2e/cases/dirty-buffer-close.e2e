@@ -62,7 +62,10 @@ type Home "edited "
 type Alt+Q
 expect screen() "Do you want to save the changes"
 type Escape
-expect screen(:4) "edited RemainingUniqueContents"
+expect-all
+    expect-not screen() "Don't Save"
+    expect screen(:4) "edited RemainingUniqueContents"
+end
 type Ctrl+P ">Quit Minecode"
 expect screen(.picker:1) "Quit Minecode"
 type Enter
