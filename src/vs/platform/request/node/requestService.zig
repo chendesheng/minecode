@@ -308,7 +308,10 @@ pub const RequestService = struct {
         }
 
         var redirect_buffer: [16 * 1024]u8 = undefined;
-        var response = try req.receiveHead(&redirect_buffer);
+        var response = req.receiveHead(&redirect_buffer) catch |err| switch (err) {
+            error.ReadFailed => return req.connection.?.getReadError() orelse error.ReadFailed,
+            else => return err,
+        };
 
         var headers = ui.http_cache.HeaderList.init(allocator);
         errdefer headers.deinit();
@@ -322,7 +325,10 @@ pub const RequestService = struct {
             const bytes = reader.allocRemaining(allocator, .limited(options.response_body_limit orelse max_body_bytes)) catch |err| switch (err) {
                 error.StreamTooLong => return error.BodyTooLarge,
                 error.OutOfMemory => return error.OutOfMemory,
-                error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
+                error.ReadFailed => {
+                    if (response.bodyErr()) |body_error| return body_error;
+                    return req.connection.?.getReadError() orelse error.ReadFailed;
+                },
             };
             break :blk bytes;
         } else try allocator.alloc(u8, 0);

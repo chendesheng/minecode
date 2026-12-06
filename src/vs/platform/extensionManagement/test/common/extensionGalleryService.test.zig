@@ -119,9 +119,11 @@ test "ExtensionGalleryService: fetches README before installation from compact O
     const ui = @import("ui");
     const FakeRegistry = struct {
         calls: usize = 0,
+        cancel_readme: bool = false,
         fn perform(context: *anyopaque, a: std.mem.Allocator, options: IRequestOptions, _: ui.HttpRequest) anyerror!ui.HttpResponse {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.calls += 1;
+            if (self.cancel_readme and std.mem.endsWith(u8, options.url, "/readme")) return error.Canceled;
             const body = if (std.mem.startsWith(u8, options.url, "https://open-vsx.org/api/-/search?"))
                 \\{"totalSize":1,"extensions":[{"namespace":"pub","name":"example","allVersions":[{"version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/old.vsix"}}]}]}
             else if (std.mem.startsWith(u8, options.url, "https://open-vsx.org/api/v2/-/query?extensionId=pub.example&"))
@@ -150,11 +152,21 @@ test "ExtensionGalleryService: fetches README before installation from compact O
     defer search.deinit();
     const version = search.extensions[0].selectVersion(null, false).?;
     try std.testing.expect(version.asset("Microsoft.VisualStudio.Services.Content.Details") == null);
-    var details = service.getDetails("pub.example", version.version, version.targetPlatform, .{});
+    var details = try service.getDetails("pub.example", version.version, version.targetPlatform, .{});
     defer details.deinit();
     try std.testing.expectEqualStrings("# README for example 1.0.0", details.readme orelse return error.ReadmeMissing);
     try std.testing.expectEqualStrings("{\"name\":\"example\"}", details.manifest.?);
     try std.testing.expectEqualStrings("# Changelog", details.changelog.?);
     // Search, version metadata and three text assets; no VSIX download.
     try std.testing.expectEqual(@as(usize, 5), fake.calls);
+
+    // A cancel after the manifest releases that asset and skips the changelog.
+    fake.calls = 0;
+    fake.cancel_readme = true;
+    try std.testing.expectError(error.Canceled, service.getDetails("pub.example", version.version, version.targetPlatform, .{
+        .manifest = "https://open-vsx.org/manifest",
+        .readme = "https://open-vsx.org/readme",
+        .changelog = "https://open-vsx.org/changelog",
+    }));
+    try std.testing.expectEqual(@as(usize, 2), fake.calls);
 }

@@ -564,6 +564,7 @@ pub const WorkerIo = struct {
         waiter: ?*Task = null,
         waiting: union(enum) { none, future: *Task, group: *GroupState, worker: WorkerWait } = .none,
         group: ?*GroupState = null,
+        event_context: ?*anyopaque = null,
         group_prev: ?*Task = null,
         group_next: ?*Task = null,
 
@@ -745,6 +746,35 @@ pub const WorkerIo = struct {
 
     fn groupConcurrent(context: ?*anyopaque, group: *Io.Group, args: []const u8, args_alignment: Alignment, start: *const fn (*const anyopaque) void) Io.ConcurrentError!void {
         const self = fromOpaque(context);
+        self.enqueue(try self.createGroupTask(group, args, args_alignment, start));
+    }
+
+    /// Start a native event on the owner thread and return at its first
+    /// suspension or completion. The group owns its remaining lifetime.
+    pub fn dispatchEvent(self: *Self, group: *Io.Group, comptime handler: anytype, args: std.meta.ArgsTuple(@TypeOf(handler))) Io.ConcurrentError!void {
+        std.debug.assert(self.current == null);
+        const Entry = struct {
+            fn start(context: *const anyopaque) void {
+                const owned: *const @TypeOf(args) = @ptrCast(@alignCast(context));
+                @call(.auto, handler, owned.*);
+            }
+        };
+        const task = try self.createGroupTask(group, std.mem.asBytes(&args), .of(@TypeOf(args)), Entry.start);
+        self.resumeTask(task);
+    }
+
+    /// Event data belongs to the active fiber across yields, including when
+    /// the next native event is dispatched before this one resumes.
+    pub fn currentEventContext(self: *Self) ?*anyopaque {
+        const current = self.current orelse return null;
+        return current.event_context;
+    }
+
+    pub fn setEventContext(self: *Self, context: ?*anyopaque) void {
+        self.current.?.event_context = context;
+    }
+
+    fn createGroupTask(self: *Self, group: *Io.Group, args: []const u8, args_alignment: Alignment, start: *const fn (*const anyopaque) void) Io.ConcurrentError!*Task {
         self.assertOwner();
         const state = self.groupState(group) catch return error.ConcurrencyUnavailable;
         const task = self.createTask(0, .of(u8), args, args_alignment, .{ .group = start }) catch {
@@ -760,7 +790,7 @@ pub const WorkerIo = struct {
         if (state.head) |head| head.group_prev = task;
         state.head = task;
         task.cancel_state = if (state.canceled) .canceling else .none;
-        self.enqueue(task);
+        return task;
     }
 
     fn groupAsync(context: ?*anyopaque, group: *Io.Group, args: []const u8, args_alignment: Alignment, start: *const fn (*const anyopaque) void) void {

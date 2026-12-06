@@ -257,6 +257,7 @@ pub const FormatOnType = struct {
     fn cancelPending(self: *FormatOnType) void {
         const request = self.pending orelse return;
         self.pending = null;
+        request.completion.detach();
         request.source.cancel();
         _ = request.future.cancel(request.window.io) catch &.{};
         request.destroy();

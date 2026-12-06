@@ -451,12 +451,15 @@ pub const ExtensionGalleryService = struct {
     /// Resolve compact Open VSX search metadata before fetching the same
     /// version's gallery assets (not the VSIX). Other galleries already
     /// expose the asset URLs in their query results.
-    pub fn getDetails(self: ExtensionGalleryService, identifier: []const u8, version: []const u8, target: ?[]const u8, urls: DetailAssetUrls) DetailAssets {
+    pub fn getDetails(self: ExtensionGalleryService, identifier: []const u8, version: []const u8, target: ?[]const u8, urls: DetailAssetUrls) std.Io.Cancelable!DetailAssets {
         var resolved = urls;
         var page: ?Page = null;
         defer if (page) |*value| value.deinit();
         if (openVsxBase(self.service_url) != null and (urls.manifest == null or urls.readme == null or urls.changelog == null)) {
-            page = self.getExtension(identifier) catch null;
+            page = self.getExtension(identifier) catch |err| switch (err) {
+                error.Canceled => return error.Canceled,
+                else => null,
+            };
             if (page) |value| for (value.extensions) |entry| {
                 for (entry.versions) |candidate| {
                     if (!std.mem.eql(u8, version, candidate.version)) continue;
@@ -469,10 +472,18 @@ pub const ExtensionGalleryService = struct {
             };
         }
         var result: DetailAssets = .{ .allocator = self.allocator };
-        if (resolved.manifest) |url| result.manifest = self.fetchAsset(url) catch null;
-        if (resolved.readme) |url| result.readme = self.fetchAsset(url) catch null;
-        if (resolved.changelog) |url| result.changelog = self.fetchAsset(url) catch null;
+        errdefer result.deinit();
+        result.manifest = try self.optionalAsset(resolved.manifest);
+        result.readme = try self.optionalAsset(resolved.readme);
+        result.changelog = try self.optionalAsset(resolved.changelog);
         return result;
+    }
+
+    fn optionalAsset(self: ExtensionGalleryService, url: ?[]const u8) std.Io.Cancelable!?[]u8 {
+        return self.fetchAsset(url orelse return null) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => null,
+        };
     }
 
     fn fetchAsset(self: ExtensionGalleryService, url: []const u8) ![]u8 {

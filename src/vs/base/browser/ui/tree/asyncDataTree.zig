@@ -1009,32 +1009,29 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         fn cancelNodePending(self: *Self, node: *NodeType) void {
             if (!node.pending) return;
-            if (node.request) |request| request.cancel(request.context);
-            if (node.event_request) |request| request.dispose();
+            for (self.pending.items, 0..) |candidate, index| {
+                if (candidate == node) {
+                    _ = self.pending.swapRemove(index);
+                    break;
+                }
+            }
+            cancelDetachedRequest(node);
+        }
+
+        fn cancelDetachedRequest(node: *NodeType) void {
+            const pending = node.request;
+            const event = node.event_request;
             node.event_request = null;
             node.event_owner = null;
             node.request = null;
             node.pending = false;
-            var index: usize = 0;
-            while (index < self.pending.items.len) : (index += 1) {
-                if (self.pending.items[index] == node) {
-                    _ = self.pending.swapRemove(index);
-                    return;
-                }
-            }
+            if (event) |request| request.dispose();
+            if (pending) |request| request.cancel(request.context);
         }
 
         pub fn cancelAllRefreshPromises(self: *Self, include_subtrees: bool) void {
             _ = include_subtrees;
-            for (self.pending.items) |node| {
-                if (node.request) |request| request.cancel(request.context);
-                if (node.event_request) |request| request.dispose();
-                node.event_request = null;
-                node.event_owner = null;
-                node.request = null;
-                node.pending = false;
-            }
-            self.pending.clearRetainingCapacity();
+            while (self.pending.pop()) |node| cancelDetachedRequest(node);
         }
 
         pub fn handleKey(self: *Self, event: *const ui.KeyEvent) bool {

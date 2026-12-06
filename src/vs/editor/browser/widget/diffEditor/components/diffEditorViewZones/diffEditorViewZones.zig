@@ -753,7 +753,7 @@ pub const DiffEditorViewZones = struct {
 
     pub fn captureDeletedSelectionStart(self: *DiffEditorViewZones, hit: DeletedHit, local_x: usize, local_y: usize) void {
         const window = self.capture_window orelse return;
-        const down = window.current_pointer_input orelse return;
+        const down = window.inputContext().pointer orelse return;
         if (down.kind != .down or self.selected_deleted != hit.data) return;
         self.deleted_capture = .{
             .client_x = down.x,

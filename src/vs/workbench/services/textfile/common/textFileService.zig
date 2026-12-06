@@ -249,6 +249,7 @@ pub const TextFileRead = struct {
     }
 
     pub fn cancel(self: *TextFileRead) void {
+        self.completion.detach();
         if (self.future.cancel(self.executor)) |value| {
             var loaded = value;
             loaded.deinit(self.allocator);

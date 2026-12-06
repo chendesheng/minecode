@@ -2004,6 +2004,8 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   `onWillShutdown` joiners, then `onDidShutdown`; the host leaves its input loop
   only after that sequence completes. The window saves its session, history and
   layout before it delivers the did-shutdown event and releases the terminal.
+  The terminal joins pending file saves before the final veto reads dirty state.
+  A failed write or a newer unsaved edit still prompts for confirmation.
   Hot-exit backups, backup restore and auto-save-on-shutdown are not ported, so
   modified working copies always take the confirmation branch.
   Editor groups mount their active panes beneath the editor part’s grid. Directional
@@ -2924,7 +2926,9 @@ a palette item.
   restored source after mounting and owns the file-list, control and document
   subscriptions. Preferences retains its singleton input across pane lifetimes.
   An extension detail pane owns its input. Its label icon comes from the input
-  and resolves through the product icon theme.
+  and resolves through the product icon theme. Switching extensions publishes
+  the new preview before disposing the old one. The window event fiber waits
+  for canceled gallery I/O while other input and frame delivery continue.
 
 - The workbench editor-group model is ported at
   `src/vs/workbench/common/editor/editorGroupModel.zig` with an

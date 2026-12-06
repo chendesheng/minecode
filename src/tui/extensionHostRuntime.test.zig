@@ -6,6 +6,14 @@ const extensions_service_mod = @import("../vs/workbench/contrib/extensions/brows
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 
 test "Extensions: Restart Extensions applies active removal without closing editors" {
+    try verifyRestart(false);
+}
+
+test "Extensions: an extension can request its own host restart" {
+    try verifyRestart(true);
+}
+
+fn verifyRestart(from_extension: bool) !void {
     if (!@import("build_options").e2e) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -14,7 +22,7 @@ test "Extensions: Restart Extensions applies active removal without closing edit
     defer tmp.cleanup();
     try tmp.dir.createDirPath(io, "extensions/fixture-active");
     try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-active/package.json", .data = "{\"name\":\"active\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"activationEvents\":[\"*\"],\"contributes\":{\"configuration\":{\"properties\":{\"fixture.active.enabled\":{\"type\":\"boolean\",\"default\":true}}}}}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-active/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.active.command', () => {}));" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-active/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.active.command', () => require('vscode').commands.executeCommand('workbench.action.restartExtensionHost')));" });
     try tmp.dir.writeFile(io, .{ .sub_path = "editor.txt", .data = "retain this editor" });
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(root);
@@ -54,7 +62,15 @@ test "Extensions: Restart Extensions applies active removal without closing edit
     try std.testing.expect(try service.setEnablement("fixture.active", .DisabledGlobally));
     _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
     try std.testing.expectEqual(abstract.RuntimeInventory.Action.RestartExtensions, service.runtimeState("fixture.active").?);
-    try workbench.commands.execute("workbench.action.restartExtensionHost");
+    if (from_extension) {
+        try workbench.commands.execute("fixture.active.command");
+        const restart_deadline = time_compat.milliTimestamp(io) + 10_000;
+        while ((host != null or runtime.restarting) and time_compat.milliTimestamp(io) < restart_deadline) {
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            time_compat.sleepMillis(io, 1);
+        }
+        try std.testing.expect(!runtime.restarting);
+    } else try workbench.commands.execute("workbench.action.restartExtensionHost");
     try std.testing.expect(host == null);
     try std.testing.expect(service.getRuntimeStatus("fixture.active") == null);
     try std.testing.expect(workbench.commands.get("fixture.active.command") == null);

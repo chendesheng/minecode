@@ -271,14 +271,22 @@ pub const TextFileEditorModel = struct {
         if (listener) |callback| callback.complete(callback.context, true);
     }
 
+    /// Observe the last explicitly requested write without scheduling another
+    /// save of edits made since its snapshot.
+    pub fn joinPendingSave(self: *TextFileEditorModel, listener: editor_mod.SaveCompletion) !void {
+        if (self.queued_save) |*queued| return queued.listeners.append(self.allocator, listener);
+        const pending = self.pending_save orelse return error.NoPendingSave;
+        try pending.listeners.append(self.allocator, listener);
+    }
+
     pub fn cancelPendingSave(self: *TextFileEditorModel) void {
         const request = self.pending_save orelse return;
         const allocator = self.allocator;
         const queued = self.queued_save;
         self.queued_save = null;
-        request.future.cancel(request.window.io) catch {};
-        request.completion.schedule(null);
         self.pending_save = null;
+        request.completion.detach();
+        request.future.cancel(request.window.io) catch {};
         const listeners = request.listeners;
         allocator.destroy(request);
         // The active save owns a document reference until every listener is

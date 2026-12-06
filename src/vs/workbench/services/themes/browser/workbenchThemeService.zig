@@ -717,8 +717,8 @@ pub const ThemeService = struct {
     pub fn cancelColorThemeLoad(self: *ThemeService) void {
         if (self.theme_job) |job| {
             self.theme_job = null;
+            job.completion.detach();
             const result = job.future.cancel(job.io);
-            job.completion.schedule(null);
             switch (result) {
                 .theme => |theme| theme.deinit(),
                 .err => {},

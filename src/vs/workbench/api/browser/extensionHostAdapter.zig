@@ -159,6 +159,10 @@ pub const Extensions = struct {
     tabs_task: Task = .{},
     models_task: Task = .{},
     rpc_task: Task = .{},
+    active_pumps: usize = 0,
+    pump_idle: std.Io.Event = .is_set,
+    pump_requested: bool = false,
+    restart_command_task: Task = .{},
     models: documents_and_editors.ModelCollection,
     visible_ranges_task: Task = .{},
     /// The active editor whose scroll events are mirrored to the host.
@@ -211,9 +215,13 @@ pub const Extensions = struct {
     /// delta only when the selection differs; here it also swallows the echo
     /// of `$trySetSelections`, which the host applied itself.
     last_selections: std.ArrayList(Selection),
-    /// Source reported with the next selection delta; the app sets it from the
-    /// input event being dispatched.
-    selection_source: SelectionSource = .keyboard,
+    fn selectionSource(self: *Extensions) SelectionSource {
+        const source = self.services.window.inputContext().source orelse return .keyboard;
+        return switch (source) {
+            .keyboard => .keyboard,
+            .mouse => .mouse,
+        };
+    }
 
     pub const ExtensionPath = extension_service.ExtensionPath;
 
@@ -541,8 +549,8 @@ pub const Extensions = struct {
 
         pub fn cancel(self: *AsyncStart) void {
             self.canceled.store(true, .release);
-            self.worker_completion.schedule(null);
-            self.boot_completion.schedule(null);
+            self.worker_completion.detach();
+            self.boot_completion.detach();
             switch (self.phase) {
                 .worker => {
                     self.worker_future.cancel(self.services.window.io);
@@ -711,6 +719,7 @@ pub const Extensions = struct {
         errdefer self.on_did_change_extensions_status.deinit();
         self.rpc_task = .{ .queue = services.window, .context = self, .run = dispatchRpc, .progress = true };
         errdefer self.rpc_task.schedule(null);
+        self.restart_command_task = .{ .queue = services.window, .context = services.common.commands, .run = runRestartCommand, .progress = true };
         self.models_task = .{ .queue = services.window, .context = self, .run = updateModels, .progress = true };
         self.tabs_task = .{ .queue = services.window, .context = self, .run = updateTabs, .progress = true };
         self.visible_ranges_task = .{ .queue = services.window, .context = self, .run = updateVisibleRanges, .progress = true };
@@ -874,6 +883,12 @@ pub const Extensions = struct {
     }
 
     pub fn deinit(self: *Extensions) void {
+        // A window event may be suspended inside an RPC actor. Stop new
+        // dispatches and finish those callbacks before disposing their actors.
+        self.rpc_task.detach();
+        self.restart_command_task.detach();
+        self.host.disconnectWindow();
+        self.pump_idle.waitUncancelable(self.services.window.io);
         self.cancelDescriptionDelta(false);
         if (self.workspace_listener) |listener| self.services.workspace.on_did_change_workspace_folders.unlisten(listener);
         if (self.save_participant_registered) self.services.text_files.removeDocumentSaveParticipant(&self.save_participant);
@@ -887,8 +902,6 @@ pub const Extensions = struct {
             request.document.cancelPendingSave();
         }
         self.pending_document_saves.deinit(self.allocator);
-        self.host.attachReadyTask(null);
-        self.rpc_task.schedule(null);
         self.file_system_actor.deinit();
         if (self.window_actor) |*actor| actor.deinit();
         if (self.services.quick_access.isOpen()) self.services.quick_access.inputService().hide();
@@ -953,7 +966,6 @@ pub const Extensions = struct {
         self.on_did_change_extensions_status.deinit();
         self.last_selections.deinit(self.allocator);
         self.host.deinit();
-        self.rpc_task.schedule(null);
         for (self.descriptions) |*description| description.deinit(self.allocator);
         self.allocator.free(self.descriptions);
         self.allocator.free(self.extension_ptrs);
@@ -2374,7 +2386,7 @@ pub const Extensions = struct {
         // MainThreadTextEditor subscribes to the editor's public model
         // selection event, not the render/view event. Publish before any
         // immediately following extension command reads activeTextEditor.
-        try self.syncSelectionFrom(self.selection_source);
+        try self.syncSelectionFrom(self.selectionSource());
     }
     fn updateVisibleRanges(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
@@ -2410,6 +2422,16 @@ pub const Extensions = struct {
         self.rpc_task.post();
     }
 
+    const restart_command = "workbench.action.restartExtensionHost";
+
+    fn runRestartCommand(context: *anyopaque, _: i64, _: bool) bool {
+        const commands: *@import("../../browser/commands.zig").CommandRegistry = @ptrCast(@alignCast(context));
+        commands.execute(restart_command) catch |err| {
+            std.log.warn("Restart Extension Host failed: {s}", .{@errorName(err)});
+        };
+        return true;
+    }
+
     fn dispatchRpc(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.pump();
@@ -2418,6 +2440,28 @@ pub const Extensions = struct {
     /// Drains incoming extension messages. Returns true when the TUI should
     /// repaint (an edit, selection, or status entry changed).
     pub fn pump(self: *Extensions) bool {
+        if (self.rpc_task.detached) return false;
+        // Keep a single consumer in wire order. A nested request from an
+        // actor still needs incoming messages to resolve its reply.
+        if (self.active_pumps != 0 and !self.host.isAwaitingReply()) {
+            self.pump_requested = true;
+            // Direct callers drive the transport without a surrounding
+            // window turn. Let its suspended actor resume on the owner.
+            if (self.services.window.scheduler) |scheduler| {
+                if (!@import("ui").WorkerIo.inFiber(scheduler.io())) _ = scheduler.dispatch();
+            }
+            return false;
+        }
+        self.active_pumps += 1;
+        self.pump_idle.reset();
+        defer {
+            self.active_pumps -= 1;
+            if (self.active_pumps == 0) {
+                if (self.pump_requested) self.rpc_task.post();
+                self.pump_requested = false;
+                self.pump_idle.set(self.services.window.io);
+            }
+        }
         _ = self.host.pump();
         if (self.host.hasEof()) self.cancelDescriptionDelta(true);
         if (self.diagnostics_actor) |actor| actor.flush() catch {};
@@ -2815,7 +2859,7 @@ pub const Extensions = struct {
     /// Keep the extension host's selection mirror in step with a caret move
     /// the TUI made itself.
     fn syncSelection(self: *Extensions) !void {
-        try self.syncSelectionFrom(self.selection_source);
+        try self.syncSelectionFrom(self.selectionSource());
     }
     fn syncSelectionFrom(self: *Extensions, source: SelectionSource) !void {
         const active = self.active orelse return;
@@ -3212,6 +3256,12 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         return null;
     }
     if (self.services.common.commands.get(command) != null) {
+        // An extension can restart its own host. Finish this RPC before
+        // the restart joins outstanding actor calls and disposes the host.
+        if (std.mem.eql(u8, command, Extensions.restart_command)) {
+            self.restart_command_task.post();
+            return null;
+        }
         self.services.common.commands.execute(command) catch |err| {
             if (self.active) |active| active.editor.setMessage("{s}: {s}", .{ command, @errorName(err) });
         };

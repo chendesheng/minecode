@@ -317,7 +317,7 @@ pub const HideUnchangedRegionsFeature = struct {
 
     pub fn captureDragStart(self: *HideUnchangedRegionsFeature, y: usize) void {
         if (self.drag) |*drag| if (drag.start_y == null) {
-            if (self.capture_window) |window| if (window.current_pointer_input) |input| {
+            if (self.capture_window) |window| if (window.inputContext().pointer) |input| {
                 if (input.kind == .down) {
                     drag.start_y = input.y;
                     window.capturePointer(.{ .context = self, .dispatch = capturedPointer, .cancel = cancelCapturedPointer });

@@ -506,6 +506,7 @@ pub const SymbolNavigationActionHost = struct {
     fn cancelNavigation(self: *SymbolNavigationActionHost) void {
         const request = self.pending_navigation orelse return;
         self.pending_navigation = null;
+        request.completion.detach();
         request.source.cancel();
         _ = request.future.cancel(request.window.io) catch &.{};
         request.dispose();

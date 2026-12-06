@@ -69,7 +69,7 @@ pub const OverviewRulerFeature = struct {
 
     fn captureDragStart(self: *OverviewRulerFeature) void {
         const window = self.capture_window orelse return;
-        const down = window.current_pointer_input orelse return;
+        const down = window.inputContext().pointer orelse return;
         if (down.kind != .down or self.capture_host == null) return;
         if (self.drag) |*drag| {
             drag.row = down.y;

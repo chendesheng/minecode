@@ -147,9 +147,9 @@ pub const Accounts = struct {
 
         fn destroy(self: *Query) void {
             const owner = self.owner;
-            if (self.future) |*future| _ = future.cancel(owner.window.io) catch .empty;
-            self.completion.schedule(null);
             if (std.mem.indexOfScalar(*Query, owner.queries.items, self)) |index| _ = owner.queries.swapRemove(index);
+            self.completion.detach();
+            if (self.future) |*future| _ = future.cancel(owner.window.io) catch .empty;
             self.arena.deinit();
             owner.allocator.destroy(self);
         }

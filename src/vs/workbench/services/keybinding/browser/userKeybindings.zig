@@ -354,8 +354,8 @@ pub const UserKeybindingsLoader = struct {
         self.reload_pending = false;
         const job = self.job orelse return;
         self.job = null;
+        job.completion.detach();
         const result = job.future.cancel(job.io);
-        job.completion.schedule(null);
         if (result == .bindings) result.bindings.deinit();
         job.destroy();
     }

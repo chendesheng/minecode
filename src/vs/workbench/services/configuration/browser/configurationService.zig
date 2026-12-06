@@ -1167,6 +1167,7 @@ const AsyncReloadResult = union(enum) {
 
 const AsyncReloadJob = struct {
     watcher: *SettingsWatcher,
+    completion: dispatch.Task,
     future: Io.Future(AsyncReloadResult),
 
     io: Io,
@@ -1177,7 +1178,7 @@ const AsyncReloadJob = struct {
 };
 
 fn runAsyncReload(job: *AsyncReloadJob) AsyncReloadResult {
-    defer job.watcher.reload_ready.post();
+    defer job.completion.post();
     const service = job.watcher.configuration_service;
     return .{ .sources = dispatch.workerCall(job.io, ConfigurationService.readSources, .{ service, job.watcher.allocator, dispatch.backingIo(job.io) }) catch |err| return .{ .err = err } };
 }
@@ -1190,7 +1191,6 @@ pub const SettingsWatcher = struct {
     subscriptions: std.ArrayList(files.FileWatch) = .empty,
     change_listener: usize,
     reload_timer: dispatch.Task,
-    reload_ready: dispatch.Task,
     on_reload: ?ReloadCallback = null,
     reload_count: usize = 0,
     last_reload_failed: bool = false,
@@ -1217,7 +1217,6 @@ pub const SettingsWatcher = struct {
             .service = service,
             .change_listener = try service.on_did_files_change.listen(self, onFileChanges),
             .reload_timer = .{ .queue = window, .context = self, .run = reload },
-            .reload_ready = .{ .queue = window, .context = self, .run = finishReload, .progress = true },
         };
         errdefer service.on_did_files_change.unlisten(self.change_listener);
         try self.setExtraPaths(&.{});
@@ -1266,6 +1265,7 @@ pub const SettingsWatcher = struct {
         const job = self.allocator.create(AsyncReloadJob) catch return;
         job.* = .{
             .watcher = self,
+            .completion = .{ .queue = self.reload_timer.queue, .context = self, .run = finishReload, .progress = true },
             .future = undefined,
             .io = async_io,
         };
@@ -1304,8 +1304,8 @@ pub const SettingsWatcher = struct {
         self.reload_pending = false;
         const job = self.reload_job orelse return;
         self.reload_job = null;
+        job.completion.detach();
         const result = job.future.cancel(job.io);
-        self.reload_ready.schedule(null);
         if (result == .sources) {
             var sources = result.sources;
             sources.deinit();

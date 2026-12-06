@@ -44,9 +44,9 @@ const RemoteAssets = gallery.ExtensionGalleryService.DetailAssets;
 const AssetJob = struct {
     pane: *ExtensionEditor,
     completion: dispatch.Task,
-    future: std.Io.Future(RemoteAssets),
+    future: std.Io.Future(std.Io.Cancelable!RemoteAssets),
 };
-fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8, extension: model.IExtension) RemoteAssets {
+fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8, extension: model.IExtension) std.Io.Cancelable!RemoteAssets {
     const service: gallery.ExtensionGalleryService = .{ .allocator = allocator, .io = io, .service_url = gallery_url };
     return service.getDetails(extension.identifier, extension.version, extension.target_platform, .{
         .manifest = extension.manifest_url,
@@ -54,7 +54,7 @@ fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8,
         .changelog = extension.changelog_url,
     });
 }
-fn runAssets(job: *AssetJob) RemoteAssets {
+fn runAssets(job: *AssetJob) std.Io.Cancelable!RemoteAssets {
     defer job.completion.post();
     const pane = job.pane;
     const io = pane.window.?.io;
@@ -132,8 +132,8 @@ pub const ExtensionEditor = struct {
         const job = self.asset_job orelse return false;
         self.asset_job = null;
         if (self.remote_assets) |*assets| assets.deinit();
-        self.remote_assets = job.future.await(self.window.?.io);
-        self.allocator.destroy(job);
+        defer self.allocator.destroy(job);
+        self.remote_assets = job.future.await(self.window.?.io) catch null;
         self.update() catch {
             self.status = "Unable to load extension details.";
         };
@@ -143,9 +143,11 @@ pub const ExtensionEditor = struct {
     fn cancelRemote(self: *ExtensionEditor) void {
         const job = self.asset_job orelse return;
         self.asset_job = null;
-        var assets = job.future.cancel(self.window.?.io);
-        job.completion.schedule(null);
-        assets.deinit();
+        job.completion.detach();
+        if (job.future.cancel(self.window.?.io)) |loaded| {
+            var assets = loaded;
+            assets.deinit();
+        } else |_| {}
         self.allocator.destroy(job);
     }
 

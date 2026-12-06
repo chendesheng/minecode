@@ -414,6 +414,7 @@ const LocationRequest = struct {
 
     fn cancel(context: *anyopaque) void {
         const self: *LocationRequest = @ptrCast(@alignCast(context));
+        self.completion.detach();
         self.source.cancel();
         _ = self.future.cancel(self.window.io) catch &.{};
         self.dispose();

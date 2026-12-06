@@ -462,10 +462,9 @@ pub const Model = struct {
         }
 
         fn cancel(self: *PendingRepositoryOpen) void {
-            // Cancellation interrupts the detached subprocess I/O. Join only
-            // this canceled future, then detach a completion posted by it.
+            // Retire the delivery before joining the subprocess worker.
+            self.completion.detach();
             self.future.cancel(self.completion.queue.?.io);
-            self.completion.schedule(null);
             self.destroy();
         }
 

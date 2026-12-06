@@ -870,7 +870,8 @@ pub const EditorOpening = struct {
     pub fn requestOpenSnapshotDiff(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8) !void {
         var source_owned = true;
         errdefer if (source_owned) source.destroy(source.context);
-        self.cancelPendingOpen();
+        const previous_read = self.takePendingOpen();
+        defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         const options = text_diff_editor_mod.computeConfigurationForResource(configuration, .{ .resource = path });
         const worker = try self.ensureDiffWorker();
@@ -980,7 +981,7 @@ pub const EditorOpening = struct {
             if (!options.preserve_focus) tab.focusEditor();
         }
         try self.history.add(path);
-        self.pruneTabs(pane);
+        self.pruneTabs(pane.group.id);
     }
 
     /// Opens an input kept alive by its owning service. Preferences keeps
@@ -1019,7 +1020,7 @@ pub const EditorOpening = struct {
                 try pane.activateTab(tab);
                 if (!options.preserve_focus) tab.focusEditor();
             }
-            self.pruneTabs(pane);
+            self.pruneTabs(pane.group.id);
             return;
         }
         const dims = pane.contentDimensions();
@@ -1031,7 +1032,7 @@ pub const EditorOpening = struct {
         owned_tab = null;
         try pane.activateTab(tab);
         if (!options.preserve_focus) tab.focusEditor();
-        self.pruneTabs(pane);
+        self.pruneTabs(pane.group.id);
     }
 
     fn openResourcePane(self: *EditorOpening, factory: editor_pane_registry.ResourceInputFactory, path: []const u8, options: OpenOptions, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !void {
@@ -1058,7 +1059,7 @@ pub const EditorOpening = struct {
                 if (!options.preserve_focus) tab.focusEditor();
             }
             try self.history.add(path);
-            self.pruneTabs(pane);
+            self.pruneTabs(pane.group.id);
             return;
         }
 
@@ -1077,12 +1078,13 @@ pub const EditorOpening = struct {
             tab.focusEditor();
         }
         try self.history.add(path);
-        self.pruneTabs(pane);
+        self.pruneTabs(pane.group.id);
     }
 
     pub fn openTextResourceInput(self: *EditorOpening, input: *text_diff_editor_mod.TextResourceEditorInput) !void {
         try self.text_model_resolver.registerDocument(input.document, true);
-        self.cancelPendingOpen();
+        const previous_read = self.takePendingOpen();
+        defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         const opened = try self.part.service.openEditor(input.interface(), null, .{ .open = .{ .pinned = true, .active = true } });
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
@@ -1164,8 +1166,9 @@ pub const EditorOpening = struct {
             if (!opened.is_new and !options.preserve_focus) tab.focusEditor();
         }
         try self.history.add(path);
-        self.pruneTabs(opened.pane);
+        const group_id = opened.pane.group.id;
         if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback(tab.editor.interface());
+        self.pruneTabs(group_id);
     }
 
     fn revealUtf16Position(editor: *Editor, position: @import("../../../../editor/common/core/position.zig").Position) !void {
@@ -1300,7 +1303,8 @@ pub const EditorOpening = struct {
     }
 
     pub fn requestOpenPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) void {
-        self.cancelPendingOpen();
+        const previous_read = self.takePendingOpen();
+        defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         self.clearStatusHint();
         // Image tabs load their payload through `ImagePreviewPane.initAsync`;
@@ -1409,7 +1413,8 @@ pub const EditorOpening = struct {
     }
 
     fn requestOpenResourceUriWithOptions(self: *EditorOpening, resource: std.Uri, label: []const u8, options: OpenOptions) !void {
-        self.cancelPendingOpen();
+        const previous_read = self.takePendingOpen();
+        defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         if (std.mem.eql(u8, resource.scheme, "file")) {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -1458,14 +1463,21 @@ pub const EditorOpening = struct {
     }
 
     pub fn cancelPendingOpen(self: *EditorOpening) void {
+        if (self.takePendingOpen()) |read| read.cancel();
+    }
+
+    // A replacement publishes its own request before it waits for the
+    // retired read. No callback can observe that read as the new request.
+    fn takePendingOpen(self: *EditorOpening) ?*TextFileRead {
+        const read = if (self.pending_open) |job| job.read else null;
+        self.pending_open = null;
+        if (read) |old| old.completion.detach();
         if (self.pending_resource_open) |pending| {
             self.pending_resource_open = null;
             pending.request.cancel();
             self.allocator.free(pending.label);
         }
-        const job = self.pending_open orelse return;
-        self.pending_open = null;
-        job.read.cancel();
+        return read;
     }
 
     /// Starts one external-change reload per path. Results are applied by
@@ -1498,8 +1510,7 @@ pub const EditorOpening = struct {
     }
 
     fn cancelReloadJobs(self: *EditorOpening) void {
-        for (self.reload_jobs.items) |job| job.cancel();
-        self.reload_jobs.clearRetainingCapacity();
+        while (self.reload_jobs.pop()) |job| job.cancel();
     }
 
     fn openLoadedTextEditor(self: *EditorOpening, path: []const u8, loaded: *const text_files.ResolvedTextFile, options: OpenOptions) !void {
@@ -1577,18 +1588,22 @@ pub const EditorOpening = struct {
 
     /// Removes tab views whose input the group model no longer contains. This
     /// is needed when a preview editor is replaced by the next preview.
-    fn pruneTabs(self: *EditorOpening, pane: *GroupView) void {
-        var index = pane.tabs.items.len;
-        var removed_active = false;
-        while (index > 0) {
-            index -= 1;
-            const tab = pane.tabs.items[index];
-            if (pane.group.model.contains(.{ .input = tab.input }, .{})) continue;
-            if (pane.activeTab() == tab) removed_active = true;
-            _ = pane.removeTab(tab);
-
-            self.host.discard_tab(self.host.context, tab);
+    fn pruneTabs(self: *EditorOpening, id: GroupIdentifier) void {
+        // Disposing a replaced preview can yield to another editor
+        // operation, including closing the group.
+        while (self.part.service.getGroup(id)) |group| {
+            const view = self.part.viewForGroup(group) orelse return;
+            var index = view.tabs.items.len;
+            while (index > 0) {
+                index -= 1;
+                const tab = view.tabs.items[index];
+                if (view.group.model.contains(.{ .input = tab.input }, .{})) continue;
+                const active = view.activeTab() == tab;
+                _ = view.removeTab(tab);
+                if (active) view.syncActivePane();
+                self.host.discard_tab(self.host.context, tab);
+                break;
+            } else return;
         }
-        if (removed_active) pane.syncActivePane();
     }
 };

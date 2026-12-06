@@ -15,6 +15,7 @@ pub const ManageAccountsAction = struct {
     window: ?*Window.Queue = null,
     pending: ?std.Io.Future(anyerror!void) = null,
     completion: Window.Task = .{},
+    cancel_mutex: std.Io.Mutex = .init,
     extensions: []const Description,
     choices: std.heap.ArenaAllocator,
     selected_provider: []const u8 = "",
@@ -47,10 +48,16 @@ pub const ManageAccountsAction = struct {
     fn showAccounts(context: *anyopaque, picker: *QuickPick) !void {
         const self: *ManageAccountsAction = @ptrCast(@alignCast(context));
         const selected = picker.selectedItem() orelse return;
+        // The picker can close while the previous request is being joined.
+        const allocator = self.choices.child_allocator;
+        const id = try allocator.dupe(u8, selected.id);
+        defer allocator.free(id);
+        const name = try allocator.dupe(u8, selected.label);
+        defer allocator.free(name);
         self.cancelPending();
         const a = self.choices.allocator();
-        const provider = try a.dupe(u8, selected.id);
-        const label = try a.dupe(u8, selected.label);
+        const provider = try a.dupe(u8, id);
+        const label = try a.dupe(u8, name);
         if (self.window) |window| {
             if (window.scheduler != null) {
                 self.completion = .{ .queue = window, .context = self, .run = completed, .progress = true };
@@ -67,9 +74,14 @@ pub const ManageAccountsAction = struct {
     }
 
     fn cancelPending(self: *ManageAccountsAction) void {
-        if (self.pending) |*future| future.cancel(self.window.?.io) catch {};
+        const window = self.window orelse return;
+        // The picker reuses both the completion and its choices arena.
+        // Serialize replacement until the old worker releases them.
+        self.cancel_mutex.lockUncancelable(window.io);
+        defer self.cancel_mutex.unlock(window.io);
+        self.completion.detach();
+        if (self.pending) |*future| future.cancel(window.io) catch {};
         self.pending = null;
-        self.completion.schedule(null);
     }
 
     fn completed(context: *anyopaque, _: i64, _: bool) bool {
