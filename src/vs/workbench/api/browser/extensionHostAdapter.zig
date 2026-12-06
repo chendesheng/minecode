@@ -7696,16 +7696,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.setCursorPosition(Position.init(1, model.getLineMaxColumn(1)));
             try editor.insertText("é");
             try workbench.commands.execute("workbench.action.files.save");
-            const save_deadline = time_compat.milliTimestamp(std.testing.io) + 10000;
-            var saved = false;
-            while (!saved and time_compat.milliTimestamp(std.testing.io) < save_deadline) {
-                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-                const contents = try tmp.dir.readFileAlloc(io, "mock.txt", allocator, .limited(64 * 1024));
-                defer allocator.free(contents);
-                saved = std.mem.startsWith(u8, contents, "// mock save\n") and std.mem.indexOf(u8, contents, "é") != null;
-                time_compat.sleepMillis(std.testing.io, 10);
+            const save_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (editor.document.hasPendingSave()) {
+                if (time_compat.milliTimestamp(io) >= save_deadline) return error.MockDocumentSaveTimeout;
+                try dispatchTestWindow(workbench);
             }
-            try std.testing.expect(saved);
+            const contents = try tmp.dir.readFileAlloc(io, "mock.txt", a, .limited(64 * 1024));
+            try std.testing.expectEqualStrings("// mock save\nalpha(1)é\n  beta\n}\n", contents);
             // A disk write can finish before the client delivers didSave.
             // Observe that notification before issuing the next workspace edit.
             const notification_deadline = time_compat.milliTimestamp(io) + 10_000;
