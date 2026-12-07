@@ -135,6 +135,7 @@ pub const IEditorView = struct {
         dispatchTabFocus: *const fn (*anyopaque, *ui.KeyEvent, ui.dom.FocusDirection) bool,
         focusTabEdge: *const fn (*anyopaque, ui.dom.FocusDirection) void,
         focusEditor: *const fn (*anyopaque) void,
+        hasWidgetFocus: *const fn (*anyopaque) bool,
         isFocused: *const fn (*anyopaque) bool,
         setFocused: *const fn (*anyopaque, bool) bool,
         hasEditorFocus: *const fn (*anyopaque) bool,
@@ -259,6 +260,10 @@ pub const IEditorView = struct {
 
     pub fn focusEditor(self: *IEditorView) void {
         return self.vtable.focusEditor(self.context);
+    }
+
+    pub fn hasWidgetFocus(self: *IEditorView) bool {
+        return self.vtable.hasWidgetFocus(self.context);
     }
 
     pub fn isFocused(self: *IEditorView) bool {
@@ -472,6 +477,10 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.focusEditor();
             }
+            fn hasWidgetFocus(context: *anyopaque) bool {
+                const view: *Native = @ptrCast(@alignCast(context));
+                return view.hasWidgetFocus();
+            }
             fn isFocused(context: *anyopaque) bool {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.isFocused();
@@ -599,6 +608,7 @@ pub const IEditorView = struct {
                 .dispatchTabFocus = @This().dispatchTabFocus,
                 .focusTabEdge = @This().focusTabEdge,
                 .focusEditor = @This().focusEditor,
+                .hasWidgetFocus = @This().hasWidgetFocus,
                 .isFocused = @This().isFocused,
                 .setFocused = @This().setFocused,
                 .hasEditorFocus = @This().hasEditorFocus,

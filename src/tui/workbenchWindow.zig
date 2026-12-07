@@ -3163,7 +3163,6 @@ pub const TerminalWorkbench = struct {
                 _ = self.statusbar.main_part.focusNextEntry();
             }
         }
-        if (self.activeTab()) |tab| tab.focusEditor();
         if (self.search_window.view) |view| view.blur();
     }
 
@@ -5727,7 +5726,6 @@ pub const TerminalWorkbench = struct {
             .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",
             .editor_focused = self.focus == .editor,
             .editor_tab_moves_focus = if (target) |editor| editor.getTabFocusMode() or self.tab_focus.getTabFocusMode() else self.tab_focus.getTabFocusMode(),
-            .editor_text_focused = self.focus == .editor and !(if (multi_diff) |multi| multi.fileListFocused() else false) and !terminal_editor and !markdown_preview and !self.isDialogOpen() and !self.quick_access.isOpen() and !self.accessible_view.visible() and !(if (active_diff_widget) |widget| widget.accessible_viewer.visible() else false),
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
@@ -6161,7 +6159,7 @@ pub const TerminalWorkbench = struct {
 
     fn updatePartFocus(self: *TerminalWorkbench) !void {
         self.activity_bar_part.markDirty();
-        const blocked = self.isDialogOpen() or self.quick_access.isOpen();
+        const blocked = self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
         self.part.setEditorFocus(!blocked and self.focus == .editor);
         self.panel_part.setFocused(!blocked and self.focus == .panel);
         if (self.bulk_edit_preview) |*pane| pane.setFocus(!blocked and self.focus == .bulk_edit);
@@ -6619,7 +6617,7 @@ fn accessibilityKeybindingLabel(context: *anyopaque, arena: Allocator, id: []con
 
 fn accessibilityVisibilityChanged(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.updateContextKeys();
+    self.updatePartFocus() catch {};
 }
 
 fn historyNavigationScope(configuration: *configuration_mod.ConfigurationService) history_common.GoScope {

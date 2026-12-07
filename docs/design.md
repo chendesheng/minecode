@@ -1103,6 +1103,12 @@ in [terminal-ui.md](terminal-ui.md).
   upstream's default `doubleClickTabToToggleEditorGroupSizes: 'expand'`.
   Explorer single clicks open a preview editor, while Enter, quick open, CLI
   paths and session restore open pinned; editing a preview pins it.
+  On a foreground text-file open, the group focuses its editor after the
+  input is ready. The group service tracks the active split and each group
+  model tracks its active editor. Focusing the visible editor element sets
+  the `editorTextFocus` context key. Find takes focus in its own input and
+  returns it to that editor when closed. Explorer single-click previews
+  preserve tree focus.
   `Ctrl-W` closes the active tab, `Ctrl-PgUp`/`Ctrl-PgDn` switch tabs, `Alt-1..9`
   activates a tab by position, `Ctrl-S` saves and `Alt-Q` starts the lifecycle
   shutdown. The ported native `WorkingCopyBackupTracker` registers upstream's

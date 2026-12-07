@@ -321,6 +321,10 @@ Lightpanda's `EventTarget`/`EventManager` and TermDOM's browser layer:
   navigation algorithm does. A mouse press records a sequential focus starting
   point, so Tab after a press on non-focusable content continues from that
   position instead of restarting at the first stop.
+- Each text editor focuses its visible `.monaco-editor` element. Split views
+  share one workbench document and each has its own editor element. DOM focus
+  and blur events update text focus on the corresponding editor. The terminal
+  supplies decoded keystrokes and paints the hardware caret at the selection.
 - Native editor containers use a non-wrapping focus scope. The same DOM key
   dispatch honors widget listeners first; if no next tab stop exists in that
   scope, the outer native owner advances focus to an adjacent pane or part.

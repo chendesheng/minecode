@@ -143,10 +143,12 @@ pub const CodeEditorService = struct {
             const tab = group.activeTab() orelse continue;
             if (!hasTextControl(tab)) continue;
             if (tab.activeDiffWidget()) |widget| {
-                if (widget.focusedView().isFocused()) return widget.focusedEditor().interface();
-            } else if (!tab.isMultiDiff() and tab.view.isFocused()) {
-                if (ViewBinding.embeddedFocus(tab.editor)) |child| return child.view.editor.interface();
-                return tab.editor.interface();
+                if (widget.focusedView().hasWidgetFocus()) return widget.focusedEditor().interface();
+            } else if (!tab.isMultiDiff()) {
+                if (ViewBinding.embeddedFocus(tab.editor)) |child| {
+                    if (child.view.hasWidgetFocus()) return child.view.editor.interface();
+                }
+                if (tab.view.hasWidgetFocus()) return tab.editor.interface();
             }
         }
         return null;
@@ -157,9 +159,11 @@ pub const CodeEditorService = struct {
         for (self.part.group_views.items) |group| {
             const tab = group.activeTab() orelse continue;
             if (tab.activeDiffWidget()) |widget| {
-                if (widget.focusedView().isFocused()) return widget.interface();
-            } else if (!tab.isMultiDiff() and tab.view.isFocused()) {
-                if (ViewBinding.embeddedFocus(tab.editor)) |child| return child.diff;
+                if (widget.focusedView().hasWidgetFocus()) return widget.interface();
+            } else if (!tab.isMultiDiff()) {
+                if (ViewBinding.embeddedFocus(tab.editor)) |child| {
+                    if (child.view.hasWidgetFocus()) return child.diff;
+                }
             }
         }
         // The accessible review surface is not a code-editor widget. The

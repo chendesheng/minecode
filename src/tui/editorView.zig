@@ -8,6 +8,9 @@
 //! (viewLayer, viewLines, selections, cursors) are collapsed into this file
 //! until the view model is ported.
 //!
+//! The visible editor root receives keyboard focus. Terminal key decoding and
+//! hardware cursor output replace the browser edit context.
+//!
 //! Editor view events schedule a render through the ported `View`. The
 //! terminal flushes it on paint, including for unfocused views of a shared
 //! model. The retained line window and chrome parts update in place;
@@ -429,6 +432,8 @@ pub const View = struct {
     /// The retained editor subtree (viewport, windowed content, chrome).
     /// Ordinary refreshes update these nodes in place.
     document_ready: bool = false,
+    /// A pane can request focus before its editor subtree has been mounted.
+    pending_text_focus: bool = false,
     root_node: ?*ui.Node = null,
     content_root: ?*ui.Node = null,
     /// Horizontal viewport for the rendered line content. The UI library owns
@@ -609,6 +614,7 @@ pub const View = struct {
             self.terminal_view_host.viewRef().getViewLines().flushWindow();
             self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
             self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
+            self.pending_text_focus = self.pending_text_focus or self.isFocused();
             self.surface.deinit();
             self.owns_surface = false;
             self.root_node = null;
@@ -621,12 +627,14 @@ pub const View = struct {
             self.invalidate();
         }
         self.mount = .{ .surface = surface, .parent = parent, .x = x, .y = y, .left = left };
+        if (self.pending_text_focus) self.focusEditor();
     }
 
     /// Detaches a mounted editor that no longer occupies a visible instance.
     pub fn detach(self: *View) void {
         if (self.mount == null) return;
         const root = self.root_node orelse return;
+        _ = self.setFocused(false);
         root.remove();
     }
 
@@ -635,6 +643,7 @@ pub const View = struct {
     /// every pointer into the old native document before that document dies.
     pub fn unmountSurface(self: *View) void {
         if (self.mount == null) return;
+        _ = self.setFocused(false);
         self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
         self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
         self.terminal_view_host.viewRef().getViewLines().flushWindow();
@@ -953,13 +962,16 @@ pub const View = struct {
             self.editor.on_did_key_down.fire(event) catch {};
             if (event.default_prevented or event.propagation_stopped) return true;
         }
-        if (self.focusedElement() == null) return false;
+        const target = self.focusedElement() orelse return false;
+        // In editing mode the editor keybinding handles Tab. Sequential focus
+        // traversal goes through dispatchTabFocus when Tab Moves Focus is on.
+        if (target == self.root_node and (event.key == .tab or event.key == .backtab)) return false;
         const doc = self.renderSurface().document();
         doc.dispatchEvent(event);
         return event.default_prevented or event.propagation_stopped;
     }
 
-    /// The editor's terminal text area is the first virtual tab stop. DOM
+    /// The visible editor is the first tab stop. DOM
     /// widgets follow it, and the focus scope yields to the outer editor or
     /// workbench when the last stop is reached.
     pub fn dispatchTabFocus(self: *View, event: *ui.KeyEvent, direction: ui.dom.FocusDirection) bool {
@@ -971,12 +983,7 @@ pub const View = struct {
                 self.editor.on_did_key_down.fire(event) catch {};
                 if (event.default_prevented or event.propagation_stopped) return true;
             }
-            if (doc.dispatchEventInFocusScope(event, root)) return true;
-            if (direction == .backward) {
-                self.focusEditor();
-                return true;
-            }
-            return false;
+            return doc.dispatchEventInFocusScope(event, root);
         }
         return direction == .forward and doc.focusScopeEdge(root, .forward);
     }
@@ -1805,18 +1812,67 @@ pub const View = struct {
     }
 
     pub fn focusEditor(self: *View) void {
-        if (self.focusedElement() != null) self.renderSurface().document().blur();
+        if (ViewBinding.embeddedFocus(self.editor)) |child| {
+            child.view.focusEditor();
+            return;
+        }
+        const root = self.ensureEditorRoot() catch return;
+        self.pending_text_focus = !root.focus();
     }
 
-    /// Forwards the workbench focus state to the ported View/overlays. This is
-    /// the terminal boundary for upstream `View.focus()`/`blur()`.
-    pub fn setFocused(self: *View, focused: bool) bool {
-        if (self.isFocused() == focused) return false;
-        if (!focused and self.mount != null) self.focusEditor();
-        if (ViewBinding.embeddedFocus(self.editor)) |child| _ = child.view.setFocused(focused);
+    /// The pane can request focus before its first paint. The terminal uses
+    /// the visible editor element as its keyboard target. Lines and widgets
+    /// are still mounted by render().
+    fn ensureEditorRoot(self: *View) !*ui.Node {
+        if (self.root_node) |root| return root;
+        try self.ensureSurface();
+        const doc = self.renderSurface().document();
+        const root = try doc.createElement(.div);
+        errdefer root.remove();
+        try root.addClass(editor_css.code_editor.Class.monaco_editor);
+        try root.setAttribute("role", "textbox");
+        try root.setAttribute("aria-multiline", "true");
+        try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
+        root.asElement().focusable = true;
+        try root.addEventListener(.{ .context = self, .wheel = onWheel, .focus = onEditorFocus, .blur = onEditorBlur });
+        if (self.mount) |mount| {
+            _ = try mount.parent.appendChild(root);
+            _ = root.retain();
+        } else doc.setRoot(root);
+        self.root_node = root;
+        return root;
+    }
+
+    fn onEditorFocus(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        self.textFocusChanged(true);
+    }
+
+    fn onEditorBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
+        const self: *View = @ptrCast(@alignCast(context.?));
+        self.textFocusChanged(false);
+    }
+
+    fn textFocusChanged(self: *View, focused: bool) void {
+        if (self.isFocused() == focused) return;
+        _ = self.terminal_view_host.viewRef().setFocused(focused);
         self.editor.emitViewEvent(.{ .ViewFocusChanged = .{ .isFocused = focused } });
         self.invalidate();
-        return true;
+    }
+
+    pub fn setFocused(self: *View, focused: bool) bool {
+        const previous = self.isFocused();
+        if (focused) {
+            if (!self.hasWidgetFocus()) self.focusEditor();
+        } else {
+            self.pending_text_focus = false;
+            if (self.focusedElement() != null) self.renderSurface().document().blur();
+        }
+        return previous != self.isFocused();
+    }
+
+    pub fn hasWidgetFocus(self: *View) bool {
+        return self.focusedElement() != null;
     }
 
     pub fn isFocused(self: *const View) bool {
@@ -2035,7 +2091,7 @@ pub const View = struct {
             return .{ .row = row - parent.y, .col = col - parent.x };
         }
         // A focused widget paints its own caret. The editor owns the hardware cursor.
-        if (self.focusedElement() != null) return null;
+        if (self.focusedElement()) |node| if (node != self.root_node) return null;
         const row = self.cursor_row orelse return null;
         const rows = self.editor.screen_height;
         const cols = self.editor.screen_width;
@@ -2277,26 +2333,9 @@ pub const View = struct {
             self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
             self.line_scroll_ready = false;
             self.terminal_view_host.viewRef().getViewLines().flushWindow();
-            const root = if (self.mount) |mount| root: {
-                if (self.root_node) |existing| {
-                    existing.clearChildren();
-                    break :root existing;
-                }
-                const created = try doc.createElement(.div);
-                try created.addEventListener(.{ .context = self, .wheel = onWheel });
-                _ = try mount.parent.appendChild(created);
-                break :root created.retain();
-            } else root: {
-                doc.clear();
-                const created = try doc.createElement(.div);
-                try created.addEventListener(.{ .context = self, .wheel = onWheel });
-                doc.setRoot(created);
-                break :root created;
-            };
-            self.root_node = root;
+            const root = try self.ensureEditorRoot();
+            root.clearChildren();
             self.resetChromeRoots();
-            try root.addClass(editor_css.code_editor.Class.monaco_editor);
-            try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
             try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = if (self.mount) |mount| @floatFromInt(mount.left) else 0 },
@@ -5421,6 +5460,11 @@ test "View: cursor presentation follows visibility and editor cursor style" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);
+
+    const root = view.root_node.?;
+    try std.testing.expectEqual(root, view.surface.document().focusedElement().?);
+    try std.testing.expectEqualStrings("textbox", root.getAttribute("role").?);
+    try std.testing.expect(view.isFocused());
 
     const presentation = view.cursorPresentation().?;
     try std.testing.expectEqual(ui.screen.CursorShape.bar, presentation.shape);

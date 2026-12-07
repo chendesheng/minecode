@@ -45,17 +45,17 @@ pub fn Tests(comptime ViewType: type) type {
                 allocator.destroy(editor);
             }
 
-            const view = try View.init(allocator, editor);
+            const editor_view = @import("../../../../browser/widget/codeEditor/terminalEditorView.zig");
+            const handle = try View.createHandle(allocator, editor);
+            const view = View.nativeView(handle);
             defer view.deinit();
+            try editor_view.ViewBinding.setView(editor, handle);
+            defer editor_view.ViewBinding.setView(editor, null) catch {};
 
-            const controller = try FindController.init(allocator, editor, .{
-                .context = view,
-                .set = setDecorations,
-            });
+            const controller = editor.getContribution(FindController).?;
             controller.setSeedSearchStringFromSelection(.never);
-            defer controller.deinit();
-            try view.addOverlayWidget(controller.widget().interface());
-            defer view.removeOverlayWidget("editor.widget.findWidget") catch {};
+            view.focusEditor();
+            const editor_root = view.root_node.?;
 
             try controller.open(false);
             try view.refresh();
@@ -68,7 +68,8 @@ pub fn Tests(comptime ViewType: type) type {
             defer allocator.free(open_row);
             try std.testing.expect(std.mem.indexOf(u8, open_row, "Find") != null);
             try std.testing.expect(std.mem.indexOf(u8, open_row, "0/0") == null);
-            try std.testing.expect(view.surface.document().activeElement() != null);
+            try std.testing.expect(view.surface.document().activeElement() != editor_root);
+            try std.testing.expect(!editor.hasViewFocus());
 
             var type_event = ui.KeyEvent{ .key = .{ .text = "alpha" } };
             try std.testing.expect(view.dispatchKey(&type_event));
@@ -105,7 +106,8 @@ pub fn Tests(comptime ViewType: type) type {
             const closed_row = try rowText(view, allocator, 0);
             defer allocator.free(closed_row);
             try std.testing.expect(std.mem.indexOf(u8, closed_row, "Find") == null);
-            try std.testing.expect(view.surface.document().focusedElement() == null);
+            try std.testing.expectEqual(editor_root, view.surface.document().focusedElement().?);
+            try std.testing.expect(editor.hasViewFocus());
         }
 
         test "FindController: replace row replaces the current match" {
@@ -358,9 +360,9 @@ pub fn Tests(comptime ViewType: type) type {
             };
             try std.testing.expect(try view.dispatchMouse(&away));
             try std.testing.expect(!iface.is_focused(iface.context));
-            try std.testing.expect(view.surface.document().focusedElement() == null);
+            try std.testing.expectEqual(view.root_node.?, view.surface.document().focusedElement().?);
             try view.refresh();
-            try std.testing.expect(view.surface.document().focusedElement() == null);
+            try std.testing.expectEqual(view.root_node.?, view.surface.document().focusedElement().?);
         }
 
         test "FindController: find toggles hover and click from the mouse" {

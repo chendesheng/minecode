@@ -34,7 +34,6 @@ pub const WindowContextState = struct {
     language_id: []const u8,
     custom_editor_id: []const u8,
     editor_focused: bool,
-    editor_text_focused: bool,
     editor_tab_moves_focus: bool = false,
     sidebar_focused: bool,
     sidebar_visible: bool,
@@ -205,6 +204,7 @@ pub const WorkbenchContextKeysHandler = struct {
     diff_original_uri_owned: []const u8 = "",
     diff_modified_uri_owned: []const u8 = "",
     language_visible: bool = false,
+    text_focus_listener: ?usize = null,
     language_listener: ?usize = null,
     read_only_listener: ?usize = null,
     code_lens_provider_listener: ?usize = null,
@@ -327,8 +327,6 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updateUriKey(keys.diff_modified_uri, &self.diff_modified_uri_owned, state.diff_modified_uri);
         keys.editor_lang_id.set(.{ .string = state.language_id });
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
-        keys.editor_text_focus.set(.{ .boolean = state.editor_text_focused });
-        keys.text_input_focus.set(.{ .boolean = state.editor_text_focused });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
         keys.list_focus.set(.{ .boolean = state.bulk_edit_preview_focused or state.multi_diff_file_list_focused or (state.sidebar_focused and (!search_active or state.search_results_focused) and !state.list_search_active) });
@@ -361,6 +359,8 @@ pub const WorkbenchContextKeysHandler = struct {
         if (self.active_editor == editor) return;
         if (self.active_editor) |previous| self.detachEditor(previous);
         const active = editor orelse return;
+        const text_focus_listener = try active.on_did_change_text_focus.listen(self, onTextFocusChanged);
+        errdefer active.on_did_change_text_focus.unlisten(text_focus_listener);
         const language_listener = try active.model.listenDidChangeLanguage(self, onLanguageChanged);
         errdefer active.model.removeDidChangeLanguageListener(language_listener);
         const read_only_listener = try active.on_did_change_read_only.listen(self, onReadOnlyChanged);
@@ -403,10 +403,15 @@ pub const WorkbenchContextKeysHandler = struct {
         self.read_only_listener = read_only_listener;
         self.language_listener = language_listener;
         self.active_editor = active;
+        self.text_focus_listener = text_focus_listener;
+        self.setTextFocus(active.hasViewFocus());
     }
 
     pub fn detachEditor(self: *@This(), editor: *Editor) void {
         if (self.active_editor != editor) return;
+        if (self.text_focus_listener) |id| editor.on_did_change_text_focus.unlisten(id);
+        self.text_focus_listener = null;
+        self.setTextFocus(false);
         if (self.language_listener) |listener| editor.model.removeDidChangeLanguageListener(listener);
         if (self.read_only_listener) |listener| editor.on_did_change_read_only.unlisten(listener);
         if (self.code_lens_provider_listener) |listener| editor.on_did_change_code_lens_provider.unlisten(listener);
@@ -455,6 +460,15 @@ pub const WorkbenchContextKeysHandler = struct {
         self.language_listener = null;
         self.read_only_listener = null;
         self.active_editor = null;
+    }
+
+    fn setTextFocus(self: *@This(), focused: bool) void {
+        self.window_keys.editor_text_focus.set(.{ .boolean = focused and if (self.active_editor) |editor| !editor.is_simple_widget else false });
+        self.window_keys.text_input_focus.set(.{ .boolean = focused });
+    }
+
+    fn onTextFocusChanged(focused: bool, self: *@This()) !void {
+        self.setTextFocus(focused);
     }
 
     fn onLanguageChanged(_: ModelLanguageChangedEvent, self: *@This()) !void {

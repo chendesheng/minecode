@@ -1003,12 +1003,24 @@ test "Workbench: split copy shares rendered edits after changing focus" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
+    const NativeView = @import("./editorView.zig").View;
+    const left_root = NativeView.nativeView(left.activeTab().?.view).root_node.?;
+    const right_root = NativeView.nativeView(right.activeTab().?.view).root_node.?;
+    try std.testing.expect(left_root != right_root);
+    try std.testing.expectEqual(left_root.document, right_root.document);
+    try std.testing.expectEqual(right_root, right_root.document.focusedElement().?);
+    try std.testing.expect(right.activeTab().?.editor.hasViewFocus());
+    try std.testing.expect(!left.activeTab().?.editor.hasViewFocus());
     // Let sticky scroll complete its initial update before changing focus.
     const inactive = right.activeTab().?;
     _ = inactive.editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?.onTick(std.math.maxInt(i64));
     _ = try workbench.commands.execute("workbench.action.focusLeftGroup");
     try std.testing.expectEqual(left, workbench.activePane().?);
     try renderFrame(workbench, &out.writer);
+
+    try std.testing.expectEqual(left_root, right_root.document.focusedElement().?);
+    try std.testing.expect(left.activeTab().?.editor.hasViewFocus());
+    try std.testing.expect(!right.activeTab().?.editor.hasViewFocus());
 
     const active = workbench.activeTab().?;
     try std.testing.expect(!@import("./editorView.zig").View.nativeView(inactive.view).needsRender());
@@ -11681,13 +11693,21 @@ test "editor and quick input focus events precede the next terminal frame" {
     try std.testing.expect(a.view.isFocused());
     try std.testing.expect(!b.view.isFocused());
 
+    const group = wb.service.activeGroup();
+    const keys = try wb.ensureContextKeys();
+    try std.testing.expect(keys.getValue("editorTextFocus").boolean);
     try wb.quick_access.showCommandPicker();
+    try std.testing.expectEqual(group, wb.service.activeGroup());
+    try std.testing.expectEqual(a, wb.activeTab().?);
+    try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     try std.testing.expect(!a.view.isFocused());
     wb.quick_access.controller.hide();
     try std.testing.expect(a.view.isFocused());
 
     wb.focusStatusBar();
+    try std.testing.expectEqual(group, wb.service.activeGroup());
     try std.testing.expect(!a.view.isFocused());
+    try std.testing.expect(!keys.getValue("editorTextFocus").boolean);
     wb.focusEditor();
     try std.testing.expect(a.view.isFocused());
 }

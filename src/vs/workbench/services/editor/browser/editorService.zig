@@ -1281,7 +1281,9 @@ pub const EditorOpening = struct {
                     }
                 }
             }
-            if (!opened.is_new and !options.preserve_focus) tab.focusEditor();
+            // EditorPanes.doOpenEditor hands focus to the pane after setInput.
+            // Group focus also notifies the terminal workbench where to route keys.
+            if (!options.preserve_focus) opened.pane.focus();
         }
         try self.history.add(path);
         const group_id = opened.pane.group.id;

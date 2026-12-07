@@ -414,6 +414,7 @@ pub const FindController = struct {
     fn onClose(context: ?*anyopaque) void {
         const self: *FindController = @ptrCast(@alignCast(context orelse return));
         if (self.sink.set) |set| set(self.sink.context, &.{});
+        if (self.mounted_view) |view| view.focusEditor();
     }
 
     fn onDecorationsChanged(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {
