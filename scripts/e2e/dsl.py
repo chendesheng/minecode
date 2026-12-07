@@ -8,7 +8,7 @@ import re
 
 from wcwidth import wcwidth
 
-from terminal import ENTER, ESC, HOME, END, UP, DOWN, LEFT, RIGHT
+from terminal import ENTER, ESC, HOME, END, UP, DOWN, LEFT, RIGHT, TerminalScreen
 
 
 class ScriptError(ValueError):
@@ -203,6 +203,15 @@ def rgb(value):
     return value[1:].lower()
 
 
+def cursor_style(value):
+    if not value.startswith("."):
+        raise ValueError("expected a dotted cursor style such as .steady-underline")
+    value = value[1:]
+    if value not in TerminalScreen.cursor_styles.values() and value not in {"block", "bar", "underline"}:
+        raise ValueError(f"unknown terminal cursor style {value!r}")
+    return value
+
+
 def ltrb(value):
     if not (value.startswith("[") and value.endswith("]")):
         raise ValueError("ltrb must be formatted as [left,top,right,bottom]")
@@ -235,7 +244,8 @@ SPECS = {
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
     "click": (1, 1, {**TIMEOUT, "right": None}),
-    "scroll": (2, 3, TIMEOUT),
+    "drag": (1, 1, TIMEOUT), "scroll": (2, 3, TIMEOUT),
+    "expect has-cursor": (1, 2, TIMEOUT),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
     "expect file": (3, 3, TIMEOUT), "expect extension-host ready": (0, 0, TIMEOUT),
     "expect log": (3, None, TIMEOUT),
@@ -267,7 +277,7 @@ def subject_value(text):
 
 def screen_locator(text, *, enclosed=False, require_text=False):
     """Read a region and comma-separated filters, plus optional text="..." target."""
-    allowed_filters = {**REGION, "text": str} if require_text else REGION
+    allowed_filters = {**REGION, "text": str}
     region = None
     filters = {}
     rest = text
@@ -293,12 +303,12 @@ def screen_locator(text, *, enclosed=False, require_text=False):
             rest = stripped
             break
         rest = stripped[1:].lstrip()
-    if require_text:
-        target_text = filters.pop("text", None)
-        if target_text is None:
-            raise ValueError('expected text="..." target')
-        return Locator.parse(region, **filters), target_text, rest
-    return Locator.parse(region, **filters), rest
+    target_text = filters.pop("text", None)
+    if require_text and target_text is None:
+        raise ValueError('expected text="..." target')
+    if target_text == "":
+        raise ValueError("screen text cannot be empty")
+    return Locator.parse(region, **filters), target_text, rest
 
 
 def subject_tokens(step, text):
@@ -309,7 +319,7 @@ def subject_tokens(step, text):
     rest = text[name.end():].lstrip()
     argument = None
     if subject == "screen":
-        step.locator, rest = screen_locator(rest, enclosed=True)
+        step.locator, target_text, rest = screen_locator(rest, enclosed=True)
     elif not rest.startswith(")"):
         argument, rest = subject_value(rest)
         rest = rest.lstrip()
@@ -319,6 +329,12 @@ def subject_tokens(step, text):
         raise ValueError("expected whitespace after subject call")
     args = tokens(rest[1:])
     if subject == "screen":
+        if args and args[0] == Token("has-cursor", False):
+            step.command = "expect has-cursor"
+            step.args.append(target_text)
+            return args[1:]
+        if target_text is not None:
+            raise ValueError("a screen text= locator requires has-cursor")
         return args
     if subject in {"row", "file", "log", "process"}:
         if argument is None:
@@ -356,7 +372,7 @@ def parse_step(path, line, source):
                 raise ValueError("settings requires a JSON object")
             step.args = [value]
             return step
-        if command in {"click", "scroll"}:
+        if command in {"click", "drag", "scroll"}:
             step.locator, target_text, rest = screen_locator(rest, require_text=True)
             step.args.append(target_text)
         args = subject_tokens(step, rest) if command == "expect" else tokens(rest)
@@ -400,6 +416,8 @@ def parse_step(path, line, source):
                 raise ValueError("expected publisher.name or publisher.name@version")
         if command == "resize":
             step.args = [integer(arg, 1, 65535) for arg in step.args]
+        if command == "expect has-cursor" and len(step.args) == 2:
+            step.args[1] = cursor_style(step.args[1])
         if command == "expect row":
             locator, snapshot = step.args
             step.locator = Locator.parse(locator)
@@ -416,7 +434,7 @@ def parse_step(path, line, source):
                 raise ValueError("process match cannot be empty")
             if step.args[1] not in {"running", "absent"}:
                 raise ValueError("expected process state running or absent")
-        if command in {"expect", "click"} and (not all(step.args) or step.options.get("right-of") == ""):
+        if command in {"expect", "click", "drag"} and (not all(step.args) or step.options.get("right-of") == ""):
             raise ValueError("screen text cannot be empty")
         if command == "scroll":
             if not step.args[0]:
@@ -563,7 +581,7 @@ class Interpreter:
         self.fixture = fixture
         self.app = None
         self.remembered = {}
-        self.color_observations = {}
+        self.observations = {}
         self.closed_session = None
 
     def workspace_path(self, name):
@@ -594,7 +612,7 @@ class Interpreter:
                 locations.append((y, x))
             elif len(observed) < 4:
                 observed.append(f"row {y + 1}, col {x + 1}: {', '.join(sorted(backgrounds))}")
-        self.color_observations[step.line] = "; ".join(observed) or f"{len(locations)} matching spans"
+        self.observations[step.line] = "; ".join(observed) or f"{len(locations)} matching spans"
         return locations
 
     def matches(self, step):
@@ -616,6 +634,21 @@ class Interpreter:
                 if target is None or anchor is None or target[1] <= anchor[1]:
                     return False
             return count == options["count"] if "count" in options else count > 0
+        if cmd == "expect has-cursor":
+            cursor = self.app.screen.cursor
+            style = self.app.terminal.cursor_style
+            if cursor.hidden:
+                self.observations[step.line] = "cursor hidden"
+                return False
+            # Pyte parks x one past the right margin while autowrap is pending.
+            col = min(cursor.x, self.app.screen.columns - 1)
+            self.observations[step.line] = f"{style} cursor at row {cursor.y + 1}, col {col + 1}"
+            if len(args) == 2 and args[1] not in {style, style.split("-")[-1]}:
+                return False
+            rows = step.locator.rows(self.app)
+            if args[0] is not None:
+                return (cursor.y, col) in Locator.occurrences(rows, args[0])
+            return any(y == cursor.y and x <= col < x + cell_width(text) for y, x, text in rows)
         if cmd == "expect file":
             path = self.workspace_path(args[0])
             return path.is_file() and path.read_bytes() == args[1].encode("utf-8")
@@ -638,13 +671,13 @@ class Interpreter:
     def wait(self, step, predicate, description=None, default=20):
         description = description or step.source.strip()
         if self.app is not None:
-            self.color_observations.clear()
+            self.observations.clear()
             try:
                 self.app.wait(predicate, description, step.options.get("timeout", default))
             except AssertionError as error:
-                if self.color_observations:
-                    details = "\n".join(f"line {line}: {value}" for line, value in self.color_observations.items())
-                    raise AssertionError(f"{error}\nObserved backgrounds:\n{details}") from error
+                if self.observations:
+                    details = "\n".join(f"line {line}: {value}" for line, value in self.observations.items())
+                    raise AssertionError(f"{error}\nObserved terminal state:\n{details}") from error
                 raise
         elif not predicate():
             raise AssertionError(description)
@@ -697,6 +730,10 @@ class Interpreter:
         elif cmd == "click":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             self.app.click(*step.locator.find(self.app, args[0]), right=options.get("right", False))
+        elif cmd == "drag":
+            self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
+            row, col = step.locator.find(self.app, args[0])
+            self.app.drag(row, col, col + cell_width(args[0]))
         elif cmd == "scroll":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             row, col = step.locator.find(self.app, args[0])
@@ -734,7 +771,7 @@ class Interpreter:
             with ExitStack() as stack:
                 for step in steps:
                     try:
-                        if track_children and step.command in {"type", "click", "scroll"}:
+                        if track_children and step.command in {"type", "click", "drag", "scroll"}:
                             self.app.process_tree.observe()
                         self.execute_step(step, stack)
                     except Exception as error:

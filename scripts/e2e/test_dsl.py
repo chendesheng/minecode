@@ -198,6 +198,36 @@ class DSLTests(unittest.TestCase):
         self.assertEqual(list(Locator(left=2, right=4).rows(app)), [(0, 2, "ab")])
         self.assertEqual(Locator(left=3, right=4).find(app, "b"), (0, 3))
 
+    def test_cursor_matches_visible_cell_and_style(self):
+        terminal = TerminalScreen(20, 4)
+        terminal.feed("界hit hit".encode() + b"\x1b[1;7H\x1b[4 q\x1b[?25h")
+        interpreter = Interpreter(self.fixture)
+        interpreter.app = SimpleNamespace(screen=terminal.screen, terminal=terminal)
+        steps = self.parse(
+            'launch\nexpect-all\n'
+            '  expect screen(:1,text="hit") has-cursor .steady-underline\n'
+            '  expect screen(ltrb=[7,1,7,1]) has-cursor .underline\n'
+            '  expect-not screen(:2) has-cursor\n'
+            '  expect-not screen(:1, text="界") has-cursor\n'
+            '  expect-not screen() has-cursor .blinking-underline\nend\n'
+            'expect-not screen() has-cursor\n')
+        for step in steps[1].children:
+            self.assertTrue(interpreter.predicate(step), step.source)
+        terminal.feed(b"\x1b[?25l")
+        self.assertTrue(interpreter.predicate(steps[2]))
+        self.assertFalse(interpreter.predicate(steps[1].children[0]))
+        for invalid in ('steady-bar', '.circle', '--style bar', '.bar .block'):
+            with self.assertRaises(ScriptError):
+                self.parse(f'launch\nexpect screen() has-cursor {invalid}\n')
+        literal = self.parse('launch\nexpect screen() "has-cursor"\n')[1]
+        self.assertEqual((literal.command, literal.args), ("expect", ["has-cursor"]))
+
+    def test_drag_spans_the_matched_terminal_cells(self):
+        with patch.object(FakeSession, "drag", Session.drag, create=True):
+            self.run_script('launch\ndrag .picker:2, text="界pick"\n')
+        self.assertIn(("send", ("\x1b[<0;13;4M", "\x1b[<32;19;4M", "\x1b[<0;19;4m")),
+                      self.fixture.sessions[0].events)
+
     def test_scroll_action_sends_sgr_wheel_events(self):
         self.run_script(
             'launch\n'
@@ -394,7 +424,7 @@ class DSLTests(unittest.TestCase):
             ('launch\nclick .picker "Open"\n', 'expected text="..." target'),
             ('launch\nclick on-row="a", text="b", text="c"\n', "duplicate screen filter 'text'"),
             ('launch\nclick text=""\n', "screen text cannot be empty"),
-            ('launch\nexpect screen(text="a") "b"\n', "unknown or duplicate screen filter 'text'"),
+            ('launch\nexpect screen(text="a") "b"\n', "requires has-cursor"),
             ('launch\nexpect-file x "text"\n', "unknown command"),
             ('launch\nexpect file("x") contains "text"\n', "requires 'equals'"),
             ('launch\nexpect log("x") equals "text"\n', "requires 'contains'"),

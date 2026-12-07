@@ -40,6 +40,22 @@ class TerminalScreenTests(unittest.TestCase):
         self.assertEqual(terminal.screen.display[0].strip(), "before value")
         self.assertTrue(terminal.screen.buffer[0][7].underscore)
 
+    def test_cursor_style_and_visibility_across_split_reads(self):
+        terminal = TerminalScreen(20, 3)
+        for code, style in enumerate(("default", "blinking-block", "steady-block",
+                                      "blinking-underline", "steady-underline",
+                                      "blinking-bar", "steady-bar")):
+            for byte in f"\x1b[2;7H\x1b[{code} q\x1b[?25h".encode():
+                terminal.feed(bytes([byte]))
+            self.assertEqual(terminal.cursor_style, style)
+            cursor = terminal.screen.cursor
+            self.assertEqual((cursor.y, cursor.x, cursor.hidden), (1, 6, False))
+        terminal.feed(b"\x1b[?25l")
+        self.assertTrue(terminal.screen.cursor.hidden)
+        self.assertEqual(terminal.cursor_style, "steady-bar")
+        terminal.feed(b"\x1b[ q")
+        self.assertEqual(terminal.cursor_style, "default")
+
     def test_close_does_not_signal_a_reaped_process_group(self):
         session = Session.__new__(Session)
         session.process = Mock()

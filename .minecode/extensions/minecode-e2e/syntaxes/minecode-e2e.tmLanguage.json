@@ -70,11 +70,15 @@
     },
     {
       "name": "keyword.control.minecode-e2e",
-      "match": "^\\s*\\K(?:file|launch|install-extension|click|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
+      "match": "^\\s*\\K(?:file|launch|install-extension|click|drag|resize|remember-row|expect-all|end|git-init|git-add|git-commit)(?=\\s|$)"
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",
-      "match": "(?<=\\))\\s+\\K(?:contains|equals|ready|stopped|running|absent|staged|status)(?=\\s|$)"
+      "match": "(?<=\\))\\s+\\K(?:has-cursor|contains|equals|ready|stopped|running|absent|staged|status)(?=\\s|$)"
+    },
+    {
+      "name": "constant.language.cursor-style.minecode-e2e",
+      "match": "(?<=has-cursor)\\s+\\K\\.(?:default|(?:(?:steady|blinking)-)?(?:bar|block|underline))(?=\\s|$)"
     },
     { "include": "#string" },
     { "include": "#locator" },

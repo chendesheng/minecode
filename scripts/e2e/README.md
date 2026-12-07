@@ -106,6 +106,7 @@ expect screen() "Python"
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
 | `click [locator,] text="text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
+| `drag [locator,] text="text" [--timeout N]` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
@@ -155,6 +156,7 @@ there is no active application session.
 |---|---|
 | `expect screen(locator) "text" [screen options]` | Wait for a case-sensitive substring on screen. |
 | `expect-not screen(locator) "text"` | Wait for zero occurrences in the selected region. |
+| `expect screen(.editor, text="needle") has-cursor .steady-underline` | Wait for the visible terminal cursor. With `text=`, it must be on the first cell of a match. Omit the style to accept any shape. |
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
 | `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
 | `expect log("path") contains "text" ["more"...]` | Wait for all substrings in a profile log. |
@@ -162,6 +164,13 @@ there is no active application session.
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
 | `expect git() staged [paths...]` | Verify the exact list of staged paths (empty list means none). |
 | `expect git() status "porcelain output"` | Verify exact Git porcelain status, including newlines. |
+
+For example, `expect screen(.editor, text="needle") has-cursor .steady-bar` checks
+the insertion point and its shape in the same frame. Use
+`expect screen(ltrb=[40,4,40,4]) has-cursor` for an exact 1-based screen column and row.
+Use `.block`, `.underline`, or `.bar` for a shape, or include the blink mode
+as in `.blinking-block` or `.steady-bar`. The unspecified terminal style is `.default`.
+Use `expect-not screen() has-cursor` to wait for the primary cursor to be hidden.
 
 ### Screen locators
 

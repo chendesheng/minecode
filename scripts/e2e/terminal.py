@@ -34,10 +34,18 @@ WHEEL_CODES = {"up": 64, "down": 65, "left": 66, "right": 67}
 class TerminalScreen:
     """Track the live terminal buffer, including split synchronized frames."""
     marker = re.compile(rb"\x1b\[\?2026([hl])")
-    underline = re.compile(rb"\x1b\[4:[2-5]m")
-    underline_prefixes = {sequence[:n] for sequence in
-                          (b"\x1b[4:2m", b"\x1b[4:3m", b"\x1b[4:4m", b"\x1b[4:5m")
-                          for n in range(1, len(sequence))}
+    # Sequences emitted by the renderer that pyte doesn't model.
+    extended_sgr = {f"\x1b[4:{n}m".encode() for n in range(2, 6)}
+    cursor_styles = {
+        b"\x1b[ q": "default", b"\x1b[0 q": "default",
+        b"\x1b[1 q": "blinking-block", b"\x1b[2 q": "steady-block",
+        b"\x1b[3 q": "blinking-underline", b"\x1b[4 q": "steady-underline",
+        b"\x1b[5 q": "blinking-bar", b"\x1b[6 q": "steady-bar",
+    }
+    sequences = extended_sgr | cursor_styles.keys()
+    sequence_pattern = re.compile(b"|".join(re.escape(seq) for seq in sequences))
+    prefixes = {seq[:n] for seq in sequences for n in range(1, len(seq))}
+    max_prefix = max(map(len, prefixes))
 
     def __init__(self, cols, rows):
         self.screen = pyte.Screen(cols, rows)
@@ -46,6 +54,13 @@ class TerminalScreen:
         self.frames = 0
         self.tail = b""
         self.ansi_tail = b""
+        self.cursor_style = "default"
+
+    def normalize_sequence(self, match):
+        if match[0] in self.cursor_styles:
+            self.cursor_style = self.cursor_styles[match[0]]
+            return b""
+        return b"\x1b[4m"
 
     def feed(self, data):
         # A PTY read can end in the middle of the synchronized-output marker.
@@ -55,16 +70,15 @@ class TerminalScreen:
             if not self.pending:
                 self.frames += 1
         self.tail = combined[-7:]
-        # Pyte supports plain underline but not the ECMA-48 4:x variants.
-        # Normalize their style only; otherwise the trailing "3m" becomes
-        # visible text and changes the screen coordinates of later cells.
+        # Buffer partial DECSCUSR and extended underline sequences between reads.
+        # Pyte handles cursor movement and visibility independently.
         data = self.ansi_tail + data
         self.ansi_tail = b""
-        for length in range(min(len(data), 5), 0, -1):
-            if data[-length:] in self.underline_prefixes:
+        for length in range(min(len(data), self.max_prefix), 0, -1):
+            if data[-length:] in self.prefixes:
                 self.ansi_tail, data = data[-length:], data[:-length]
                 break
-        self.stream.feed(self.underline.sub(b"\x1b[4m", data))
+        self.stream.feed(self.sequence_pattern.sub(self.normalize_sequence, data))
 
 
 class Installation:
@@ -295,6 +309,11 @@ class Session:
         # SGR mouse coordinates are 1-based; screen coordinates are 0-based.
         button = 2 if right else 0
         self.send(f"\x1b[<{button};{col + 1};{row + 1}M", f"\x1b[<{button};{col + 1};{row + 1}m")
+
+    def drag(self, row, col, end_col):
+        # SGR left press, motion with button held, then release at the endpoint.
+        self.send(f"\x1b[<0;{col + 1};{row + 1}M", f"\x1b[<32;{end_col + 1};{row + 1}M",
+                  f"\x1b[<0;{end_col + 1};{row + 1}m")
 
     def scroll(self, row, col, direction, count=1):
         # SGR mouse wheel coordinates are 1-based and have no release event.

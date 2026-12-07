@@ -1,0 +1,74 @@
+file first.txt <<TEXT
+alpha needle
+bravo needle
+copy sample here
+paste:
+TEXT
+file second.txt "another file\n"
+settings {"editor.cursorStyle":"underline","editor.cursorBlinking":"solid"}
+launch
+expect screen(.sidebar) "first.txt"
+
+# Quick Open must focus the first editor in a folder-only window.
+type Ctrl+P "first.txt"
+expect screen(.picker) "first.txt"
+type Enter
+expect screen(.editor, text="alpha needle") has-cursor .steady-underline
+type "Added "
+expect-all
+    expect screen(.editor) "Added alpha needle"
+    expect screen(.editor, text="alpha needle") has-cursor .steady-underline
+end
+
+type Ctrl+F
+type Ctrl+A "needle"
+expect screen() "1 of 2"
+type Enter
+expect screen() "2 of 2"
+type Escape
+expect screen(.editor) has-cursor .steady-underline
+
+# Insert on both lines and undo/redo the two edits as a single operation.
+type Ctrl+Home
+expect screen(.editor, text="Added alpha") has-cursor
+type Ctrl+Alt+Down
+type "*"
+expect-all
+    expect screen(.editor) "*Added alpha needle"
+    expect screen(.editor) "*bravo needle"
+end
+type Ctrl+Z
+expect-all
+    expect-not screen(.editor) "*Added"
+    expect-not screen(.editor) "*bravo"
+    expect screen(.editor) "Added alpha needle"
+    expect screen(.editor) "bravo needle"
+end
+type Ctrl+Y
+expect-all
+    expect screen(.editor) "*Added alpha needle"
+    expect screen(.editor) "*bravo needle"
+end
+
+# Copy only the selected substring, then paste into a different line.
+drag .editor, text="sample"
+expect screen(.status) "6 selected"
+type Ctrl+Insert
+click .editor, text="paste:"
+type End Ctrl+V
+expect screen(.editor) "paste:sample"
+type Ctrl+S
+expect file("first.txt") equals "*Added alpha needle\n*bravo needle\ncopy sample here\npaste:sample\n"
+
+# A single Explorer click previews the file and keeps the tree focused.
+click .sidebar, text="second.txt"
+expect-all
+    expect screen(.editor) "another file"
+    expect-not screen(.editor) has-cursor
+end
+click .editor, text="another file"
+expect screen(.editor, text="another file") has-cursor .steady-underline
+type End " edited" Ctrl+S
+expect file("second.txt") equals "another file edited\n"
+type Alt+Q
+expect app() stopped
