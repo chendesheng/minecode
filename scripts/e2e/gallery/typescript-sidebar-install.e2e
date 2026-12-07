@@ -4,6 +4,7 @@ file catalog.ts "export const catalog = { availableUnits: 42 };\n"
 file app.ts <<TS
 import { catalog } from "./catalog";
 export const available = catalog.availableUnits;
+const invalid: string = available;
 TS
 git-init
 settings {"extensions.autoUpdate": "off"}
@@ -38,6 +39,10 @@ type Enter
 expect screen(.status) "TypeScript"
 expect screen() "export const available = catalog.availableUnits;"
 expect process("deps/typescript/lib/tsserver.js") running --timeout 60
+
+# Wait for a semantic response for this document. Starting the server
+# process precedes provider registration and project initialization.
+expect screen(.status) "✖ 1" --timeout 60
 
 # The imported symbol's inferred property type must come from the server.
 click on-row="export const available", text="availableUnits;"

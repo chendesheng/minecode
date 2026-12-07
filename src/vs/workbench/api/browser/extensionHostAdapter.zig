@@ -3735,10 +3735,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var inventory = try gallery_scanner.scanAllExtensions(allocator, io, null, location);
             defer inventory.deinit(allocator);
             _ = inventory.find(id) orelse return error.MissingInstalledExtension;
-            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, inventory.all.len + other_extensions.len);
+            // Roslyn supplies the providers. The built-in C# manifest supplies
+            // the file association and grammar when the host processes extension points.
+            const csharp = std.ascii.eqlIgnoreCase(id, "muhammad-sammy.csharp");
+            const gallery_count = inventory.all.len;
+            const extension_paths = try allocator.alloc(Extensions.ExtensionPath, gallery_count + other_extensions.len + @intFromBool(csharp));
             defer allocator.free(extension_paths);
-            for (inventory.all, extension_paths[0..inventory.all.len]) |installed, *path| path.* = .{ .path = installed.location };
-            @memcpy(extension_paths[inventory.all.len..], other_extensions);
+            for (inventory.all, extension_paths[0..gallery_count]) |installed, *path| path.* = .{ .path = installed.location };
+            @memcpy(extension_paths[gallery_count..][0..other_extensions.len], other_extensions);
+            if (csharp) extension_paths[extension_paths.len - 1] = .{ .path = "zig-out/share/minecode/extensions/csharp", .is_builtin = true };
             for (extra_files) |extra| {
                 const extra_path = try std.fs.path.join(allocator, &.{ "workspace", extra.path });
                 defer allocator.free(extra_path);
@@ -3810,11 +3815,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             defer markers.on_marker_changed.unlisten(listener);
             const host = try Extensions.initWithProposalPolicy(allocator, io, workbench.extensionHostServices(), extension_paths, profile, "host/dist", policy);
             defer host.deinit();
+            // A fresh C# installation acquires Roslyn and its runtime before
+            // registering language features. Start the diagnostic and project
+            // checks after this first-run setup, as in an interactive window.
+            if (csharp) {
+                try std.testing.expectEqualStrings("csharp", model.getLanguageId());
+                const startup_deadline = time_compat.milliTimestamp(io) + 180_000;
+                const providers = &workbench.language_features.?.hover_provider;
+                while (!providers.has(model) and time_compat.milliTimestamp(io) < startup_deadline) {
+                    try dispatchTestWindow(workbench);
+                }
+                if (!providers.has(model)) return error.RoslynStartupTimedOut;
+            }
             if (expected_diagnostic != null) {
                 const deadline = time_compat.milliTimestamp(io) + 60_000;
                 while (!signal.found and time_compat.milliTimestamp(io) < deadline) {
-                    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-                    time_compat.sleepMillis(io, 10);
+                    try dispatchTestWindow(workbench);
                 }
                 if (!signal.found) {
                     std.log.warn("Gallery {s}: language = {s}, completion provider registered = {}", .{ id, model.getLanguageId(), workbench.language_features.?.completion_provider.has(model) });
@@ -4267,8 +4283,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inlay_position = try gallerySymbolPosition(library.model, 3, "Double");
             try expectGalleryHover(wb, inlay_position, "Double");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
-            const inlay = library.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
+            // Inlay hints are registered AfterFirstRender. Paint the newly
+            // opened editor and dispatch the deferred contribution callback.
+            try paintRepositoryEditor(wb);
             const inlay_deadline = time_compat.milliTimestamp(io) + 30_000;
+            while (library.getInstantiatedContribution(InlayController) == null and time_compat.milliTimestamp(io) < inlay_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const inlay = library.getInstantiatedContribution(InlayController) orelse return error.GoInlayContributionMissing;
             while (inlay.parts.len == 0 and time_compat.milliTimestamp(io) < inlay_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 10);
@@ -5213,8 +5236,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const HoverController = @import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
             const deadline = time_compat.milliTimestamp(io) + 90_000;
             while (!wb.language_features.?.hover_provider.has(model) and time_compat.milliTimestamp(io) < deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                time_compat.sleepMillis(io, 10);
+                try dispatchTestWindow(wb);
             }
             try std.testing.expect(wb.language_features.?.hover_provider.has(model));
             try editor.setCursorPosition(position);
@@ -5226,7 +5248,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // with no result; issue a fresh user-equivalent request in the test.
             var next_attempt = time_compat.milliTimestamp(io) + 5_000;
             while (time_compat.milliTimestamp(io) < deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try dispatchTestWindow(wb);
                 for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
                     if (std.mem.indexOf(u8, content, expected) != null) return;
                 };
@@ -5235,7 +5257,6 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     try wb.commands.execute("editor.action.showHover");
                     next_attempt = time_compat.milliTimestamp(io) + 5_000;
                 }
-                time_compat.sleepMillis(io, 10);
             }
             std.log.warn("Gallery hover for {s} at {d}:{d} was unavailable", .{ expected, position.lineNumber, position.column });
             return error.GalleryHoverMissing;
@@ -5258,6 +5279,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const editor = wb.activeTab().?.editor;
             const model = editor.model;
             const features = wb.language_features.?;
+            // Roslyn supplies range tokens and hints for the visible viewport.
+            wb.layoutAll();
+            try paintRepositoryEditor(wb);
             try expectGalleryHover(wb, try gallerySymbolPosition(model, 4, "Twice"), "Twice");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
             const inlay = editor.getInstantiatedContribution(InlayController) orelse return error.CSharpInlayContributionMissing;
@@ -5493,7 +5517,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: C# extension publishes a real Roslyn type diagnostic" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Probe.cs", "public class Probe\n{\npublic static int Answer() => \"bad\";\npublic static int Use() => MathTools.Twice(21);\npublic static int Completion() => MathTools.Twi;\npublic static string Metadata() => string.Concat(\"a\", \"b\");\npublic static List<int> MissingImport() => new();\n}\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true,\"dotnet.inlayHints.enableInlayHintsForParameters\":true,\"dotnet.inlayHints.enableInlayHintsForLiteralParameters\":true,\"editor.semanticHighlighting.enabled\":true,\"workbench.colorTheme\":\"Visual Studio 2019 Dark\"}", .{}, &.{
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Probe.cs", "public class Probe\n{\npublic static int Answer() => \"bad\";\npublic static int Use() => MathTools.Twice(21);\npublic static int Completion() => MathTools.Twi;\npublic static string Metadata() => string.Concat(\"a\", \"b\");\npublic static List<int> MissingImport() => new();\n}\n", "Cannot implicitly convert type 'string' to 'int'", "{\"dotnet.defaultSolution\":\"Probe.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true,\"dotnet.inlayHints.enableInlayHintsForParameters\":true,\"dotnet.inlayHints.enableInlayHintsForLiteralParameters\":true,\"editor.semanticHighlighting.enabled\":true,\"workbench.colorTheme\":\"Visual Studio 2019 Dark\"}", .{}, &.{
                 .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
                 .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
                 .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n" },
@@ -5692,7 +5716,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: C# extension generates source, switches contexts and restarts Roslyn" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Program.cs", "using System.Text.Json;\nusing GalleryGenerated;\nConsole.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));\nConsole.WriteLine(SharedMarker.Context);\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "App/Program.cs", "using System.Text.Json;\nusing GalleryGenerated;\nConsole.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));\nConsole.WriteLine(SharedMarker.Context);\n", null, "{\"dotnet.defaultSolution\":\"Probe.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
                 .{ .path = "App/Probe.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n" },
                 .{ .path = "App/GeneratedContext.cs", .contents = "using System.Text.Json.Serialization;\nnamespace GalleryGenerated;\n[JsonSerializable(typeof(int))]\ninternal partial class ProbeJsonContext : JsonSerializerContext { }\n" },
                 .{ .path = "Library/Library.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n" },
@@ -5722,7 +5746,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const project_deadline = time_compat.milliTimestamp(io) + 90_000;
             var project_ready = false;
             while (!project_ready and time_compat.milliTimestamp(io) < project_deadline) {
-                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                try dispatchTestWindow(wb);
                 const statuses = try host.services.language_status.getLanguageStatus(a, model);
                 defer a.free(statuses);
                 for (statuses) |status| {
@@ -5731,7 +5755,6 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         break;
                     }
                 }
-                time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(project_ready);
             try expectGalleryHover(wb, try gallerySymbolPosition(model, 6, "Assert"), "Assert");
@@ -5800,7 +5823,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
         test "Gallery workflow: C# extension runs real xUnit tests at the editor cursor" {
             if (!build_options.e2e) return error.SkipZigTest;
-            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "ProbeTests.cs", "using Xunit;\n\npublic class ProbeTests\n{\n    [Fact]\n    public void Passing() => Assert.Equal(2, 1 + 1);\n    [Fact]\n    public void Failing() => Assert.Equal(2, 1 + 2);\n}\n", null, "{\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
+            try verifyGalleryWorkflowWithPaths("muhammad-sammy.csharp", "ProbeTests.cs", "using Xunit;\n\npublic class ProbeTests\n{\n    [Fact]\n    public void Passing() => Assert.Equal(2, 1 + 1);\n    [Fact]\n    public void Failing() => Assert.Equal(2, 1 + 2);\n}\n", null, "{\"dotnet.defaultSolution\":\"ProbeTests.sln\",\"dotnet.server.useOmnisharp\":false,\"dotnet.server.suppressMiscellaneousFilesToasts\":true}", .{}, &.{
                 .{ .path = "Helper.cs", .contents = "public static class Helper { }\n" },
                 .{ .path = "ProbeTests.csproj", .contents = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n" },
                 .{ .path = "global.json", .contents = "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}" },
@@ -8890,8 +8913,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             wake_editor.setWordWrapOptions(.word_wrap_column, 50, .Same, false);
             try wake_editor.setCursorPosition(Position.init(18, 1));
             try paintRepositoryEditor(workbench);
-            const wake_inlay = wake_editor.getInstantiatedContribution(InlayController).?;
             const wake_deadline = time_compat.milliTimestamp(std.testing.io) + 15000;
+            while (wake_editor.getInstantiatedContribution(InlayController) == null and time_compat.milliTimestamp(io) < wake_deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 10);
+            }
+            const wake_inlay = wake_editor.getInstantiatedContribution(InlayController) orelse return error.RepositoryInlayContributionMissing;
             while ((!wake_model.hasCompleteSemanticTokens() or wake_inlay.active == null) and time_compat.milliTimestamp(std.testing.io) < wake_deadline) {
                 if (workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io))) try paintRepositoryEditor(workbench);
                 time_compat.sleepMillis(std.testing.io, 10);
