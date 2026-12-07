@@ -1,18 +1,18 @@
 git-init
-file tracked.txt "unchanged heading\noriginal line ~\n"
+file tracked.txt "unchanged heading\noriginal line ▌\n"
 git-add tracked.txt
 git-commit "track the baseline"
 
-# The fixture includes a literal tilde. Only editor column 7 is the Git gutter.
+# The fixture includes a literal gutter bar. Only editor column 7 is the Git gutter.
 launch tracked.txt --no-workspace
 expect screen(.editor) "original line"
-expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "~"
+expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 
 # Outside writes reload a clean buffer and the gutter compares it with Git.
 file tracked.txt "unchanged heading\nfirst external edit\n"
 expect-all
-    expect screen(.editor, on-row="first external edit", ltrb=[7,,7,]) "~"
-    expect-not screen(.editor, on-row="unchanged heading", ltrb=[7,,7,]) "~"
+    expect screen(.editor, on-row="first external edit", ltrb=[7,,7,]) "▌"
+    expect-not screen(.editor, on-row="unchanged heading", ltrb=[7,,7,]) "▌"
     expect-not screen(.editor) "original line"
     expect-not screen(.editor) "tracked.txt ●"
 end
@@ -21,7 +21,7 @@ type Home "local "
 expect screen(.editor) "local unchanged heading"
 file tracked.txt "unchanged heading\nsecond external edit on disk\n"
 expect-all
-    expect screen(.editor, on-row="local unchanged heading", ltrb=[7,,7,]) "~"
+    expect screen(.editor, on-row="local unchanged heading", ltrb=[7,,7,]) "▌"
     expect screen(.editor) "first external edit"
     expect-not screen(.editor) "second external edit on disk"
     expect screen(.editor) "tracked.txt ●"
@@ -40,18 +40,18 @@ end
 type Ctrl+P ">Revert File"
 click .picker, text="Revert File"
 expect-all
-    expect screen(.editor, on-row="second external edit on disk", ltrb=[7,,7,]) "~"
+    expect screen(.editor, on-row="second external edit on disk", ltrb=[7,,7,]) "▌"
     expect-not screen(.editor) "local unchanged heading"
     expect-not screen(.editor) "tracked.txt ●"
 end
-file tracked.txt "unchanged heading\noriginal line ~\n"
+file tracked.txt "unchanged heading\noriginal line ▌\n"
 expect-all
     expect screen(.editor) "original line"
-    expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "~"
+    expect-not screen(.editor, on-row="original line", ltrb=[7,,7,]) "▌"
 end
 
 type Ctrl+Home "saved " Ctrl+S
 expect-all
-    expect file("tracked.txt") equals "saved unchanged heading\noriginal line ~\n"
+    expect file("tracked.txt") equals "saved unchanged heading\noriginal line ▌\n"
     expect-not screen(.editor) "tracked.txt ●"
 end
