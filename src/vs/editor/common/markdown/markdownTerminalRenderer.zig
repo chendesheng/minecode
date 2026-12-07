@@ -41,6 +41,7 @@ const CursorColumns = @import("../core/cursorColumns.zig").CursorColumns;
 const IState = @import("../languages.zig").IState;
 const languages = @import("../languages.zig");
 const NullState = @import("../languages/nullTokenize.zig").NullState;
+const LineTokens = @import("../tokens/lineTokens.zig").LineTokens;
 const TokenPacked = @import("../tokens/lineTokens.zig").TokenPacked;
 const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
 const TokenizationRegistry = @import("../tokenizationRegistry.zig").TokenizationRegistry;
@@ -154,6 +155,7 @@ pub const Line = struct {
 pub const Content = struct {
     arena: std.heap.ArenaAllocator,
     lines: []Line,
+    fence_languages: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn deinit(self: *Content) void {
         self.arena.deinit();
@@ -174,6 +176,7 @@ const Definition = struct {
 const ParseState = struct {
     next_block_id: u32 = 1,
     slugs: slugify.SlugBuilder,
+    fence_languages: std.StringHashMapUnmanaged(void) = .empty,
 };
 
 pub const TextRenderer = struct {
@@ -183,6 +186,7 @@ pub const TextRenderer = struct {
 
 const Context = struct {
     io: std.Io,
+    request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
     mermaid: ?TextRenderer = null,
     math: ?TextRenderer = null,
     prefix: []const u8 = "",
@@ -219,6 +223,8 @@ const Context = struct {
 };
 
 pub const ParseOptions = struct {
+    /// Request the host grammar on first use of each fenced language.
+    request_tokenizer: ?*const fn (std.Io, []const u8) void = null,
     mermaid: ?TextRenderer = null,
     math: ?TextRenderer = null,
     /// Upstream falls back to the editor's language when a fence has no info
@@ -267,6 +273,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     var state = ParseState{ .slugs = slugify.SlugBuilder.init(allocator) };
     var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, &definitions, root, .{
+        .request_tokenizer = options.request_tokenizer,
         .mermaid = options.mermaid,
         .math = options.math,
         .code_fence_fallback_language = options.code_fence_fallback_language,
@@ -283,7 +290,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
             recolorDefaultText(line.continuation, color);
         }
     }
-    return .{ .arena = arena, .lines = owned_lines };
+    return .{ .arena = arena, .lines = owned_lines, .fence_languages = state.fence_languages };
 }
 
 fn recolorDefaultText(spans: []Span, color: ui.Color) void {
@@ -567,8 +574,13 @@ fn renderCode(
             }
         }
     }
-    // The workbench feature owns tokenizer registration; editor code only
-    // consumes the registry. Unregistered languages render as plain code.
+    if (ctx.request_tokenizer) |request| {
+        const entry = try ctx.state.?.fence_languages.getOrPut(allocator, language);
+        if (!entry.found_existing) {
+            entry.key_ptr.* = try allocator.dupe(u8, language);
+            request(ctx.io, language);
+        }
+    }
     const support_opt = TokenizationRegistry.instance.get(language);
 
     var state: ?IState = null;
@@ -586,12 +598,13 @@ fn renderCode(
         const expanded = try expandTabs(allocator, line);
         if (use_highlight) {
             const support = support_opt.?;
-            const result = support.tokenizeEncoded(ctx.io, allocator, expanded, false, state.?) catch {
+            const result = support.tokenizeEncoded(ctx.io, allocator, expanded, true, state.?) catch {
                 use_highlight = false;
                 try appendPlainCodeLine(allocator, out, block_ctx, expanded);
                 continue;
             };
             state = result.endState;
+            LineTokens.convertToEndOffset(result.tokens, expanded.len);
             try appendHighlightedCodeLine(allocator, out, block_ctx, expanded, result.tokens);
         } else {
             try appendPlainCodeLine(allocator, out, block_ctx, expanded);
@@ -736,7 +749,7 @@ fn resolveCodeFenceLanguage(raw: ?[]const u8, fallback: []const u8) []const u8 {
     inline for (aliases) |entry| {
         if (std.ascii.eqlIgnoreCase(entry[0], name)) return entry[1];
     }
-    return "plaintext";
+    return name;
 }
 
 fn renderQuote(
@@ -1592,13 +1605,14 @@ const FakeZigTokenizer = struct {
         var tokens: std.ArrayList(TokenPacked) = .empty;
         var keyword = TokenMetadata.default;
         keyword.foreground = 8;
+        try tokens.append(allocator, .{ .endOffset = 0, .metadata = keyword });
+        if (std.mem.indexOfScalar(u8, line, ' ')) |space| {
+            try tokens.append(allocator, .{ .endOffset = @intCast(space), .metadata = TokenMetadata.default });
+        }
         if (std.mem.indexOf(u8, line, "//")) |comment_start| {
-            try tokens.append(allocator, .{ .endOffset = @intCast(comment_start), .metadata = keyword });
             var comment = TokenMetadata.default;
             comment.foreground = 5;
-            try tokens.append(allocator, .{ .endOffset = @intCast(line.len), .metadata = comment });
-        } else {
-            try tokens.append(allocator, .{ .endOffset = @intCast(line.len), .metadata = keyword });
+            try tokens.append(allocator, .{ .endOffset = @intCast(comment_start), .metadata = comment });
         }
         return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
@@ -1632,25 +1646,20 @@ test "markdown: fenced code uses TextMate token colors" {
         TokenizationRegistry.instance.clearColorMap();
     }
     const testing = std.testing;
-    var content = try parse(testing.allocator, std.testing.io,
+    var content = try parseWithOptions(testing.allocator, std.testing.io,
         \\```zig
-        \\const answer = 42; // comment
+        \\const name = "café"; // comment
         \\```
-    );
+    , .{ .mode = .document });
     defer content.deinit();
 
-    var saw_keyword = false;
-    var saw_comment = false;
-    for (content.lines) |line| {
-        for (line.spans) |span| {
-            if (!span.is_code) continue;
-            const color = span.style.color orelse continue;
-            if (color.r == 197 and color.g == 134 and color.b == 192) saw_keyword = true;
-            if (color.r == 106 and color.g == 153 and color.b == 85) saw_comment = true;
-        }
-    }
-    try testing.expect(saw_keyword);
-    try testing.expect(saw_comment);
+    const spans = (findLine(&content, "const") orelse return error.TestExpectedEqual).spans;
+    try testing.expectEqual(@as(usize, 4), spans.len);
+    try testing.expectEqualStrings("const", spans[1].text);
+    try testing.expectEqual(ui.Color{ .r = 197, .g = 134, .b = 192 }, spans[1].style.color.?);
+    try testing.expectEqualStrings(" name = \"café\"; ", spans[2].text);
+    try testing.expectEqualStrings("// comment", spans[3].text);
+    try testing.expectEqual(ui.Color{ .r = 106, .g = 153, .b = 85 }, spans[3].style.color.?);
 }
 
 test "markdown: unknown fenced language stays plain" {

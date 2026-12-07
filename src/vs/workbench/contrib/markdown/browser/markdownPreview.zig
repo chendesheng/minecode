@@ -70,6 +70,9 @@ const scroll_sync = @import("scrollSync.zig");
 const topmost = @import("topmostLineMonitor.zig");
 const scrolling = @import("scrolling.zig");
 const preview_config = @import("markdownPreviewConfig.zig");
+const text_mate = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
+const TokenizationRegistry = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
+const TokenizationSupportChangedEvent = @import("../../../../editor/common/languages.zig").TokenizationSupportChangedEvent;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
@@ -132,6 +135,7 @@ pub const MarkdownPreview = struct {
     reveal_timer: DeadlineTimer = .{},
     view_handler: ViewEventHandler = .{},
     content_listener: usize,
+    tokenization_listener: usize,
     last_error: ?anyerror = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
 
@@ -144,6 +148,7 @@ pub const MarkdownPreview = struct {
             .source_document = editor.document,
             .editor_dispose_listener = undefined,
             .content_listener = undefined,
+            .tokenization_listener = undefined,
             .image_specs = std.array_list.Managed(preview_doc.ImageSpec).init(allocator),
             .window = window,
             .mermaid = .{ .allocator = allocator, .script_name = "render-mermaid.mjs" },
@@ -169,6 +174,8 @@ pub const MarkdownPreview = struct {
         });
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onSourceContentChanged);
         errdefer editor.model.removeDidChangeContentListener(self.content_listener);
+        self.tokenization_listener = try TokenizationRegistry.instance.onDidChange(self, onTokenizationChanged);
+        errdefer TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
         self.editor_dispose_listener = try editor.on_will_dispose.listen(self, onEditorDispose);
         editor.document.retain();
         editor.addViewEventHandler(&self.view_handler);
@@ -315,6 +322,7 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn deinit(self: *MarkdownPreview) void {
+        TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
         self.mermaid.deinit();
         self.math.deinit();
         self.render_completion.schedule(null);
@@ -407,8 +415,9 @@ pub const MarkdownPreview = struct {
 
     pub fn open(self: *MarkdownPreview, start_line: ?f64) !void {
         self.visible = true;
-        if (self.content == null or self.last_version != self.source_document.model.getVersionId()) {
-            try self.updatePreview(false);
+        if (self.content == null or self.force_next_update or self.last_version != self.source_document.model.getVersionId()) {
+            try self.updatePreview(self.force_next_update);
+            self.force_next_update = false;
         }
         self.first_update = false;
         if (start_line) |line| {
@@ -562,6 +571,7 @@ pub const MarkdownPreview = struct {
         self.mermaid.reset(self.source_document.model.getVersionId());
         self.math.reset(self.source_document.model.getVersionId());
         var content = try markdown.parseDocument(self.allocator, self.clockIo(), value.items, .{
+            .request_tokenizer = text_mate.requestTokenizer,
             .mermaid = .{ .context = &self.mermaid, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup },
             .math = if (self.options.math_enabled) .{ .context = &self.math, .lookup = @import("markdownRenderWorker.zig").Renderer.lookup } else null,
             .preview_breaks = self.options.preview_breaks,
@@ -925,6 +935,17 @@ pub const MarkdownPreview = struct {
         self.refresh(false);
     }
 
+    fn onTokenizationChanged(event: TokenizationSupportChangedEvent, self: *MarkdownPreview) anyerror!void {
+        const content = self.content orelse return;
+        if (content.fence_languages.count() == 0) return;
+        if (!event.changedColorMap) {
+            for (event.changedLanguages) |language| {
+                if (content.fence_languages.contains(language)) break;
+            } else return;
+        }
+        self.refresh(true);
+    }
+
     fn onScrollChanged(context: *anyopaque, event: *const viewEvents.ViewScrollChangedEvent) bool {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         if (!event.scrollTopChanged or !self.visible) return false;
@@ -1000,6 +1021,43 @@ fn repeat(allocator: Allocator, text: []const u8, count: usize) ![]u8 {
         @memcpy(result[index * text.len ..][0..text.len], text);
     }
     return result;
+}
+
+test "markdownPreview: opening Markdown first highlights fences when the grammar arrives" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var window = dispatch.Queue{ .io = io };
+    text_mate.setGrammarCatalog(&.{});
+    defer text_mate.setGrammarCatalog(&.{});
+    text_mate.attachAsyncLoader(io, &window);
+    defer text_mate.detachAsyncLoader();
+
+    const editor = try Editor.createFromText(allocator, io,
+        \\```zig
+        \\const save = try doc.createElement(.div);
+        \\```
+    , "readme.md", 60, 10);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, &window);
+    defer preview.deinit();
+    try preview.open(null);
+    try std.testing.expect(text_mate.hasPendingLoads());
+    try std.testing.expectEqual(@as(usize, 1), preview.content.?.lines[0].spans.len);
+
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < deadline) {
+        _ = window.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 2);
+    }
+    try std.testing.expect(!text_mate.hasPendingLoads());
+    try std.testing.expect(preview.refresh_timer.isScheduled());
+    _ = window.dispatch(preview.refresh_timer.pending.?.deadline_ms);
+    const spans = preview.content.?.lines[0].spans;
+    try std.testing.expect(spans.len > 2);
+    try std.testing.expectEqualStrings("const", spans[1].text);
 }
 
 test "markdownPreview: image sources load through the surface store" {

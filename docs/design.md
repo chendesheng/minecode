@@ -2430,7 +2430,9 @@ duplicate it.
   code blocks are tokenized with the same TextMate grammars as the editor; the
   fence info string resolves through common aliases (`js`, `ts`, `py`, `sh`,
   ...), a fence without a language falls back to the editor's language, and an
-  unknown language renders as plain code. Code-block backgrounds resolve
+  unknown language renders as plain code. The document preview requests each
+  fence's grammar on first use and refreshes when the grammar loads or the
+  token color map changes. Code-block backgrounds resolve
   `textCodeBlock.background` from the active theme; when the theme does not
   define it, code spans stay transparent and the hover/preview surface shows
   through. Glyph hover passes the hover foreground as the default prose color
