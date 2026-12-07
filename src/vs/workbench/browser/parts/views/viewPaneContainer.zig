@@ -658,7 +658,8 @@ pub const ViewPaneContainer = struct {
             for (header.nodes.items) |entry| {
                 if (entry.toggle or !std.mem.eql(u8, entry.id, id)) continue;
                 const box = surface.box_tree.find(entry.node) orelse continue;
-                return .{ .x = section.header_rect.x + box.rect.x, .y = section.header_rect.y, .w = box.rect.w, .h = section.header_rect.h };
+                const visible = section.header_rect.intersect(.{ .x = section.header_rect.x + box.rect.x, .y = section.header_rect.y, .w = box.rect.w, .h = section.header_rect.h });
+                if (visible.w > 0) return visible;
             }
         }
         return null;

@@ -283,6 +283,7 @@ pub const TitleAction = struct {
     enabled: bool = true,
     /// Render the label after the glyph (the Graph reference picker does).
     show_label: bool = false,
+    label_max_width: ?usize = null,
     /// Upstream secondary actions collapse into the toolbar overflow menu. The
     /// terminal paints them after the primary actions; there is no overflow.
     secondary: bool = false,

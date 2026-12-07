@@ -367,8 +367,7 @@ pub const TerminalTabbedView = struct {
         const width = ui.cell.snap(rect.w);
         const height = ui.cell.snap(rect.h);
         if (width == 0 or height == 0) return;
-        const config = Config.load(service.options.configuration);
-        const chrome_toolbar = self.toolbar(rect, l, title_end, title_right, config, service.count());
+        const chrome_toolbar = toolbar(rect, title_end, title_right, toolbarItems(service, l));
         const active_title = if (service.active()) |instance| instance.displayTitle() else null;
         const signature = self.chromeSignature(service, rect, l, chrome_toolbar, active_title, palette);
 
@@ -413,7 +412,7 @@ pub const TerminalTabbedView = struct {
                 });
             }
             if (chrome_toolbar) |t| {
-                try self.appendToolbarDom(doc, root, t, active_title, rect, title_end, title_right, palette);
+                try self.appendToolbarDom(doc, root, t, active_title, rect, palette);
             }
             if (service.active() != null) {
                 const group = service.group.groupRange(service.group.active);
@@ -458,56 +457,47 @@ pub const TerminalTabbedView = struct {
         self.dom_blit_count += 1;
     }
 
-    /// Builds the right-hand terminal action strip as DOM spans. Each span owns
-    /// its one-row cell box and records the exact cells to blit, so the cells
-    /// the toolbar does not paint keep the panel title underneath.
-    fn appendToolbarDom(
-        self: *TerminalTabbedView,
-        doc: *ui.Document,
-        root: *ui.Node,
-        t: Toolbar,
-        active_title: ?[]const u8,
-        rect: ui.Rect,
-        title_end: usize,
-        title_right: usize,
-        palette: ?*const ThemeColors,
-    ) !void {
-        const start = title_end + 1;
-        const end = @min(ui.cell.snap(rect.right()), title_right) -| 1;
-        if (end <= start) return;
-        const foreground = tabs.color(palette, "foreground", .{ 204, 204, 204 });
-        const background = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
-        const top = ui.cell.snap(rect.y);
-        const paint: domText.Paint = .{ .color = foreground, .background = background };
-        const origin_x = ui.cell.snap(rect.x);
+    /// The active terminal name is the flexible child of its picker. Each
+    /// action keeps its full cell box, including the dropdown and its padding.
+    fn appendToolbarDom(self: *TerminalTabbedView, doc: *ui.Document, root: *ui.Node, t: Toolbar, title: ?[]const u8, rect: ui.Rect, palette: ?*const ThemeColors) !void {
+        const row = try doc.createElement(.div);
+        row.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(t.left - ui.cell.snap(rect.x)) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(t.right - t.left) },
+            .height = .{ .cells = 1 },
+            .display = .flex,
+            .overflow = .hidden,
+            .color = tabs.color(palette, "foreground", .{ 204, 204, 204 }),
+            .background = tabs.color(palette, "panel.background", .{ 30, 30, 33 }),
+        });
+        _ = try root.appendChild(row);
+        if (t.items.picker_width > 0) {
+            const picker = try doc.createElement(.div);
+            picker.setStyle(.{ .display = .flex, .width = .{ .cells = @floatFromInt(t.newStart() - t.left) }, .flex_shrink = 0, .overflow = .hidden });
+            _ = try row.appendChild(picker);
+            try appendToolbarIcon(doc, picker, tabs.runningIcon(palette), 1);
+            const label = try doc.createElement(.span);
+            label.setStyle(.{ .flex_grow = 1, .padding = .{ .left = 1 }, .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
+            _ = try label.appendText(title orelse "");
+            _ = try picker.appendChild(label);
+            try appendToolbarIcon(doc, picker, tabs.dropdownIcon(palette), 2);
+        }
+        try appendToolbarIcon(doc, row, tabs.addIcon(palette), action_width);
+        try appendToolbarIcon(doc, row, tabs.dropdownIcon(palette), dropdown_width);
+        if (t.items.split) {
+            try appendToolbarIcon(doc, row, tabs.splitIcon(palette), action_width);
+            try appendToolbarIcon(doc, row, tabs.killIcon(palette), action_width);
+        }
+        self.pushBlit(.{ .x = @floatFromInt(t.left), .y = rect.y, .w = @floatFromInt(t.right - t.left), .h = 1 });
+    }
 
-        if (t.terminal_picker) |picker| {
-            if (active_title) |title| {
-                if (picker >= start) {
-                    _ = try domText.append(doc, root, picker -| origin_x, 0, 1, tabs.runningIcon(palette), paint);
-                    self.pushBlit(.{ .x = @floatFromInt(picker), .y = @floatFromInt(top), .w = 1, .h = 1 });
-                    const title_width = try domText.append(doc, root, (picker + 2) -| origin_x, 0, t.new_terminal -| (picker + 4), title, paint);
-                    if (title_width > 0) self.pushBlit(.{
-                        .x = @floatFromInt(picker + 2),
-                        .y = @floatFromInt(top),
-                        .w = @floatFromInt(title_width),
-                        .h = 1,
-                    });
-                    _ = try domText.append(doc, root, (t.new_terminal -| 2) -| origin_x, 0, 1, tabs.dropdownIcon(palette), paint);
-                    self.pushBlit(.{ .x = @floatFromInt(t.new_terminal -| 2), .y = @floatFromInt(top), .w = 1, .h = 1 });
-                }
-            }
-        }
-        _ = try domText.append(doc, root, t.new_terminal -| origin_x, 0, 1, tabs.addIcon(palette), paint);
-        self.pushBlit(.{ .x = @floatFromInt(t.new_terminal), .y = @floatFromInt(top), .w = 1, .h = 1 });
-        _ = try domText.append(doc, root, (t.new_terminal + 1) -| origin_x, 0, 1, tabs.dropdownIcon(palette), paint);
-        self.pushBlit(.{ .x = @floatFromInt(t.new_terminal + 1), .y = @floatFromInt(top), .w = 1, .h = 1 });
-        if (t.split) |split| {
-            _ = try domText.append(doc, root, split -| origin_x, 0, 1, tabs.splitIcon(palette), paint);
-            self.pushBlit(.{ .x = @floatFromInt(split), .y = @floatFromInt(top), .w = 1, .h = 1 });
-            _ = try domText.append(doc, root, (split + 2) -| origin_x, 0, 1, tabs.killIcon(palette), paint);
-            self.pushBlit(.{ .x = @floatFromInt(split + 2), .y = @floatFromInt(top), .w = 1, .h = 1 });
-        }
+    fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize) !void {
+        const button = try doc.createElement(.div);
+        button.setStyle(.{ .display = .flex, .align_items = .center, .justify_content = .center, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
+        _ = try button.appendText(text);
+        _ = try row.appendChild(button);
     }
 
     /// Retained-DOM signature: every input that changes a node, a node
@@ -543,11 +533,7 @@ pub const TerminalTabbedView = struct {
         hasher.update(std.mem.asBytes(&list_state));
         hasher.update(&[_]u8{@intFromBool(self.tab_list.focused)});
         if (chrome_toolbar) |t| {
-            const fields = [_]usize{
-                t.new_terminal,
-                t.split orelse std.math.maxInt(usize),
-                t.terminal_picker orelse std.math.maxInt(usize),
-            };
+            const fields = [_]usize{ t.left, t.right, t.items.picker_width, @intFromBool(t.items.split) };
             hasher.update(std.mem.asBytes(&fields));
         }
         if (active_title) |title| {
@@ -581,16 +567,14 @@ pub const TerminalTabbedView = struct {
     pub fn hitTest(self: *const TerminalTabbedView, service: *const TerminalService, rect: ui.Rect, title_end: usize, title_right: usize, x: usize, y: usize) Hit {
         const l = self.layoutForService(rect, service);
         if (y == ui.cell.snap(rect.y)) {
-            if (self.toolbar(rect, l, title_end, title_right, Config.load(service.options.configuration), service.count())) |t| {
-                if (x == t.new_terminal) return .new_terminal;
-                if (x == t.new_terminal + 1) return .profiles;
-                if (t.split) |split| {
-                    if (x == split) return .{ .split = service.group.active };
-                    if (x == split + 2) return .{ .kill = service.group.active };
-                }
-                if (t.terminal_picker) |start| {
-                    if (x >= start and x < t.new_terminal) return .terminal_picker;
-                }
+            if (toolbar(rect, title_end, title_right, toolbarItems(service, l))) |t| {
+                if (x < t.left or x >= t.right) return .none;
+                const start = t.newStart();
+                if (x < start) return .terminal_picker;
+                if (x < start + action_width) return .new_terminal;
+                if (x < start + action_width + dropdown_width) return .profiles;
+                if (x < start + 2 * action_width + dropdown_width) return .{ .split = service.group.active };
+                return .{ .kill = service.group.active };
             }
             return .none;
         }
@@ -618,26 +602,59 @@ pub const TerminalTabbedView = struct {
         return .none;
     }
 
-    fn toolbar(_: *const TerminalTabbedView, rect: ui.Rect, l: Layout, title_end: usize, title_right: usize, config: Config, count: usize) ?Toolbar {
-        // Reserve a gutter between panel titles and the terminal actions.
-        const end = @min(ui.cell.snap(rect.right()), title_right) -| 1;
-        const start = title_end + 1;
-        if (end -| start < 3 or ui.cell.snap(rect.h) == 0) return null;
+    fn toolbarItems(service: *const TerminalService, l: Layout) ToolbarItems {
+        const config = Config.load(service.options.configuration);
+        const count = service.count();
         const narrow = l.sash_x != null and ui.cell.snap(l.tabs.w) < tabs.midpoint_view_width;
-        const show_actions = end - start >= 7 and count > 0 and show(config.tabs_show_actions, count, narrow);
-        const new_terminal = end - if (show_actions) @as(usize, 7) else 3;
-        const show_active = count > 0 and (show(config.tabs_show_active_terminal, count, narrow) or !config.tabs_enabled);
-        const picker_width = @min(16, new_terminal - start);
+        const active = service.active();
         return .{
-            .new_terminal = new_terminal,
-            .split = if (show_actions) end - 3 else null,
-            .terminal_picker = if (show_active and picker_width >= 5) new_terminal - picker_width else null,
+            .split = count > 0 and show(config.tabs_show_actions, count, narrow),
+            .picker_width = if (active != null and (show(config.tabs_show_active_terminal, count, narrow) or !config.tabs_enabled))
+                @min(16, 4 + ui.text.width(active.?.displayTitle()))
+            else
+                0,
         };
+    }
+
+    /// Corresponds to AbstractPaneCompositePart.getToolbarWidth. Panel tabs
+    /// get the remaining columns after the active view's toolbar is measured.
+    pub fn toolbarWidth(self: *const TerminalTabbedView, rect: ui.Rect, service: *const TerminalService) usize {
+        const items = toolbarItems(service, self.layoutForService(rect, service));
+        return items.picker_width + items.buttonsWidth() + 2;
+    }
+
+    fn toolbar(rect: ui.Rect, title_end: usize, title_right: usize, items: ToolbarItems) ?Toolbar {
+        const right = @min(ui.cell.snap(rect.right()), title_right) -| 1;
+        const left = @max(title_end + 1, right -| (items.picker_width + items.buttonsWidth()));
+        if (right <= left or ui.cell.snap(rect.h) == 0) return null;
+        return .{ .left = left, .right = right, .items = items };
     }
 };
 
 pub const Layout = struct { terminal: ui.Rect, tabs: ui.Rect = .{}, sash_x: ?usize = null };
-const Toolbar = struct { new_terminal: usize, split: ?usize, terminal_picker: ?usize };
+const action_width = 3;
+const dropdown_width = 2;
+
+const ToolbarItems = struct {
+    picker_width: usize,
+    split: bool,
+
+    fn buttonsWidth(self: ToolbarItems) usize {
+        return action_width + dropdown_width + @as(usize, @intFromBool(self.split)) * 2 * action_width;
+    }
+};
+
+const Toolbar = struct {
+    left: usize,
+    right: usize,
+    items: ToolbarItems,
+
+    fn newStart(self: Toolbar) usize {
+        const picker = if (self.items.picker_width > 0) @max(4, (self.right - self.left) -| self.items.buttonsWidth()) else 0;
+        return self.left + picker;
+    }
+};
+
 pub const Hit = union(enum) {
     none,
     tab: usize,

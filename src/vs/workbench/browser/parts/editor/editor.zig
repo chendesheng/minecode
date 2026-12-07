@@ -112,4 +112,4 @@ pub fn TabStrip(comptime Tab: type) type {
     };
 }
 
-pub const TitleActionHit = struct { start: usize, end: usize };
+pub const TitleActionHit = struct { start: usize, end: usize, dropdown_start: ?usize = null };

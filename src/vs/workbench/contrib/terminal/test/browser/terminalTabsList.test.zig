@@ -153,21 +153,58 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try std.testing.expect(std.mem.indexOf(u8, title_row, "+") != null);
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.split_icon) != null);
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.kill_icon) != null);
-    var new_terminal: ?usize = null;
-    var split_x: ?usize = null;
-    for (ui.cell.snap(rect.x)..ui.cell.snap(rect.right())) |x| {
-        switch (view.hitTest(service, rect, title_end, title_right, x, ui.cell.snap(rect.y))) {
-            .new_terminal => new_terminal = x,
-            .split => split_x = x,
-            else => {},
+    const end = title_right - 1;
+    for ([_]usize{ end - 10, end - 7, end - 5, end - 2 }, [_]u32{ '+', try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), try std.unicode.utf8Decode(tabs_mod.split_icon), try std.unicode.utf8Decode(tabs_mod.kill_icon) }, 0..) |x, glyph, index| {
+        try std.testing.expectEqual(glyph, grid.cluster[grid.index(x, ui.cell.snap(rect.y))]);
+        const hit = view.hitTest(service, rect, title_end, title_right, x, ui.cell.snap(rect.y));
+        try std.testing.expect(switch (index) {
+            0 => hit == .new_terminal,
+            1 => hit == .profiles,
+            2 => hit == .split,
+            else => hit == .kill,
+        });
+    }
+}
+
+test "narrow toolbar reserves terminal actions before panel tab text" {
+    const panel = @import("../../../../browser/parts/panel/panelPart.zig");
+    const allocator = std.testing.allocator;
+    const service = try TerminalService.init(allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    defer service.deinit();
+    _ = try service.create();
+    var part = panel.PanelPart.init(allocator);
+    defer part.deinit();
+    try part.pane.addPaneComposite(.{ .id = "output", .name = "Output", .order = 1 });
+    try part.pane.addPaneComposite(.{ .id = "terminal", .name = "Terminal", .order = 2 });
+    _ = try part.openPaneComposite("terminal");
+    var view: TerminalTabbedView = .{};
+    defer view.deinit(allocator);
+    var grid = try ui.CellGrid.init(allocator, 70, 8);
+    defer grid.deinit();
+
+    for ([_]usize{ 64, 35, 27, 64 }) |width| {
+        const rect: ui.Rect = .{ .x = 2, .w = @floatFromInt(width), .h = 8 };
+        try panel.renderTitle(&part, &grid, rect, true, null, &.{}, view.toolbarWidth(rect, service));
+        const left = panel.titleContentEnd(&part, rect);
+        const right = panel.titleActionsStart(&part, rect);
+        try view.render(&grid, service, rect, left, right, null);
+        const expected = [_]struct { glyph: u32, hit: std.meta.Tag(@import("../../browser/terminalTabbedView.zig").Hit), width: usize }{
+            .{ .glyph = '+', .hit = .new_terminal, .width = 3 },
+            .{ .glyph = try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), .hit = .profiles, .width = 2 },
+            .{ .glyph = try std.unicode.utf8Decode(tabs_mod.split_icon), .hit = .split, .width = 3 },
+            .{ .glyph = try std.unicode.utf8Decode(tabs_mod.kill_icon), .hit = .kill, .width = 3 },
+        };
+        for (expected) |action| {
+            var cells: usize = 0;
+            var painted = false;
+            for (left..right) |col| {
+                if (std.meta.activeTag(view.hitTest(service, rect, left, right, col, 0)) != action.hit) continue;
+                try std.testing.expect(panel.hitTest(&part, rect, col, 0) == null);
+                painted = painted or grid.cluster[col] == action.glyph;
+                cells += 1;
+            }
+            try std.testing.expect(painted);
+            try std.testing.expectEqual(action.width, cells);
         }
     }
-    try std.testing.expect(new_terminal != null);
-    try std.testing.expect(split_x != null);
-    try std.testing.expectEqual(@as(u32, '+'), grid.cluster[grid.index(new_terminal.?, ui.cell.snap(rect.y))]);
-    try std.testing.expectEqual(@as(u32, try std.unicode.utf8Decode(tabs_mod.split_icon)), grid.cluster[grid.index(split_x.?, ui.cell.snap(rect.y))]);
-    // The toolbar starts to the right of the tab strip layout boundary.
-    const end = @min(ui.cell.snap(rect.right()), title_right) -| 1;
-    try std.testing.expectEqual(end - 3, split_x.?);
-    try std.testing.expectEqual(end - 7, new_terminal.?);
 }

@@ -30,6 +30,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const view_pane = @import("../views/viewPane.zig");
 const pane = @import("../paneCompositePart.zig");
 const activity_bar_mod = @import("../activitybar/activitybarPart.zig");
 const layout_service = @import("../../../services/layout/browser/layoutService.zig");
@@ -566,7 +567,9 @@ pub fn renderTitle(
     const height = ui.cell.snap(rect.h);
     if (!part.visible or width == 0 or height == 0 or !part.pane.has_title) return;
 
+    const new_surface = part.title_surface == null;
     const surface = try prepareSurface(part, &part.title_surface, width);
+    if (new_surface) _ = try surface.document().registerSheet(view_pane.css.sheet);
 
     var hasher = std.hash.Wyhash.init(0);
     hashRect(&hasher, x, y, width, height);
@@ -576,6 +579,9 @@ pub fn renderTitle(
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
             hashText(&hasher, action.id);
+            if (action.show_label) hashText(&hasher, action.label);
+            hasher.update(&.{@intFromBool(action.show_label)});
+            hasher.update(std.mem.asBytes(&@as(usize, action.label_max_width orelse 0)));
             if (action.icon) |icon| {
                 hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
                 hasher.update(&[_]u8{0});
@@ -614,45 +620,21 @@ pub fn renderTitle(
         .padding = .{ .left = 1 },
         .min_width = .{ .cells = 0 },
         .overflow = .hidden,
+        .white_space = .nowrap,
+        .text_overflow = .ellipsis,
+        .flex_grow = 1,
+        .flex_basis = .{ .cells = 0 },
         .bold = source_control,
     });
     var title_buf: [96]u8 = undefined;
     _ = try label.appendText(if (source_control) part.pane.title_label.title else upperAscii(&title_buf, part.pane.title_label.title));
     _ = try root.appendChild(label);
 
-    const spacer = try doc.createElement(.span);
-    spacer.setStyle(.{ .flex_grow = 1 });
-    _ = try root.appendChild(spacer);
-
-    // Leave the last cell as title background so a hovered action cannot
-    // paint into the inside stroke of the sidebar frame or the sash.
-    const action_count = part.pane.primary_actions.items.len + part.pane.secondary_actions.items.len;
-    const action_padding: f64 = if (action_count * 3 + 8 <= width) 1 else 0;
-    var remaining = width -| 1;
     for ([_][]const pane.TitleAction{ part.pane.primary_actions.items, part.pane.secondary_actions.items }) |actions| {
         for (actions) |action| {
-            if (remaining == 0) break;
-            remaining -= 1;
             const hovered = part.hovered_action_id != null and
                 std.mem.eql(u8, part.hovered_action_id.?, action.id);
-            const button = try doc.createElement(.div);
-            button.setStyle(.{
-                .display = .flex,
-                .align_items = .center,
-                .height = .{ .percent = 100 },
-                .flex_shrink = 0,
-                .padding = .{ .left = action_padding, .right = action_padding },
-                .background = if (hovered) colors.hover_background else null,
-                .color = if (action.enabled) colors.title_foreground else null,
-                .dim = !action.enabled,
-            });
-            if (action.icon) |icon| {
-                _ = try button.appendText(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
-            } else {
-                var glyph_buf: [4]u8 = undefined;
-                const glyph_len = std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0;
-                _ = try button.appendText(glyph_buf[0..glyph_len]);
-            }
+            const button = try view_pane.titleActionButton(doc, action, palette, if (hovered) colors.hover_background else null);
             _ = try root.appendChild(button);
             try part.title_nodes.append(.{ .id = action.id, .node = button });
         }
@@ -979,6 +961,12 @@ test "sidebarPart: title label, actions and hit testing" {
     try std.testing.expect(hitTest(&part, rect, 2, 0) == null);
     try std.testing.expect(hitTest(&part, rect, 2, 1) == null);
     try std.testing.expectEqual(@as(usize, 1), title.h);
+
+    const narrow: ui.Rect = .{ .w = 12, .h = 3 };
+    try renderTitle(&part, &grid, layout(&part, narrow).title, null);
+    try std.testing.expectEqual(@as(u32, '…'), grid.cluster[4]);
+    for (5..8) |col| try std.testing.expectEqualStrings("search.action.clearSearchResults", hitTest(&part, narrow, col, 0).?.action);
+    for (8..11) |col| try std.testing.expectEqualStrings("workbench.action.search.toggleQueryDetails", hitTest(&part, narrow, col, 0).?.action);
 }
 
 test "sidebarPart: composite bar header and footer layout" {

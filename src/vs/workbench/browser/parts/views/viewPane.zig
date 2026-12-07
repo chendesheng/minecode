@@ -11,7 +11,7 @@ const theme_colors_mod = @import("../../themeColors.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 
-const css = @import("./media/paneviewlet_css.zig");
+pub const css = @import("./media/paneviewlet_css.zig");
 
 const platform_actions = @import("../../../../platform/actions/common/actions.zig");
 const views_service = @import("../../../services/views/common/viewsService.zig");
@@ -135,6 +135,7 @@ pub const Header = struct {
         for (self.actions) |action| {
             hashText(&hasher, action.id);
             hashText(&hasher, action.label);
+            hasher.update(std.mem.asBytes(&@as(usize, action.label_max_width orelse 0)));
             if (action.icon) |icon| {
                 hasher.update(if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback);
                 hasher.update(&[_]u8{0});
@@ -183,10 +184,6 @@ pub const Header = struct {
             _ = try root.appendChild(label);
             try self.nodes.append(.{ .id = "", .node = label, .toggle = true });
 
-            const spacer = try doc.createElement(.span);
-            spacer.setStyle(.{ .flex_grow = 1 });
-            _ = try root.appendChild(spacer);
-
             if (self.outdated) {
                 const badge = try doc.createElement(.span);
                 badge.setStyle(.{
@@ -199,37 +196,13 @@ pub const Header = struct {
                 _ = try root.appendChild(badge);
             }
 
-            var required = self.actions.len + doc.measureText(self.title) + 5;
-            for (self.actions) |action| {
-                if (action.show_label) required += 1 + doc.measureText(action.label);
-            }
-            const show_labels = required <= width;
-            const action_padding: f64 = if (required + self.actions.len * 2 <= width) 1 else 0;
             const toolbar = try doc.createElement(.div);
             try toolbar.addClass(css.Class.actions);
             _ = try root.appendChild(toolbar);
             for (self.actions, 0..) |action, action_index| {
                 const action_focused = self.focused_action == action_index;
-                const button = try doc.createElement(.div);
-                try button.addClass(css.Class.action_item);
-                button.setStyle(.{
-                    .padding = .{ .left = action_padding, .right = action_padding },
-                    .background = if (action_focused and !self.native_outline) colors.focus_background else null,
-                    .dim = !action.enabled,
-                });
-                // The browser gets this from `:hover` on the toolbar action;
-                // the ui surface tracks the pointer and paints the declaration.
+                const button = try titleActionButton(doc, action, palette, if (action_focused and !self.native_outline) colors.focus_background else null);
                 button.setHoverStyle(.{ .background = colors.hover_background });
-                var glyph_buf: [4]u8 = undefined;
-                const glyph: []const u8 = if (action.icon) |icon|
-                    (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
-                else
-                    glyph_buf[0..(std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0)];
-                const text = if (show_labels and action.show_label and action.label.len > 0)
-                    try std.fmt.allocPrint(doc.arena.allocator(), "{s} {s}", .{ glyph, action.label })
-                else
-                    glyph;
-                _ = try button.appendText(text);
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(.{ .id = action.id, .node = button });
             }
@@ -284,6 +257,36 @@ pub const Header = struct {
         return .toggle;
     }
 };
+
+/// A view's title actions also appear in the sidebar title when the pane is merged.
+pub fn titleActionButton(doc: *ui.Document, action: views.TitleAction, palette: ?*const theme_colors_mod.ThemeColors, background: ?ui.Color) !*ui.Node {
+    const button = try doc.createElement(.div);
+    try button.addClass(css.Class.action_item);
+    const named = action.show_label and action.label.len > 0;
+    var glyph_buf: [4]u8 = undefined;
+    const glyph = if (action.icon) |icon|
+        (if (palette) |colors| colors.icon(icon) else icon.fallback)
+    else
+        glyph_buf[0..(std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0)];
+    button.setStyle(.{
+        .background = background,
+        .dim = !action.enabled,
+        .flex_shrink = if (named) 1 else 0,
+        .min_width = .{ .cells = @floatFromInt(doc.measureText(glyph) + @intFromBool(named)) },
+    });
+    const icon_node = try doc.createElement(.span);
+    try icon_node.addClass(css.Class.action_icon);
+    _ = try icon_node.appendText(glyph);
+    _ = try button.appendChild(icon_node);
+    if (named) {
+        const name = try doc.createElement(.span);
+        try name.addClass(css.Class.action_name);
+        if (action.label_max_width) |max| name.setStyle(.{ .max_width = .{ .cells = @floatFromInt(max) } });
+        _ = try name.appendText(action.label);
+        _ = try button.appendChild(name);
+    }
+    return button;
+}
 
 const Colors = struct {
     background: ui.Color,
@@ -362,4 +365,30 @@ test "view pane header paints title/actions and hit-tests them" {
     try std.testing.expectEqual(title_fg, grid.fg[title_col]);
     try std.testing.expectEqual(title_bg, grid.bg[title_col]);
     try std.testing.expect(grid.border[title_col] != 0);
+}
+
+test "narrow toolbar keeps action padding and ellipsizes the pane title" {
+    const a = std.testing.allocator;
+    var grid = try ui.CellGrid.init(a, 48, 1);
+    defer grid.deinit();
+    var header = Header.init(a, "Source Control Graph");
+    defer header.deinit();
+    header.setActions(&.{
+        .{ .id = "filter", .label = "Auto", .glyph = 'B', .show_label = true },
+        .{ .id = "pull", .label = "Pull", .glyph = 'v' },
+        .{ .id = "push", .label = "Push", .glyph = '^' },
+    });
+    for ([_]usize{ 48, 25, 19, 48 }) |width| {
+        const rect: ui.Rect = .{ .w = @floatFromInt(width), .h = 1 };
+        try header.render(&grid, rect, null, false);
+        const text = try grid.rowText(a, 0);
+        defer a.free(text);
+        if (width == 25) try std.testing.expect(std.mem.indexOf(u8, text, "…") != null);
+        if (width >= 25) try std.testing.expect(std.mem.indexOf(u8, text, "B Auto") != null);
+        for ([_][]const u8{ "pull", "push" }, 0..) |id, index| {
+            const start = width - 7 + index * 3;
+            try std.testing.expectEqual(@as(u32, if (index == 0) 'v' else '^'), grid.cluster[start + 1]);
+            for (start..start + 3) |col| try std.testing.expectEqualStrings(id, header.hitTest(rect, col, 0).?.action);
+        }
+    }
 }

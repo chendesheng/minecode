@@ -3463,6 +3463,14 @@ a palette item.
   parameter-hint overload controls, the SCM commit/sync button and the
   line-number margin's fold/quick-diff markers. File/folder theme icons remain
   the existing Nerd Font file-icon presentation (outside the inventory).
+- Pane and sidebar titles use a one-row flex layout. Action icons keep their
+  cell width and padding as the title ellipsizes. The SCM Graph picker can
+  also truncate its reference name independently of its icon. The panel
+  measures the active toolbar before allocating space to composite titles.
+  Search option buttons retain their spacing as the input narrows. In editor
+  tabs, the file icon, close button and title actions reserve space before
+  the label. Terminal editors give New Terminal and its profile dropdown
+  separate mouse targets.
 - Remaining inventory rows still use their previous terminal glyphs and are
   the next migration steps: the editor find widget (its theme is not wired in
   the TUI yet), diff-editor gutter features, test-results rows, generic-tree

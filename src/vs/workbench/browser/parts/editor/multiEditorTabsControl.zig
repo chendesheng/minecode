@@ -70,6 +70,7 @@ pub const TabInfo = struct {
 pub const TitleAction = struct {
     /// The two-cell markdown preview icon `◫⌕` (U+25EB U+2315).
     glyphs: []const u8 = "◫⌕",
+    dropdown: ?[]const u8 = null,
     active: bool = false,
     hovered: bool = false,
 };
@@ -174,7 +175,7 @@ fn iconFor(tab: TabInfo) ?file_icon.Icon {
 
 /// One glyph cell plus the gap after it.
 fn iconSpace(tab: TabInfo) usize {
-    if (tab.icon_text != null) return 2;
+    if (tab.icon_text) |text| return textWidth(text) + 1;
     return if (iconFor(tab) != null) 2 else 0;
 }
 
@@ -545,16 +546,19 @@ pub const TabDom = struct {
             primary_count += 1;
         };
         const has_secondary = if (toolbar) |control| control.hasSecondaryActions() else false;
-        // Keep the active label intact whenever the title row has room, then
-        // move excess primary actions into the overflow rather than clipping it.
-        const active_width = if (active < tabs.len) tabWidth(tabs[active], cols, if (options.tab_sizing == .fixed) .fixed else .shrink, 1) else 5;
-        const reserved_tab_width = @max(@min(active_width, cols -| 3), 5);
+        // The tab label can truncate. Its file icon, close button and the
+        // editor actions retain their boxes on either side of that text.
+        const reserved_tab_width = if (active < tabs.len)
+            @max(5, iconSpace(tabs[active]) + closeWidth(tabs[active]) + 2)
+        else
+            5;
         const max_slots = (cols -| reserved_tab_width) / 3;
         const use_toolbar = (primary_count > 0 or has_secondary) and max_slots > 0;
         const show_overflow = use_toolbar and (has_secondary or primary_count > max_slots);
         const visible_primary = if (use_toolbar) @min(primary_count, max_slots -| @intFromBool(show_overflow)) else 0;
-        const legacy_action = !use_toolbar and options.title_action != null and cols >= 16;
-        const action_width = if (use_toolbar) 3 * (visible_primary + @intFromBool(show_overflow)) else if (legacy_action) @as(usize, 3) else 0;
+        const legacy_width: usize = if (options.title_action) |action| (if (action.dropdown != null) @as(usize, 5) else 3) else 0;
+        const legacy_action = !use_toolbar and legacy_width != 0 and cols >= legacy_width + reserved_tab_width;
+        const action_width = if (use_toolbar) 3 * (visible_primary + @intFromBool(show_overflow)) else if (legacy_action) legacy_width else 0;
         const layout_cols = cols -| action_width;
         const widths = try self.doc.allocator.alloc(usize, tabs.len);
         defer self.doc.allocator.free(widths);
@@ -618,7 +622,7 @@ pub const TabDom = struct {
             var cursor = col + 1 + (if (options.close_button_left) closeWidth(tab) else 0);
 
             // Explorer file icon or resolved theme icon, then a gap.
-            if (cursor + 2 <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
+            if (cursor + iconSpace(tab) <= col + tab_width -| (if (options.close_button_left) 0 else closeWidth(tab))) {
                 if (tab.icon_text) |text| {
                     const cells = textWidth(text);
                     _ = try self.label(cursor, text, cells, .{
@@ -731,6 +735,12 @@ pub const TabDom = struct {
                 title_action_hover_style
             else
                 title_action_style;
+            if (action.dropdown) |chevron| {
+                try self.fill(layout_cols, legacy_width, paint);
+                _ = try self.label(layout_cols + 1, action.glyphs, 1, paint);
+                _ = try self.label(cols - 1, chevron, 1, paint);
+                return .{ .start = self.x + layout_cols, .end = self.x + cols, .dropdown_start = self.x + cols - 2 };
+            }
             try self.fill(start - 1, 3, paint);
             var offset: usize = 0;
             var cell = start;
@@ -953,7 +963,8 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
             const add = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
             const chevron = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
             break :blk .{
-                .glyphs = try std.fmt.allocPrint(scratch, "{s}{s}", .{ add, chevron }),
+                .glyphs = add,
+                .dropdown = chevron,
                 .hovered = options.title_hovered,
             };
         }

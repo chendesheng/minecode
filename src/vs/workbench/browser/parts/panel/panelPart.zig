@@ -385,6 +385,7 @@ pub fn renderTitle(
     focused: bool,
     palette: ?*const theme_colors_mod.ThemeColors,
     badges: []const Badge,
+    active_toolbar_width: usize,
 ) !void {
     const x = ui.cell.snap(rect.x);
     const y = ui.cell.snap(rect.y);
@@ -402,6 +403,7 @@ pub fn renderTitle(
     hasher.update(std.mem.asBytes(&x));
     hasher.update(std.mem.asBytes(&y));
     hasher.update(std.mem.asBytes(&width));
+    hasher.update(std.mem.asBytes(&active_toolbar_width));
     const height = ui.cell.snap(rect.h);
     hasher.update(std.mem.asBytes(&height));
     const palette_ptr: usize = if (palette) |p| @intFromPtr(p) else 0;
@@ -466,6 +468,7 @@ pub fn renderTitle(
     else
         ui.Color{ .r = 48, .g = 48, .b = 52 };
 
+    const groups = part.titleActionGroups();
     const root = try doc.createElement(.div);
     root.setStyle(.{
         .display = .flex,
@@ -478,7 +481,11 @@ pub fn renderTitle(
     });
 
     const composite_row = try doc.createElement(.div);
-    const composites_width = titleActionsStart(part, rect) -| x;
+    const available = titleActionsStart(part, rect) -| x;
+    // AbstractPaneCompositePart.layoutCompositeBar keeps at least 50px for
+    // the composite bar after measuring both toolbars.
+    const minimum = @import("../../../services/layout/browser/layoutService.zig").widthInCells(50);
+    const composites_width = @min(available, @max(minimum, available -| active_toolbar_width));
     composite_row.setStyle(.{ .display = .flex, .flex_direction = .row, .width = .{ .cells = @floatFromInt(composites_width) }, .height = .{ .cells = 1 }, .flex_shrink = 0, .overflow = .hidden });
     _ = try root.appendChild(composite_row);
 
@@ -489,15 +496,19 @@ pub fn renderTitle(
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, item.id);
 
+        const glyph = if (descriptor.icon) |icon|
+            (if (palette) |colors| colors.icon(icon) else icon.fallback)
+        else
+            "?";
         const tab = try doc.createElement(.div);
         tab.setStyle(.{
             .display = .flex,
             .flex_direction = .row,
             .align_items = .center,
             .height = .{ .percent = 100 },
-            .flex_shrink = 0,
             .overflow = .hidden,
             .padding = .{ .left = 1, .right = 1 },
+            .min_width = .{ .cells = @floatFromInt(doc.measureText(glyph) + 1) },
             .background = if (active)
                 active_background
             else if (hovered)
@@ -510,17 +521,14 @@ pub fn renderTitle(
         });
 
         var name_buf: [96]u8 = undefined;
-        var label_buf: [160]u8 = undefined;
-        const glyph = if (descriptor.icon) |icon|
-            (if (palette) |colors| colors.icon(icon) else icon.fallback)
-        else
-            "?";
-        const label = std.fmt.bufPrint(
-            &label_buf,
-            "{s} {s}",
-            .{ glyph, upperAscii(&name_buf, descriptor.name) },
-        ) catch descriptor.name;
-        _ = try tab.appendText(label);
+        const icon = try doc.createElement(.span);
+        icon.setStyle(.{ .flex_shrink = 0, .padding = .{ .right = 1 } });
+        _ = try icon.appendText(glyph);
+        _ = try tab.appendChild(icon);
+        const label = try doc.createElement(.span);
+        label.setStyle(.{ .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
+        _ = try label.appendText(upperAscii(&name_buf, descriptor.name));
+        _ = try tab.appendChild(label);
 
         if (badge.len > 0) {
             const badge_node = try doc.createElement(.span);
@@ -536,14 +544,18 @@ pub fn renderTitle(
         try part.title_nodes.append(.{ .id = item.id, .node = tab });
     }
 
-    for (part.titleActionGroups()) |group| for (group) |action| {
+    const spacer = try doc.createElement(.div);
+    spacer.setStyle(.{ .width = .{ .cells = @floatFromInt(available - composites_width) }, .flex_shrink = 0 });
+    _ = try root.appendChild(spacer);
+
+    for (groups) |group| for (group) |action| {
         const button = try doc.createElement(.div);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
         button.setStyle(.{
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
-            .width = .{ .cells = 1 },
+            .width = .{ .cells = title_action_width },
             .height = .{ .cells = 1 },
             .flex_shrink = 0,
             .overflow = .hidden,
@@ -588,15 +600,18 @@ pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     const surface = &(part.title_surface orelse return x);
     const last = part.title_nodes.getLastOrNull() orelse return x;
     const box = surface.box_tree.find(last.node) orelse return x;
-    return @min(titleActionsStart(part, rect), x + ui.cell.snap(box.rect.right()));
+    const row = box.parent orelse return x;
+    return x + ui.cell.snap(@min(row.rect.right(), box.rect.right()));
 }
+
+const title_action_width = 3;
 
 /// Panel navigation actions occupy the right-hand end of the one-cell title.
 /// The active composite toolbar uses the remaining cells before this boundary.
 pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
     const groups = part.titleActionGroups();
     const count = groups[0].len + groups[1].len;
-    const reserve = if (count == 0) 0 else count + 1;
+    const reserve = if (count == 0) 0 else count * title_action_width + 1;
     return ui.cell.snap(rect.x) + (ui.cell.snap(rect.w) -| reserve);
 }
 
@@ -619,7 +634,7 @@ pub fn hitTest(part: *const PanelPart, rect: ui.Rect, x: usize, y: usize) ?[]con
     const rect_x = ui.cell.snap(rect.x);
     const rect_y = ui.cell.snap(rect.y);
     const width = ui.cell.snap(rect.w);
-    if (width == 0 or y != rect_y or x < rect_x or x >= titleActionsStart(part, rect)) return null;
+    if (width == 0 or y != rect_y or x < rect_x or x >= titleContentEnd(part, rect)) return null;
 
     const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
     for (part.title_nodes.items) |tab| {
@@ -667,7 +682,7 @@ test "panelPart: title order, badges and hit testing" {
     const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
     try renderTitle(&part, &grid, rect, true, null, &.{
         .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
-    });
+    }, 0);
 
     const row = try grid.rowText(allocator, 0);
     defer allocator.free(row);

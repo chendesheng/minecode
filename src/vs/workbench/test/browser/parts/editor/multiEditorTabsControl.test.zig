@@ -226,6 +226,24 @@ test "tabBar: title action reserves the right corner and reports its hit" {
     for (hits.items) |hit| try std.testing.expect(hit.end <= 27);
 }
 
+test "tabBar: narrow toolbar keeps both terminal dropdown buttons beside the active tab" {
+    const allocator = std.testing.allocator;
+    var hits = std.array_list.Managed(Hit).init(allocator);
+    defer hits.deinit();
+    const tabs = [_]TabInfo{.{ .label = "long terminal title", .icon_text = "❯" }};
+    for ([_]usize{ 12, 15, 32 }) |cols| {
+        var strip = try Strip.init(allocator, cols, false);
+        defer strip.deinit();
+        const action = (try strip.draw(&tabs, 0, &hits, .{ .title_action = .{ .glyphs = "+", .dropdown = "⌄" } })).?;
+        try std.testing.expectEqual(cols - 5, action.start);
+        try std.testing.expectEqual(cols - 2, action.dropdown_start.?);
+        try std.testing.expectEqual(cols, action.end);
+        try std.testing.expectEqual(@as(u32, '+'), strip.surface.grid().cluster[action.start + 1]);
+        try std.testing.expectEqual(@as(u32, '⌄'), strip.surface.grid().cluster[action.end - 1]);
+        try std.testing.expect(hits.items[0].end <= action.start);
+    }
+}
+
 test "tabBar: file icons come from the shared Explorer table" {
     const allocator = std.testing.allocator;
     var strip = try Strip.init(allocator, 70, false);

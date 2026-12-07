@@ -957,7 +957,7 @@ pub const SCMHistoryViewPane = struct {
         const provider = self.provider orelse return &.{};
         const has_remote = provider.remoteRef() != null;
         self.actions = .{
-            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.sourceControl, "B"), .show_label = true },
+            .{ .id = PICK_HISTORY_ITEM_REFS_ACTION_ID, .label = self.filterLabel(), .icon = icon_presentation.codicon(codicons.Codicon.sourceControl, "B"), .show_label = true, .label_max_width = @import("../../../services/layout/browser/layoutService.zig").widthInCells(100) },
             .{ .id = REVEAL_CURRENT_HISTORY_ITEM_ACTION_ID, .label = "Go to Current History Item", .icon = icon_presentation.codicon(codicons.Codicon.target, "H"), .enabled = self.hasCurrentHistoryItem() },
             .{ .id = "git.fetchAll", .label = "Fetch From All Remotes", .icon = icon_presentation.codicon(codicons.Codicon.gitFetch, "⇣") },
             .{ .id = "git.pullRef", .label = "Pull", .icon = icon_presentation.codicon(codicons.Codicon.repoPull, "↓"), .enabled = has_remote },

@@ -2652,7 +2652,7 @@ test "Workbench: panel composite bar hosts Problems beside the Terminal" {
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer allocator.free(root);
 
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 90, 20);
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 140, 20);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.initSidebar(root);

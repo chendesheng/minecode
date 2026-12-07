@@ -378,8 +378,8 @@ pub const SearchWidget = struct {
             .{ .control = .whole_word, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.wholeWord, "ab")), .checked = self.whole_word },
             .{ .control = .regex, .icon = iconText(self.colors, icon_presentation.codicon(codicons.Codicon.regex, ".*")), .checked = self.regex },
         };
-        const option_stride: usize = if (row_width >= 16) 3 else 2;
-        const option_count: usize = @min(options.len, (row_width -| 2) / option_stride);
+        const option_stride = css.icon_button_width;
+        const option_count: usize = @min(options.len, row_width / option_stride);
         const input_width = row_width -| (option_count * option_stride);
         try self.appendInput(doc, row, .search, input_width);
         for (options[0..option_count], 0..) |option, index| {
@@ -422,10 +422,10 @@ pub const SearchWidget = struct {
             try row.addClass(css.Class.disabled);
             return;
         }
-        const action_width = @min(2, row_width -| 1);
+        const action_width: usize = if (row_width >= 2) 2 else 0;
         const box_width = row_width - action_width;
         const box = try appendElement(doc, row, .replace_input, self.inputStyle(.replace, 0, box_width));
-        const option_width: usize = if (box_width >= 4) 2 else 0;
+        const option_width: usize = if (box_width >= 2) 2 else 0;
         try self.appendInput(doc, box, .replace, box_width - option_width);
         if (option_width != 0) try self.appendOption(doc, box, box_width - option_width, option_width, .preserve_case, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.preserveCase, "AB")), self.preserve_case, true);
         if (action_width == 0) return;
@@ -448,7 +448,7 @@ pub const SearchWidget = struct {
             });
             _ = try heading.appendChild(try doc.createText(if (field == .includes) "files to include" else "files to exclude"));
             const row = try appendElement(doc, details, .file_types, self.inputStyle(field, y + 1, row_width));
-            const option_width: usize = if (field == .excludes and row_width > css.icon_button_width) css.icon_button_width else 0;
+            const option_width: usize = if (field == .excludes and row_width >= css.icon_button_width) css.icon_button_width else 0;
             try self.appendInput(doc, row, field, row_width - option_width);
             if (option_width != 0) try self.appendOption(doc, row, row_width - option_width, option_width, .use_excludes, iconText(self.colors, icon_presentation.codicon(codicons.Codicon.gear, "⚙")), self.use_excludes, false);
         }
@@ -782,4 +782,20 @@ test "SearchWidget: an unchanged frame keeps its retained nodes" {
     widget.match_case = true;
     try widget.render(32);
     try std.testing.expect(widget.last_render_signature != null);
+}
+
+test "SearchWidget: narrow toolbar gives the input the remaining columns" {
+    const widget = try SearchWidget.init(std.testing.allocator);
+    defer widget.deinit();
+    widget.replace_visible = true;
+    for ([_]usize{ 28, 16, 12, 28 }) |width| {
+        try widget.render(width);
+        const first = widget.controlRect(.match_case).?;
+        const second = widget.controlRect(.whole_word).?;
+        const third = widget.controlRect(.regex).?;
+        try std.testing.expectEqual(@as(f64, 3), second.x - first.x);
+        try std.testing.expectEqual(@as(f64, 3), third.x - second.x);
+        try std.testing.expectEqual(@as(f64, 2), first.w);
+        try std.testing.expectEqual(@as(f64, 2), widget.controlRect(.replace_all).?.w);
+    }
 }

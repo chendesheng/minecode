@@ -576,6 +576,12 @@ fn renderPanel(self: *Workbench) !void {
     var badge_buf: [48]u8 = undefined;
     var badges: [1]panel_part_mod.Badge = undefined;
     const badge_slice = panelBadges(self, &badge_buf, &badges);
+    const active_id = self.geometry().activePanelId();
+    const terminal_active = std.mem.eql(u8, active_id, TERMINAL_CONTAINER_ID);
+    const toolbar_width = if (terminal_active and self.terminal_service != null)
+        self.terminal_tabbed_view.toolbarWidth(rect, self.terminal_service.?)
+    else
+        0;
     try panel_part_mod.renderTitle(
         &self.panel_part,
         &self.frame.next,
@@ -583,11 +589,11 @@ fn renderPanel(self: *Workbench) !void {
         focused,
         self.theme_palette,
         badge_slice,
+        toolbar_width,
     );
 
     const content = panel_part_mod.contentRect(rect);
-    const active_id = self.geometry().activePanelId();
-    if (std.mem.eql(u8, active_id, TERMINAL_CONTAINER_ID)) {
+    if (terminal_active) {
         if (self.terminal_service) |service| {
             try self.terminal_tabbed_view.render(&self.frame.next, service, rect, panel_part_mod.titleContentEnd(&self.panel_part, rect), panel_part_mod.titleActionsStart(&self.panel_part, rect), self.theme_palette);
         } else {
@@ -1334,7 +1340,7 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
                         }
                         if (@import("../vs/workbench/contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
                             self.service.activateGroup(pane.group);
-                            if (event.x == hit.start + 1) {
+                            if (hit.dropdown_start != null and event.x >= hit.dropdown_start.?) {
                                 self.terminal_action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
                             } else if (event.mods.alt) {
                                 self.openTerminalEditorToSide(instance) catch {};
