@@ -241,8 +241,9 @@ pub fn build(b: *std.Build) void {
         app_build_options.addOption([]const u8, "commit", b.option([]const u8, "commit", "Revision printed by --version") orelse "Unknown commit");
         app_build_options.addOption(bool, "allocator_stack_traces", b.option(bool, "allocator-stack-traces", "Record allocation stack traces in Debug editor builds") orelse false);
         exe.root_module.addOptions("build_options", app_build_options);
+        const workspace_search = createWorkspaceSearchDeps(b, target, optimize);
         exe.root_module.addImport("oniguruma", onig);
-        addWorkspaceSearch(b, exe.root_module, target, optimize);
+        addWorkspaceSearchDeps(exe.root_module, workspace_search);
         exe.root_module.addImport("vscode_textmate", vscode_textmate);
         exe.root_module.addImport("ui", ui);
         exe.root_module.addImport("minimist", minimist);
@@ -297,7 +298,7 @@ pub fn build(b: *std.Build) void {
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
 
-        const tests = setupTests(b, target, optimize, codegen, onig, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
+        const tests = setupTests(b, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, markdown, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, gallery_test_step, ui_bench_args);
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
@@ -1060,7 +1061,12 @@ fn sqliteModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     return module;
 }
 
-fn addWorkspaceSearch(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) void {
+const WorkspaceSearchDeps = struct {
+    pcre2: *std.Build.Module,
+    zlob: *std.Build.Module,
+};
+
+fn createWorkspaceSearchDeps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) WorkspaceSearchDeps {
     const generated = b.addWriteFiles();
     _ = generated.addCopyFile(b.path("third_party/pcre2/src/pcre2.h.generic"), "pcre2.h");
     _ = generated.addCopyFile(b.path("third_party/pcre2/src/config.h.generic"), "config.h");
@@ -1070,7 +1076,18 @@ fn addWorkspaceSearch(b: *std.Build, module: *std.Build.Module, target: std.Buil
     const bindings = header.createModule();
     bindings.addIncludePath(generated.getDirectory());
     bindings.addIncludePath(b.path("third_party/pcre2/src"));
-    for ([_][]const u8{ "HAVE_CONFIG_H", "PCRE2_STATIC", "SUPPORT_UNICODE", "SUPPORT_JIT", "SUPPORT_PCRE2_8" }) |name| bindings.addCMacro(name, "1");
+    for ([_][]const u8{
+        "HAVE_CONFIG_H",
+        "PCRE2_STATIC",
+        "SUPPORT_UNICODE",
+        "SUPPORT_JIT",
+        "SUPPORT_PCRE2_8",
+        "HAVE_STDINT_H",
+        "HAVE_STDLIB_H",
+        "HAVE_STRING_H",
+        "HAVE_BUILTIN_UNREACHABLE",
+        "HAVE_BUILTIN_MUL_OVERFLOW",
+    }) |name| bindings.addCMacro(name, "1");
     bindings.addCMacro("PCRE2_CODE_UNIT_WIDTH", "8");
     bindings.addCSourceFile(.{ .file = tables });
     bindings.addCSourceFiles(.{ .root = b.path("third_party/pcre2"), .files = &.{
@@ -1105,8 +1122,15 @@ fn addWorkspaceSearch(b: *std.Build, module: *std.Build.Module, target: std.Buil
         "src/pcre2_valid_utf.c",
         "src/pcre2_xclass.c",
     } });
-    module.addImport("pcre2", bindings);
-    module.addImport("zlob", b.dependency("zlob", .{ .target = target, .optimize = optimize }).module("zlob"));
+    return .{
+        .pcre2 = bindings,
+        .zlob = b.dependency("zlob", .{ .target = target, .optimize = optimize }).module("zlob"),
+    };
+}
+
+fn addWorkspaceSearchDeps(module: *std.Build.Module, deps: WorkspaceSearchDeps) void {
+    module.addImport("pcre2", deps.pcre2);
+    module.addImport("zlob", deps.zlob);
 }
 
 fn createTestRootModule(
@@ -1115,6 +1139,7 @@ fn createTestRootModule(
     optimize: std.builtin.Optimize,
     codegen: CodegenOptions,
     onig: *std.Build.Module,
+    workspace_search: WorkspaceSearchDeps,
     vscode_textmate: *std.Build.Module,
     ui: *std.Build.Module,
     minimist: *std.Build.Module,
@@ -1135,7 +1160,7 @@ fn createTestRootModule(
         .optimize = optimize,
     });
     module.addImport("oniguruma", onig);
-    addWorkspaceSearch(b, module, target, optimize);
+    addWorkspaceSearchDeps(module, workspace_search);
     module.addImport("vscode_textmate", vscode_textmate);
     module.addImport("ui", ui);
     module.addImport("minimist", minimist);
@@ -1212,7 +1237,7 @@ fn layerTestRunner(b: *std.Build, generator: *std.Build.Step.Compile, omit_trace
     return .{ .path = files.addCopyFile(run.addOutputFileArg("test_runner.zig"), "test_runner.zig"), .mode = .server };
 }
 
-fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
+fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions, onig: *std.Build.Module, workspace_search: WorkspaceSearchDeps, vscode_textmate: *std.Build.Module, ui: *std.Build.Module, ui_tests_module: *std.Build.Module, minimist: *std.Build.Module, markdown: *std.Build.Module, vscode_syntax: *std.Build.Module, terminal_vt: *std.Build.Module, sqlite: *std.Build.Module, onig_paths: OnigPaths, onig_static: bool, gallery_test_step: *std.Build.Step, ui_bench_args: []const u8) *std.Build.Step {
     const test_step = b.step("test", "Run all tests");
     const test_shard_core = b.step("test-shard-core", "Run the core unit test shard (base, platform, editor, ui, textmate, minimist)");
     const test_shard_workbench = b.step("test-shard-workbench", "Run the workbench and TUI unit test shard (workbench, tui)");
@@ -1281,6 +1306,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             optimize,
             codegen,
             onig,
+            workspace_search,
             vscode_textmate,
             ui,
             minimist,
@@ -1425,6 +1451,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         optimize,
         codegen,
         onig,
+        workspace_search,
         vscode_textmate,
         ui,
         minimist,
@@ -1525,6 +1552,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             optimize,
             codegen,
             onig,
+            workspace_search,
             vscode_textmate,
             ui,
             minimist,
@@ -1586,6 +1614,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             optimize,
             codegen,
             onig,
+            workspace_search,
             vscode_textmate,
             ui,
             minimist,
@@ -1663,6 +1692,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         optimize,
         codegen,
         onig,
+        workspace_search,
         vscode_textmate,
         ui,
         minimist,
@@ -1700,6 +1730,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             optimize,
             codegen,
             onig,
+            workspace_search,
             vscode_textmate,
             ui,
             minimist,
@@ -1729,6 +1760,7 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             optimize,
             codegen,
             onig,
+            workspace_search,
             vscode_textmate,
             ui,
             minimist,
@@ -1927,5 +1959,28 @@ fn setupTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     const textmate_bench_step = b.step("bench-textmate", "Run the vscode-textmate tokenization benchmarks");
     textmate_bench_step.dependOn(&run_textmate_bench.step);
     test_shard_core.dependOn(&textmate_bench_exe.step);
+
+    const search_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/search_bench_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    addWorkspaceSearchDeps(search_bench_module, workspace_search);
+    search_bench_module.addImport("ui", ui);
+    const search_bench_options = b.addOptions();
+    search_bench_options.addOption(bool, "bench", true);
+    search_bench_module.addOptions("build_options", search_bench_options);
+    applyCodegenDeep(b, search_bench_module, codegen);
+    const search_bench_tests = b.addTest(.{
+        .name = "search_bench",
+        .root_module = search_bench_module,
+        .filters = &.{b.option([]const u8, "search-bench-filter", "Filter workspace text-search benchmarks") orelse "benchmark: Search"},
+    });
+    applyCompileOptions(search_bench_tests, codegen);
+    const run_search_bench = std.Build.Step.Run.create(b, "run workspace search benchmarks");
+    run_search_bench.addArtifactArg(search_bench_tests);
+    run_search_bench.stdio = .inherit;
+    const search_bench_step = b.step("bench-search", "Run the workspace text-search performance benchmarks");
+    search_bench_step.dependOn(&run_search_bench.step);
     return test_step;
 }

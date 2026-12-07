@@ -686,11 +686,24 @@ fn containsString(values: []const []const u8, wanted: []const u8) bool {
 // runs on its search worker, so callbacks and query state stay on that thread.
 pub const disk_walk = @import("zlob").walk;
 pub fn walkFolder(allocator: Allocator, io: Io, folder: search.FolderQuery, settings: search.FileSearchSettings, exceptions: bool, follow: bool, visitor: disk_walk.Visitor) !void {
+    return walkFolderWithThreads(allocator, io, folder, settings, exceptions, follow, 1, visitor);
+}
+
+pub fn walkFolderWithThreads(
+    allocator: Allocator,
+    io: Io,
+    folder: search.FolderQuery,
+    settings: search.FileSearchSettings,
+    exceptions: bool,
+    follow: bool,
+    threads: u16,
+    visitor: disk_walk.Visitor,
+) !void {
     var root = Io.Dir.cwd().openDir(io, folder.folder, .{ .iterate = true }) catch |err| return err;
     root.close(io);
     try disk_walk.visit(allocator, folder.folder, .{
         .io = io,
-        .threads = 1,
+        .threads = threads,
         .respect_git = !exceptions and !(folder.disregard_ignore_files orelse !settings.use_ignore_files),
         .gitignore_parents = !(folder.disregard_parent_ignore_files orelse !settings.use_parent_ignore_files),
         .git_global = !(folder.disregard_global_ignore_files orelse !settings.use_global_ignore_files),

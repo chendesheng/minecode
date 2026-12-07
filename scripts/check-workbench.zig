@@ -51,6 +51,7 @@ const test_registration_roots = [_][]const u8{
     "src/model_bench_tests.zig",
     "src/diff_bench_tests.zig",
     "src/tree_bench_tests.zig",
+    "src/search_bench_tests.zig",
 };
 
 const Folder = enum {

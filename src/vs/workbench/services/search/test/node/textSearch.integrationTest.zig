@@ -677,3 +677,202 @@ test "TextSearch: filtered exclude exceptions do not consume the limit" {
     try std.testing.expectEqual(@as(usize, 1), result.match_count);
     try std.testing.expect(result.limit_hit);
 }
+
+test "TextSearch: SIMD literal variants, repeated chars and non-ASCII" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "lit.txt", "x\nababa\naaaa\ncafé CAFÉ\n汉语词典\n0123456789abcdef_LongNeedle_XYZ\n");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    const Case = struct {
+        pattern: []const u8,
+        expected: usize,
+        case_sensitive: bool = false,
+    };
+    const cases = [_]Case{
+        .{ .pattern = "x", .expected = 2 }, // "x" and "XYZ"
+        .{ .pattern = "x", .expected = 1, .case_sensitive = true },
+        .{ .pattern = "aa", .expected = 2 }, // "aaaa" non-overlapping
+        .{ .pattern = "aba", .expected = 1 },
+        .{ .pattern = "café", .expected = 1, .case_sensitive = true },
+        .{ .pattern = "café", .expected = 2, .case_sensitive = false },
+        .{ .pattern = "语", .expected = 1 },
+        .{ .pattern = "_longneedle_xyz", .expected = 1, .case_sensitive = false },
+    };
+    for (cases) |case| {
+        var q = try makeQuery(allocator, case.pattern, &.{root}, .{});
+        defer q.deinit();
+        q.is_case_sensitive = case.case_sensitive;
+        var res = try runQuery(allocator, &service, &q);
+        defer res.deinit();
+        try std.testing.expectEqual(case.expected, res.match_count);
+    }
+}
+
+test "TextSearch: whole-word SIMD and Unicode boundary fallback" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "word.txt", "alpha xalpha alphax alpha_1\néalpha alphaé\nxababa aba\n");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    var q = try makeQuery(allocator, "alpha", &.{root}, .{});
+    defer q.deinit();
+    q.is_word_match = true;
+    var res = try runQuery(allocator, &service, &q);
+    defer res.deinit();
+    // Only the standalone "alpha" on line 0 matches; "éalpha" and "alphaé" are rejected by PCRE2 UCP \b.
+    try std.testing.expectEqual(@as(usize, 1), res.match_count);
+
+    var q2 = try makeQuery(allocator, "aba", &.{root}, .{});
+    defer q2.deinit();
+    q2.is_word_match = true;
+    var res2 = try runQuery(allocator, &service, &q2);
+    defer res2.deinit();
+    try std.testing.expectEqual(@as(usize, 1), res2.match_count);
+}
+
+test "TextSearch: regex prefilter edge cases and inline flags" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "rx.txt", "ab\nb\naab\nfoo\nbar\nALPHA\nfn myFunc(self, x)\n");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    const Case = struct { pattern: []const u8, expected: usize, case_sensitive: bool = true };
+    const cases = [_]Case{
+        .{ .pattern = "a?b", .expected = 4 }, // "ab", "b", "aab" ("ab"), "bar" ("b")
+        .{ .pattern = "a*b", .expected = 4 },
+        .{ .pattern = "a{0,2}b", .expected = 4 },
+        .{ .pattern = "foo|bar", .expected = 2 },
+        .{ .pattern = "(?i)alpha", .expected = 1 },
+        .{ .pattern = "fn [a-zA-Z0-9_]+\\(self", .expected = 1 },
+    };
+    for (cases) |case| {
+        var q = try makeQuery(allocator, case.pattern, &.{root}, .{});
+        defer q.deinit();
+        q.is_regex = true;
+        q.is_case_sensitive = case.case_sensitive;
+        var res = try runQuery(allocator, &service, &q);
+        defer res.deinit();
+        try std.testing.expectEqual(case.expected, res.match_count);
+    }
+}
+
+test "TextSearch: CRLF previews, contexts, and binary/invalid-UTF8 lazy checks" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "crlf.txt", "first\r\nneedle_line\r\nthird\r\n");
+    // NUL byte well after the needle must still classify the file as binary.
+    var bin_buf: [2048]u8 = @splat('a');
+    @memcpy(bin_buf[0..6], "needle");
+    bin_buf[1500] = 0;
+    try writeFile(&tmp, io, "binary.dat", &bin_buf);
+    // Invalid UTF-8 byte 0xFF before needle decodes to 3-byte U+FFFD.
+    try writeFile(&tmp, io, "badutf8.txt", &[_]u8{ 0xFF, 'n', 'e', 'e', 'd', 'l', 'e', '\n' });
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    var q = try makeQuery(allocator, "needle", &.{root}, .{ .surrounding_context = 1 });
+    defer q.deinit();
+    var res = try runQuery(allocator, &service, &q);
+    defer res.deinit();
+    // binary.dat is rejected; crlf.txt and badutf8.txt match.
+    try std.testing.expectEqual(@as(usize, 2), res.files.len);
+    for (res.files) |file| {
+        if (std.mem.endsWith(u8, file.path, "crlf.txt")) {
+            try std.testing.expectEqual(@as(usize, 2), file.contexts.len);
+            try std.testing.expectEqualStrings("first", file.contexts[0].text);
+            try std.testing.expectEqualStrings("third", file.contexts[1].text);
+        } else {
+            try std.testing.expect(std.mem.endsWith(u8, file.path, "badutf8.txt"));
+            try std.testing.expectEqual(@as(usize, 3), file.first_source.?.start_column);
+        }
+    }
+
+    // Regex ^...$ on CRLF must match without trailing \r.
+    var rx = try makeQuery(allocator, "^needle_line$", &.{root}, .{});
+    defer rx.deinit();
+    rx.is_regex = true;
+    var rx_res = try runQuery(allocator, &service, &rx);
+    defer rx_res.deinit();
+    try std.testing.expectEqual(@as(usize, 1), rx_res.match_count);
+}
+
+test "TextSearch: bare include glob and directory pruning" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "root.txt", "needle\n");
+    try writeFile(&tmp, io, "a/b/nested.txt", "needle\n");
+    try writeFile(&tmp, io, "a/b/other.md", "needle\n");
+    try writeFile(&tmp, io, "skip/dir/ignored.txt", "needle\n");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    var q = try search.TextQuery.initWithOptions(allocator, "needle", &.{root}, "*.txt", "**/skip/**", &.{}, .{});
+    defer q.deinit();
+    q.settings.use_parent_ignore_files = false;
+    q.settings.use_global_ignore_files = false;
+    var res = try runQuery(allocator, &service, &q);
+    defer res.deinit();
+    try std.testing.expectEqual(@as(usize, 2), res.files.len);
+}
+
+test "TextSearch: parallel multi-dir search respects max_results without leaks" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var d: usize = 0;
+    while (d < 8) : (d += 1) {
+        var f: usize = 0;
+        while (f < 8) : (f += 1) {
+            const rel = try std.fmt.allocPrint(allocator, "dir{d}/file{d}.txt", .{ d, f });
+            defer allocator.free(rel);
+            try writeFile(&tmp, io, rel, "hit one\nhit two\nhit three\n");
+        }
+    }
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+
+    var q = try makeQuery(allocator, "hit", &.{root}, .{ .max_results = 25 });
+    defer q.deinit();
+    var res = try runQuery(allocator, &service, &q);
+    defer res.deinit();
+    try std.testing.expectEqual(@as(usize, 25), res.match_count);
+    try std.testing.expect(res.limit_hit);
+}

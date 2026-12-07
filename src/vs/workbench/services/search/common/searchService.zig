@@ -77,6 +77,8 @@ const TextSearchJob = struct {
     open_paths: std.StringHashMap(void),
     seen_paths: std.StringHashMap(void),
     sibling_root: []const u8 = "",
+    has_sibling_clauses: bool = false,
+    has_exceptions: bool = false,
 
     worker: ?*TextSearchWorker = null,
     done: bool = false,
@@ -110,9 +112,28 @@ const TextSearchJob = struct {
             self.exclude_expression = try ParsedExcludeExpression.init(service.allocator, query.exclude_entries, .{
                 .ignore_case = query.ignore_glob_case,
             });
+            if (self.exclude_expression) |*expression| {
+                self.has_sibling_clauses = expression.sibling_rules.len > 0;
+                self.has_exceptions = expression.has_exceptions;
+            }
+        }
+        if (!self.has_exceptions) {
+            for (self.exclude_list.rules.items) |rule| {
+                if (rule.negated) {
+                    self.has_exceptions = true;
+                    break;
+                }
+            }
         }
         try self.snapshotOpenBuffers();
-        self.worker = try TextSearchWorker.init(service.allocator, query, self.pattern, self.snapshots.items);
+        self.worker = try TextSearchWorker.init(
+            service.allocator,
+            query,
+            &self.pattern,
+            self.snapshots.items,
+            &self.open_paths,
+            self.has_sibling_clauses,
+        );
         return self;
     }
 
@@ -193,7 +214,7 @@ const TextSearchJob = struct {
         }
 
         if (self.worker) |worker| {
-            if (self.progress == null) _ = worker.waitForWork(1);
+            if (self.progress == null) _ = worker.waitForWork(10);
             const items = try worker.takeBatch(allocator, max_files -| results.items.len);
             defer allocator.free(items);
             for (items) |item_value| {
@@ -237,32 +258,53 @@ const TextSearchJob = struct {
         const root = if (item.open_buffer) "" else self.query.folder_paths[folder_index];
         const relative = item.file.path;
         const resource = if (item.open_buffer) try self.allocator.dupe(u8, relative) else try std.fs.path.join(self.allocator, &.{ root, relative });
-        defer self.allocator.free(resource);
+        var resource_owned = true;
+        defer if (resource_owned) self.allocator.free(resource);
 
         if (!item.open_buffer) {
-            const resource_key = try openPathKey(self.allocator, resource);
-            defer self.allocator.free(resource_key);
-            if (self.open_paths.contains(resource_key)) return false;
-            if (item.exception_run) {
-                if (self.seen_paths.contains(resource)) return false;
-                var excepted = self.excludeListExcepted(relative);
-                if (self.exclude_expression) |*expression| {
-                    if (self.isExceptedPath(expression, root, relative)) excepted = true;
+            if (self.open_paths.count() > 0) {
+                if (comptime builtin.os.tag == .windows) {
+                    const resource_key = try openPathKey(self.allocator, resource);
+                    defer self.allocator.free(resource_key);
+                    if (self.open_paths.contains(resource_key)) return false;
+                } else {
+                    if (self.open_paths.contains(resource)) return false;
                 }
-                if (!excepted) return false;
-                if (!self.matchesInclude(relative)) return false;
-                if (self.isNestedRoot(folder_index, relative)) return false;
-                const key = try self.allocator.dupe(u8, resource);
-                errdefer self.allocator.free(key);
-                try self.seen_paths.put(key, {});
-            } else {
-                if (!self.matchesFilter(root, relative)) return false;
-                const excepted = self.excludeListExcepted(relative) or
-                    (if (self.exclude_expression) |*expression| self.isExceptedPath(expression, root, relative) else false);
-                if (excepted and !self.seen_paths.contains(resource)) {
+            }
+            if (self.has_exceptions) {
+                if (item.exception_run) {
+                    if (self.seen_paths.contains(resource)) return false;
+                    var excepted = self.excludeListExcepted(relative);
+                    if (self.exclude_expression) |*expression| {
+                        if (self.isExceptedPath(expression, root, relative)) excepted = true;
+                    }
+                    if (!excepted) return false;
+                    if (!self.matchesInclude(relative)) return false;
+                    if (self.isNestedRoot(folder_index, relative)) return false;
                     const key = try self.allocator.dupe(u8, resource);
                     errdefer self.allocator.free(key);
                     try self.seen_paths.put(key, {});
+                } else {
+                    if (self.has_sibling_clauses) {
+                        if (self.exclude_expression) |*expression| {
+                            self.sibling_root = root;
+                            defer self.sibling_root = "";
+                            if (self.excludedByConfig(expression, relative)) return false;
+                        }
+                    }
+                    const excepted = self.excludeListExcepted(relative) or
+                        (if (self.exclude_expression) |*expression| self.isExceptedPath(expression, root, relative) else false);
+                    if (excepted and !self.seen_paths.contains(resource)) {
+                        const key = try self.allocator.dupe(u8, resource);
+                        errdefer self.allocator.free(key);
+                        try self.seen_paths.put(key, {});
+                    }
+                }
+            } else if (self.has_sibling_clauses) {
+                if (self.exclude_expression) |*expression| {
+                    self.sibling_root = root;
+                    defer self.sibling_root = "";
+                    if (self.excludedByConfig(expression, relative)) return false;
                 }
             }
         }
@@ -293,8 +335,6 @@ const TextSearchJob = struct {
         }
         self.total_matches += @min(range_count, remaining);
 
-        const resource_copy = try self.allocator.dupe(u8, resource);
-        errdefer self.allocator.free(resource_copy);
         errdefer {
             for (matches) |*match| match.deinit();
             self.allocator.free(matches);
@@ -303,10 +343,11 @@ const TextSearchJob = struct {
         }
         try results.append(.{
             .allocator = self.allocator,
-            .resource = resource_copy,
+            .resource = resource,
             .results = matches,
             .contexts = contexts,
         });
+        resource_owned = false;
         return true;
     }
 

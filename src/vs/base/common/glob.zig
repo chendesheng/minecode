@@ -122,6 +122,13 @@ pub const Expression = struct {
         }
         return false;
     }
+
+    pub fn couldMatchBeneath(self: Expression, folder_path: []const u8) bool {
+        for (self.patterns) |pattern| {
+            if (couldMatchBeneathPattern(pattern, folder_path)) return true;
+        }
+        return false;
+    }
 };
 
 /// A comma-separated glob expression as used by the search include/exclude
@@ -511,6 +518,10 @@ pub const GlobList = struct {
     };
 
     pub fn init(allocator: Allocator, expression: []const u8) !GlobList {
+        return initWithOptions(allocator, expression, .{});
+    }
+
+    pub fn initWithOptions(allocator: Allocator, expression: []const u8, options: Options) !GlobList {
         var self = GlobList{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
@@ -557,7 +568,7 @@ pub const GlobList = struct {
                 try arena.dupe(u8, piece);
 
             var patterns = std.array_list.Managed(Pattern).init(arena);
-            try appendExpanded(arena, &patterns, written, null, .{});
+            try appendExpanded(arena, &patterns, written, null, options);
             try self.rules.append(.{
                 .patterns = try patterns.toOwnedSlice(),
                 .negated = negated,
@@ -578,6 +589,18 @@ pub const GlobList = struct {
     pub fn hasPositiveRule(self: *const GlobList) bool {
         for (self.rules.items) |rule| {
             if (!rule.negated) return true;
+        }
+        return false;
+    }
+
+    pub fn couldMatchBeneath(self: *const GlobList, folder_path: []const u8) bool {
+        if (!self.hasPositiveRule()) return false;
+        const path = normalizePath(folder_path);
+        for (self.rules.items) |rule| {
+            if (rule.negated) continue;
+            for (rule.patterns) |pattern| {
+                if (couldMatchBeneathPattern(pattern, path)) return true;
+            }
         }
         return false;
     }
@@ -1375,4 +1398,27 @@ test "glob: globstar on a deep workspace path" {
     };
     try std.testing.expect(!list.matches(prefix ++ "file.md"));
     try std.testing.expect(list.matches(prefix ++ "vendor/sub/file.md"));
+}
+
+test "glob: couldMatchBeneath on Expression and GlobList" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const expr = try Expression.init(arena.allocator(), &.{ "src/**/*.zig", "docs/*.md" }, .{});
+    try std.testing.expect(expr.couldMatchBeneath("src"));
+    try std.testing.expect(expr.couldMatchBeneath("src/vs/base"));
+    try std.testing.expect(expr.couldMatchBeneath("docs"));
+    try std.testing.expect(!expr.couldMatchBeneath("vscode"));
+    try std.testing.expect(!expr.couldMatchBeneath("third_party"));
+
+    var list = try GlobList.init(std.testing.allocator, "src/**/*.zig, !src/ignore/**");
+    defer list.deinit();
+    try std.testing.expect(list.couldMatchBeneath("src"));
+    try std.testing.expect(list.couldMatchBeneath("src/vs"));
+    try std.testing.expect(!list.couldMatchBeneath("vscode"));
+
+    var bare = try GlobList.init(std.testing.allocator, "*.zig");
+    defer bare.deinit();
+    try std.testing.expect(bare.couldMatchBeneath("src"));
+    try std.testing.expect(bare.couldMatchBeneath("vscode"));
 }
