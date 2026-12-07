@@ -484,6 +484,10 @@ pub const IGlyphMarginWidget = struct {
 /// CSS pixels. The delegate builds a document-owned subtree when its zone
 /// enters the viewport (and when the zone is explicitly laid out again).
 pub const IViewZone = struct {
+    /// Terminal delegate identity, not inferred from its render callbacks.
+    pub const Kind = enum { generic, diff_deleted_code };
+
+    kind: Kind = .generic,
     after_line_number: usize,
     after_column: ?usize = null,
     after_column_affinity: @import("../common/model.zig").PositionAffinity = .None,

@@ -620,6 +620,7 @@ pub const DiffEditorViewZones = struct {
 
     fn delegate(self: *DiffEditorViewZones, spec: ZoneSpec, deleted: ?*DeletedData, arrow: ?*ArrowData) ZoneView.IViewZone {
         if (deleted) |data| return .{
+            .kind = .diff_deleted_code,
             .after_line_number = spec.after_line_number,
             .height_in_lines = spec.height,
             .min_width = spec.min_width,
@@ -695,6 +696,11 @@ pub const DiffEditorViewZones = struct {
         mapping: diff_model.DetailedLineRangeMapping,
     };
 
+    fn deletedDataFromZone(zone: ZoneView.IViewZone) ?*DeletedData {
+        if (zone.kind != .diff_deleted_code) return null;
+        return @ptrCast(@alignCast(zone.context orelse return null));
+    }
+
     /// Locate the actual whitespace delegate at the pointer, without scanning
     /// diff mappings or rebuilding the view.
     pub fn deletedAtViewportRow(self: *DiffEditorViewZones, viewport_row: usize) !?DeletedHit {
@@ -702,8 +708,7 @@ pub const DiffEditorViewZones = struct {
         const absolute = self.modified.editor.scrollTop() + viewport_row;
         const whitespace = try self.modified.editor.viewLayout().getWhitespaceAtVerticalOffset(@floatFromInt(absolute)) orelse return null;
         const zone = self.modified.view_zones.getViewZone(whitespace.id) orelse return null;
-        if (zone.build_margin != buildDeletedMargin) return null;
-        const data: *DeletedData = @ptrCast(@alignCast(zone.context.?));
+        const data = deletedDataFromZone(zone) orelse return null;
         const row = absolute -| @as(usize, @intFromFloat(whitespace.verticalOffset));
         const line = data.spec.range.startLineNumber + data.measurement.firstModelLineAtRow(row);
         if (!data.spec.range.contains(line)) return null;
@@ -906,6 +911,23 @@ pub const DiffEditorViewZones = struct {
 const testing = std.testing;
 const test_support = @import("../../../../../test/common/port/testSupport.zig");
 const doc_diff = @import("../../../../../common/diff/documentDiffProvider.zig");
+
+test "diffEditorViewZones: deleted data uses the delegate kind" {
+    const data = try testing.allocator.create(DiffEditorViewZones.DeletedData);
+    defer testing.allocator.destroy(data);
+    // Only the delegate's identity is under test; its rendering callback is
+    // deliberately shared, and the backing data is never dereferenced.
+    var zone: ZoneView.IViewZone = .{
+        .after_line_number = 0,
+        .build_margin = DiffEditorViewZones.buildDeletedMargin,
+        .context = data,
+    };
+    try testing.expect(DiffEditorViewZones.deletedDataFromZone(zone) == null);
+    zone.kind = .diff_deleted_code;
+    try testing.expect(DiffEditorViewZones.deletedDataFromZone(zone).? == data);
+    zone.context = null;
+    try testing.expect(DiffEditorViewZones.deletedDataFromZone(zone) == null);
+}
 
 fn compute(allocator: Allocator, original_lines: []const []const u8, modified_lines: []const []const u8) ![]ILineRangeAlignment {
     const text = try std.mem.join(allocator, "\n", original_lines);
