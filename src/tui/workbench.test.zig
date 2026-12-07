@@ -4502,7 +4502,9 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
         \\]
     );
 
-    const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+    const path = try seedFile(allocator, io, &tmp, "file.txt", "");
+    defer allocator.free(path);
+    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 14);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setKeybindingsPaths(&.{keybindings_path});
