@@ -2,7 +2,10 @@ file resize.txt "ResizeUniqueContents\n"
 launch resize.txt
 expect screen() "ResizeUniqueContents"
 resize 90 24
-expect screen() "ResizeUniqueContents"
+expect-all
+    expect screen() "ResizeUniqueContents"
+    expect screen(:2, ltrb=[90,,90,]) "│"
+end
 remember-row tabs 2
 type Ctrl+P "resize.txt"
 expect screen(.picker) resize.txt
