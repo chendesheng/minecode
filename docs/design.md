@@ -2652,6 +2652,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   clicks, page scrolling and thumb drags change `ViewLayout` without moving
   the caret. No minimap, pixel lanes, scrollbar arrows or smooth scrolling.
 - Editing: `Enter`, `Tab`/`Shift-Tab`, `Backspace`, `Delete`, bracketed paste.
+- `Ctrl-Insert` copies the editor selection. `Ctrl-V` and `Shift-Insert`
+  pass the copied text through the same paste providers and default text
+  insertion as bracketed paste.
 - `Ctrl-A` selects all; `Escape` clears the selection.
 - Smart select: `Shift-Alt-Right` expands and `Shift-Alt-Left` shrinks every
   selection through the subword, word, bracket, line and document ranges. The

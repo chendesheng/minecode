@@ -6,7 +6,7 @@
 // DOM nor a multi-format system clipboard. This module supplies the same host
 // seams:
 // - the editor boundary (`Editor.pasteText`) asks a binding to handle
-//   bracketed paste from a `VSDataTransfer` that carries `text/plain` plus the
+//   bracketed or explicit paste from a `VSDataTransfer` that carries `text/plain` plus the
 //   in-process clipboard metadata written by the copy command;
 // - explicit copy/cut commands build the `ClipboardCopyEvent` from the
 //   editor's plain-text copy data and write text + metadata through
@@ -167,8 +167,12 @@ pub const PasteDropHost = struct {
     /// Explicit paste command (`editor.action.clipboardPasteAction`).
     pub fn pasteFromClipboard(self: *PasteDropHost, editor: *Editor) !bool {
         const binding = self.findBinding(editor) orelse return false;
+        if (!binding.hasTextFocus() or editor.isReadOnly()) return false;
         const text = self.services.clipboard.text orelse return false;
-        return binding.pasteFromTransfer(text);
+        // Like TextAreaEditContextInput.onWillPaste, an unhandled event
+        // continues to the editor's default text insertion.
+        try editor.pasteText(text);
+        return true;
     }
 
     /// Copy/cut command (`editor.action.clipboardCopyAction` /
