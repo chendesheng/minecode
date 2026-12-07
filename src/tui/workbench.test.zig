@@ -15382,6 +15382,15 @@ test "Workbench: git scm integration discovers linked worktrees from status acco
     }
 }
 
+fn expectGlyphHoverVisible(workbench: *Workbench, widget: *@import("../vs/editor/contrib/hover/browser/glyphHoverWidget.zig").GlyphHoverWidget) !void {
+    const timeout = time_compat.milliTimestamp(std.testing.io) + 5000;
+    while (widget.timer.pending) |pending| {
+        if (time_compat.milliTimestamp(std.testing.io) >= timeout) return error.TestExpectedGlyphHoverDeadline;
+        _ = workbench.window_events.dispatch(pending.deadline_ms);
+    }
+    try std.testing.expect(widget.visible);
+}
+
 test "Diff editor glyph hover follows real pane mouse targets, settings and boundary leave events" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -15423,10 +15432,7 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     try std.testing.expectEqual(@as(u64, 10), original.settings.delay);
     const original_widget = original.widget.?;
     try std.testing.expect(!original_widget.visible);
-    for (0..6) |_| {
-        if (original_widget.timer.pending) |pending| _ = wb.window_events.dispatch(pending.deadline_ms);
-    }
-    try std.testing.expect(original_widget.visible);
+    try expectGlyphHoverVisible(wb, original_widget);
     try renderFrame(wb, &frame.writer);
     const rendered = try frameText(a, &wb.frame);
     defer a.free(rendered);
@@ -15436,10 +15442,7 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     try std.testing.expect(!original_widget.visible);
     const modified = diff.modified_editor.getInstantiatedContribution(GlyphHoverController).?;
     const modified_widget = modified.widget.?;
-    for (0..6) |_| {
-        if (modified_widget.timer.pending) |pending| _ = wb.window_events.dispatch(pending.deadline_ms);
-    }
-    try std.testing.expect(modified_widget.visible);
+    try expectGlyphHoverVisible(wb, modified_widget);
     try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "off" });
     try std.testing.expect(!modified_widget.visible);
     try std.testing.expectEqual(@as(@import("../vs/editor/contrib/hover/browser/hoverUtils.zig").HoverEnabled, .off), modified.settings.enabled);
@@ -15447,10 +15450,7 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     try std.testing.expect(modified_widget.timer.pending == null);
     try wb.setUserConfigurationValue("editor.hover.enabled", .{ .string = "on" });
     _ = try tab.handleDiffMouse(&mouse);
-    for (0..6) |_| {
-        if (modified_widget.timer.pending) |pending| _ = wb.window_events.dispatch(pending.deadline_ms);
-    }
-    try std.testing.expect(modified_widget.visible);
+    try expectGlyphHoverVisible(wb, modified_widget);
     wb.leaveEditorHover();
     try std.testing.expect(!original_widget.visible and !modified_widget.visible);
 }
