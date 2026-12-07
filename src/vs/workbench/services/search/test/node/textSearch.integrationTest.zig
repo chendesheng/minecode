@@ -174,6 +174,26 @@ test "TextSearch: plain, regex and word searches" {
     try std.testing.expectEqual(@as(usize, 4), word_result.match_count);
 }
 
+test "TextSearch: disk search skips files above the size limit" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFile(&tmp, io, "small.txt", "needle");
+    try writeFile(&tmp, io, "large.txt", "needle!!");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const context = try WorkspaceContextService.initWithFolders(allocator, "test", &.{root});
+    defer context.deinit();
+    var service = SearchService.init(allocator, io, context, .{ .context = undefined, .read = null });
+    var query = try makeQuery(allocator, "needle", &.{root}, .{ .max_file_size = 7 });
+    defer query.deinit();
+    var result = try runQuery(allocator, &service, &query);
+    defer result.deinit();
+    try std.testing.expectEqual(1, result.files.len);
+    try std.testing.expectEqualStrings("small.txt", std.fs.path.basename(result.files[0].path));
+}
+
 test "TextSearch: multiline PCRE2 matches map CRLF and UTF-8 to editor ranges" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

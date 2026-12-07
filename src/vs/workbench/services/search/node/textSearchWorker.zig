@@ -550,13 +550,12 @@ fn readEntryBytes(
             if (raw_fd < 0) return null;
             break :blk @intCast(raw_fd);
         };
-        defer std.Io.Threaded.closeFd(fd_t);
+        const file: Io.File = .{ .handle = fd_t, .flags = .{ .nonblocking = false } };
+        defer file.close(io);
 
-        var st: std.c.Stat = undefined;
-        if (std.c.fstat(fd_t, &st) != 0) return null;
-        if ((@as(u32, @intCast(st.mode)) & std.c.S.IFMT) != std.c.S.IFREG) return null;
-        if (st.size <= 0) return null;
-        const file_size: usize = @intCast(st.size);
+        const stat = file.stat(io) catch return null;
+        if (stat.kind != .file or stat.size == 0) return null;
+        const file_size = std.math.cast(usize, stat.size) orelse return null;
         if (max_file_size) |limit| {
             if (file_size > limit) return null;
         }
