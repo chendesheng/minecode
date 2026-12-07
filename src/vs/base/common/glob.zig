@@ -754,10 +754,11 @@ fn matchSegments(
         if (index + 1 == segments.len) return true;
         // `**` matches zero segments ...
         if (matchSegments(segments, index + 1, path, start, ignore_case)) return true;
-        // ... or one segment and then the rest.
+        // ... or any prefix ending at a separator. Resume after this globstar
+        // at each boundary; recursing into it again revisits the same suffixes.
         var cursor = start;
         while (cursor < path.len) : (cursor += 1) {
-            if (isSeparator(path[cursor]) and matchSegments(segments, index, path, cursor + 1, ignore_case)) {
+            if (isSeparator(path[cursor]) and matchSegments(segments, index + 1, path, cursor + 1, ignore_case)) {
                 return true;
             }
         }
@@ -1362,4 +1363,16 @@ pub fn patternsEquals(comptime T: type, a: []const T, b: []const T) bool {
         } else if (!std.mem.eql(u8, left, right)) return false;
     }
     return true;
+}
+
+test "glob: globstar on a deep workspace path" {
+    var list = try GlobList.init(std.testing.allocator, "**/vendor/**");
+    defer list.deinit();
+    const prefix = comptime blk: {
+        var path: [64 * "folder/".len]u8 = undefined;
+        for (0..64) |i| @memcpy(path[i * "folder/".len ..][0.."folder/".len], "folder/");
+        break :blk path;
+    };
+    try std.testing.expect(!list.matches(prefix ++ "file.md"));
+    try std.testing.expect(list.matches(prefix ++ "vendor/sub/file.md"));
 }
