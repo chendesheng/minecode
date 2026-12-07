@@ -154,3 +154,23 @@ test "threaded textmate tokenizer: theme replacement while running shares snapsh
     defer tokens.deinit();
     try std.testing.expect(tokens.getCount() > 0);
 }
+
+test "threaded textmate tokenizer: a received command stays pending until processed" {
+    const Worker = @import("../../browser/backgroundTokenization/worker/workerProtocol.zig").Worker;
+    const allocator = std.testing.allocator;
+    const channel = try Worker.Channel.create(allocator);
+    defer channel.destroy(std.testing.io);
+
+    // Drive both ends of the channel to stop exactly after the worker receives
+    // a command, before it has had a chance to apply it or publish tokens.
+    var worker = Worker{ .channel = channel, .allocator = allocator };
+    const factory = try Factory.init(allocator);
+    defer factory.deinit();
+    factory.worker = &worker;
+    defer factory.worker = null;
+    factory.acceptTheme(null);
+    var port = channel.port2();
+    var command = (try port.tryReceive(std.testing.io)).?;
+    defer command.deinit(allocator);
+    try std.testing.expect(factory.hasPendingWork());
+}

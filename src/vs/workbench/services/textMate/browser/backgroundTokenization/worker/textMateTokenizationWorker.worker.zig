@@ -50,10 +50,11 @@ pub const Worker = struct {
         self: *Worker,
         io: Io,
         parent_port: protocol.ParentPort,
-        working: *std.atomic.Value(bool),
+        pending_commands: *std.atomic.Value(usize),
     ) void {
         var port = parent_port;
         var buffer: [64]protocol.Command = undefined;
+        var received: usize = 0;
         while (true) {
             // Drain everything currently queued before deciding whether the
             // worker is idle or has tokenization work to do.
@@ -62,7 +63,7 @@ pub const Worker = struct {
                     error.Closed => return,
                 };
                 const command = maybe_command orelse break;
-                working.store(true, .release);
+                received += 1;
                 self.processCommand(command, io);
             }
 
@@ -89,7 +90,6 @@ pub const Worker = struct {
             if (next_deadline) |deadline| {
                 // Pending tokenization: wait for the debounce deadline, but
                 // wake immediately when the renderer posts an edit.
-                working.store(true, .release);
                 const remaining = deadline - time_compat.milliTimestamp(io);
                 const wait_ms = @max(@min(remaining, 20), 0);
                 if (wait_ms > 0) {
@@ -97,15 +97,20 @@ pub const Worker = struct {
                         error.Timeout => null,
                         error.Closed, error.Canceled => return,
                     };
-                    if (maybe_command) |command| self.processCommand(command, io);
+                    if (maybe_command) |command| {
+                        received += 1;
+                        self.processCommand(command, io);
+                    }
                 }
                 continue;
             }
 
             // Idle: block until the renderer posts another command.
-            working.store(false, .release);
+            // Acknowledge only this worker's completed commands, after posting
+            // their results. A concurrent enqueue must keep the factory busy.
+            if (received != 0) _ = pending_commands.fetchSub(received, .release);
             const count = port.receiveBatch(io, &buffer) catch return;
-            working.store(true, .release);
+            received = count;
             for (buffer[0..count]) |*command| self.processCommand(command.*, io);
         }
     }

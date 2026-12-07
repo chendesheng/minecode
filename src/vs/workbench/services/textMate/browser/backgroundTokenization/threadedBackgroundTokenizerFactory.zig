@@ -25,8 +25,8 @@ pub const Factory = struct {
     io_state: std.Io.Threaded,
     io: Io,
     worker: ?*protocol.Worker = null,
-    /// Written by the worker while it applies commands or tokenizes.
-    working: std.atomic.Value(bool) = .init(false),
+    /// Includes commands being applied and the tokenization they scheduled.
+    pending_commands: std.atomic.Value(usize) = .init(0),
     delivery: dispatch.Task = .{},
     controllers: AutoHashMap(u64, *Controller),
     current_theme: ?textMateTokenizer.SharedThemeSnapshot = null,
@@ -36,16 +36,18 @@ pub const Factory = struct {
     pub fn init(allocator: Allocator) !*Factory {
         const self = try allocator.create(Factory);
         errdefer allocator.destroy(self);
-        self.allocator = allocator;
-        self.io_state = std.Io.Threaded.init(allocator, .{});
+        self.* = .{
+            .allocator = allocator,
+            .io_state = std.Io.Threaded.init(allocator, .{}),
+            .io = undefined,
+            .controllers = AutoHashMap(u64, *Controller).init(allocator),
+            .current_theme = textMateTokenizer.currentTheme(),
+        };
         self.io = self.io_state.io();
-        self.controllers = AutoHashMap(u64, *Controller).init(allocator);
-        self.current_theme = textMateTokenizer.currentTheme();
+        errdefer self.io_state.deinit();
         errdefer if (self.current_theme) |*snapshot| snapshot.release();
-        self.worker = null;
-        self.next_id = 1;
-        self.disabled = false;
         try textMateTokenizer.addThemeListener(.{ .context = self, .accept_theme = onThemeChanged });
+        errdefer textMateTokenizer.removeThemeListener(self);
         try textMateTokenizer.addLineLimitListener(.{ .context = self, .changed = onLineLimitChanged });
         return self;
     }
@@ -72,7 +74,7 @@ pub const Factory = struct {
         self.current_theme = owned;
         if (self.worker != null and !self.disabled) {
             const forwarded: ?textMateTokenizer.SharedThemeSnapshot = if (owned) |active| active.retain() else null;
-            _ = self.worker.?.postMessageOrDrop(self.io, .{ .accept_theme = forwarded });
+            enqueue(self, .{ .accept_theme = forwarded });
         }
     }
 
@@ -118,6 +120,7 @@ pub const Factory = struct {
             worker.terminate(self.io);
             self.worker = null;
         }
+        self.pending_commands.store(0, .release);
         self.delivery.schedule(null);
     }
 
@@ -128,7 +131,6 @@ pub const Factory = struct {
     fn stopForGrammarChange(context: *anyopaque) void {
         const self: *Factory = @ptrCast(@alignCast(context));
         self.shutdown();
-        self.working.store(false, .release);
     }
 
     fn resumeAfterGrammarChange(context: *anyopaque) void {
@@ -153,13 +155,13 @@ pub const Factory = struct {
         if (self.worker != null) return;
         const context: workerMain.Context = .{
             .allocator = self.allocator,
-            .working = &self.working,
+            .pending_commands = &self.pending_commands,
         };
         const worker = try protocol.Worker.start(workerMain.Hooks, self.allocator, self.io, context);
         self.worker = worker;
         if (self.delivery.queue != null) worker.setWake(self.io, self.workerWake());
         if (self.current_theme) |snapshot| {
-            _ = worker.postMessageOrDrop(self.io, .{ .accept_theme = snapshot.retain() });
+            enqueue(self, .{ .accept_theme = snapshot.retain() });
         }
     }
 
@@ -198,16 +200,15 @@ pub const Factory = struct {
             owned.deinit(self.allocator);
             return;
         };
-        _ = worker.postMessageOrDrop(self.io, command);
+        _ = self.pending_commands.fetchAdd(1, .monotonic);
+        if (!worker.postMessageOrDrop(self.io, command)) {
+            _ = self.pending_commands.fetchSub(1, .release);
+        }
     }
 
     fn remove(context: *anyopaque, controller_id: u64) void {
         const self: *Factory = @ptrCast(@alignCast(context));
-        if (!self.disabled) {
-            if (self.worker) |worker| {
-                _ = worker.postMessageOrDrop(self.io, .{ .accept_removed_model = controller_id });
-            }
-        }
+        enqueue(self, .{ .accept_removed_model = controller_id });
         if (self.controllers.fetchRemove(controller_id)) |entry| {
             entry.value.deinit();
         }
@@ -241,8 +242,7 @@ pub const Factory = struct {
 
     fn isPending(context: *anyopaque) bool {
         const self: *Factory = @ptrCast(@alignCast(context));
-        if (self.working.load(.acquire)) return true;
         const worker = self.worker orelse return false;
-        return worker.outgoingPendingCount() > 0 or worker.hasPending();
+        return self.pending_commands.load(.acquire) != 0 or worker.hasPending();
     }
 };
