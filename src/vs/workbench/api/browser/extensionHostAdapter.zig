@@ -10277,8 +10277,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const run_start_deadline = time_compat.milliTimestamp(io) + 5000;
             while (time_compat.milliTimestamp(io) < run_start_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
-                const started = context.getValue("fixture.testing.runStarted");
-                if (started == .boolean and started.boolean) break;
+                if (testing_service.results.stateById(slow_id) == .running) break;
                 time_compat.sleepMillis(io, 5);
             }
             try std.testing.expectEqual(states.running, testing_service.results.stateById(slow_id));
@@ -10287,7 +10286,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             while (time_compat.milliTimestamp(io) < run_cancel_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 const canceled = context.getValue("fixture.testing.runHandlerCanceled");
-                if (canceled == .boolean and canceled.boolean) break;
+                // The handler reports cancellation via setContext, while the
+                // extension host batches test state updates in a separate RPC.
+                if (canceled == .boolean and canceled.boolean and testing_service.results.stateById(slow_id) == .skipped) break;
                 time_compat.sleepMillis(io, 5);
             }
             const canceled = context.getValue("fixture.testing.runHandlerCanceled");

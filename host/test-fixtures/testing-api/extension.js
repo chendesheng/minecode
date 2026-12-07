@@ -50,7 +50,6 @@ exports.activate = context => {
         const includes = item => !request.include || request.include.includes(suite) || request.include.includes(item);
         if (slow && includes(slow)) {
             run.started(slow);
-            await vscode.commands.executeCommand('setContext', 'fixture.testing.runStarted', true);
             await new Promise(resolve => {
                 let cancellation;
                 const timer = setTimeout(() => {
