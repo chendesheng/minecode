@@ -155,9 +155,6 @@ pub fn Tests(comptime ViewType: type) type {
             try editor.setCursorPosition(Position.init(2, 1));
             try editor.insertText("al");
 
-            const view = try View.init(allocator, editor);
-            defer view.deinit();
-
             var provider = WordBasedCompletionProvider.init();
             const providers = [_]@import("../../../../common/languages/completion.zig").CompletionItemProvider{provider.interface()};
             var harness = Harness{ .editor = editor };
@@ -171,6 +168,9 @@ pub fn Tests(comptime ViewType: type) type {
                 .commands = .{ .context = @ptrCast(&harness), .execute = Harness.executeCommand },
             });
             defer controller.deinit();
+
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
             try view.addContentWidget(controller.widgetInterface());
 
             _ = try controller.onTypedCharacter('l', 0);
@@ -585,15 +585,15 @@ pub fn Tests(comptime ViewType: type) type {
             }
             try editor.setCursorPosition(Position.init(2, 2));
 
-            const view = try View.init(allocator, editor);
-            defer view.deinit();
-
             const items = [_]completion.CompletionItem{.{ .label = "foo", .insert_text = "foo" }};
             var provider = StaticProvider{ .items = &items, .documentation = "DOCS-FOO" };
             const providers = [_]completion.CompletionItemProvider{provider.interface()};
             var harness = makeHarness(editor);
             const controller = try makeController(allocator, editor, &harness, &providers);
             defer controller.deinit();
+
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
             try view.addContentWidget(controller.widgetInterface());
 
             _ = try controller.onTypedCharacter('f', 0);
