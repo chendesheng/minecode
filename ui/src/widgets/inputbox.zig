@@ -6,11 +6,8 @@
 //! UTF-8 buffer with an anchor/cursor selection, `on_copy`/`on_paste` hooks
 //! (the library never touches the system clipboard), snapshots for undo/redo,
 //! and a horizontal caret-follow window that can be scrolled by the wheel or
-//! dragged past the edge. The caret is a block: the cell of the character at
-//! the caret is painted in reverse video, and a reverse-video space is the
-//! block at the end of the value. It adds no cell between characters, so the
-//! text does not shift when the caret moves. The editor owns the hardware
-//! cursor.
+//! dragged past the edge. The focused input positions the terminal bar cursor at
+//! its insertion point after layout.
 //!
 //! Focus is the caller's decision: a widget sets `focused` before rebuilding
 //! and focuses the node returned by `build`. Key and mouse listeners are
@@ -30,7 +27,6 @@ const cell = @import("../render/cell.zig");
 const dom = @import("../dom/dom.zig");
 const scroll = @import("scroll.zig");
 const style_mod = @import("../style/style.zig");
-const terminal_width = @import("../text_width.zig");
 
 const Allocator = std.mem.Allocator;
 const Color = style_mod.Color;
@@ -51,9 +47,6 @@ pub const InputBox = struct {
     const EditGroup = enum { none, insert, delete };
     const Snapshot = struct { value: []u8, cursor: usize, anchor: usize };
     const max_undo = 100;
-    /// The block caret at the end of the value (or on a zero-width codepoint)
-    /// needs a cell of its own; reverse video turns this space into the block.
-    const caret_block = " ";
 
     allocator: Allocator,
     value: std.ArrayList(u8) = .empty,
@@ -73,11 +66,7 @@ pub const InputBox = struct {
     /// Password input masks the value at the rendering boundary.
     password: bool = false,
     placeholder: []const u8 = "",
-    /// Show the placeholder while the box is focused and empty. The block
-    /// caret then covers the placeholder's first character in the placeholder
-    /// colors instead of taking a cell before it. The quick pick and workbench
-    /// search fields use this; the find bar shows only its caret when focused
-    /// and empty.
+    /// Show the placeholder while the focused input is empty.
     placeholder_when_focused: bool = false,
     /// Draw one terminal row with no frame: the dense inline field used inside
     /// toolbars and rows that draw their own chrome. This is the default so
@@ -141,7 +130,10 @@ pub const InputBox = struct {
     }
 
     pub fn releaseNode(self: *InputBox) void {
-        if (self.currentNode()) |node| node.release();
+        if (self.currentNode()) |node| {
+            node.document.clearTextCursor(node);
+            node.release();
+        }
         self.node = null;
     }
 
@@ -252,6 +244,7 @@ pub const InputBox = struct {
         self.last_edit_group = .none;
         if (self.currentNode()) |node| {
             node.asElement().focusable = false;
+            node.document.clearTextCursor(node);
             node.blur();
         }
     }
@@ -343,16 +336,12 @@ pub const InputBox = struct {
         if (self.value.items.len == 0 and
             (!self.focused or !self.enabled or self.placeholder_when_focused))
         {
-            const show_caret = self.focused and self.enabled;
-            if (self.placeholder.len > 0) {
-                try self.appendPlaceholder(doc, root, show_caret);
-            } else if (show_caret) {
-                try appendText(doc, root, caret_block, self.caretStyle());
-            }
+            try appendText(doc, root, self.placeholder, .{ .color = self.placeholder_color, .dim = true });
             self.view_start = 0;
             self.scroll_x.offset = 0;
             self.last_cursor = self.cursor;
             self.last_width = text_width;
+            self.updateTextCursor(root);
             return root;
         }
 
@@ -400,33 +389,20 @@ pub const InputBox = struct {
             return root;
         }
 
-        if (self.cursor < start) {
-            // A manual scroll can leave the caret outside the window.
-            try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
-            return root;
-        }
-
-        const before = self.value.items[start..self.cursor];
-        try self.appendValue(doc, root, before, self.baseStyle());
-        if (self.cursor < len) {
-            // The block inverts the character under the caret in its own cell.
-            const caret_end = self.nextBoundaryAt(self.cursor);
-            const caret_text = self.value.items[self.cursor..caret_end];
-            if (self.measureValue(doc, caret_text) == 0) {
-                // A zero-width codepoint has no cell to invert; it folds into
-                // the preceding cell, so keep the base style and paint the
-                // block in the cell after it.
-                try self.appendValue(doc, root, caret_text, self.baseStyle());
-                try appendText(doc, root, caret_block, self.caretStyle());
-            } else {
-                try self.appendValue(doc, root, caret_text, self.caretStyle());
-            }
-            try self.appendValue(doc, root, self.value.items[caret_end..], self.baseStyle());
-        } else {
-            try appendText(doc, root, caret_block, self.caretStyle());
-        }
-
+        try self.appendValue(doc, root, self.value.items[start..], self.baseStyle());
+        self.updateTextCursor(root);
         return root;
+    }
+
+    fn updateTextCursor(self: *const InputBox, node: *Node) void {
+        if (self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
+            const column = self.measureValue(node.document, self.value.items[self.view_start..self.cursor]);
+            if (column < self.last_width) {
+                node.document.text_cursor = .{ .owner = node, .column = column };
+                return;
+            }
+        }
+        node.document.clearTextCursor(node);
     }
 
     /// Maps a pointer event inside the box to a byte caret. A press collapses
@@ -532,43 +508,6 @@ pub const InputBox = struct {
         return .{ .color = self.color };
     }
 
-    fn placeholderStyle(self: *const InputBox) style_mod.Style {
-        return .{ .color = self.placeholder_color, .dim = true };
-    }
-
-    fn placeholderCaretStyle(self: *const InputBox) style_mod.Style {
-        var style = self.placeholderStyle();
-        style.reverse = true;
-        return style;
-    }
-
-    /// Appends the placeholder. With `show_caret`, the block caret covers its
-    /// first visible cluster in the placeholder colors instead of taking a
-    /// cell before it, so the placeholder never shifts when the box gains
-    /// focus.
-    fn appendPlaceholder(self: *InputBox, doc: *Document, root: *Node, show_caret: bool) !void {
-        const style = self.placeholderStyle();
-        if (!show_caret) return appendText(doc, root, self.placeholder, style);
-
-        var iterator = terminal_width.iterator(self.placeholder);
-        defer iterator.deinit();
-        var leading: usize = 0;
-        while (try iterator.next()) |cluster| {
-            if (cluster.columns == 0) {
-                leading += cluster.bytes.len;
-                continue;
-            }
-            try appendText(doc, root, self.placeholder[0..leading], style);
-            try appendText(doc, root, cluster.bytes, self.placeholderCaretStyle());
-            try appendText(doc, root, self.placeholder[leading + cluster.bytes.len ..], style);
-            return;
-        }
-        // A placeholder made only of zero-width clusters has no cell to
-        // invert; the caret still needs one.
-        try appendText(doc, root, self.placeholder, style);
-        try appendText(doc, root, caret_block, self.placeholderCaretStyle());
-    }
-
     /// Cells available for text inside an outer width of `width`. A framed box
     /// spends two cells on the border ring and two on horizontal padding.
     fn textWidth(self: *const InputBox, width: usize) usize {
@@ -627,13 +566,6 @@ pub const InputBox = struct {
         }
         if (!self.borderless) style.border_color = self.borderColorFor(self.focused);
         node.setStyle(style) catch {};
-    }
-
-    /// The block caret inverts the cell under it, the terminal form of the
-    /// browser's caret. Reverse video follows the box colors, so the block is
-    /// visible with any theme.
-    fn caretStyle(self: *const InputBox) style_mod.Style {
-        return .{ .color = self.color, .reverse = true };
     }
 
     fn selectionStyle(self: *const InputBox) style_mod.Style {
@@ -919,15 +851,11 @@ pub const InputBox = struct {
     fn ensureCaretVisible(self: *InputBox, doc: *Document, width: usize) void {
         if (width == 0) return;
         const total = self.measureValue(doc, self.value.items);
-        const span = self.caretSpan(doc);
-        // A caret over a character keeps that character's cells. One at the
-        // end (or on a zero-width codepoint) paints the block after the last
-        // cell, so the window may scroll one cell past the text.
-        const content = if (span.end > total) total + 1 else total;
+        const caret = self.measureValue(doc, self.value.items[0..self.cursor]);
         // `scroll_x` deliberately has no viewport when the host has not built
         // the box yet; use the current width for the ensure-only window.
-        var window = ScrollWindow.init(width, content, self.scroll_x.offset);
-        _ = window.ensureVisible(span.start, span.end, 0);
+        var window = ScrollWindow.init(width, total + 1, self.scroll_x.offset);
+        _ = window.ensureVisible(caret, caret + 1, 0);
         self.scroll_x.setExtents(0, total);
         self.scroll_x.offset = @min(window.offset, total);
         self.syncViewStartToScroll(doc);
@@ -937,18 +865,8 @@ pub const InputBox = struct {
             self.view_start = self.nextBoundaryAt(self.view_start);
             self.syncScrollToViewStart(doc);
         }
-    }
-
-    /// Cell span of the block caret in value coordinates. The block covers the
-    /// codepoint under the caret, or the cell after the value when the caret
-    /// is at its end. A zero-width codepoint has no cell, so its block goes in
-    /// the cell after it.
-    fn caretSpan(self: *const InputBox, doc: *Document) struct { start: usize, end: usize } {
-        const start = self.measureValue(doc, self.value.items[0..self.cursor]);
-        if (self.cursor >= self.value.items.len) return .{ .start = start, .end = start + 1 };
-        const next = self.nextBoundaryAt(self.cursor);
-        const width = self.measureValue(doc, self.value.items[self.cursor..next]);
-        return .{ .start = start, .end = start + @max(width, 1) };
+        // Several byte boundaries can share the first visible column.
+        self.view_start = @min(self.view_start, self.cursor);
     }
 
     /// Byte caret for a visible cell offset. Tabs never reach the value (control
@@ -1098,18 +1016,20 @@ fn onMouse(context: ?*anyopaque, event: *MouseEvent) void {
 
 /// Document focus is the source of truth once the host focuses the built node;
 /// mirror it into the public `focused` flag so painting and key handling agree.
-fn onFocus(context: ?*anyopaque, _: *FocusEvent) void {
+fn onFocus(context: ?*anyopaque, event: *FocusEvent) void {
     const self: *InputBox = @ptrCast(@alignCast(context orelse return));
     if (!self.enabled) return;
     self.focused = true;
+    if (event.target) |node| self.updateTextCursor(node);
     self.mouse_selecting = false;
     self.last_edit_group = .none;
     self.updateRootStyle();
 }
 
-fn onBlur(context: ?*anyopaque, _: *FocusEvent) void {
+fn onBlur(context: ?*anyopaque, event: *FocusEvent) void {
     const self: *InputBox = @ptrCast(@alignCast(context orelse return));
     self.focused = false;
+    if (event.target) |node| node.document.clearTextCursor(node);
     self.mouse_selecting = false;
     self.last_edit_group = .none;
     self.updateRootStyle();

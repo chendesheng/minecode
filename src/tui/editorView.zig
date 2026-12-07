@@ -2090,7 +2090,7 @@ pub const View = struct {
             if (col < parent.x or row < parent.y or col >= parent.x + self.editor.screen_width or row >= parent.y + self.editor.screen_height) return null;
             return .{ .row = row - parent.y, .col = col - parent.x };
         }
-        // A focused widget paints its own caret. The editor owns the hardware cursor.
+        // A focused widget supplies its own cursor through the composed surface.
         if (self.focusedElement()) |node| if (node != self.root_node) return null;
         const row = self.cursor_row orelse return null;
         const rows = self.editor.screen_height;

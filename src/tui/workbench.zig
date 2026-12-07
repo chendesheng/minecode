@@ -247,6 +247,7 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     paintActivityBar(workbench);
     if (workbench.geometry().sidebarShown()) {
         try paintSidebarContents(workbench);
+        if (workbench.focus != .sidebar) workbench.frame.next.text_cursor = null;
         renderSidebarFrame(workbench);
         if (workbench.activeSidebarViewContainer()) |container| {
             if (container.drop_activity) |drop_rect| {
@@ -256,12 +257,17 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
     }
     if (workbench.layout.isVisible(.editor)) {
         renderCenteredLayoutMargins(workbench);
+        const previous_cursor = workbench.frame.next.text_cursor;
         try paintEditorGroups(workbench, editor_surface);
+        if (workbench.focus != .editor) workbench.frame.next.text_cursor = previous_cursor;
         renderEditorFrame(workbench);
         if (workbench.part.maximized_group == null) renderDividers(workbench, workbench.part.root);
     }
     if (workbench.geometry().panelShown()) {
+        const previous_cursor = workbench.frame.next.text_cursor;
         try renderPanel(workbench);
+        if (workbench.focus == .editor or workbench.focus == .sidebar)
+            workbench.frame.next.text_cursor = previous_cursor;
         renderPanelFrame(workbench);
     }
     if (!workbench.geometry().sidebarShown() and workbenchSashHighlighted(workbench, .sidebar)) {
@@ -299,9 +305,9 @@ pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
 pub fn cursorCell(workbench: *Workbench) ?@import("editorView.zig").Cell {
     if (workbench.list_search.active) return listSearchCursor(workbench);
     if (workbench.core.notification_controller) |controller| if (controller.focusedItem() != null or (controller.center.is_visible and controller.center_focus)) return null;
-    if (workbench.quick_access.isOpen()) return null;
     if (workbench.isDialogOpen() or workbench.context_menu_service.current != null) return null;
-    if (workbench.breadcrumbs.pickerVisible()) return null;
+    if (workbench.frame.prev.text_cursor) |caret| return .{ .row = caret.row, .col = caret.col };
+    if (workbench.quick_access.isOpen() or workbench.breadcrumbs.pickerVisible()) return null;
     if (workbench.accessible_view.visible()) return workbench.accessible_view.cursorCell();
     if (workbench.focus == .terminal) {
         if (!workbench.terminalVisible()) return null;
@@ -344,6 +350,10 @@ fn listSearchCursor(workbench: *Workbench) ?@import("editorView.zig").Cell {
 
 fn syncCursor(workbench: *Workbench, out: *std.Io.Writer) !void {
     if (cursorCell(workbench)) |cell| {
+        if (workbench.list_search.active or workbench.frame.prev.text_cursor != null) {
+            const bar = ui.screen.TextCursor{ .row = cell.row, .col = cell.col };
+            return bar.show(out);
+        }
         var shape: ui.screen.CursorShape = .block;
         var blinking = true;
         if (workbench.focus == .editor) {
@@ -546,13 +556,16 @@ fn paintOverlaysAndStatus(self: *Workbench) !void {
     }
     if (self.core.notification_controller) |controller| try controller.render(self.editor_surface.document(), &self.frame.next, self.theme_palette);
     if (self.scm.history) |graph| try graph.renderHover(&self.frame.next, self.geometry().workbenchGridLayout().editor_column, self.layout_api.getSideBarPosition(), self.part.cell_borders, self.part.cell_border_capabilities);
+    if (self.accessible_view.visible()) self.frame.next.text_cursor = null;
     try self.accessible_view.render(&self.frame.next);
     if (self.quick_access.isOpen()) {
+        self.frame.next.text_cursor = null;
         self.quick_access.widget.caps = if (self.part.cell_borders) self.part.cell_border_capabilities else .{};
         self.quick_access.widget.open_to_bottom = self.preferredSideBySideDirection() == .DOWN;
         try self.quick_access.render(&self.frame.next);
     }
     if (self.breadcrumbs.picker) |popup| {
+        self.frame.next.text_cursor = null;
         popup.renderDom(self.overlayDocument(), self.part.cell_borders) catch |err|
             std.log.scoped(.workbench).err("breadcrumb picker render failed: {s}", .{@errorName(err)});
     }

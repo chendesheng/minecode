@@ -271,6 +271,8 @@ pub const Document = struct {
     /// The element that owns keyboard focus. Read it through `activeElement`,
     /// which falls back to the root like a browser's body.
     active_element: ?*Node = null,
+    /// Focused text control's insertion column relative to its content box.
+    text_cursor: ?struct { owner: *Node, column: usize } = null,
     /// The element last hit by pointer motion. `Node.isHovered` derives the
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,
@@ -453,6 +455,7 @@ pub const Document = struct {
         _ = self.arena.reset(.retain_capacity);
         self.root = null;
         self.active_element = null;
+        self.text_cursor = null;
         self.hover_target = null;
         self.focus_start = null;
         self.live_node_count = 0;
@@ -624,6 +627,12 @@ pub const Document = struct {
         return self.setHoverTarget(null);
     }
 
+    pub fn clearTextCursor(self: *Document, owner: *Node) void {
+        if (self.text_cursor) |cursor| {
+            if (cursor.owner == owner) self.text_cursor = null;
+        }
+    }
+
     /// The focused element, or the root when nothing is focused. Browsers
     /// return the body in the same situation; our root viewport is that
     /// fallback. Use `focusedElement` when "nothing focused" must be distinct.
@@ -779,6 +788,7 @@ pub const Node = struct {
             if (doc.hover_target == current) doc.hover_target = null;
             if (doc.focus_start == current) doc.focus_start = null;
             if (doc.active_element == current) doc.active_element = null;
+            doc.clearTextCursor(current);
             current.destroyToPool(doc);
         }
     }
@@ -1621,6 +1631,7 @@ pub const Node = struct {
         }
         if (self.first_child == null) return;
         if (doc.active_element) |node| if (node != self and isAncestorOf(self, node)) {
+            doc.clearTextCursor(node);
             doc.active_element = null;
         };
         if (doc.focus_start) |node| if (node != self and isAncestorOf(self, node)) {

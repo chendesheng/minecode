@@ -237,6 +237,19 @@ fn paintBoxContent(
                 .hidden, .clip => Rect.intersect(clip, current.padding_rect),
             };
 
+            if (visible and current.kind == .element) {
+                if (doc.text_cursor) |cursor| {
+                    if (current.owner == cursor.owner) {
+                        const content = current.content_rect;
+                        const x = content.x + @as(f64, @floatFromInt(cursor.column));
+                        const bounds = ClipBounds.init(grid, Rect.intersect(content, child_clip));
+                        if (x >= 0 and content.y >= 0 and bounds.contains(cell.snap(x), cell.snap(content.y))) {
+                            grid.text_cursor = .{ .col = cell.snap(x), .row = cell.snap(content.y) };
+                        }
+                    }
+                }
+            }
+
             // A replaced box paints its image content instead of children.
             // Source-loaded images upload lazily here and declare the terminal
             // placement for the box's rendered cell grid, the way a browser

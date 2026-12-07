@@ -718,10 +718,7 @@ _ = input.handleKey(&event);              // true when the input consumed it
 ```
 
 It owns a UTF-8 buffer, a byte caret and an `(anchor, cursor)` selection. The
-focused box paints the caret as a reverse-video block: the cell of the
-character under the caret keeps its position and is inverted, and a
-reverse-video space is the block at the end of the value, so moving the caret
-never shifts the text.
+focused box positions the terminal’s native blinking bar at the insertion point.
 The default `borderless = true` style is the dense one-row field: no frame and
 all of `width` is text. Set `borderless = false` for the framed form control:
 `width` then includes a one-cell border ring and one cell of horizontal padding
@@ -730,9 +727,7 @@ on each side (four cells in total), the control is three rows tall, and
 `focus_background` paint the field; the dense style uses the focus background
 as its focus cue.
 `placeholder` is shown while the value is empty. With
-`placeholder_when_focused`, a focused empty box paints the block caret over the
-placeholder's first character in the placeholder color instead of shifting the
-placeholder right.
+`placeholder_when_focused`, a focused empty box shows the placeholder with the cursor at its first column.
 `build` installs focus/blur listeners, so focusing the built node sets
 `input.focused` and blurring it clears the caret and drag state. Hosts that
 paint before focusing may still seed `focused` directly; the document state wins

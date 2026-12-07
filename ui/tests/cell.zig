@@ -8,6 +8,24 @@ const packColor = ui.cell.packColor;
 const unpackColor = ui.cell.unpackColor;
 const CellGrid = ui.cell.CellGrid;
 
+test "CellGrid maps the text cursor through a clipped blit" {
+    var src = try CellGrid.init(std.testing.allocator, 7, 4);
+    defer src.deinit();
+    var dst = try CellGrid.init(std.testing.allocator, 10, 6);
+    defer dst.deinit();
+
+    src.text_cursor = .{ .row = 2, .col = 3 };
+    try dst.blitSub(&src, 5, 3, 2, 1, 3, 2);
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 4, .col = 6 }, dst.text_cursor.?);
+
+    // A clipped-out cursor leaves the destination cursor alone until an
+    // opaque blit covers the cell it occupied.
+    try dst.blitSub(&src, 0, 0, 0, 0, 2, 2);
+    try std.testing.expectEqual(@as(usize, 6), dst.text_cursor.?.col);
+    try dst.blitSub(&src, 6, 4, 0, 0, 2, 2);
+    try std.testing.expect(dst.text_cursor == null);
+}
+
 test "CellGrid drag overlays preserve wide text and clip the image" {
     const allocator = std.testing.allocator;
     var grid = try CellGrid.init(allocator, 6, 2);

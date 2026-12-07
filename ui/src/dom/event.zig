@@ -971,7 +971,10 @@ pub fn blur(document: *dom.Document) void {
 /// when it pointed into the removed subtree.
 pub fn clearFocusWithin(document: *dom.Document, subtree: *dom.Node) void {
     if (document.active_element) |active| {
-        if (isInclusiveAncestor(subtree, active)) document.active_element = null;
+        if (isInclusiveAncestor(subtree, active)) {
+            document.clearTextCursor(active);
+            document.active_element = null;
+        }
     }
     if (document.focus_start) |start| {
         if (isInclusiveAncestor(subtree, start)) document.focus_start = null;
@@ -983,7 +986,10 @@ pub fn clearFocusWithin(document: *dom.Document, subtree: *dom.Node) void {
 /// dropped the same way.
 pub fn clearDetachedFocus(document: *dom.Document) void {
     if (document.active_element) |active| {
-        if (!isConnected(document, active)) document.active_element = null;
+        if (!isConnected(document, active)) {
+            document.clearTextCursor(active);
+            document.active_element = null;
+        }
     }
     if (document.focus_start) |start| {
         if (!isConnected(document, start)) document.focus_start = null;

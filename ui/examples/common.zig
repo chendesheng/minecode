@@ -435,7 +435,7 @@ const Runner = struct {
 
     fn leaveScreen(out: *std.Io.Writer, mouse: bool) void {
         if (mouse) out.writeAll("\x1b[?1006l\x1b[?1003l") catch {};
-        out.writeAll("\x1b[?25h\x1b[?1049l") catch {};
+        out.writeAll("\x1b[0 q\x1b[?25h\x1b[?1049l") catch {};
         out.flush() catch {};
     }
 

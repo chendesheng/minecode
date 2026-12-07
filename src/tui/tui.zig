@@ -321,7 +321,7 @@ pub fn enterAltScreen(out: anytype) !void {
 }
 
 pub fn exitAltScreen(out: anytype) !void {
-    try writeAll(out, "\x1b[?1049l");
+    try writeAll(out, "\x1b[0 q\x1b[?1049l");
 }
 
 pub const Point = struct {

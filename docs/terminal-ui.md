@@ -1707,9 +1707,7 @@ Library constraints:
   undo/redo, caret-follow horizontal scrolling with wheel and drag-edge
   scrolling, enable/disable, and the upstream
   `select`/`getSelection`/`isSelectionAtEnd`/`insertAtCursor` shape.
-  The focused caret is a reverse-video block: it inverts the character under
-  the caret instead of taking a cell between characters, and a reverse-video
-  space is the block at the end of the value.
+  Focused inputs position the terminal’s native blinking bar cursor at the insertion point.
   The default structural style is the dense one-row field; `borderless = false`
   draws a framed three-row form control with a one-cell border ring, horizontal
   padding and a focus border color, mirroring the select control's two styles.

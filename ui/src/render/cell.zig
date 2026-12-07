@@ -107,6 +107,7 @@ pub const RoundedCellFrame = struct {
 const no_border: cell_border.Set = .{ .groups = undefined, .count = 0 };
 
 pub const CellGrid = struct {
+    text_cursor: ?@import("../terminal/screen.zig").TextCursor = null,
     allocator: std.mem.Allocator,
     cols: usize,
     rows: usize,
@@ -240,6 +241,7 @@ pub const CellGrid = struct {
     }
 
     pub fn clear(self: *CellGrid) void {
+        self.text_cursor = null;
         @memset(self.cluster, 0);
         if (self.has_graphemes) {
             @memset(self.grapheme, 0);
@@ -800,6 +802,16 @@ pub const CellGrid = struct {
         if (dest_col >= self.cols or dest_row >= self.rows or source_col >= source.cols or source_row >= source.rows) return;
         const copy_width = @min(width, @min(source.cols - source_col, self.cols - dest_col));
         const copy_height = @min(height, @min(source.rows - source_row, self.rows - dest_row));
+        if (self.text_cursor) |cursor| {
+            if (cursor.col >= dest_col and cursor.col < dest_col + copy_width and
+                cursor.row >= dest_row and cursor.row < dest_row + copy_height)
+                self.text_cursor = null;
+        }
+        if (source.text_cursor) |cursor| {
+            if (cursor.col >= source_col and cursor.col < source_col + copy_width and
+                cursor.row >= source_row and cursor.row < source_row + copy_height)
+                self.text_cursor = .{ .col = dest_col + (cursor.col - source_col), .row = dest_row + (cursor.row - source_row) };
+        }
         const dest_had_borders = self.has_borders;
         const dest_had_graphemes = self.has_graphemes;
         if (source.has_borders) self.has_borders = true;

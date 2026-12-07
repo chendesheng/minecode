@@ -1,6 +1,7 @@
 //! A document, a viewport, and the double-buffered cell renderer.
 
 const std = @import("std");
+const screen = @import("terminal/screen.zig");
 const ansi = @import("terminal/ansi.zig");
 const cell = @import("render/cell.zig");
 const cell_border = @import("render/cell_border.zig");
@@ -70,6 +71,7 @@ pub const Surface = struct {
     pointer: Pointer = .default,
     pointer_state: pointer_mod.State = .{},
     first_frame: bool = true,
+    presented_text_cursor: ?screen.TextCursor = null,
     /// The last pointer cell reported through `updateHoverAt`. Kept so a
     /// cleared or rebuilt tree can re-resolve its hover target on the next
     /// paint without the host re-sending the pointer position.
@@ -267,6 +269,15 @@ pub const Surface = struct {
         );
         if (self.ansi_buf.items.len != 0) try writer.writeAll(self.ansi_buf.items);
 
+        const cursor = self.frame.next.text_cursor;
+        if (cursor) |position| {
+            // Painting a changed row also moves the terminal's hardware cursor.
+            if (self.ansi_buf.items.len != 0 or !std.meta.eql(cursor, self.presented_text_cursor))
+                try position.show(writer);
+        } else if (self.presented_text_cursor != null) {
+            try screen.hideCursor(writer);
+        }
+        self.presented_text_cursor = cursor;
         self.frame.swap();
     }
 
