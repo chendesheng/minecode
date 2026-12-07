@@ -18,9 +18,14 @@ pub const UndoRedoElementType = enum(u8) {
     workspace,
 };
 
+/// Origin of the implementation, independent of the resource/workspace
+/// scope. Editor edit-stack elements opt in when constructing their handles.
+pub const UndoRedoElementKind = enum { generic, text_model_edit };
+
 /// Port of `IResourceUndoRedoElement`. The resource is borrowed from the
 /// concrete element and stays valid for the element's lifetime.
 pub const IResourceUndoRedoElement = struct {
+    kind: UndoRedoElementKind = .generic,
     context: *anyopaque,
     resource: Uri,
     label: []const u8,
@@ -46,6 +51,7 @@ pub const IResourceUndoRedoElement = struct {
 /// allocates the returned elements with the supplied allocator; the service
 /// takes ownership of every returned element handle.
 pub const IWorkspaceUndoRedoElement = struct {
+    kind: UndoRedoElementKind = .generic,
     context: *anyopaque,
     resources: []const Uri,
     label: []const u8,

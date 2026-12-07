@@ -41,11 +41,11 @@ pub const EditStackElement = union(enum) {
     /// mirroring upstream `isEditStackElement`'s `instanceof` checks.
     pub fn fromPlatform(element: *const undo_redo.IUndoRedoElement) ?EditStackElement {
         return switch (element.*) {
-            .resource => |resource_element| if (resource_element.undo_fn == SingleModelEditStackElement.undoCallback)
+            .resource => |resource_element| if (resource_element.kind == .text_model_edit)
                 .{ .single_model = @ptrCast(@alignCast(resource_element.context)) }
             else
                 null,
-            .workspace => |workspace_element| if (workspace_element.split_fn == MultiModelEditStackElement.splitCallback)
+            .workspace => |workspace_element| if (workspace_element.kind == .text_model_edit)
                 .{ .multi_model = @ptrCast(@alignCast(workspace_element.context)) }
             else
                 null,
@@ -681,6 +681,7 @@ pub const SingleModelEditStackElement = struct {
 
     pub fn interface(self: *SingleModelEditStackElement) undo_redo.IResourceUndoRedoElement {
         return .{
+            .kind = .text_model_edit,
             .context = self,
             .resource = self.resource(),
             .label = self.label,
@@ -942,6 +943,7 @@ pub const MultiModelEditStackElement = struct {
 
     pub fn interface(self: *MultiModelEditStackElement) undo_redo.IWorkspaceUndoRedoElement {
         return .{
+            .kind = .text_model_edit,
             .context = self,
             .resources = self._resources.items,
             .label = self.label,

@@ -101,6 +101,20 @@ test "EditStack: split returns independent elements" {
     var element = editStack.EditStackElement{ .single_model = single };
     defer element.deinit();
 
+    // The scope and explicit implementation tag identify the concrete editor
+    // element, even if a generic element shares its callback addresses.
+    var resource_handle = element.platform();
+    try std.testing.expect(editStack.EditStackElement.fromPlatform(&resource_handle).?.single_model == single);
+    resource_handle.resource.kind = .generic;
+    try std.testing.expect(editStack.EditStackElement.fromPlatform(&resource_handle) == null);
+
+    var multi = try editStack.MultiModelEditStackElement.init(allocator, "test", "test", &.{});
+    defer multi.deinit();
+    var workspace_handle = (editStack.EditStackElement{ .multi_model = &multi }).platform();
+    try std.testing.expect(editStack.EditStackElement.fromPlatform(&workspace_handle).?.multi_model == &multi);
+    workspace_handle.workspace.kind = .generic;
+    try std.testing.expect(editStack.EditStackElement.fromPlatform(&workspace_handle) == null);
+
     const split = try element.split(allocator);
     defer {
         for (split) |item| item.deinit();
