@@ -62,6 +62,7 @@ comptime {
 }
 comptime {
     _ = @import("./vs/platform/actions/common/menuService.zig");
+    _ = @import("./vs/platform/contextview/browser/contextMenuHandler.zig");
     _ = @import("./vs/platform/keybinding/common/baseResolvedKeybinding.zig");
     _ = @import("./vs/platform/keybinding/common/usLayoutResolvedKeybinding.zig");
     _ = @import("./vs/platform/keybinding/test/common/keybindingsTestUtils.zig");

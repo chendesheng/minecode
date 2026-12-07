@@ -20,6 +20,9 @@ pub const Menu = struct {
     arena: std.heap.ArenaAllocator,
     items: std.ArrayList(ui.ContextMenuItem) = .empty,
     resolved: std.ArrayList(api.MenuActions) = .empty,
+    /// Maps click contexts back to entries owned by this menu. A click
+    /// callback's address is not a runtime type or ownership identifier.
+    entries: std.AutoHashMapUnmanaged(*anyopaque, *Entry) = .empty,
     popup: ?*ui.ContextMenu = null,
     opening_press: bool = false,
     context: *anyopaque,
@@ -78,8 +81,10 @@ pub const Menu = struct {
     }
 
     fn clickable(self: *Menu, action: @FieldType(Entry, "action"), row: ui.ContextMenuItem) !ui.ContextMenuItem {
-        const entry = try self.arena.allocator().create(Entry);
+        const arena = self.arena.allocator();
+        const entry = try arena.create(Entry);
         entry.* = .{ .owner = self, .action = action };
+        try self.entries.put(arena, entry, entry);
         var item = row;
         item.click = .{ .context = entry, .callback = Entry.click };
         return item;
@@ -185,8 +190,7 @@ pub const Menu = struct {
         const entry: ?*Entry = blk: {
             const item = self.popup.?.focusedItem() orelse break :blk null;
             const handler = item.click orelse break :blk null;
-            if (handler.callback != Entry.click) break :blk null;
-            break :blk @ptrCast(@alignCast(handler.context.?));
+            break :blk self.entries.get(handler.context orelse break :blk null);
         };
         if (entry == self.focused_entry) return;
         self.focused_entry = entry;
@@ -213,3 +217,38 @@ pub const Menu = struct {
         self.popup = try ui.contextmenu.popup(self.arena.child_allocator, self.items.items, .{ .x = anchor.x, .y = anchor.y, .theme = theme }, null);
     }
 };
+
+test "context menu focus only resolves entries owned by the menu" {
+    const allocator = std.testing.allocator;
+    const Probe = struct {
+        focused: ?[]const u8 = null,
+
+        fn run(_: *@This(), _: []const u8) anyerror!void {}
+
+        fn focus(context: *anyopaque, id: ?[]const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.focused = id;
+        }
+    };
+    const menu = try Menu.init(allocator, Probe{}, Probe.run);
+    defer menu.deinit();
+    const foreign = try Menu.init(allocator, Probe{}, Probe.run);
+    defer foreign.deinit();
+    try menu.add("local", .{ .label = "Local" });
+    try foreign.add("foreign", .{ .label = "Foreign" });
+    // The foreign row has the same click callback but belongs to another menu.
+    try menu.items.append(menu.arena.allocator(), foreign.items.items[0]);
+
+    menu.on_focus = Probe.focus;
+    try menu.show(.{ .x = 0, .y = 0 }, .{});
+    _ = menu.popup.?.handleKey(&.{ .key = .home });
+    menu.notifyFocus();
+    const probe = menu.getActionsContext(Probe).?;
+    try std.testing.expectEqualStrings("local", probe.focused.?);
+    _ = menu.popup.?.handleKey(&.{ .key = .down });
+    menu.notifyFocus();
+    try std.testing.expect(probe.focused == null);
+    _ = menu.popup.?.handleKey(&.{ .key = .up });
+    menu.notifyFocus();
+    try std.testing.expectEqualStrings("local", probe.focused.?);
+}
