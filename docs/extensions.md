@@ -814,7 +814,7 @@ does nothing with the marks.
 | `workspace` | `null` for a single file, or `IStaticWorkspaceData` (`id`, `name`, optional `transient`, `configuration`, `isUntitled`) |
 | `extensions` | `{ versionId, allExtensions, activationEvents, myExtensions }` |
 | `telemetryInfo` | `sessionId`, `machineId`, `sqmId`, `devDeviceId`, `firstSessionDate`; empty strings, never sent anywhere |
-| `logLevel`, `loggers`, `logsLocation` | `1`, `[]`, `file://` URI under the data dir |
+| `logLevel`, `loggers`, `logsLocation` | `3` (Info), `[]`, `file://` URI under the data dir |
 | `autoStart` | `false`; the workbench drives `$startExtensionHost` |
 | `remote` | `{ isRemote: false, connectionData: null }`; `authority` is omitted, not `null` |
 | `consoleForward` | `{ includeStack: false, logNative: false }` |

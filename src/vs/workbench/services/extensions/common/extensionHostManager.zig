@@ -11,6 +11,7 @@ const std = @import("std");
 const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
 pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
+const log = @import("../../../../platform/log/common/log.zig");
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
@@ -880,7 +881,7 @@ pub fn buildInitData(
         try telemetry.put(arena, key, .{ .string = "" });
     }
     try root.put(arena, "telemetryInfo", .{ .object = telemetry });
-    try root.put(arena, "logLevel", .{ .integer = 1 });
+    try root.put(arena, "logLevel", .{ .integer = @backingInt(log.DEFAULT_LOG_LEVEL) });
     try root.put(arena, "loggers", .{ .array = std.json.Array.init(arena) });
     try root.put(arena, "logsLocation", try fileUri(arena, try std.fs.path.resolve(arena, &.{ options.user_data_dir, "logs" })));
     try root.put(arena, "autoStart", .{ .bool = false });

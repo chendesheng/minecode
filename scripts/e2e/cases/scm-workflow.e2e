@@ -10,7 +10,7 @@ settings {"scm.alwaysShowActions":true}
 launch whole.txt --cols 180 --rows 45
 expect screen(.editor) "whole after"
 # Wait for the bundled Git provider to finish discovering the local repository.
-expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "[OperationManager][end] Status"
+expect log("vscode.git/Git.log") contains "Initial repository scan completed - repositories (1)" "> git status "
 type Ctrl+P ">Show Source Control"
 click .picker, text="Show Source Control"
 click .sidebar, on-row="whole.txt", text="+"

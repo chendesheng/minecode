@@ -284,7 +284,10 @@ test "Extensions: transport connects the pinned Node host and initializes" {
     try host.expectControl(2, manager.startup_timeout_ms);
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    try host.sendInitData(try manager.buildInitData(arena.allocator(), options));
+    const data = try manager.buildInitData(arena.allocator(), options);
+    const log = @import("../../../../../platform/log/common/log.zig");
+    try std.testing.expectEqual(@as(i64, @backingInt(log.DEFAULT_LOG_LEVEL)), data.object.get("logLevel").?.integer);
+    try host.sendInitData(data);
     try host.expectControl(1, manager.startup_timeout_ms);
     try std.testing.expect(!host.hasEof());
 }
