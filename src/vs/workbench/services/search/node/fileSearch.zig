@@ -6,6 +6,7 @@
 // The injected process adapter is used only by scripted worker tests.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const processes = @import("../../../../base/node/processes.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -16,6 +17,7 @@ const time_compat = @import("../../../../base/common/timeCompat.zig");
 const fuzzy_scorer = @import("../../../../base/common/fuzzyScorer.zig");
 
 const read_chunk_size = 64 * 1024;
+const max_file_walk_workers: u16 = if (builtin.os.tag == .macos) 6 else 12;
 
 pub const WalkOutcome = struct {
     allocator: Allocator,
@@ -29,6 +31,174 @@ pub const WalkOutcome = struct {
         self.allocator.free(self.matches);
         for (self.errors) |error_message| self.allocator.free(error_message);
         self.allocator.free(self.errors);
+    }
+};
+
+pub const CompactMatch = struct {
+    base: []const u8,
+    relative_path: []const u8,
+    basename: []const u8,
+    folder_name: ?[]const u8 = null,
+};
+
+pub const CompactWalkOutcome = struct {
+    allocator: Allocator,
+    matches: []CompactMatch,
+    bases: [][]u8,
+    folder_names: [][]u8,
+    chunks: [][]u8,
+    errors: [][]u8,
+    limit_hit: bool,
+    stats: search.FileSearchStats,
+
+    pub fn deinit(self: *CompactWalkOutcome) void {
+        self.allocator.free(self.matches);
+        for (self.bases) |base| self.allocator.free(base);
+        self.allocator.free(self.bases);
+        for (self.folder_names) |name| self.allocator.free(name);
+        self.allocator.free(self.folder_names);
+        for (self.chunks) |chunk| self.allocator.free(chunk);
+        self.allocator.free(self.chunks);
+        for (self.errors) |error_message| self.allocator.free(error_message);
+        self.allocator.free(self.errors);
+    }
+};
+
+const PathSpan = struct {
+    start: u32,
+    len: u32,
+    basename_offset: u32,
+};
+
+const FallbackSpan = struct {
+    base_index: u32,
+    folder_name_index: ?u32,
+    start: u32,
+    len: u32,
+    basename_offset: u32,
+};
+
+const CompactAccumulator = struct {
+    allocator: Allocator,
+    bases: std.ArrayList([]u8) = .empty,
+    folder_names: std.ArrayList([]u8) = .empty,
+    chunks: std.ArrayList([]u8) = .empty,
+    matches: std.ArrayList(CompactMatch) = .empty,
+    fallback_bytes: std.ArrayList(u8) = .empty,
+    fallback_spans: std.ArrayList(FallbackSpan) = .empty,
+    active_folder_base: ?[]const u8 = null,
+    active_base_index: u32 = 0,
+    active_folder_name_index: ?u32 = null,
+
+    fn deinit(self: *CompactAccumulator) void {
+        self.matches.deinit(self.allocator);
+        for (self.bases.items) |base| self.allocator.free(base);
+        self.bases.deinit(self.allocator);
+        for (self.folder_names.items) |name| self.allocator.free(name);
+        self.folder_names.deinit(self.allocator);
+        for (self.chunks.items) |chunk| self.allocator.free(chunk);
+        self.chunks.deinit(self.allocator);
+        self.fallback_bytes.deinit(self.allocator);
+        self.fallback_spans.deinit(self.allocator);
+    }
+
+    fn clearRetaining(self: *CompactAccumulator) void {
+        self.matches.clearRetainingCapacity();
+        for (self.bases.items) |base| self.allocator.free(base);
+        self.bases.clearRetainingCapacity();
+        for (self.folder_names.items) |name| self.allocator.free(name);
+        self.folder_names.clearRetainingCapacity();
+        for (self.chunks.items) |chunk| self.allocator.free(chunk);
+        self.chunks.clearRetainingCapacity();
+        self.fallback_bytes.clearRetainingCapacity();
+        self.fallback_spans.clearRetainingCapacity();
+        self.active_folder_base = null;
+        self.active_folder_name_index = null;
+    }
+
+    fn ensureFolderHeader(self: *CompactAccumulator, base: []const u8, folder_name: ?[]const u8) !struct {
+        base_slice: []u8,
+        base_index: u32,
+        folder_name_slice: ?[]u8,
+        folder_name_index: ?u32,
+    } {
+        if (self.active_folder_base) |cached| {
+            if (std.mem.eql(u8, cached, base)) {
+                return .{
+                    .base_slice = self.bases.items[self.active_base_index],
+                    .base_index = self.active_base_index,
+                    .folder_name_slice = if (self.active_folder_name_index) |idx| self.folder_names.items[idx] else null,
+                    .folder_name_index = self.active_folder_name_index,
+                };
+            }
+        }
+        const owned_base = try self.allocator.dupe(u8, base);
+        errdefer self.allocator.free(owned_base);
+        const base_index: u32 = @intCast(self.bases.items.len);
+        try self.bases.append(self.allocator, owned_base);
+
+        var owned_folder_name: ?[]u8 = null;
+        var folder_name_index: ?u32 = null;
+        if (folder_name) |name| {
+            owned_folder_name = try self.allocator.dupe(u8, name);
+            errdefer self.allocator.free(owned_folder_name.?);
+            folder_name_index = @intCast(self.folder_names.items.len);
+            try self.folder_names.append(self.allocator, owned_folder_name.?);
+        }
+
+        self.active_folder_base = owned_base;
+        self.active_base_index = base_index;
+        self.active_folder_name_index = folder_name_index;
+        return .{
+            .base_slice = owned_base,
+            .base_index = base_index,
+            .folder_name_slice = owned_folder_name,
+            .folder_name_index = folder_name_index,
+        };
+    }
+
+    fn appendFallback(self: *CompactAccumulator, base: []const u8, relative_path: []const u8, folder_name: ?[]const u8) !void {
+        const hdr = try self.ensureFolderHeader(base, folder_name);
+        const start: u32 = @intCast(self.fallback_bytes.items.len);
+        try self.fallback_bytes.appendSlice(self.allocator, relative_path);
+        const bname = baseName(relative_path);
+        try self.fallback_spans.append(self.allocator, .{
+            .base_index = hdr.base_index,
+            .folder_name_index = hdr.folder_name_index,
+            .start = start,
+            .len = @intCast(relative_path.len),
+            .basename_offset = @intCast(relative_path.len - bname.len),
+        });
+    }
+
+    fn finishFallback(self: *CompactAccumulator) !void {
+        if (self.fallback_spans.items.len == 0) return;
+        const chunk = try self.fallback_bytes.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(chunk);
+        try self.chunks.append(self.allocator, chunk);
+        try self.matches.ensureUnusedCapacity(self.allocator, self.fallback_spans.items.len);
+        for (self.fallback_spans.items) |span| {
+            const rel = chunk[span.start .. span.start + span.len];
+            self.matches.appendAssumeCapacity(.{
+                .base = self.bases.items[span.base_index],
+                .relative_path = rel,
+                .basename = rel[span.basename_offset..],
+                .folder_name = if (span.folder_name_index) |idx| self.folder_names.items[idx] else null,
+            });
+        }
+        self.fallback_spans.clearRetainingCapacity();
+    }
+};
+
+const WorkerSlot = struct {
+    path_bytes: std.ArrayList(u8) align(std.atomic.cache_line) = .empty,
+    spans: std.ArrayList(PathSpan) = .empty,
+    matched_count: usize = 0,
+    failure: ?anyerror = null,
+
+    fn deinit(self: *WorkerSlot, allocator: Allocator) void {
+        self.path_bytes.deinit(allocator);
+        self.spans.deinit(allocator);
     }
 };
 
@@ -78,6 +248,7 @@ pub const FileWalker = struct {
     active_child: ?*RunningChild = null,
 
     matches: std.ArrayList(search.RawFileMatch),
+    compact: ?*CompactAccumulator = null,
     errors: std.ArrayList([]u8),
     result_count: usize = 0,
     is_limit_hit: bool = false,
@@ -88,6 +259,12 @@ pub const FileWalker = struct {
     file_walk_time_ms: i64 = 0,
     cmd_time_ms: i64 = 0,
     exclude_exception_time_ms: i64 = 0,
+
+    fn effectiveWalkThreads(self: *const FileWalker) u16 {
+        if (self.threads) |t| return @intCast(@max(@as(usize, 1), @min(t, max_file_walk_workers)));
+        const cpu_count = std.Thread.getCpuCount() catch 4;
+        return @intCast(@max(@as(usize, 1), @min(cpu_count, max_file_walk_workers)));
+    }
 
     pub fn init(
         allocator: Allocator,
@@ -169,6 +346,62 @@ pub const FileWalker = struct {
         };
     }
 
+    pub fn walkCompact(self: *FileWalker) !CompactWalkOutcome {
+        const started = time_compat.milliTimestamp(self.io);
+        var acc = CompactAccumulator{ .allocator = self.allocator };
+        errdefer {
+            acc.deinit();
+            self.discardMatches();
+        }
+        self.compact = &acc;
+        defer self.compact = null;
+
+        try self.walkExtraFiles();
+
+        for (self.query.folder_queries) |folder_query| {
+            if (self.cancelled.load(.acquire)) return error.Canceled;
+            if (self.is_limit_hit) break;
+            var folder_arena = std.heap.ArenaAllocator.init(self.allocator);
+            defer folder_arena.deinit();
+            try self.walkFolder(folder_query, folder_arena.allocator());
+        }
+
+        try acc.finishFallback();
+        acc.fallback_bytes.deinit(self.allocator);
+        acc.fallback_bytes = .empty;
+        acc.fallback_spans.deinit(self.allocator);
+        acc.fallback_spans = .empty;
+        self.file_walk_time_ms = time_compat.milliTimestamp(self.io) - started;
+
+        const matches = try acc.matches.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(matches);
+        const bases = try acc.bases.toOwnedSlice(self.allocator);
+        errdefer {
+            for (bases) |base| self.allocator.free(base);
+            self.allocator.free(bases);
+        }
+        const folder_names = try acc.folder_names.toOwnedSlice(self.allocator);
+        errdefer {
+            for (folder_names) |name| self.allocator.free(name);
+            self.allocator.free(folder_names);
+        }
+        const chunks = try acc.chunks.toOwnedSlice(self.allocator);
+        errdefer {
+            for (chunks) |chunk| self.allocator.free(chunk);
+            self.allocator.free(chunks);
+        }
+        return .{
+            .allocator = self.allocator,
+            .matches = matches,
+            .bases = bases,
+            .folder_names = folder_names,
+            .chunks = chunks,
+            .errors = try self.errors.toOwnedSlice(self.allocator),
+            .limit_hit = self.is_limit_hit,
+            .stats = self.stats(),
+        };
+    }
+
     fn stats(self: *const FileWalker) search.FileSearchStats {
         return .{
             .file_walk_time_ms = self.file_walk_time_ms,
@@ -199,7 +432,7 @@ pub const FileWalker = struct {
         for (self.query.extra_file_resources) |path| {
             const basename = baseName(path);
             if (global.matchesExclude(path, basename)) continue;
-            try self.matchFile(path, path, path, null);
+            try self.matchFile(path, path, path, null, null);
             if (self.is_limit_hit) return;
         }
     }
@@ -268,10 +501,109 @@ pub const FileWalker = struct {
     ) !void {
         var ignore_symlinks = folder_query.ignore_symlinks orelse
             (self.query.ignore_symlinks or !self.query.settings.follow_symlinks);
-        if (!@import("builtin").is_test or std.mem.eql(u8, self.rg_path, "rg")) {
-            var visit = NativeVisit{ .follow = !ignore_symlinks, .walker = self, .folder = folder_query, .excludes = excludes, .include = include, .options = options };
+        if (!builtin.is_test or std.mem.eql(u8, self.rg_path, "rg")) {
             const started = time_compat.milliTimestamp(self.io);
             defer self.cmd_time_ms += time_compat.milliTimestamp(self.io) - started;
+            if (options.seen_paths == null and options.tree == null and !excludes.hasSiblingClauses()) {
+                const thread_count = self.effectiveWalkThreads();
+                const slots = try self.allocator.alloc(WorkerSlot, thread_count);
+                for (slots) |*slot| slot.* = .{};
+                defer {
+                    for (slots) |*slot| slot.deinit(self.allocator);
+                    self.allocator.free(slots);
+                }
+                const has_file_pattern = self.query.file_pattern.len > 0 and !std.mem.eql(u8, self.query.file_pattern, "*");
+                const has_include = if (include) |expr| !expr.isEmpty() else false;
+                var visit = ParallelNativeVisit{
+                    .walker = self,
+                    .folder = folder_query,
+                    .excludes = excludes,
+                    .include = include,
+                    .has_excludes = excludes.has_excludes,
+                    .has_absolute_excludes = excludes.has_absolute_excludes,
+                    .has_nested_roots = excludes.has_nested_roots,
+                    .has_file_pattern = has_file_pattern,
+                    .has_include = has_include,
+                    .prune_include_dirs = canPruneIncludeDirs(include),
+                    .follow = !ignore_symlinks,
+                    .exists = self.query.exists,
+                    .max_results = self.query.max_results,
+                    .matched_atomic = .init(self.result_count),
+                    .limit_hit_atomic = .init(self.is_limit_hit),
+                    .slots = slots,
+                };
+                ripgrep.walkFolderWithThreads(
+                    self.allocator,
+                    self.io,
+                    folder_query,
+                    self.query.settings,
+                    false,
+                    !ignore_symlinks,
+                    thread_count,
+                    .{ .context = &visit, .visit = ParallelNativeVisit.visit },
+                ) catch |err| {
+                    if (err == error.OutOfMemory) return err;
+                    try self.errors.ensureUnusedCapacity(self.allocator, 1);
+                    self.errors.appendAssumeCapacity(try std.fmt.allocPrint(self.allocator, "{s}: {s}", .{ folder_query.folder, @errorName(err) }));
+                };
+                for (slots) |*slot| {
+                    if (slot.failure) |err| return err;
+                }
+                if (visit.limit_hit_atomic.load(.acquire)) {
+                    self.is_limit_hit = true;
+                }
+                var total_spans: usize = 0;
+                for (slots) |*slot| {
+                    self.cmd_result_count += slot.matched_count;
+                    self.result_count += slot.matched_count;
+                    total_spans += slot.spans.items.len;
+                }
+                if (total_spans == 0) return;
+
+                if (self.compact) |acc| {
+                    const hdr = try acc.ensureFolderHeader(folder_query.folder, folder_query.folder_name);
+                    try acc.matches.ensureUnusedCapacity(self.allocator, total_spans);
+                    for (slots) |*slot| {
+                        if (slot.spans.items.len == 0) continue;
+                        const chunk = try slot.path_bytes.toOwnedSlice(self.allocator);
+                        errdefer self.allocator.free(chunk);
+                        try acc.chunks.append(self.allocator, chunk);
+                        for (slot.spans.items) |span| {
+                            const rel = chunk[span.start .. span.start + span.len];
+                            acc.matches.appendAssumeCapacity(.{
+                                .base = hdr.base_slice,
+                                .relative_path = rel,
+                                .basename = rel[span.basename_offset..],
+                                .folder_name = hdr.folder_name_slice,
+                            });
+                        }
+                    }
+                } else {
+                    try self.matches.ensureUnusedCapacity(self.allocator, total_spans);
+                    for (slots) |*slot| {
+                        if (slot.spans.items.len == 0) continue;
+                        const bytes = slot.path_bytes.items;
+                        for (slot.spans.items) |span| {
+                            const rel = bytes[span.start .. span.start + span.len];
+                            const owned_base = try self.allocator.dupe(u8, folder_query.folder);
+                            errdefer self.allocator.free(owned_base);
+                            const owned_rel = try self.allocator.dupe(u8, rel);
+                            errdefer self.allocator.free(owned_rel);
+                            const owned_search_path = try makeSearchPath(self.allocator, folder_query, rel);
+                            errdefer self.allocator.free(owned_search_path);
+                            self.matches.appendAssumeCapacity(.{
+                                .base = owned_base,
+                                .relative_path = owned_rel,
+                                .search_path = owned_search_path,
+                                .basename = baseName(owned_rel),
+                            });
+                        }
+                    }
+                }
+                return;
+            }
+
+            var visit = NativeVisit{ .follow = !ignore_symlinks, .walker = self, .folder = folder_query, .excludes = excludes, .include = include, .options = options };
             ripgrep.walkFolder(self.allocator, self.io, folder_query, self.query.settings, options.exclude_exceptions != null, !ignore_symlinks, .{ .context = &visit, .visit = NativeVisit.visit }) catch |err| {
                 if (err == error.OutOfMemory) return err;
                 try self.errors.ensureUnusedCapacity(self.allocator, 1);
@@ -318,6 +650,111 @@ pub const FileWalker = struct {
         }
     }
 
+    const ParallelNativeVisit = struct {
+        walker: *FileWalker,
+        folder: search.FolderQuery,
+        excludes: *const FolderExcludes,
+        include: ?glob.Expression,
+        has_excludes: bool,
+        has_absolute_excludes: bool,
+        has_nested_roots: bool,
+        has_file_pattern: bool,
+        has_include: bool,
+        prune_include_dirs: bool,
+        follow: bool,
+        exists: bool,
+        max_results: usize,
+        matched_atomic: std.atomic.Value(usize),
+        limit_hit_atomic: std.atomic.Value(bool),
+        slots: []WorkerSlot,
+
+        fn visit(context: ?*anyopaque, entry: *const ripgrep.disk_walk.Entry) ripgrep.disk_walk.VisitAction {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (self.walker.cancelled.load(.acquire) or self.limit_hit_atomic.load(.acquire)) return .stop;
+
+            const relative = entry.relativePath();
+            if (self.has_nested_roots and self.excludes.isNestedRoot(relative)) return .skip_dir;
+
+            if (entry.kind == .directory) {
+                if (self.has_excludes) {
+                    if (self.excludes.dir_excludes.matches(relative) or
+                        (self.has_absolute_excludes and self.excludes.dir_excludes.matches(entry.path)))
+                    {
+                        return .skip_dir;
+                    }
+                }
+                if (self.prune_include_dirs and !self.include.?.couldMatchBeneath(relative)) return .skip_dir;
+                return .cont;
+            }
+
+            if (!ripgrep.isSearchableFile(self.walker.io, entry, self.follow)) return .cont;
+            if (self.has_excludes) {
+                if (self.excludes.relative.matchesExclude(relative, entry.basename()) or
+                    (self.has_absolute_excludes and self.excludes.relative.matchesExclude(entry.path, entry.basename())))
+                {
+                    return .cont;
+                }
+            }
+
+            if (self.has_file_pattern) {
+                if (self.folder.folder_name) |folder_name| {
+                    var stack_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                    const sep_len: usize = 1;
+                    const total = folder_name.len + sep_len + relative.len;
+                    if (total <= stack_buf.len) {
+                        @memcpy(stack_buf[0..folder_name.len], folder_name);
+                        stack_buf[folder_name.len] = std.fs.path.sep;
+                        @memcpy(stack_buf[folder_name.len + 1 .. total], relative);
+                        if (!self.walker.isFileMatch(relative, stack_buf[0..total])) return .cont;
+                    } else {
+                        const heap_sp = makeSearchPath(self.walker.allocator, self.folder, relative) catch |err| {
+                            const slot = &self.slots[entry.worker_id];
+                            slot.failure = err;
+                            return .stop;
+                        };
+                        defer self.walker.allocator.free(heap_sp);
+                        if (!self.walker.isFileMatch(relative, heap_sp)) return .cont;
+                    }
+                } else {
+                    if (!self.walker.isFileMatch(relative, relative)) return .cont;
+                }
+            }
+
+            if (self.has_include and !includeMatches(self.include, relative)) return .cont;
+
+            const slot = &self.slots[entry.worker_id];
+            slot.matched_count += 1;
+            if (self.exists) {
+                _ = self.matched_atomic.fetchAdd(1, .monotonic);
+                self.limit_hit_atomic.store(true, .release);
+                return .stop;
+            }
+            if (self.max_results > 0) {
+                const prev = self.matched_atomic.fetchAdd(1, .monotonic);
+                if (prev >= self.max_results) {
+                    self.limit_hit_atomic.store(true, .release);
+                    return .stop;
+                }
+            }
+
+            const start: u32 = @intCast(slot.path_bytes.items.len);
+            slot.path_bytes.appendSlice(self.walker.allocator, relative) catch |err| {
+                slot.failure = err;
+                return .stop;
+            };
+            const bname = baseName(relative);
+            slot.spans.append(self.walker.allocator, .{
+                .start = start,
+                .len = @intCast(relative.len),
+                .basename_offset = @intCast(relative.len - bname.len),
+            }) catch |err| {
+                slot.failure = err;
+                return .stop;
+            };
+            return .cont;
+        }
+    };
+
     const NativeVisit = struct {
         walker: *FileWalker,
         folder: search.FolderQuery,
@@ -332,11 +769,22 @@ pub const FileWalker = struct {
             if (self.walker.cancelled.load(.acquire) or self.walker.is_limit_hit) return .stop;
             const relative = entry.relativePath();
             const exception = self.options.exclude_exceptions != null;
-            if (self.excludes.isNestedRoot(relative)) return .skip_dir;
+            if (self.excludes.has_nested_roots and self.excludes.isNestedRoot(relative)) return .skip_dir;
             if (exception) {
                 if (entry.kind == .directory and !self.excludes.relative.couldExceptionMatchBeneath(relative) and !self.excludes.isExcepted(relative, entry.basename())) return .skip_dir;
-            } else if (self.excludes.relative.matchesExclude(relative, entry.basename()) or
-                self.excludes.relative.matchesExclude(entry.path, entry.basename())) return .skip_dir;
+            } else if (self.excludes.has_excludes) {
+                if (entry.kind == .directory) {
+                    if (self.excludes.dir_excludes.matches(relative) or
+                        (self.excludes.has_absolute_excludes and self.excludes.dir_excludes.matches(entry.path)))
+                    {
+                        return .skip_dir;
+                    }
+                } else if (self.excludes.relative.matchesExclude(relative, entry.basename()) or
+                    (self.excludes.has_absolute_excludes and self.excludes.relative.matchesExclude(entry.path, entry.basename())))
+                {
+                    return .cont;
+                }
+            }
             if (!ripgrep.isSearchableFile(self.walker.io, entry, self.follow)) return .cont;
             self.walker.handleRelativePath(self.folder, self.excludes, self.include, self.options, null, null, relative) catch |err| {
                 self.failure = err;
@@ -586,9 +1034,13 @@ pub const FileWalker = struct {
             return;
         }
 
-        const search_path = try makeSearchPath(self.allocator, folder_query, relative_path);
-        defer self.allocator.free(search_path);
-        try self.matchFile(folder_query.folder, relative_path, search_path, include);
+        if (folder_query.folder_name == null) {
+            try self.matchFile(folder_query.folder, relative_path, relative_path, include, null);
+        } else {
+            const search_path = try makeSearchPath(self.allocator, folder_query, relative_path);
+            defer self.allocator.free(search_path);
+            try self.matchFile(folder_query.folder, relative_path, search_path, include, folder_query.folder_name);
+        }
     }
 
     fn matchFile(
@@ -597,6 +1049,7 @@ pub const FileWalker = struct {
         relative_path: []const u8,
         search_path: []const u8,
         include: ?glob.Expression,
+        folder_name: ?[]const u8,
     ) !void {
         if (!self.isFileMatch(relative_path, search_path)) return;
         if (!includeMatches(include, relative_path)) return;
@@ -606,6 +1059,11 @@ pub const FileWalker = struct {
             self.is_limit_hit = true;
         }
         if (self.is_limit_hit) return;
+
+        if (self.compact) |acc| {
+            try acc.appendFallback(base, relative_path, folder_name);
+            return;
+        }
 
         const owned_base = try self.allocator.dupe(u8, base);
         errdefer self.allocator.free(owned_base);
@@ -699,9 +1157,13 @@ pub const FileWalker = struct {
                     // tree walk, mirroring upstream `addDirectoryEntries`.
                     continue;
                 }
-                const search_path = try makeSearchPath(self.allocator, folder_query, entry.relative_path);
-                defer self.allocator.free(search_path);
-                try self.matchFile(folder_query.folder, entry.relative_path, search_path, include);
+                if (folder_query.folder_name == null) {
+                    try self.matchFile(folder_query.folder, entry.relative_path, entry.relative_path, include, null);
+                } else {
+                    const search_path = try makeSearchPath(self.allocator, folder_query, entry.relative_path);
+                    defer self.allocator.free(search_path);
+                    try self.matchFile(folder_query.folder, entry.relative_path, search_path, include, folder_query.folder_name);
+                }
             }
         }
     }
@@ -770,6 +1232,10 @@ const DirectoryTree = struct {
 const FolderExcludes = struct {
     allocator: Allocator,
     relative: glob.ParsedExcludeExpression,
+    dir_excludes: glob.Expression,
+    has_excludes: bool,
+    has_absolute_excludes: bool,
+    has_nested_roots: bool,
     ignore_case: bool,
     nested_roots: []const []const u8,
     exceptions: []const []const u8,
@@ -807,9 +1273,33 @@ const FolderExcludes = struct {
         });
         errdefer relative.deinit();
 
+        const has_excludes = relative.matches_exclude.patterns.len > 0;
+        var has_absolute_excludes = false;
+        var dir_excludes = glob.Expression.empty;
+        if (has_excludes) {
+            var dir_patterns: std.ArrayList([]const u8) = .empty;
+            for (merged.items) |entry| {
+                if (!entry.enabled or entry.when != null) continue;
+                const trimmed = std.mem.trim(u8, entry.pattern, " \t\r\n");
+                if (trimmed.len == 0 or trimmed[0] == '!') continue;
+                if (isAbsoluteExcludePattern(trimmed)) has_absolute_excludes = true;
+                try dir_patterns.append(arena, trimmed);
+            }
+            if (dir_patterns.items.len > 0) {
+                dir_excludes = try glob.Expression.init(arena, dir_patterns.items, .{
+                    .ignore_case = ignore_case,
+                    .trim_for_exclusions = true,
+                });
+            }
+        }
+
         return .{
             .allocator = allocator,
             .relative = relative,
+            .dir_excludes = dir_excludes,
+            .has_excludes = has_excludes,
+            .has_absolute_excludes = has_absolute_excludes,
+            .has_nested_roots = nested_roots.items.len > 0,
             .ignore_case = ignore_case,
             .nested_roots = nested_roots.items,
             .exceptions = relative.exceptions,
@@ -841,6 +1331,21 @@ const FolderExcludes = struct {
         return false;
     }
 };
+
+fn canPruneIncludeDirs(include: ?glob.Expression) bool {
+    const expr = include orelse return false;
+    if (expr.isEmpty()) return false;
+    for (expr.patterns) |pat| {
+        if (pat.segments.len <= 1) return false;
+    }
+    return true;
+}
+
+fn isAbsoluteExcludePattern(pattern: []const u8) bool {
+    if (pattern.len == 0) return false;
+    if (pattern[0] == '/' or pattern[0] == '\\') return true;
+    return pattern.len >= 3 and std.ascii.isAlphabetic(pattern[0]) and pattern[1] == ':' and (pattern[2] == '/' or pattern[2] == '\\');
+}
 
 fn buildInclude(
     arena: Allocator,

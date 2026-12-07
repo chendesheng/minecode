@@ -228,10 +228,70 @@ fn computeCharScore(
     return score;
 }
 
-fn targetLowercase(allocator: Allocator, target: []const u8) ![]u8 {
-    const lower_target = try allocator.alloc(u8, target.len);
-    for (target, 0..) |character, index| lower_target[index] = std.ascii.toLower(character);
-    return lower_target;
+inline fn asciiEqLower(query_lower_char: u8, target_char: u8) bool {
+    if (query_lower_char >= 'a' and query_lower_char <= 'z') {
+        return (target_char | 0x20) == query_lower_char;
+    }
+    if (query_lower_char == '/' or query_lower_char == '\\') {
+        return target_char == '/' or target_char == '\\';
+    }
+    return std.ascii.toLower(target_char) == query_lower_char;
+}
+
+fn isSubsequence(target: []const u8, query_lower: []const u8) bool {
+    const qlen = query_lower.len;
+    if (qlen == 0) return true;
+    if (target.len < qlen) return false;
+    var qi: usize = 0;
+    var q = query_lower[0];
+    for (target) |tc| {
+        if (asciiEqLower(q, tc)) {
+            qi += 1;
+            if (qi == qlen) return true;
+            q = query_lower[qi];
+        }
+    }
+    return false;
+}
+
+fn isSubsequenceCombined(description: []const u8, has_path: bool, label: []const u8, query_lower: []const u8) bool {
+    const qlen = query_lower.len;
+    if (qlen == 0) return true;
+    const total_len = description.len + @intFromBool(has_path) + label.len;
+    if (total_len < qlen) return false;
+    var qi: usize = 0;
+    var q = query_lower[0];
+    for (description) |tc| {
+        if (asciiEqLower(q, tc)) {
+            qi += 1;
+            if (qi == qlen) return true;
+            q = query_lower[qi];
+        }
+    }
+    if (has_path and (q == '/' or q == '\\')) {
+        qi += 1;
+        if (qi == qlen) return true;
+        q = query_lower[qi];
+    }
+    for (label) |tc| {
+        if (asciiEqLower(q, tc)) {
+            qi += 1;
+            if (qi == qlen) return true;
+            q = query_lower[qi];
+        }
+    }
+    return false;
+}
+
+pub fn maxPossibleFuzzyScore(query_len: usize) i64 {
+    if (query_len == 0) return 0;
+    var total: i64 = 10;
+    var q: usize = 1;
+    while (q < query_len) : (q += 1) {
+        const seq: i64 = @intCast(q);
+        total += 7 + @min(seq, 3) * 6 + @max(@as(i64, 0), seq - 3) * 3;
+    }
+    return total;
 }
 
 pub fn scoreFuzzy(
@@ -241,19 +301,28 @@ pub fn scoreFuzzy(
     query_lower: []const u8,
     allow_non_contiguous_matches: bool,
 ) !FuzzyScore {
-    if (target.len == 0 or query.len == 0 or target.len < query.len) {
+    if (target.len == 0 or query.len == 0 or target.len < query.len or !isSubsequence(target, query_lower)) {
         return .{ .score = 0, .positions = try allocator.alloc(usize, 0) };
     }
     const target_length = target.len;
     const query_length = query.len;
-    const lower_target = try targetLowercase(allocator, target);
-    defer allocator.free(lower_target);
+
+    var lower_stack: [512]u8 = undefined;
+    const lower_heap = if (target_length > lower_stack.len) try allocator.alloc(u8, target_length) else null;
+    defer if (lower_heap) |buf| allocator.free(buf);
+    const lower_target = if (lower_heap) |buf| buf else lower_stack[0..target_length];
+    for (target, 0..) |character, index| lower_target[index] = std.ascii.toLower(character);
 
     const matrix_len = query_length * target_length;
-    const scores = try allocator.alloc(i64, matrix_len);
-    defer allocator.free(scores);
-    const matches = try allocator.alloc(i64, matrix_len);
-    defer allocator.free(matches);
+    var scores_stack: [2048]i64 = undefined;
+    const scores_heap = if (matrix_len > scores_stack.len) try allocator.alloc(i64, matrix_len) else null;
+    defer if (scores_heap) |buf| allocator.free(buf);
+    const scores = if (scores_heap) |buf| buf else scores_stack[0..matrix_len];
+
+    var matches_stack: [2048]i64 = undefined;
+    const matches_heap = if (matrix_len > matches_stack.len) try allocator.alloc(i64, matrix_len) else null;
+    defer if (matches_heap) |buf| allocator.free(buf);
+    const matches = if (matches_heap) |buf| buf else matches_stack[0..matrix_len];
 
     var query_index: usize = 0;
     while (query_index < query_length) : (query_index += 1) {
@@ -307,6 +376,122 @@ pub fn scoreFuzzy(
         .score = scores[query_length * target_length - 1],
         .positions = try positions.toOwnedSlice(allocator),
     };
+}
+
+/// Computes the exact same score as `scoreFuzzy` using two 1D DP rows on the
+/// stack (falling back to heap only when `target.len > 512`), avoiding matrix
+/// and match-position allocations when only ranking candidates.
+pub fn scoreFuzzyScoreOnly(
+    allocator: Allocator,
+    target: []const u8,
+    query: []const u8,
+    query_lower: []const u8,
+    allow_non_contiguous_matches: bool,
+) !i64 {
+    if (target.len == 0 or query.len == 0 or target.len < query.len) return 0;
+    if (!isSubsequence(target, query_lower)) return 0;
+
+    const target_length = target.len;
+    const query_length = query.len;
+
+    var lower_stack: [512]u8 = undefined;
+    const lower_heap = if (target_length > lower_stack.len) try allocator.alloc(u8, target_length) else null;
+    defer if (lower_heap) |buf| allocator.free(buf);
+    const lower_target = if (lower_heap) |buf| buf else lower_stack[0..target_length];
+    for (target, 0..) |character, index| lower_target[index] = std.ascii.toLower(character);
+
+    var scores_stack_a: [512]i64 = undefined;
+    var scores_stack_b: [512]i64 = undefined;
+    var matches_stack_a: [512]i64 = undefined;
+    var matches_stack_b: [512]i64 = undefined;
+
+    const heap_rows = if (target_length > scores_stack_a.len) try allocator.alloc(i64, target_length * 4) else null;
+    defer if (heap_rows) |buf| allocator.free(buf);
+
+    var prev_scores: []i64 = undefined;
+    var curr_scores: []i64 = undefined;
+    var prev_matches: []i64 = undefined;
+    var curr_matches: []i64 = undefined;
+    if (heap_rows) |buf| {
+        prev_scores = buf[0..target_length];
+        curr_scores = buf[target_length .. target_length * 2];
+        prev_matches = buf[target_length * 2 .. target_length * 3];
+        curr_matches = buf[target_length * 3 .. target_length * 4];
+    } else {
+        prev_scores = scores_stack_a[0..target_length];
+        curr_scores = scores_stack_b[0..target_length];
+        prev_matches = matches_stack_a[0..target_length];
+        curr_matches = matches_stack_b[0..target_length];
+    }
+
+    var prev_first: usize = 0;
+    var query_index: usize = 0;
+    while (query_index < query_length) : (query_index += 1) {
+        const query_gt_null = query_index > 0;
+        const query_char = query[query_index];
+        const query_lower_char = query_lower[query_index];
+        const query_is_sep = query_lower_char == '/' or query_lower_char == '\\';
+        const t_start: usize = if (query_gt_null) prev_first + 1 else 0;
+        const t_end: usize = target_length - (query_length - 1 - query_index);
+
+        var left_score: i64 = 0;
+        var next_first: usize = target_length;
+        var target_index: usize = t_start;
+        while (target_index < t_end) : (target_index += 1) {
+            const target_lower_char = lower_target[target_index];
+            const ch_eq = if (query_is_sep)
+                (target_lower_char == '/' or target_lower_char == '\\')
+            else
+                (target_lower_char == query_lower_char);
+            if (!ch_eq) {
+                curr_matches[target_index] = NO_MATCH;
+                curr_scores[target_index] = left_score;
+                continue;
+            }
+
+            const diag_score: i64 = if (query_gt_null) prev_scores[target_index - 1] else 0;
+            const matches_sequence_length: i64 = if (query_gt_null) prev_matches[target_index - 1] else 0;
+
+            var char_score: i64 = 1;
+            if (matches_sequence_length > 0) {
+                char_score += @min(matches_sequence_length, 3) * 6;
+                char_score += @max(@as(i64, 0), matches_sequence_length - 3) * 3;
+            }
+            if (query_char == target[target_index]) char_score += 1;
+            if (target_index == 0) {
+                char_score += 8;
+            } else {
+                const separator_bonus = scoreSeparatorAtPos(target[target_index - 1]);
+                if (separator_bonus > 0) {
+                    char_score += separator_bonus;
+                } else if (std.ascii.isUpper(target[target_index]) and matches_sequence_length == 0) {
+                    char_score += 2;
+                }
+            }
+
+            const total = diag_score + char_score;
+            const contiguous_ok = allow_non_contiguous_matches or query_gt_null or std.mem.startsWith(u8, lower_target[target_index..], query_lower);
+            if (total >= left_score and contiguous_ok) {
+                curr_matches[target_index] = matches_sequence_length + 1;
+                curr_scores[target_index] = total;
+                left_score = total;
+                if (next_first == target_length) next_first = target_index;
+            } else {
+                curr_matches[target_index] = NO_MATCH;
+                curr_scores[target_index] = left_score;
+            }
+        }
+        if (next_first == target_length) return 0;
+        prev_first = next_first;
+        const tmp_scores = prev_scores;
+        prev_scores = curr_scores;
+        curr_scores = tmp_scores;
+        const tmp_matches = prev_matches;
+        prev_matches = curr_matches;
+        curr_matches = tmp_matches;
+    }
+
+    return prev_scores[target_length - 1];
 }
 
 //#region Alternate fuzzy scorer (scoreFuzzy2)
@@ -497,35 +682,44 @@ fn scoreSingleItem(
     }
 
     if (description) |description_value| {
-        var prefix: std.ArrayList(u8) = .empty;
-        defer prefix.deinit(allocator);
-        try prefix.appendSlice(allocator, description_value);
-        if (path != null) try prefix.append(allocator, '/');
-        const description_prefix_length = prefix.items.len;
-        try prefix.appendSlice(allocator, label);
-        const combined = prefix.items;
-        const combined_score = try scoreFuzzy(allocator, combined, piece.normalized, piece.normalizedLowercase, allow_non_contiguous_matches and !piece.expectContiguousMatch);
-        defer combined_score.deinit(allocator);
-        if (combined_score.score != 0) {
-            const all_matches = try createMatchesFromPositions(allocator, combined_score.positions);
-            defer allocator.free(all_matches);
-            var label_matches: std.ArrayList(Match) = .empty;
-            var description_matches: std.ArrayList(Match) = .empty;
-            for (all_matches) |match| {
-                if (match.start < description_prefix_length and match.end > description_prefix_length) {
-                    try label_matches.append(allocator, .{ .start = 0, .end = match.end - description_prefix_length });
-                    try description_matches.append(allocator, .{ .start = match.start, .end = description_prefix_length });
-                } else if (match.start >= description_prefix_length) {
-                    try label_matches.append(allocator, .{ .start = match.start - description_prefix_length, .end = match.end - description_prefix_length });
-                } else {
-                    try description_matches.append(allocator, match);
-                }
+        const has_path = path != null;
+        if (isSubsequenceCombined(description_value, has_path, label, piece.normalizedLowercase)) {
+            const total_len = description_value.len + @intFromBool(has_path) + label.len;
+            var stack_buf: [512]u8 = undefined;
+            const heap_buf = if (total_len > stack_buf.len) try allocator.alloc(u8, total_len) else null;
+            defer if (heap_buf) |buf| allocator.free(buf);
+            const combined = if (heap_buf) |buf| buf else stack_buf[0..total_len];
+            @memcpy(combined[0..description_value.len], description_value);
+            var offset = description_value.len;
+            if (has_path) {
+                combined[offset] = '/';
+                offset += 1;
             }
-            return .{
-                .score = combined_score.score,
-                .label_match = try label_matches.toOwnedSlice(allocator),
-                .description_match = try description_matches.toOwnedSlice(allocator),
-            };
+            @memcpy(combined[offset..total_len], label);
+            const description_prefix_length = offset;
+            const combined_score = try scoreFuzzy(allocator, combined, piece.normalized, piece.normalizedLowercase, allow_non_contiguous_matches and !piece.expectContiguousMatch);
+            defer combined_score.deinit(allocator);
+            if (combined_score.score != 0) {
+                const all_matches = try createMatchesFromPositions(allocator, combined_score.positions);
+                defer allocator.free(all_matches);
+                var label_matches: std.ArrayList(Match) = .empty;
+                var description_matches: std.ArrayList(Match) = .empty;
+                for (all_matches) |match| {
+                    if (match.start < description_prefix_length and match.end > description_prefix_length) {
+                        try label_matches.append(allocator, .{ .start = 0, .end = match.end - description_prefix_length });
+                        try description_matches.append(allocator, .{ .start = match.start, .end = description_prefix_length });
+                    } else if (match.start >= description_prefix_length) {
+                        try label_matches.append(allocator, .{ .start = match.start - description_prefix_length, .end = match.end - description_prefix_length });
+                    } else {
+                        try description_matches.append(allocator, match);
+                    }
+                }
+                return .{
+                    .score = combined_score.score,
+                    .label_match = try label_matches.toOwnedSlice(allocator),
+                    .description_match = try description_matches.toOwnedSlice(allocator),
+                };
+            }
         }
     }
 
@@ -601,6 +795,132 @@ pub fn scoreItemFuzzy(
         .expectContiguousMatch = query.expectContiguousMatch,
     };
     return scoreSingleItem(allocator, label, description, path, piece, prefer_label_matches, allow_non_contiguous_matches);
+}
+
+fn scoreSingleItemScoreOnly(
+    allocator: Allocator,
+    label: []const u8,
+    description: ?[]const u8,
+    has_path: bool,
+    piece: PreparedQueryPiece,
+    prefer_label_matches: bool,
+    allow_non_contiguous_matches: bool,
+    min_score: i64,
+) !i64 {
+    const non_contiguous = allow_non_contiguous_matches and !piece.expectContiguousMatch;
+    const max_fuzzy = maxPossibleFuzzyScore(piece.normalized.len);
+    if (prefer_label_matches or description == null) {
+        const non_prefix_possible = LABEL_SCORE_THRESHOLD + max_fuzzy >= min_score;
+        var checked_prefix = false;
+        var cached_prefix: ?Match = null;
+        var cached_boost: i64 = 0;
+        if (!non_prefix_possible) {
+            checked_prefix = true;
+            cached_prefix = matchesPrefix(piece.normalized, label);
+            if (cached_prefix == null) return 0;
+            cached_boost = @divTrunc(@as(i64, @intCast(piece.normalized.len)) * 100, @as(i64, @intCast(label.len)));
+            if (LABEL_PREFIX_SCORE_THRESHOLD + cached_boost + max_fuzzy < min_score) return 0;
+        }
+        const label_score = try scoreFuzzyScoreOnly(allocator, label, piece.normalized, piece.normalizedLowercase, non_contiguous);
+        if (label_score != 0) {
+            const prefix_match = if (checked_prefix) cached_prefix else matchesPrefix(piece.normalized, label);
+            var base_score = LABEL_SCORE_THRESHOLD;
+            if (prefix_match != null) {
+                base_score = LABEL_PREFIX_SCORE_THRESHOLD;
+                const prefix_length_boost = if (checked_prefix) cached_boost else @divTrunc(@as(i64, @intCast(piece.normalized.len)) * 100, @as(i64, @intCast(label.len)));
+                base_score += prefix_length_boost;
+            }
+            return base_score + label_score;
+        }
+    }
+
+    if (description) |description_value| {
+        if (max_fuzzy < min_score) return 0;
+        if (!isSubsequenceCombined(description_value, has_path, label, piece.normalizedLowercase)) return 0;
+        const total_len = description_value.len + @intFromBool(has_path) + label.len;
+        var stack_buf: [512]u8 = undefined;
+        const heap_buf = if (total_len > stack_buf.len) try allocator.alloc(u8, total_len) else null;
+        defer if (heap_buf) |buf| allocator.free(buf);
+        const combined = if (heap_buf) |buf| buf else stack_buf[0..total_len];
+        @memcpy(combined[0..description_value.len], description_value);
+        var offset = description_value.len;
+        if (has_path) {
+            combined[offset] = '/';
+            offset += 1;
+        }
+        @memcpy(combined[offset..total_len], label);
+        return scoreFuzzyScoreOnly(allocator, combined, piece.normalized, piece.normalizedLowercase, non_contiguous);
+    }
+
+    return 0;
+}
+
+/// Alloc-free-on-stack item scorer returning the exact numeric score of
+/// `scoreItemFuzzy` without constructing `Match` highlight ranges.
+/// When `min_score > 0`, candidates guaranteed to score strictly below
+/// `min_score` may short-circuit and return `0`.
+pub fn scorePartsFuzzyScoreOnlyWithMin(
+    allocator: Allocator,
+    label: []const u8,
+    description: ?[]const u8,
+    has_path: bool,
+    is_path_identity: bool,
+    query: *const PreparedQuery,
+    allow_non_contiguous_matches: bool,
+    min_score: i64,
+) !i64 {
+    if (query.normalized.len == 0) return 0;
+    if (is_path_identity) return PATH_IDENTITY_SCORE;
+    const prefer_label_matches = !has_path or !query.containsPathSeparator;
+
+    if (query.values) |values| {
+        if (values.len > 1) {
+            var total_score: i64 = 0;
+            for (values) |piece| {
+                const single = try scoreSingleItemScoreOnly(allocator, label, description, has_path, piece, prefer_label_matches, allow_non_contiguous_matches, 0);
+                if (single == 0) return 0;
+                total_score += single;
+            }
+            return total_score;
+        }
+    }
+
+    const piece = PreparedQueryPiece{
+        .original = query.original,
+        .originalLowercase = query.originalLowercase,
+        .pathNormalized = query.pathNormalized,
+        .normalized = query.normalized,
+        .normalizedLowercase = query.normalizedLowercase,
+        .expectContiguousMatch = query.expectContiguousMatch,
+    };
+    return scoreSingleItemScoreOnly(allocator, label, description, has_path, piece, prefer_label_matches, allow_non_contiguous_matches, min_score);
+}
+
+pub fn scorePartsFuzzyScoreOnly(
+    allocator: Allocator,
+    label: []const u8,
+    description: ?[]const u8,
+    has_path: bool,
+    is_path_identity: bool,
+    query: *const PreparedQuery,
+    allow_non_contiguous_matches: bool,
+) !i64 {
+    return scorePartsFuzzyScoreOnlyWithMin(allocator, label, description, has_path, is_path_identity, query, allow_non_contiguous_matches, 0);
+}
+
+pub fn scoreItemFuzzyScoreOnly(
+    allocator: Allocator,
+    item: *const anyopaque,
+    query: *const PreparedQuery,
+    allow_non_contiguous_matches: bool,
+    accessor: ItemAccessor,
+) !i64 {
+    if (query.normalized.len == 0) return 0;
+    const label = accessor.get_item_label(accessor.context, item) orelse return 0;
+    const description = accessor.get_item_description(accessor.context, item);
+    const path = accessor.get_item_path(accessor.context, item);
+    const is_path_identity = if (path) |path_value| std.mem.eql(u8, query.pathNormalized, path_value) else false;
+    return scorePartsFuzzyScoreOnly(allocator, label, description, path != null, is_path_identity, query, allow_non_contiguous_matches);
 }
 
 fn compareByMatchLength(matches_a: ?[]const Match, matches_b: ?[]const Match) i32 {

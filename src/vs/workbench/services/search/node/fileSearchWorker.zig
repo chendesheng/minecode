@@ -27,7 +27,7 @@ const fuzzy_scorer = @import("../../../../base/common/fuzzyScorer.zig");
 const search = @import("../common/search.zig");
 const file_search = @import("./fileSearch.zig");
 const FileWalker = file_search.FileWalker;
-const WalkOutcome = file_search.WalkOutcome;
+const CompactWalkOutcome = file_search.CompactWalkOutcome;
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 
 pub const MAX_RESULTS: usize = 512;
@@ -133,30 +133,25 @@ const Session = struct {
 };
 
 const CacheEntry = struct {
-    raw: search.RawFileMatch,
-    path: []u8,
-    description: []u8,
-
-    fn deinit(self: *CacheEntry, allocator: Allocator) void {
-        self.raw.deinit(allocator);
-        allocator.free(self.path);
-        allocator.free(self.description);
-    }
+    base: []const u8,
+    relative_path: []const u8,
+    basename: []const u8,
+    description: []const u8,
 };
 
 const Listing = struct {
     allocator: Allocator,
-    /// Arena that owns every string in `cache` and `error_message`. It is
-    /// transferred to the worker on success and destroyed with the session.
+    /// Arena that owns `cache`, multi-root `description` strings, and `error_message`.
     cache_allocator: Allocator,
     arena: ?*std.heap.ArenaAllocator = null,
+    outcome: ?CompactWalkOutcome = null,
     cache: []CacheEntry,
     error_message: ?[]u8,
 
     fn deinit(self: *Listing) void {
-        for (self.cache) |*entry| entry.deinit(self.cache_allocator);
-        self.cache_allocator.free(self.cache);
+        if (self.cache.len > 0) self.cache_allocator.free(self.cache);
         if (self.error_message) |message| self.cache_allocator.free(message);
+        if (self.outcome) |*outcome| outcome.deinit();
         if (self.arena) |arena| {
             arena.deinit();
             self.allocator.destroy(arena);
@@ -486,6 +481,7 @@ const WorkerState = struct {
     cache: []CacheEntry = &.{},
     cache_allocator: Allocator,
     cache_arena: ?*std.heap.ArenaAllocator = null,
+    cache_outcome: ?CompactWalkOutcome = null,
     cache_ready: bool = false,
     cache_error: ?[]u8 = null,
     error_announced: bool = false,
@@ -495,12 +491,15 @@ const WorkerState = struct {
             session.deinit();
             self.active_session = null;
         }
-        for (self.cache) |*entry| entry.deinit(self.cache_allocator);
         if (self.cache.len > 0) self.cache_allocator.free(self.cache);
         self.cache = &.{};
         if (self.cache_error) |message| self.cache_allocator.free(message);
         self.cache_error = null;
         self.cache_allocator = self.client.allocator;
+        if (self.cache_outcome) |*outcome| {
+            outcome.deinit();
+            self.cache_outcome = null;
+        }
         if (self.cache_arena) |arena| {
             arena.deinit();
             self.client.allocator.destroy(arena);
@@ -555,11 +554,13 @@ const WorkerState = struct {
         self.cache = listing.cache;
         self.cache_allocator = listing.cache_allocator;
         self.cache_arena = listing.arena;
+        self.cache_outcome = listing.outcome;
         self.cache_error = listing.error_message;
         self.cache_ready = true;
         listing.cache = &.{};
         listing.error_message = null;
         listing.arena = null;
+        listing.outcome = null;
 
         _ = self.port.postMessageOrDrop(self.io, .{ .listing_ready = command.epoch });
     }
@@ -624,7 +625,7 @@ const WorkerState = struct {
         };
         defer query.deinit();
 
-        var walker = FileWalker.init(arena_allocator, client.io, &query, client.rg_path) catch |err| {
+        var walker = FileWalker.init(client.allocator, client.io, &query, client.rg_path) catch |err| {
             const message: ?[]u8 = std.fmt.allocPrint(
                 client.allocator,
                 "Go to File could not prepare the search: {s}",
@@ -632,6 +633,7 @@ const WorkerState = struct {
             ) catch null;
             return self.emptyListing(message);
         };
+        walker.threads = client.threads;
         defer walker.deinit();
 
         self.setWalker(&walker);
@@ -643,7 +645,7 @@ const WorkerState = struct {
             return self.emptyListing(null);
         }
 
-        const outcome = walker.walk() catch |err| {
+        const outcome = walker.walkCompact() catch |err| {
             self.setWalker(null);
             if (client.session_epoch.load(.acquire) != session_epoch) {
                 return self.emptyListing(null);
@@ -669,51 +671,50 @@ const WorkerState = struct {
     fn adoptListing(
         self: *WorkerState,
         session: *Session,
-        outcome: WalkOutcome,
+        outcome: CompactWalkOutcome,
         arena: *std.heap.ArenaAllocator,
         arena_allocator: Allocator,
     ) Listing {
         var mutable = outcome;
-        var cache = std.array_list.Managed(CacheEntry).init(arena_allocator);
-        defer cache.deinit();
+        const multi_root = session.folders.len > 1;
+        const cache = arena_allocator.alloc(CacheEntry, mutable.matches.len) catch {
+            mutable.deinit();
+            return .{
+                .allocator = self.client.allocator,
+                .cache_allocator = arena_allocator,
+                .arena = arena,
+                .outcome = null,
+                .cache = &.{},
+                .error_message = null,
+            };
+        };
 
-        for (mutable.matches) |match| {
-            const description = describeFile(arena_allocator, session, &match) catch {
-                var skipped = match;
-                skipped.deinit(arena_allocator);
-                continue;
-            };
-            const path = std.fs.path.join(arena_allocator, &.{ match.base, match.relative_path }) catch {
-                arena_allocator.free(description);
-                var skipped = match;
-                skipped.deinit(arena_allocator);
-                continue;
-            };
-            cache.append(.{ .raw = match, .path = path, .description = description }) catch {
-                arena_allocator.free(description);
-                arena_allocator.free(path);
-                var skipped = match;
-                skipped.deinit(arena_allocator);
-                continue;
+        for (mutable.matches, 0..) |match, idx| {
+            const directory = relativeDirectory(match.base, match.relative_path);
+            const description: []const u8 = if (multi_root) blk: {
+                const name = match.folder_name orelse folderName(session, match.base) orelse "";
+                if (directory.len == 0) break :blk name;
+                break :blk std.fmt.allocPrint(arena_allocator, "{s}/{s}", .{ name, directory }) catch "";
+            } else directory;
+            cache[idx] = .{
+                .base = match.base,
+                .relative_path = match.relative_path,
+                .basename = match.basename,
+                .description = description,
             };
         }
-        arena_allocator.free(mutable.matches);
-        mutable.matches = &.{};
 
         const error_message = if (mutable.errors.len > 0)
             arena_allocator.dupe(u8, mutable.errors[0]) catch null
         else
             null;
 
-        for (mutable.errors) |message| arena_allocator.free(message);
-        arena_allocator.free(mutable.errors);
-        mutable.errors = &.{};
-
         return .{
             .allocator = self.client.allocator,
             .cache_allocator = arena_allocator,
             .arena = arena,
-            .cache = cache.toOwnedSlice() catch &.{},
+            .outcome = mutable,
+            .cache = cache,
             .error_message = error_message,
         };
     }
@@ -736,9 +737,12 @@ const WorkerState = struct {
         const arena_allocator = arena.allocator();
 
         const prepared = fuzzy_scorer.prepareQuery(arena_allocator, filter) catch return null;
-        var scored = std.array_list.Managed(ScoredEntry).init(arena_allocator);
+        var heap: [MAX_RESULTS]TopEntry = undefined;
+        var heap_len: usize = 0;
 
         if (prepared.normalized.len > 0) {
+            const check_identity = prepared.pathNormalized.len > 0 and
+                (prepared.containsPathSeparator or (self.cache.len > 0 and self.cache[0].base.len == 0));
             for (self.cache, 0..) |*entry, index| {
                 if ((index & 0xFF) == 0) {
                     if (client.session_epoch.load(.acquire) != session_epoch or
@@ -747,37 +751,41 @@ const WorkerState = struct {
                         return null;
                     }
                 }
-                const score = fuzzy_scorer.scoreItemFuzzy(
+                const is_identity = check_identity and pathMatchesJoined(prepared.pathNormalized, entry);
+                const min_score: i64 = if (heap_len == MAX_RESULTS) heap[0].score else 0;
+                const score = fuzzy_scorer.scorePartsFuzzyScoreOnlyWithMin(
                     arena_allocator,
-                    entry,
+                    entry.basename,
+                    entry.description,
+                    true,
+                    is_identity,
                     &prepared,
                     true,
-                    CacheAccessor.accessor(),
+                    min_score,
                 ) catch continue;
-                if (score.score == 0) continue;
-                const label_matches = convertMatches(arena_allocator, score.label_match) catch continue;
-                const description_matches = convertMatches(arena_allocator, score.description_match) catch continue;
-                scored.append(.{
+                if (score == 0) continue;
+
+                const candidate = TopEntry{
                     .entry = entry,
-                    .score = score.score,
-                    .label_matches = label_matches,
-                    .description_matches = description_matches,
-                }) catch continue;
+                    .score = score,
+                };
+                if (heap_len < MAX_RESULTS) {
+                    heap[heap_len] = candidate;
+                    siftUp(&heap, heap_len);
+                    heap_len += 1;
+                } else if (isBetterTopEntry(candidate, heap[0])) {
+                    heap[0] = candidate;
+                    siftDown(&heap, MAX_RESULTS, 0);
+                }
             }
         }
 
-        std.mem.sort(ScoredEntry, scored.items, {}, struct {
-            fn lessThan(_: void, a: ScoredEntry, b: ScoredEntry) bool {
-                if (a.score != b.score) return a.score > b.score;
-                const a_label = a.entry.raw.basename;
-                const b_label = b.entry.raw.basename;
-                if (a_label.len != b_label.len) return a_label.len < b_label.len;
-                if (a.entry.path.len != b.entry.path.len) return a.entry.path.len < b.entry.path.len;
-                return std.mem.lessThan(u8, a.entry.path, b.entry.path);
+        std.mem.sort(TopEntry, heap[0..heap_len], {}, struct {
+            fn lessThan(_: void, a: TopEntry, b: TopEntry) bool {
+                return isBetterTopEntry(a, b);
             }
         }.lessThan);
 
-        const count = @min(scored.items.len, MAX_RESULTS);
         var built = std.array_list.Managed(search.FileMatch).init(client.allocator);
         var matches_owned = false;
         defer {
@@ -786,25 +794,41 @@ const WorkerState = struct {
             }
             built.deinit();
         }
+        built.ensureTotalCapacity(heap_len) catch {};
 
-        for (scored.items[0..count]) |item| {
-            const path = client.allocator.dupe(u8, item.entry.path) catch break;
-            const label = client.allocator.dupe(u8, item.entry.raw.basename) catch {
+        for (heap[0..heap_len]) |top| {
+            const path = std.fs.path.join(client.allocator, &.{ top.entry.base, top.entry.relative_path }) catch break;
+            var item_ctx = TopItem{
+                .basename = top.entry.basename,
+                .description = top.entry.description,
+                .path = path,
+            };
+            const score = fuzzy_scorer.scoreItemFuzzy(
+                arena_allocator,
+                &item_ctx,
+                &prepared,
+                true,
+                TopAccessor.accessor(),
+            ) catch {
                 client.allocator.free(path);
                 break;
             };
-            const description = client.allocator.dupe(u8, item.entry.description) catch {
+            const label = client.allocator.dupe(u8, top.entry.basename) catch {
+                client.allocator.free(path);
+                break;
+            };
+            const description = client.allocator.dupe(u8, top.entry.description) catch {
                 client.allocator.free(path);
                 client.allocator.free(label);
                 break;
             };
-            const label_matches = client.allocator.dupe(filters.Match, item.label_matches) catch {
+            const label_matches = convertMatches(client.allocator, score.label_match) catch {
                 client.allocator.free(path);
                 client.allocator.free(label);
                 client.allocator.free(description);
                 break;
             };
-            const description_matches = client.allocator.dupe(filters.Match, item.description_matches) catch {
+            const description_matches = convertMatches(client.allocator, score.description_match) catch {
                 client.allocator.free(path);
                 client.allocator.free(label);
                 client.allocator.free(description);
@@ -911,14 +935,145 @@ fn processEnviron() std.process.Environ {
     };
 }
 
-const ScoredEntry = struct {
-    entry: *CacheEntry,
+const TopEntry = struct {
+    entry: *const CacheEntry,
     score: i64,
-    label_matches: []filters.Match,
-    description_matches: []filters.Match,
 };
 
-const CacheAccessor = struct {
+fn trimmedBase(base: []const u8) []const u8 {
+    if (base.len <= 1) return base;
+    return std.mem.trimEnd(u8, base, "/\\");
+}
+
+fn trimmedRel(rel: []const u8) []const u8 {
+    return std.mem.trimStart(u8, rel, "/\\");
+}
+
+fn joinedNeedsSep(left: []const u8, right: []const u8) bool {
+    if (left.len == 0 or right.len == 0) return false;
+    const last = left[left.len - 1];
+    return last != '/' and last != '\\';
+}
+
+fn entryFullPathLen(entry: *const CacheEntry) usize {
+    const left = trimmedBase(entry.base);
+    const right = trimmedRel(entry.relative_path);
+    return left.len + @intFromBool(joinedNeedsSep(left, right)) + right.len;
+}
+
+fn eqJoinedByte(query_ch: u8, path_ch: u8) bool {
+    if (query_ch == path_ch) return true;
+    return query_ch == '/' and path_ch == '\\';
+}
+
+fn pathMatchesJoined(query_path_normalized: []const u8, entry: *const CacheEntry) bool {
+    const left = trimmedBase(entry.base);
+    const right = trimmedRel(entry.relative_path);
+    const needs_sep = joinedNeedsSep(left, right);
+    const full_len = left.len + @intFromBool(needs_sep) + right.len;
+    if (query_path_normalized.len != full_len) return false;
+
+    var pos: usize = 0;
+    for (left) |ch| {
+        if (!eqJoinedByte(query_path_normalized[pos], ch)) return false;
+        pos += 1;
+    }
+    if (needs_sep) {
+        if (!eqJoinedByte(query_path_normalized[pos], std.fs.path.sep)) return false;
+        pos += 1;
+    }
+    for (right) |ch| {
+        if (!eqJoinedByte(query_path_normalized[pos], ch)) return false;
+        pos += 1;
+    }
+    return true;
+}
+
+fn joinedByteAt(left: []const u8, needs_sep: bool, right: []const u8, index: usize) u8 {
+    if (index < left.len) return left[index];
+    if (needs_sep and index == left.len) return std.fs.path.sep;
+    const right_index = index - left.len - @intFromBool(needs_sep);
+    return right[right_index];
+}
+
+fn lessThanFullPath(a: *const CacheEntry, b: *const CacheEntry) bool {
+    if (a.base.ptr == b.base.ptr and a.base.len == b.base.len and
+        a.relative_path.len > 0 and b.relative_path.len > 0 and
+        a.relative_path[0] != '/' and a.relative_path[0] != '\\' and
+        b.relative_path[0] != '/' and b.relative_path[0] != '\\')
+    {
+        return std.mem.lessThan(u8, a.relative_path, b.relative_path);
+    }
+    const a_left = trimmedBase(a.base);
+    const a_right = trimmedRel(a.relative_path);
+    const a_sep = joinedNeedsSep(a_left, a_right);
+    const a_len = a_left.len + @intFromBool(a_sep) + a_right.len;
+
+    const b_left = trimmedBase(b.base);
+    const b_right = trimmedRel(b.relative_path);
+    const b_sep = joinedNeedsSep(b_left, b_right);
+    const b_len = b_left.len + @intFromBool(b_sep) + b_right.len;
+
+    const common = @min(a_len, b_len);
+    var i: usize = 0;
+    while (i < common) : (i += 1) {
+        const ca = joinedByteAt(a_left, a_sep, a_right, i);
+        const cb = joinedByteAt(b_left, b_sep, b_right, i);
+        if (ca != cb) return ca < cb;
+    }
+    return a_len < b_len;
+}
+
+fn isBetterTopEntry(a: TopEntry, b: TopEntry) bool {
+    if (a.score != b.score) return a.score > b.score;
+    if (a.entry.basename.len != b.entry.basename.len) return a.entry.basename.len < b.entry.basename.len;
+    const a_full_len = entryFullPathLen(a.entry);
+    const b_full_len = entryFullPathLen(b.entry);
+    if (a_full_len != b_full_len) return a_full_len < b_full_len;
+    return lessThanFullPath(a.entry, b.entry);
+}
+
+fn heapIsWorse(a: TopEntry, b: TopEntry) bool {
+    return isBetterTopEntry(b, a);
+}
+
+fn siftUp(heap: *[MAX_RESULTS]TopEntry, pos: usize) void {
+    var idx = pos;
+    while (idx > 0) {
+        const parent = (idx - 1) / 2;
+        if (!heapIsWorse(heap[idx], heap[parent])) break;
+        const tmp = heap[idx];
+        heap[idx] = heap[parent];
+        heap[parent] = tmp;
+        idx = parent;
+    }
+}
+
+fn siftDown(heap: *[MAX_RESULTS]TopEntry, len: usize, start: usize) void {
+    var idx = start;
+    while (true) {
+        const left = idx * 2 + 1;
+        if (left >= len) break;
+        const right = left + 1;
+        var worse_child = left;
+        if (right < len and heapIsWorse(heap[right], heap[left])) {
+            worse_child = right;
+        }
+        if (!heapIsWorse(heap[worse_child], heap[idx])) break;
+        const tmp = heap[idx];
+        heap[idx] = heap[worse_child];
+        heap[worse_child] = tmp;
+        idx = worse_child;
+    }
+}
+
+const TopItem = struct {
+    basename: []const u8,
+    description: []const u8,
+    path: []const u8,
+};
+
+const TopAccessor = struct {
     fn accessor() fuzzy_scorer.ItemAccessor {
         return .{
             .context = @ptrFromInt(@alignOf(usize)),
@@ -929,18 +1084,18 @@ const CacheAccessor = struct {
     }
 
     fn label(_: *anyopaque, item: *const anyopaque) ?[]const u8 {
-        const entry: *const CacheEntry = @ptrCast(@alignCast(item));
-        return entry.raw.basename;
+        const top_item: *const TopItem = @ptrCast(@alignCast(item));
+        return top_item.basename;
     }
 
     fn description(_: *anyopaque, item: *const anyopaque) ?[]const u8 {
-        const entry: *const CacheEntry = @ptrCast(@alignCast(item));
-        return entry.description;
+        const top_item: *const TopItem = @ptrCast(@alignCast(item));
+        return top_item.description;
     }
 
     fn path(_: *anyopaque, item: *const anyopaque) ?[]const u8 {
-        const entry: *const CacheEntry = @ptrCast(@alignCast(item));
-        return entry.path;
+        const top_item: *const TopItem = @ptrCast(@alignCast(item));
+        return top_item.path;
     }
 };
 
@@ -951,16 +1106,6 @@ fn convertMatches(allocator: Allocator, matches: ?[]const fuzzy_scorer.Match) ![
         result[index] = .{ .start = match.start, .end = match.end };
     }
     return result;
-}
-
-fn describeFile(allocator: Allocator, session: *const Session, match: *const search.RawFileMatch) ![]u8 {
-    const directory = relativeDirectory(match.base, match.relative_path);
-    if (session.folders.len > 1) {
-        const name = folderName(session, match.base) orelse "";
-        if (directory.len == 0) return allocator.dupe(u8, name);
-        return std.fmt.allocPrint(allocator, "{s}/{s}", .{ name, directory });
-    }
-    return allocator.dupe(u8, directory);
 }
 
 fn folderName(session: *const Session, base: []const u8) ?[]const u8 {

@@ -795,3 +795,78 @@ test "scoreItem - upper case bonus only applies on non-consecutive matches (bug 
     defer upper_score.deinit(allocator);
     try std.testing.expect(lower_score.score > upper_score.score);
 }
+
+test "scoreItemFuzzyScoreOnly matches scoreItemFuzzy across all branches" {
+    const allocator = std.testing.allocator;
+    var long_desc_buf: [600]u8 = undefined;
+    var long_path_buf: [647]u8 = undefined;
+    @memset(&long_desc_buf, 'a');
+    long_desc_buf[10] = '/';
+    long_desc_buf[300] = '/';
+    const long_desc = long_desc_buf[0..];
+    const tail = "/veryLongTargetFileNameForHeapFallbackCheck.zig";
+    @memcpy(long_path_buf[0..long_desc.len], long_desc);
+    @memcpy(long_path_buf[long_desc.len..], tail);
+
+    var items = [_]TestItem{
+        fixture("/src/vs/editor/browser/viewParts/lineNumbers/flipped-cursor-2x.svg"),
+        fixture("/xyz/some/path/someFile123.txt"),
+        fixture("asdfasdfasdf"),
+        .{ .label = "NullPointerException.java", .description = "config/test", .path_value = "config/test/NullPointerException.java" },
+        .{ .label = "veryLongTargetFileNameForHeapFallbackCheck.zig", .description = long_desc, .path_value = long_path_buf[0..] },
+        .{ .label = "onlyLabel.txt", .description = null, .path_value = null },
+    };
+    const queries = [_][]const u8{
+        "",
+        "flip",
+        "flipped",
+        "ed/flipped",
+        "xyz sm",
+        "\"sm\"",
+        "/xyz/some/path/someFile123.txt",
+        "npe",
+        "NPE",
+        "sub check",
+        "nomatchxyz",
+        "onlyL",
+    };
+
+    for (queries) |query_str| {
+        const prepared = try fuzzy.prepareQuery(allocator, query_str);
+        defer prepared.deinit(allocator);
+        for (&items) |*item| {
+            for ([_]bool{ true, false }) |non_contig| {
+                const full = try fuzzy.scoreItemFuzzy(allocator, item, &prepared, non_contig, TestItem.accessor());
+                defer full.deinit(allocator);
+                const fast = try fuzzy.scoreItemFuzzyScoreOnly(allocator, item, &prepared, non_contig, TestItem.accessor());
+                try std.testing.expectEqual(full.score, fast);
+
+                const is_identity = if (item.path_value) |pv| std.mem.eql(u8, prepared.pathNormalized, pv) else false;
+                const thresholds = [_]i64{
+                    0,
+                    full.score,
+                    full.score + 1,
+                    1 << 16,
+                    1 << 17,
+                };
+                for (thresholds) |min_score| {
+                    const pruned = try fuzzy.scorePartsFuzzyScoreOnlyWithMin(
+                        allocator,
+                        item.label,
+                        item.description,
+                        item.path_value != null,
+                        is_identity,
+                        &prepared,
+                        non_contig,
+                        min_score,
+                    );
+                    if (full.score >= min_score) {
+                        try std.testing.expectEqual(full.score, pruned);
+                    } else {
+                        try std.testing.expect(pruned < min_score);
+                    }
+                }
+            }
+        }
+    }
+}

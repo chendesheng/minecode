@@ -12,6 +12,8 @@ const search = @import("../../common/search.zig");
 const workspace_context = @import("../../../workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
 const SearchService = @import("../../common/searchService.zig").SearchService;
+const file_search = @import("../../node/fileSearch.zig");
+const file_search_worker = @import("../../node/fileSearchWorker.zig");
 
 fn enabled() bool {
     return build_options.bench;
@@ -123,4 +125,185 @@ test "benchmark: Search literal rare (vscode)" {
 
 test "benchmark: Search regex (vscode)" {
     try benchCase(.{ .name = "regex (vscode)", .folder = "vscode", .pattern = "class [A-Z][a-zA-Z0-9]+Service", .is_regex = true });
+}
+
+fn benchFileWalk(name: []const u8, folder: []const u8) !void {
+    if (!enabled()) return;
+    const allocator = std.heap.c_allocator;
+    const io = std.testing.io;
+    const root = Io.Dir.cwd().realPathFileAlloc(io, folder, allocator) catch return error.SkipZigTest;
+    defer allocator.free(root);
+
+    var settings = search.FileSearchSettings{};
+    settings.use_parent_ignore_files = false;
+    settings.use_global_ignore_files = false;
+
+    const folders = [_]search.FolderInfo{.{ .resource = root, .name = folder }};
+    var query = try search.FileQuery.init(allocator, &folders, .{
+        .settings = settings,
+    });
+    defer query.deinit();
+
+    // Warmup
+    {
+        var walker = try file_search.FileWalker.init(allocator, io, &query, "rg");
+        defer walker.deinit();
+        var outcome = try walker.walk();
+        outcome.deinit();
+    }
+
+    var times: [5]i64 = undefined;
+    var files: usize = 0;
+    for (&times) |*slot| {
+        const start = nowNs(io);
+        var walker = try file_search.FileWalker.init(allocator, io, &query, "rg");
+        defer walker.deinit();
+        var outcome = try walker.walk();
+        files = outcome.matches.len;
+        outcome.deinit();
+        slot.* = nowNs(io) - start;
+    }
+
+    std.mem.sort(i64, &times, {}, std.sort.asc(i64));
+    const min_ms = @as(f64, @floatFromInt(times[0])) / 1_000_000.0;
+    const med_ms = @as(f64, @floatFromInt(times[2])) / 1_000_000.0;
+    std.debug.print("{s:<26} min={d:6.2}ms  med={d:6.2}ms  files={d:5}\n", .{
+        name,
+        min_ms,
+        med_ms,
+        files,
+    });
+}
+
+test "benchmark: Search File walk (src)" {
+    try benchFileWalk("file walk (src)", "src");
+}
+
+test "benchmark: Search File walk (vscode)" {
+    try benchFileWalk("file walk (vscode)", "vscode");
+}
+
+test "benchmark: Search File walk compact (vscode)" {
+    if (!enabled()) return;
+    const allocator = std.heap.c_allocator;
+    const io = std.testing.io;
+    const root = Io.Dir.cwd().realPathFileAlloc(io, "vscode", allocator) catch return error.SkipZigTest;
+    defer allocator.free(root);
+
+    var settings = search.FileSearchSettings{};
+    settings.use_parent_ignore_files = false;
+    settings.use_global_ignore_files = false;
+
+    const folders = [_]search.FolderInfo{.{ .resource = root, .name = "vscode" }};
+    var query = try search.FileQuery.init(allocator, &folders, .{
+        .settings = settings,
+    });
+    defer query.deinit();
+
+    {
+        var walker = try file_search.FileWalker.init(allocator, io, &query, "rg");
+        defer walker.deinit();
+        var outcome = try walker.walkCompact();
+        outcome.deinit();
+    }
+
+    var times: [5]i64 = undefined;
+    var files: usize = 0;
+    for (&times) |*slot| {
+        const start = nowNs(io);
+        var walker = try file_search.FileWalker.init(allocator, io, &query, "rg");
+        defer walker.deinit();
+        var outcome = try walker.walkCompact();
+        files = outcome.matches.len;
+        outcome.deinit();
+        slot.* = nowNs(io) - start;
+    }
+
+    std.mem.sort(i64, &times, {}, std.sort.asc(i64));
+    const min_ms = @as(f64, @floatFromInt(times[0])) / 1_000_000.0;
+    const med_ms = @as(f64, @floatFromInt(times[2])) / 1_000_000.0;
+    std.debug.print("{s:<26} min={d:6.2}ms  med={d:6.2}ms  files={d:5}\n", .{
+        "file walk compact (vscode)",
+        min_ms,
+        med_ms,
+        files,
+    });
+}
+
+test "benchmark: Search File quickopen cold+filter (vscode)" {
+    if (!enabled()) return;
+    const allocator = std.heap.c_allocator;
+    const io = std.testing.io;
+    const root = Io.Dir.cwd().realPathFileAlloc(io, "vscode", allocator) catch return error.SkipZigTest;
+    defer allocator.free(root);
+
+    var settings = search.FileSearchSettings{};
+    settings.use_parent_ignore_files = false;
+    settings.use_global_ignore_files = false;
+    const folders = [_]search.FolderInfo{.{ .resource = root, .name = "vscode" }};
+
+    // Cold beginSession + empty filter (listing + cache build + initial results)
+    var cold_times: [5]i64 = undefined;
+    var filter_editor_times: [5]i64 = undefined;
+    var filter_short_times: [5]i64 = undefined;
+    var result_count: usize = 0;
+
+    // Warmup
+    {
+        var worker = try file_search_worker.FileSearchWorker.init(allocator, .{});
+        defer worker.deinit();
+        try worker.beginSession(&folders, &.{}, settings);
+        try worker.request("");
+        var res = worker.takeResultFor("", 30_000) orelse return error.Timeout;
+        res.deinit();
+        try worker.request("editor");
+        var res2 = worker.takeResultFor("editor", 30_000) orelse return error.Timeout;
+        res2.deinit();
+    }
+
+    for (0..5) |idx| {
+        var worker = try file_search_worker.FileSearchWorker.init(allocator, .{});
+        defer worker.deinit();
+
+        const cold_start = nowNs(io);
+        try worker.beginSession(&folders, &.{}, settings);
+        try worker.request("");
+        var cold_res = worker.takeResultFor("", 30_000) orelse return error.Timeout;
+        result_count = cold_res.matches.len;
+        cold_res.deinit();
+        cold_times[idx] = nowNs(io) - cold_start;
+
+        const filter_start = nowNs(io);
+        try worker.request("editor");
+        var res_editor = worker.takeResultFor("editor", 30_000) orelse return error.Timeout;
+        res_editor.deinit();
+        filter_editor_times[idx] = nowNs(io) - filter_start;
+
+        const short_start = nowNs(io);
+        try worker.request("e");
+        var res_short = worker.takeResultFor("e", 30_000) orelse return error.Timeout;
+        res_short.deinit();
+        filter_short_times[idx] = nowNs(io) - short_start;
+    }
+
+    std.mem.sort(i64, &cold_times, {}, std.sort.asc(i64));
+    std.mem.sort(i64, &filter_editor_times, {}, std.sort.asc(i64));
+    std.mem.sort(i64, &filter_short_times, {}, std.sort.asc(i64));
+    std.debug.print(
+        "{s:<26} min={d:6.2}ms  med={d:6.2}ms  top={d}\n" ++
+            "{s:<26} min={d:6.2}ms  med={d:6.2}ms\n" ++
+            "{s:<26} min={d:6.2}ms  med={d:6.2}ms\n",
+        .{
+            "quickopen cold (vscode)",
+            @as(f64, @floatFromInt(cold_times[0])) / 1_000_000.0,
+            @as(f64, @floatFromInt(cold_times[2])) / 1_000_000.0,
+            result_count,
+            "quickopen 'editor'",
+            @as(f64, @floatFromInt(filter_editor_times[0])) / 1_000_000.0,
+            @as(f64, @floatFromInt(filter_editor_times[2])) / 1_000_000.0,
+            "quickopen 'e'",
+            @as(f64, @floatFromInt(filter_short_times[0])) / 1_000_000.0,
+            @as(f64, @floatFromInt(filter_short_times[2])) / 1_000_000.0,
+        },
+    );
 }
