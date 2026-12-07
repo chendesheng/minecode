@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+import psutil
+
 from terminal import Fixture, ProcessTree, Session, TerminalScreen
 
 
@@ -69,6 +71,19 @@ class ProcessTreeTests(unittest.TestCase):
         tree.expect_stopped("tsserver.js", timeout=0)
         tree.cleanup()
         server.kill.assert_not_called()
+
+    def test_restricted_child_argv_preserves_name_and_last_known_arguments(self):
+        with patch("terminal.psutil.Process") as editor:
+            tree = ProcessTree(41)
+        child = Mock(pid=42)
+        child.name.return_value = "helper"
+        child.cmdline.side_effect = [psutil.AccessDenied(), ["helper", "/tmp/fixture.js"], psutil.AccessDenied()]
+        editor.return_value.children.return_value = [child]
+        tree.observe()
+        self.assertEqual(tree.running("helper"), [child])
+        tree.observe()
+        tree.observe()
+        self.assertEqual(tree.running("fixture.js"), [child])
 
     def test_absence_fails_if_a_server_starts_during_observation(self):
         session = Session.__new__(Session)

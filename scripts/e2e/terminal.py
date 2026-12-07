@@ -179,7 +179,13 @@ class ProcessTree:
     def observe(self):
         for child in self.editor.children(recursive=True):
             try:
-                self.children[child] = [child.name(), *child.cmdline()]
+                name = child.name()
+                try:
+                    self.children[child] = [name, *child.cmdline()]
+                except psutil.AccessDenied:
+                    # macOS can hide argv for a system helper even while its
+                    # process name and lifetime are observable.
+                    self.children.setdefault(child, [name])
             except psutil.NoSuchProcess:
                 continue
 
