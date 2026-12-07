@@ -20,6 +20,11 @@ pub const ITelemetryData = struct {
 };
 
 pub const IAction = struct {
+    /// Runtime discriminator for upstream instanceof checks. The optimizer
+    /// can merge identical vtable functions, so their addresses are not types.
+    pub const Kind = enum { action, separator, submenu_action, menu_item_action, submenu_item_action };
+
+    kind: Kind,
     context: *anyopaque,
     get_id: *const fn (context: *anyopaque) []const u8,
     get_label: *const fn (context: *anyopaque) []const u8,
@@ -121,6 +126,7 @@ pub const Action = struct {
 
     pub fn interface(self: *Action) IAction {
         return .{
+            .kind = .action,
             .context = self,
             .get_id = getId,
             .get_label = getLabel,
@@ -254,11 +260,12 @@ pub const Separator = struct {
     label_text: ?[]const u8 = null,
 
     pub fn isSeparator(action: IAction) bool {
-        return action.get_id == getId;
+        return action.kind == .separator;
     }
 
     pub fn interface(self: *Separator) IAction {
         return .{
+            .kind = .separator,
             .context = self,
             .get_id = getId,
             .get_label = getLabel,
@@ -305,12 +312,13 @@ pub const SubmenuAction = struct {
     actions: []const IAction,
 
     pub fn from(action: IAction) ?*SubmenuAction {
-        if (action.get_id != getId) return null;
+        if (action.kind != .submenu_action) return null;
         return @ptrCast(@alignCast(action.context));
     }
 
     pub fn interface(self: *SubmenuAction) IAction {
         return .{
+            .kind = .submenu_action,
             .context = self,
             .get_id = getId,
             .get_label = getLabel,

@@ -180,11 +180,12 @@ pub const MenuItemAction = struct {
     }
 
     pub fn from(action: IAction) ?*const MenuItemAction {
-        return if (action.get_id == getId) @ptrCast(@alignCast(action.context)) else null;
+        return if (action.kind == .menu_item_action) @ptrCast(@alignCast(action.context)) else null;
     }
 
     pub fn interface(self: *MenuItemAction) IAction {
         return .{
+            .kind = .menu_item_action,
             .context = self,
             .get_id = getId,
             .get_label = getLabel,
@@ -245,11 +246,12 @@ pub const SubmenuItemAction = struct {
     group_title: ?[]const u8,
 
     pub fn from(action: IAction) ?*const SubmenuItemAction {
-        return if (action.get_id == getId) @ptrCast(@alignCast(action.context)) else null;
+        return if (action.kind == .submenu_item_action) @ptrCast(@alignCast(action.context)) else null;
     }
 
     pub fn interface(self: *SubmenuItemAction) IAction {
         return .{
+            .kind = .submenu_item_action,
             .context = self,
             .get_id = getId,
             .get_label = getLabel,
@@ -847,6 +849,69 @@ fn compareGroups(a: []const u8, b: []const u8) std.math.Order {
     }
     if (a.len == b.len) return .eq;
     return if (a.len < b.len) .lt else .gt;
+}
+
+test "plain submenu is not a registered menu action" {
+    var submenu = base_actions.SubmenuAction{ .label = "Set Default for '*.md'", .actions = &.{} };
+    const action = submenu.interface();
+
+    // Plain and registered submenus can have identical ID getters in an
+    // optimized build, but their backing structs have different layouts.
+    try std.testing.expect(MenuItemAction.from(action) == null);
+    try std.testing.expect(SubmenuItemAction.from(action) == null);
+    try std.testing.expect(base_actions.SubmenuAction.from(action).? == &submenu);
+    try std.testing.expect(!base_actions.Separator.isSeparator(action));
+}
+
+test "action kind discriminates all concrete menu actions" {
+    const allocator = std.testing.allocator;
+    var normal = try base_actions.toAction(allocator, .{ .id = "same", .label = "Normal" });
+    defer normal.deinit();
+    var separator_action = base_actions.Separator{};
+    var submenu = base_actions.SubmenuAction{ .id = "same", .label = "Plain submenu", .actions = &.{} };
+    var hide_state = MenuHideState.init(allocator);
+    defer hide_state.deinit();
+    var menu_item = MenuItemAction{
+        .item = .{ .id = "same", .title = "Registered action" },
+        .enabled = true,
+        .checked = null,
+        .hidden = false,
+        .is_modified_from_default = false,
+        .label = "Registered action",
+        .keybinding_label = null,
+        .tooltip = "",
+        .group_title = "Group",
+        .command_registry = null,
+        .menu = .{ .id = "test.menu" },
+        .hide_state = &hide_state,
+        .allocator = allocator,
+        .options = .{},
+        .invoker = null,
+    };
+    var submenu_item = SubmenuItemAction{
+        .id = "same",
+        .title = "Registered submenu",
+        .actions = &.{},
+        .checked = null,
+        .group_title = "Group",
+    };
+
+    const cases = [_]struct { action: IAction, kind: IAction.Kind }{
+        .{ .action = normal.interface(), .kind = .action },
+        .{ .action = separator_action.interface(), .kind = .separator },
+        .{ .action = submenu.interface(), .kind = .submenu_action },
+        .{ .action = menu_item.interface(), .kind = .menu_item_action },
+        .{ .action = submenu_item.interface(), .kind = .submenu_item_action },
+    };
+    for (cases) |entry| {
+        try std.testing.expectEqual(entry.kind, entry.action.kind);
+        try std.testing.expectEqual(entry.kind == .separator, base_actions.Separator.isSeparator(entry.action));
+        try std.testing.expectEqual(entry.kind == .submenu_action, base_actions.SubmenuAction.from(entry.action) != null);
+        try std.testing.expectEqual(entry.kind == .menu_item_action, MenuItemAction.from(entry.action) != null);
+        try std.testing.expectEqual(entry.kind == .submenu_item_action, SubmenuItemAction.from(entry.action) != null);
+    }
+    try std.testing.expectEqualStrings("Group", MenuItemAction.from(menu_item.interface()).?.group_title.?);
+    try std.testing.expectEqualStrings("Group", SubmenuItemAction.from(submenu_item.interface()).?.group_title.?);
 }
 
 test "menu grouping, visibility, enablement and toggled state" {
