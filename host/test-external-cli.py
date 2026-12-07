@@ -20,7 +20,10 @@ def run(fixture, tool):
                        PATH=str(bin_dir) + os.pathsep + fixture.env["PATH"])
     with fixture.launch(source) as app:
         app.expect("ExternalCliFixture")
-        app.command("Publish to GitHub" if tool == "gh" else "Forward a Port")
+        label = "Publish to GitHub" if tool == "gh" else "Forward a Port"
+        app.send(CTRL_P, ">" + label)
+        app.pick_result(label)
+        app.send(ENTER)
         if tool == "devtunnel":
             app.expect("Port number or address")
             app.send("43127", b"\r")
@@ -35,7 +38,7 @@ def run(fixture, tool):
 if __name__ == "__main__":
     args = arguments()
     add_e2e_driver()
-    from terminal import Installation
+    from terminal import CTRL_P, ENTER, Installation
 
     installation = Installation(args.install_dir)
     for tool in ("gh", "devtunnel"):
