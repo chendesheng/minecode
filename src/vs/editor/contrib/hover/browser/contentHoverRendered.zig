@@ -238,22 +238,22 @@ pub const RenderedContentHover = struct {
             element.asElement().focusable = true;
             var index_buffer: [32]u8 = undefined;
             try element.setAttribute("data-hover-part", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
-            element.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(row) }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = @floatFromInt(height) }, .overflow = .hidden });
+            try element.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(row) }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = @floatFromInt(height) }, .overflow = .hidden });
             const contents = try doc.createElement(.div);
             _ = try element.appendChild(contents);
-            contents.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(actions_width) }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(content_width) }, .height = .{ .cells = @floatFromInt(height) } });
+            try contents.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(actions_width) }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(content_width) }, .height = .{ .cells = @floatFromInt(height) } });
             _ = try part.build(part.context, doc, contents, content_width, 0);
             if (actions_width > 0) {
                 const actions = try doc.createElement(.div);
                 try actions.addClass(hover_css.Class.verbosity_actions);
                 _ = try element.appendChild(actions);
-                actions.setStyle(.{ .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 2 }, .height = .{ .cells = 2 } });
+                try actions.setStyle(.{ .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 2 }, .height = .{ .cells = 2 } });
                 for ([_]bool{ part.can_increase_verbosity, part.can_decrease_verbosity }, 0..) |enabled, action_index| {
                     const button = try doc.createElement(.div);
                     try button.addClass(hover_css.Class.verbosity_action);
                     if (!enabled) try button.addClass(hover_css.Class.verbosity_action_disabled);
                     _ = try actions.appendChild(button);
-                    button.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(action_index) }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 } });
+                    try button.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = @floatFromInt(action_index) }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 } });
                     button.asElement().focusable = enabled;
                     if (enabled) try button.setAttribute("data-hover-verbosity", if (action_index == 0) "increase" else "decrease");
                     try button.setAttribute("aria-label", if (action_index == 0) "Increase Hover Verbosity Level" else "Decrease Hover Verbosity Level");

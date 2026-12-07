@@ -153,7 +153,7 @@ pub const TestResultsViewContent = struct {
         // The one-cell split divider between the subject and the history.
         for (0..height) |row| {
             const divider = try doc.createElement(.span);
-            divider.setStyle(.{
+            try divider.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(output_width) },
                 .top = .{ .cells = @floatFromInt(row) },

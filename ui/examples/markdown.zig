@@ -205,6 +205,6 @@ fn addCodeRow(
     const row = try addRow(doc, parent, y, width);
     var style = row.style().*;
     style.background = code_background;
-    row.setStyle(style);
+    try row.setStyle(style);
     try addRun(doc, row, text, .{ .color = code_color });
 }

@@ -355,7 +355,7 @@ fn appendTextSpan(
 ) !void {
     if (width == 0 or text.len == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -365,7 +365,7 @@ fn appendTextSpan(
         .overflow = .hidden,
     });
     const value = try span.appendText(text);
-    value.setStyle(.{
+    try value.setStyle(.{
         .color = options.color,
         .background = options.background,
         .dim = options.dim,

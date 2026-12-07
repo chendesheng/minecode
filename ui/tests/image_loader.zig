@@ -104,7 +104,7 @@ test "image loader: reads a file, uploads it and paints placeholders" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -151,7 +151,7 @@ test "image loader: data URLs decode without a base path" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
@@ -173,7 +173,7 @@ test "image loader: a failed source paints the alt text" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
@@ -197,7 +197,7 @@ test "image loader: unsupported schemes keep the alt text" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
     const img = try doc.createElement(.img);
     try img.setAttribute("alt", "nope");
@@ -235,7 +235,7 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
     const img = try doc.createElement(.img);
     try img.setAttribute("alt", "logo");
@@ -288,7 +288,7 @@ test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },

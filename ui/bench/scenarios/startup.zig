@@ -19,7 +19,7 @@ fn step(state: *State, _: usize) !void {
     // Sidebar, editor and panel regions, each with enough rows to force real
     // flex/block work rather than a single background fill.
     const sidebar = try doc.createElement(.div);
-    sidebar.setStyle(.{
+    try sidebar.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -31,7 +31,7 @@ fn step(state: *State, _: usize) !void {
     _ = try root.appendChild(sidebar);
 
     const editor = try doc.createElement(.div);
-    editor.setStyle(.{
+    try editor.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 23 },
         .top = .{ .cells = 0 },
@@ -43,7 +43,7 @@ fn step(state: *State, _: usize) !void {
     _ = try root.appendChild(editor);
 
     const panel = try doc.createElement(.div);
-    panel.setStyle(.{
+    try panel.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 23 },
         .top = .{ .cells = 33 },

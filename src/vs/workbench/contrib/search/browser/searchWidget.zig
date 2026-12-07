@@ -501,7 +501,7 @@ pub const SearchWidget = struct {
     }
 
     fn renderButton(self: *SearchWidget, doc: *ui.Document, button: *ui.Node, control: Control, icon: []const u8, checked: bool, enabled: bool) !void {
-        var style = button.asElement().style;
+        var style = button.style().*;
         style.display = .flex;
         style.align_items = .center;
         style.justify_content = .center;
@@ -513,8 +513,8 @@ pub const SearchWidget = struct {
             self.colors.option_active
         else
             null;
-        button.setStyle(style);
-        if (enabled) button.setHoverStyle(.{ .background = self.colors.hover });
+        try button.setStyle(style);
+        if (enabled) try button.setHoverStyle(.{ .background = self.colors.hover });
         _ = try button.appendChild(try doc.createText(icon));
         self.controls[@backingInt(control)] = button;
     }
@@ -642,7 +642,7 @@ fn cells(value: usize) ui.Dimension {
 fn appendElement(doc: *ui.Document, parent: ?*ui.Node, class: ?css.Class, style: ui.Style) !*ui.Node {
     const node = try doc.createElement(.div);
     if (class) |value| try node.addClass(value);
-    node.setStyle(style);
+    try node.setStyle(style);
     if (parent) |container| _ = try container.appendChild(node);
     return node;
 }

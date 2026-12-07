@@ -15,8 +15,8 @@ const freeEntries = picker.freeEntries;
 
 fn findText(node: *ui.Node, needle: []const u8) ?*ui.Node {
     switch (node.kind) {
-        .text => |text| {
-            if (std.mem.eql(u8, text.data, needle)) return node;
+        .text => {
+            if (std.mem.eql(u8, node.asText().data, needle)) return node;
         },
         .element => {
             var child = node.first_child;

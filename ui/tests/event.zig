@@ -241,7 +241,7 @@ test "event: focus requires a connected, rendered, focusable element" {
     const root = try doc.createElement(.div);
     const plain = try doc.createElement(.div);
     const hidden = try doc.createElement(.div);
-    hidden.setStyle(.{ .display = .none });
+    try hidden.setStyle(.{ .display = .none });
     hidden.asElement().focusable = true;
     _ = try root.appendChild(plain);
     _ = try root.appendChild(hidden);
@@ -275,7 +275,7 @@ test "event: Tab follows tabindex groups and skips display none" {
     const group = try doc.createElement(.div);
     const one = try doc.createElement(.div);
     const hidden_group = try doc.createElement(.div);
-    hidden_group.setStyle(.{ .display = .none });
+    try hidden_group.setStyle(.{ .display = .none });
     const hidden = try doc.createElement(.div);
     const negative = try doc.createElement(.div);
     const last_zero = try doc.createElement(.div);
@@ -1012,7 +1012,7 @@ test "event: hiding the focused element keeps focus, as in the browser" {
     try child.addEventListener(.{ .context = &keys, .key_down = Counter.onKey });
 
     try std.testing.expect(doc.focus(child));
-    child.setStyle(.{ .display = .none });
+    try child.setStyle(.{ .display = .none });
     // Chrome keeps the hidden element focused and continues routing keys to
     // it; only removing the node clears focus.
     try std.testing.expectEqual(child, doc.activeElement().?);
@@ -1098,20 +1098,20 @@ test "event: focus traversal respects visibility override and display none subtr
 
     const root = try doc.createElement(.div);
     const hidden_branch = try doc.createElement(.div);
-    hidden_branch.setStyle(.{ .visibility = .hidden });
+    try hidden_branch.setStyle(.{ .visibility = .hidden });
     const invisible_leaf = try doc.createElement(.div);
     invisible_leaf.asElement().focusable = true;
     const visible_override = try doc.createElement(.div);
     visible_override.asElement().focusable = true;
-    visible_override.setStyle(.{ .visibility = .visible });
+    try visible_override.setStyle(.{ .visibility = .visible });
     _ = try hidden_branch.appendChild(invisible_leaf);
     _ = try hidden_branch.appendChild(visible_override);
 
     const none_branch = try doc.createElement(.div);
-    none_branch.setStyle(.{ .display = .none });
+    try none_branch.setStyle(.{ .display = .none });
     const none_leaf = try doc.createElement(.div);
     none_leaf.asElement().focusable = true;
-    none_leaf.setStyle(.{ .visibility = .visible });
+    try none_leaf.setStyle(.{ .visibility = .visible });
     _ = try none_branch.appendChild(none_leaf);
 
     const trailing = try doc.createElement(.div);

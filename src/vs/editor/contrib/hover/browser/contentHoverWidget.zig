@@ -485,9 +485,9 @@ pub const ContentHoverWidget = struct {
         while (fresh.first_child) |child| {
             _ = try node.appendChild(child);
         }
-        node.setClasses(fresh.asElement().classes.items) catch {};
-        node.asElement().style = fresh.asElement().style;
-        node.asElement().hover_style = fresh.asElement().hover_style;
+        node.setClasses(fresh.classList()) catch {};
+        node.setStyle(fresh.style().*) catch {};
+        node.setHoverStyle(fresh.hoverStyle()) catch {};
         node.asElement().focusable = true;
         self.root = node;
         return true;

@@ -375,7 +375,7 @@ fn mergeStyle(base: PaintStyle, style: *const Style) PaintStyle {
 fn hoverStyleOf(owner: ?*dom.Node) ?style_mod.HoverStyle {
     const node = owner orelse return null;
     if (!node.isElement()) return null;
-    const hover = node.asElement().hover_style orelse return null;
+    const hover = node.hoverStyle() orelse return null;
     if (!node.isHovered()) return null;
     return hover;
 }

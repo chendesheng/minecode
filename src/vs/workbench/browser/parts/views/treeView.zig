@@ -527,7 +527,7 @@ pub const CustomTreeView = struct {
                     tree_row_background;
                 const row_node = try doc.createElement(.div);
                 try row_node.addClass(tree_css.Class.monaco_tl_row);
-                row_node.setStyle(.{
+                try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(index) },
@@ -546,7 +546,7 @@ pub const CustomTreeView = struct {
             const sticky = self.tree.tree.stickyScrollNodes();
             if (sticky.len > 0) {
                 const overlay = try doc.createElement(.div);
-                overlay.setStyle(.{
+                try overlay.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(message_rows) },
@@ -568,7 +568,7 @@ pub const CustomTreeView = struct {
                     const node = compressed.elements[compressed.elements.len - 1];
                     const sticky_row = try doc.createElement(.div);
                     try sticky_row.addClass(tree_css.Class.monaco_tl_row);
-                    sticky_row.setStyle(.{
+                    try sticky_row.setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = 0 },
                         .top = .{ .cells = clipped_top },
@@ -653,7 +653,7 @@ fn appendCellText(
     const used = textWidth(clipped);
     if (used == 0) return 0;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -664,7 +664,7 @@ fn appendCellText(
         .background = paint.bg,
     });
     const node = try doc.createText(clipped);
-    node.setStyle(.{
+    try node.setStyle(.{
         .color = paint.fg,
         .bold = paint.bold,
         .underline = paint.underline,

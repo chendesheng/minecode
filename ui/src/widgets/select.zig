@@ -267,7 +267,7 @@ pub const Select = struct {
         const root = try doc.createElement(.select);
         root.asElement().focusable = self.enabled;
         if (!self.enabled) try root.setAttribute("disabled", "");
-        root.setStyle(self.rootStyle());
+        try root.setStyle(self.rootStyle());
         self.releaseControl();
         self.document_generation = doc.currentGeneration();
         self.element = root.retain();
@@ -277,7 +277,7 @@ pub const Select = struct {
         _ = try root.appendChild(label);
 
         const marker = try doc.createElement(.span);
-        marker.setStyle(.{
+        try marker.setStyle(.{
             .flex_shrink = 0,
             .margin = .{ .left = .{ .cells = 1 } },
             .color = self.marker_color,
@@ -456,7 +456,7 @@ pub const Select = struct {
             style.dim = true;
             if (self.disabled_color) |color| style.color = color;
         }
-        element.setStyle(style);
+        element.setStyle(style) catch {};
     }
 
     fn updateLabel(self: *Select) void {
@@ -708,7 +708,7 @@ pub const Select = struct {
             .white_space = .pre,
             .overflow = .hidden,
             .pointer = .pointer,
-        });
+        }) catch return false;
         popup.addEventListener(self.popupListener()) catch return false;
         self.populateRows(doc, popup) catch return false;
         _ = root.appendChild(popup) catch return false;
@@ -770,10 +770,10 @@ pub const Select = struct {
         var index = self.first_visible;
         while (index < end) : (index += 1) {
             const row = try doc.createElement(.div);
-            row.setStyle(self.rowStyle(index));
+            try row.setStyle(self.rowStyle(index));
             if (!self.items.items[index].disabled) {
                 if (self.popup_hover_background) |background| {
-                    row.setHoverStyle(.{ .background = background });
+                    try row.setHoverStyle(.{ .background = background });
                 }
             }
             _ = try row.appendText(self.items.items[index].label);
@@ -816,7 +816,7 @@ pub const Select = struct {
         for (self.popup_rows.items, 0..) |row, offset| {
             const index = self.first_visible + offset;
             if (index >= self.items.items.len) break;
-            row.setStyle(self.rowStyle(index));
+            row.setStyle(self.rowStyle(index)) catch {};
         }
     }
 

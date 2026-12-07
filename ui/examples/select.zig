@@ -278,7 +278,7 @@ fn build(
         });
 
         const element = try field.select.build(doc, select_width);
-        element.setStyle(element.style().merge(.{
+        try element.setStyle(element.style().merge(.{
             .position = .absolute,
             .left = .{ .cells = 18 },
             .top = .{ .cells = @floatFromInt(top) },
@@ -302,7 +302,7 @@ fn build(
     }, .{ .color = disabled_color });
 
     const sync_element = try app.sync.build(doc, select_width);
-    sync_element.setStyle(sync_element.style().merge(.{
+    try sync_element.setStyle(sync_element.style().merge(.{
         .position = .absolute,
         .left = .{ .cells = 18 },
         .top = .{ .cells = @floatFromInt(form_top + app.fields.len * 3) },
@@ -322,7 +322,7 @@ fn build(
     // The borderless control adds no border cells, so two extra content cells
     // keep its outer width aligned with the bordered selects above.
     const density_element = try app.density.build(doc, select_width + 2);
-    density_element.setStyle(density_element.style().merge(.{
+    try density_element.setStyle(density_element.style().merge(.{
         .position = .absolute,
         .left = .{ .cells = 18 },
         .top = .{ .cells = 4 },

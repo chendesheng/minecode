@@ -62,7 +62,7 @@ pub fn append(
     const fitted = fit(doc, text, max_width);
     if (fitted.width == 0) return 0;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -77,7 +77,7 @@ pub fn append(
         .pointer = paint.pointer,
     });
     const node = try doc.createText(fitted.text);
-    node.setStyle(.{
+    try node.setStyle(.{
         .color = paint.color,
         .bold = paint.bold,
         .dim = paint.dim,
@@ -94,7 +94,7 @@ test "domText: fit never splits a wide glyph and append builds a retained span" 
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

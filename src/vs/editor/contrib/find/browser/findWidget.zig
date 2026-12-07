@@ -707,7 +707,7 @@ pub const FindWidget = struct {
         self.bar_root = null;
         self.control_nodes = @splat(null);
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -815,11 +815,11 @@ pub const FindWidget = struct {
         const sash = try doc.createElement(.div);
         try sash.setClasses(&.{ sash_css.Class.sash, sash_css.Class.vertical });
         const sash_highlight = sash_css.hoverStyle(self.theme.sash_hover_border);
-        sash.setStyle(.{
+        try sash.setStyle(.{
             .left = .{ .cells = 0 },
             .background = if (self.resizing) sash_highlight.background else null,
         });
-        sash.setHoverStyle(sash_highlight);
+        try sash.setHoverStyle(sash_highlight);
         try sash.addEventListener(.{ .context = self, .mouse_down = onSashDown });
         _ = try root.appendChild(sash);
 
@@ -842,7 +842,7 @@ pub const FindWidget = struct {
         // The input box itself remains a zero-origin, 100%-wide absolute child;
         // the relative flex holder owns the cell width flex computes for it.
         const holder = try doc.createElement(.div);
-        holder.setStyle(.{
+        try holder.setStyle(.{
             .position = .relative,
             .height = .{ .cells = 1 },
             .white_space = .pre,
@@ -901,8 +901,14 @@ pub const FindWidget = struct {
             else
                 null,
             .bold = active,
-        });
-        const holder = doc.createElement(.div) catch return;
+        }) catch {
+            node.remove();
+            return;
+        };
+        const holder = doc.createElement(.div) catch {
+            node.remove();
+            return;
+        };
         holder.setStyle(.{
             .width = .{ .cells = @floatFromInt(width_cells) },
             .height = .{ .cells = 1 },
@@ -911,7 +917,11 @@ pub const FindWidget = struct {
             .pointer = if (enabled) .pointer else .default,
             .display = .flex,
             .justify_content = .center,
-        });
+        }) catch {
+            node.remove();
+            holder.remove();
+            return;
+        };
         _ = holder.appendChild(node) catch return;
         _ = parent.appendChild(holder) catch {};
         self.control_nodes[@backingInt(control)] = holder;
@@ -1096,7 +1106,7 @@ pub fn formatMatchesCount(buffer: *[32]u8, position: usize, count: usize) []cons
 
 fn appendRow(doc: *ui.Document, parent: *ui.Node, right_padding: bool) !*ui.Node {
     const row = try doc.createElement(.div);
-    row.setStyle(.{
+    try row.setStyle(.{
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .display = .flex,
@@ -1114,7 +1124,7 @@ fn appendRow(doc: *ui.Document, parent: *ui.Node, right_padding: bool) !*ui.Node
 
 fn appendLabel(doc: *ui.Document, parent: *ui.Node, text: []const u8, width_cells: usize, color_value: ui.Color) !*ui.Node {
     const holder = try doc.createElement(.div);
-    holder.setStyle(.{
+    try holder.setStyle(.{
         .width = .{ .cells = @floatFromInt(width_cells) },
         .height = .{ .cells = 1 },
         .white_space = .pre,
@@ -1122,7 +1132,7 @@ fn appendLabel(doc: *ui.Document, parent: *ui.Node, text: []const u8, width_cell
         .overflow = .hidden,
     });
     const node = try doc.createText(text);
-    node.setStyle(.{ .color = color_value });
+    try node.setStyle(.{ .color = color_value });
     _ = try holder.appendChild(node);
     _ = try parent.appendChild(holder);
     return holder;
@@ -1136,7 +1146,7 @@ fn appendRightAligned(
     style: ui.Style,
 ) !void {
     const holder = try doc.createElement(.div);
-    holder.setStyle(.{
+    try holder.setStyle(.{
         .width = .{ .cells = @floatFromInt(width_cells) },
         .height = .{ .cells = 1 },
         .white_space = .pre,
@@ -1145,14 +1155,14 @@ fn appendRightAligned(
         .overflow = .hidden,
     });
     const node = try doc.createText(text);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try holder.appendChild(node);
     _ = try parent.appendChild(holder);
 }
 
 fn appendToggleGroup(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const group = try doc.createElement(.div);
-    group.setStyle(.{
+    try group.setStyle(.{
         .width = .{ .cells = toggles_width },
         .height = .{ .cells = 1 },
         .white_space = .pre,

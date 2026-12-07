@@ -102,7 +102,7 @@ pub const DefinitionsPeek = struct {
         const self: *DefinitionsPeek = @ptrCast(@alignCast(context));
         const doc = body.document;
         body.clearChildren();
-        body.setStyle(.{
+        try body.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 1 },
@@ -115,7 +115,7 @@ pub const DefinitionsPeek = struct {
         for (self.entries, 0..) |*entry, index| {
             if (row_index >= height) break;
             const row = try doc.createElement(.div);
-            row.setStyle(.{
+            try row.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(row_index) },
@@ -130,12 +130,12 @@ pub const DefinitionsPeek = struct {
             _ = try row.addEventListener(.{ .context = click, .click = onEntryClick, .key_down = onEntryKey, .focus = onEntryFocus });
             _ = try body.appendChild(row);
             const label = try doc.createText(entry.label);
-            label.setStyle(.{ .color = self.peekColor("peekViewResult.fileForeground", .{ 255, 255, 255 }), .bold = true });
+            try label.setStyle(.{ .color = self.peekColor("peekViewResult.fileForeground", .{ 255, 255, 255 }), .bold = true });
             _ = try row.appendChild(label);
             row_index += 1;
             if (entry.detail.len > 0 and row_index < height) {
                 const detail_row = try doc.createElement(.div);
-                detail_row.setStyle(.{
+                try detail_row.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 2 },
                     .top = .{ .cells = @floatFromInt(row_index) },
@@ -145,7 +145,7 @@ pub const DefinitionsPeek = struct {
                     .overflow = .hidden,
                 });
                 const detail = try doc.createText(entry.detail);
-                detail.setStyle(.{ .color = self.peekColor("peekViewEditor.matchHighlightBackground", .{ 120, 120, 120 }) });
+                try detail.setStyle(.{ .color = self.peekColor("peekViewEditor.matchHighlightBackground", .{ 120, 120, 120 }) });
                 _ = try detail_row.appendChild(detail);
                 _ = try body.appendChild(detail_row);
                 row_index += 1;

@@ -356,7 +356,7 @@ pub const DiffEditorItemTemplate = struct {
                 self.toolbar_buttons[index] = .{ .binding = self, .index = overflow_index };
                 try self.addToolbarButton(&self.toolbar_buttons[index], "…", "More Actions", true, false);
             }
-            self.template.actions.setStyle(.{ .display = if (self.toolbar_buttons.len > 0) .flex else .none });
+            try self.template.actions.setStyle(.{ .display = if (self.toolbar_buttons.len > 0) .flex else .none });
             var first: ?*ToolbarButton = null;
             var previous: ?*ToolbarButton = null;
             for (self.toolbar_buttons) |*button| {
@@ -381,7 +381,7 @@ pub const DiffEditorItemTemplate = struct {
             button.enabled = enabled;
             node.asElement().focusable = enabled;
             node.asElement().tab_index = -1;
-            node.setStyle(.{ .width = .{ .cells = 3 }, .text_align = .center, .pointer = if (enabled) .pointer else .default, .bold = checked, .dim = !enabled });
+            try node.setStyle(.{ .width = .{ .cells = 3 }, .text_align = .center, .pointer = if (enabled) .pointer else .default, .bold = checked, .dim = !enabled });
             try node.addEventListener(.{ .context = button, .mouse_down = toolbarButtonClick, .key_down = toolbarButtonKey, .focus = toolbarButtonFocused, .blur = actionBlurred });
             _ = try self.template.actions.appendChild(node);
         }
@@ -739,7 +739,7 @@ pub const DiffEditorItemTemplate = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -764,7 +764,7 @@ pub const DiffEditorItemTemplate = struct {
         const visible_width = width -| left;
         if (visible_width == 0) return;
         const span = try doc.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = @floatFromInt(top) },
@@ -776,7 +776,7 @@ pub const DiffEditorItemTemplate = struct {
         });
         try span.setAttribute("class", class_name);
         const text = try doc.createText(value);
-        text.setStyle(.{ .color = fg });
+        try text.setStyle(.{ .color = fg });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
     }
@@ -835,15 +835,15 @@ pub const DiffEditorItemTemplate = struct {
         try self.status.setTextContent(if (value.original == null) "A" else if (value.modified == null) "D" else if (renamed) "R" else "");
         try self.secondary_path.setTextContent(if (renamed) original else "");
         const separator = self.colorOr("multiDiffEditor.border", self.color("focusBorder", .{ 0, 127, 212 }));
-        self.root.setStyle(.{
+        try self.root.setStyle(.{
             .background = self.color("multiDiffEditor.headerBackground", .{ 38, 38, 38 }),
             .color = self.color("foreground", .{ 204, 204, 204 }),
             .border = .{ .bottom = 1 },
             .border_color = separator,
         });
-        self.row.setStyle(.{ .bold = item.isActive(), .pointer = if (self.config.variant.headerClickToCollapse) .pointer else .default });
-        self.primary_path.setStyle(.{ .strikethrough = value.modified == null });
-        self.secondary_path.setStyle(.{ .strikethrough = true, .display = if (renamed) .inline_block else .none });
+        try self.row.setStyle(.{ .bold = item.isActive(), .pointer = if (self.config.variant.headerClickToCollapse) .pointer else .default });
+        try self.primary_path.setStyle(.{ .strikethrough = value.modified == null });
+        try self.secondary_path.setStyle(.{ .strikethrough = true, .display = if (renamed) .inline_block else .none });
         const status_color = if (value.original == null)
             self.color("gitDecoration.addedResourceForeground", .{ 72, 126, 2 })
         else if (value.modified == null)
@@ -852,8 +852,8 @@ pub const DiffEditorItemTemplate = struct {
             self.color("gitDecoration.renamedResourceForeground", .{ 255, 165, 0 })
         else
             self.color("foreground", .{ 204, 204, 204 });
-        self.status.setStyle(.{ .display = if (renamed or value.original == null or value.modified == null) .inline_block else .none, .color = status_color });
-        if (self.host.file_toolbar == null) self.actions.setStyle(.{ .display = if (self.host.open_file != null) .flex else .none });
+        try self.status.setStyle(.{ .display = if (renamed or value.original == null or value.modified == null) .inline_block else .none, .color = status_color });
+        if (self.host.file_toolbar == null) try self.actions.setStyle(.{ .display = if (self.host.open_file != null) .flex else .none });
     }
     fn collapseClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *Self = @ptrCast(@alignCast(context.?));

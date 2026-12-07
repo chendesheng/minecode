@@ -412,7 +412,7 @@ pub const BreadcrumbsControl = struct {
             self.dom_row = row;
         }
         const row = self.dom_row.?;
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(top) },
@@ -458,7 +458,7 @@ pub const BreadcrumbsControl = struct {
                 defer self.allocator.free(button_text);
 
                 const btn = try doc.createElement(.div);
-                btn.setStyle(.{
+                try btn.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = @floatFromInt(breadcrumbs_w) },
                     .top = .{ .cells = 0 },
@@ -471,7 +471,7 @@ pub const BreadcrumbsControl = struct {
                 });
                 const btn_color = if (self.editor_type_hovered and active_group) focused_style.fg else base.fg;
                 const text_node = try doc.createText(button_text);
-                text_node.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                try text_node.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
                 _ = try btn.appendChild(text_node);
                 _ = try row.appendChild(btn);
                 return;
@@ -1009,7 +1009,7 @@ pub const BreadcrumbsControlCollection = struct {
             try control.drawDom(doc, dom.title, top, ui.cell.snap(rect.x), ui.cell.snap(rect.w), active_group);
         } else {
             const row = try doc.createElement(.div);
-            row.setStyle(.{
+            try row.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(top) },

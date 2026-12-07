@@ -373,7 +373,7 @@ pub const ImagePreviewPane = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -391,7 +391,7 @@ pub const ImagePreviewPane = struct {
         };
 
         const container = try doc.createElement(.div);
-        container.setStyle(.{
+        try container.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -407,11 +407,11 @@ pub const ImagePreviewPane = struct {
         _ = try root.appendChild(container);
 
         const text = try doc.createText(message);
-        text.setStyle(.{ .color = foreground, .text_align = .center });
+        try text.setStyle(.{ .color = foreground, .text_align = .center });
         _ = try container.appendChild(text);
 
         const button = try doc.createElement(.div);
-        button.setStyle(.{
+        try button.setStyle(.{
             .padding = .{ .top = 0, .right = 1, .bottom = 0, .left = 1 },
             .background = button_background,
             .border = .{ .top = 1, .right = 1, .bottom = 1, .left = 1 },
@@ -420,7 +420,7 @@ pub const ImagePreviewPane = struct {
         });
         _ = try container.appendChild(button);
         const label = try doc.createText("Open in Text Editor");
-        label.setStyle(.{ .color = button_foreground });
+        try label.setStyle(.{ .color = button_foreground });
         _ = try button.appendChild(label);
         self.button_node = button;
 

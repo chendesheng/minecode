@@ -769,7 +769,7 @@ pub const MarkdownPreview = struct {
             const doc = surface.document();
             doc.clear();
             const root = try doc.createElement(.div);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -785,7 +785,7 @@ pub const MarkdownPreview = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -805,7 +805,7 @@ pub const MarkdownPreview = struct {
             const top = row_index - self.scroll;
             const is_code = row.block.kind == .code_block;
             const row_node = try doc.createElement(.div);
-            row_node.setStyle(.{
+            try row_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(top) },
@@ -820,7 +820,7 @@ pub const MarkdownPreview = struct {
 
             if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
                 const marker = try doc.createElement(.div);
-                marker.setStyle(.{
+                try marker.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = 0 },
@@ -832,7 +832,7 @@ pub const MarkdownPreview = struct {
             }
 
             const line_node = try doc.createElement(.div);
-            line_node.setStyle(.{
+            try line_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
                 .top = .{ .cells = 0 },
@@ -850,7 +850,7 @@ pub const MarkdownPreview = struct {
                     const dashes = try repeat(self.allocator, "─", width);
                     defer self.allocator.free(dashes);
                     const text = try doc.createText(dashes);
-                    text.setStyle(.{ .color = divider_color });
+                    try text.setStyle(.{ .color = divider_color });
                     _ = try line_node.appendChild(text);
                 }
             } else {
@@ -862,7 +862,7 @@ pub const MarkdownPreview = struct {
 
         if (document.rows.len > self.height) {
             const track = try doc.createElement(.div);
-            track.setStyle(.{
+            try track.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(self.width -| 1) },
                 .top = .{ .cells = 0 },
@@ -877,7 +877,7 @@ pub const MarkdownPreview = struct {
             const max_scroll = self.maxScroll();
             const thumb_top = if (max_scroll == 0) 0 else (self.scroll * travel) / max_scroll;
             const thumb = try doc.createElement(.div);
-            thumb.setStyle(.{
+            try thumb.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(thumb_top) },
@@ -906,7 +906,7 @@ pub const MarkdownPreview = struct {
             const node = try doc.createElement(.img);
             if (placement.url.len > 0) try node.setAttribute("src", placement.url);
             if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
-            node.setStyle(.{
+            try node.setStyle(.{
                 .position = .absolute,
                 // CSS blockifies an absolutely positioned element; the image
                 // is a block in the preview's row layout.
@@ -980,15 +980,15 @@ fn appendSpans(doc: *ui.Document, parent: *ui.Node, spans: []const markdown.Span
             // A link is an inline element with the pointer cursor; the text
             // run keeps its span paint style unchanged.
             const link = try doc.createElement(.span);
-            link.setStyle(.{ .display = .inline_, .pointer = .pointer });
+            try link.setStyle(.{ .display = .inline_, .pointer = .pointer });
             const text = try doc.createText(span.text);
-            text.setStyle(span.style);
+            try text.setStyle(span.style);
             _ = try link.appendChild(text);
             _ = try parent.appendChild(link);
             continue;
         }
         const text = try doc.createText(span.text);
-        text.setStyle(span.style);
+        try text.setStyle(span.style);
         _ = try parent.appendChild(text);
     }
 }

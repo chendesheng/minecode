@@ -186,8 +186,8 @@ pub const PeekViewWidget = struct {
         try button.setAttribute("aria-label", action.label);
         try button.setAttribute("data-peek-action", action.id);
         if (!action.enabled) try button.setAttribute("aria-disabled", "true");
-        button.setStyle(.{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .pointer = if (action.enabled) .pointer else .default, .text_align = .center });
-        if (action.enabled) button.setHoverStyle(.{ .background = self.color("toolbar.hoverBackground", .{ 64, 64, 64 }) });
+        try button.setStyle(.{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .pointer = if (action.enabled) .pointer else .default, .text_align = .center });
+        if (action.enabled) try button.setHoverStyle(.{ .background = self.color("toolbar.hoverBackground", .{ 64, 64, 64 }) });
         try button.setTextContent(action.glyph);
         try button.addEventListener(.{ .context = @constCast(action), .mouse_down = actionClick });
         _ = try bar.appendChild(button);
@@ -201,12 +201,12 @@ pub const PeekViewWidget = struct {
     fn updateLayout(self: *PeekViewWidget, info: browser.IViewZone.RenderInfo) !void {
         if (self.pending_actions != null) try self.renderActions();
         const bg = self.header_background orelse self.color("peekViewTitle.background", .{ 30, 30, 30 });
-        self.header.?.setStyle(.{ .width = .{ .percent = 100 }, .background = bg });
-        self.title_node.?.setStyle(.{ .color = self.color("peekViewTitleLabel.foreground", .{ 204, 204, 204 }), .bold = true });
-        self.dirname_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
-        self.meta_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
+        try self.header.?.setStyle(.{ .width = .{ .percent = 100 }, .background = bg });
+        try self.title_node.?.setStyle(.{ .color = self.color("peekViewTitleLabel.foreground", .{ 204, 204, 204 }), .bold = true });
+        try self.dirname_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
+        try self.meta_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
         if (self.picker_node) |picker| {
-            picker.setStyle(.{ .display = if (self.picker_label.len == 0) .none else .inline_block });
+            try picker.setStyle(.{ .display = if (self.picker_label.len == 0) .none else .inline_block });
             try picker.setTextContent(self.picker_label);
         }
         try self.title_node.?.setTextContent(self.title);
@@ -218,8 +218,8 @@ pub const PeekViewWidget = struct {
         else
             "");
         const body_rows = info.height -| 2;
-        self.body.?.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(body_rows) } });
-        self.bottom.?.setStyle(.{ .position = .absolute, .top = .{ .cells = @floatFromInt(info.height -| 1) }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(@min(info.height -| 1, 1)) }, .background = self.frame_color, .pointer = if (self.zone.options.is_resizeable) .ns_resize else .default });
+        try self.body.?.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(body_rows) } });
+        try self.bottom.?.setStyle(.{ .position = .absolute, .top = .{ .cells = @floatFromInt(info.height -| 1) }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(@min(info.height -| 1, 1)) }, .background = self.frame_color, .pointer = if (self.zone.options.is_resizeable) .ns_resize else .default });
         if (body_rows != 0) {
             try self.body_delegate.layout(self.body_delegate.context, self.body.?, info, body_rows);
         } else self.body_delegate.remove(self.body_delegate.context);

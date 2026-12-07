@@ -224,7 +224,7 @@ const DomLayer = struct {
     fn hide(self: *DomLayer, document: *ui.Document) void {
         const node = self.node orelse return;
         if (!self.visible or self.document != document) return;
-        node.setStyle(.{ .display = .none });
+        node.setStyle(.{ .display = .none }) catch {};
         self.visible = false;
     }
 
@@ -246,12 +246,12 @@ const DomLayer = struct {
         if (self.node == null) {
             const parent = document.root orelse blk: {
                 const document_root = try document.createElement(.div);
-                document_root.setStyle(layerStyle());
+                try document_root.setStyle(layerStyle());
                 document.setRoot(document_root);
                 break :blk document_root;
             };
             const node = try document.createElement(.div);
-            node.setStyle(layerStyle());
+            try node.setStyle(layerStyle());
             _ = try parent.appendChild(node);
             self.node = node;
             self.dirty = true;
@@ -273,7 +273,7 @@ const DomLayer = struct {
 
     fn show(self: *DomLayer, node: *ui.Node) void {
         if (self.visible) return;
-        node.setStyle(layerStyle());
+        node.setStyle(layerStyle()) catch {};
         self.visible = true;
     }
 };
@@ -447,7 +447,7 @@ pub const FilePicker = struct {
             frame_style.border_style = .rounded;
             frame_style.border_color = colors.border;
         }
-        frame.setStyle(frame_style);
+        try frame.setStyle(frame_style);
         _ = try layer.appendChild(frame);
         if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
 
@@ -496,7 +496,7 @@ pub const FilePicker = struct {
         const item = node.element orelse return;
         const colors = rowColors(self.theme, state.selected, state.hovered);
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = @floatFromInt(row_top + 1) },
@@ -729,7 +729,7 @@ pub const OutlinePicker = struct {
             frame_style.border_style = .rounded;
             frame_style.border_color = colors.border;
         }
-        frame.setStyle(frame_style);
+        try frame.setStyle(frame_style);
         _ = try layer.appendChild(frame);
         if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
 
@@ -778,7 +778,7 @@ pub const OutlinePicker = struct {
         const item = node.element orelse return;
         const colors = rowColors(self.theme, state.selected, state.hovered);
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = @floatFromInt(row_top + 1) },
@@ -1142,7 +1142,7 @@ fn textSpan(
     paint: TextPaint,
 ) !*ui.Node {
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -1151,7 +1151,7 @@ fn textSpan(
         .overflow = .hidden,
     });
     const text = try doc.createText(value);
-    text.setStyle(.{ .color = paint.color, .dim = paint.dim });
+    try text.setStyle(.{ .color = paint.color, .dim = paint.dim });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
     return span;

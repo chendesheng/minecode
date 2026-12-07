@@ -13,7 +13,7 @@ test "layout: absolute boxes and percentages" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -21,7 +21,7 @@ test "layout: absolute boxes and percentages" {
     doc.setRoot(root);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 1 },
@@ -45,7 +45,7 @@ test "layout: right-aligned inline text" {
     defer doc.deinit();
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .top = .{ .cells = 0 },
         .width = .{ .cells = 10 },
@@ -67,7 +67,7 @@ test "layout: inline text runs advance by measured width" {
     defer doc.deinit();
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -91,7 +91,7 @@ test "layout: margin, border and padding produce content and border boxes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -101,7 +101,7 @@ test "layout: margin, border and padding produce content and border boxes" {
     doc.setRoot(root);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 1 },
@@ -142,7 +142,7 @@ test "layout: percent width uses the parent content box" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -154,7 +154,7 @@ test "layout: percent width uses the parent content box" {
     doc.setRoot(root);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .width = .{ .percent = 50 },
         .height = .{ .cells = 1 },
     });
@@ -174,7 +174,7 @@ test "layout: min-width and max-width clamp block content boxes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 10 },
@@ -223,7 +223,7 @@ test "layout: max-width shrinks an auto block and auto margins center it" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 10 },
@@ -247,7 +247,7 @@ test "layout: min-width and max-width resolve percentages" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 8 },
@@ -276,7 +276,7 @@ test "layout: max-width wraps text and grows auto height" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 8 },
@@ -309,7 +309,7 @@ test "layout: inline text starts at the content box" {
     defer doc.deinit();
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 1 },
@@ -342,7 +342,7 @@ test "layout: wide text uses the width callback" {
     defer doc.deinit();
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -362,7 +362,7 @@ test "layout: normal text wraps and grows auto height" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 8 },
@@ -370,7 +370,7 @@ test "layout: normal text wraps and grows auto height" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
     });
@@ -397,14 +397,14 @@ test "layout: normal text wraps and grows auto height" {
 
 fn testBox(doc: *dom.Document, parent: *dom.Node, style: style_mod.Style) !*dom.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try parent.appendChild(node);
     return node;
 }
 
 fn testText(doc: *dom.Document, parent: *dom.Node, data: []const u8, style: style_mod.Style) !*dom.Node {
     const node = try doc.createText(data);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try parent.appendChild(node);
     return node;
 }
@@ -415,7 +415,7 @@ test "layout: flex row justify-content and align-items" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 5 },
@@ -440,7 +440,7 @@ test "layout: flex-grow distributes free space" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -472,7 +472,7 @@ test "layout: max-width caps flex-grow" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -505,7 +505,7 @@ test "layout: flex-shrink is weighted by the base size" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -536,7 +536,7 @@ test "layout: min-width prevents flex-shrink" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 1 },
@@ -568,7 +568,7 @@ test "layout: flex column stacks and stretches" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 10 },
@@ -592,7 +592,7 @@ test "layout: max-width clamps a stretched flex column item" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 5 },
@@ -623,7 +623,7 @@ test "layout: row-reverse mirrors margin boxes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -646,7 +646,7 @@ test "layout: flex gap and space-between" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -672,7 +672,7 @@ test "layout: flex wrap and align-content" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 10 },
@@ -699,7 +699,7 @@ test "layout: align-self overrides align-items and stretches" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 5 },
@@ -731,7 +731,7 @@ test "layout: flex auto margins center an item" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 3 },
@@ -757,7 +757,7 @@ test "layout: flex order is stable for equal values" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -793,7 +793,7 @@ test "layout: flex auto sizes come from content" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .display = .flex,
@@ -820,7 +820,7 @@ test "layout: flex column auto height stacks content" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .display = .flex,
@@ -844,7 +844,7 @@ test "layout: nested flex items grow inside their parent" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 2 },
@@ -872,7 +872,7 @@ test "layout: absolute child of a flex container is out of flow" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 5 },
@@ -901,7 +901,7 @@ test "layout: inline-flex shrink-wraps on an inline line" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 3 },
@@ -927,7 +927,7 @@ test "layout: block text does not expand flex item ancestor rects" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 1 },
@@ -967,7 +967,7 @@ test "layout: max-width shrink-wraps an inline-block" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 3 },
@@ -991,7 +991,7 @@ test "layout: baseline aligns first text lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 4 },
@@ -1018,7 +1018,7 @@ test "layout: flex percentages resolve against the content box" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 5 },
@@ -1042,7 +1042,7 @@ test "layout: column-reverse mirrors the main axis" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 10 },
@@ -1065,7 +1065,7 @@ test "layout: wrap-reverse mirrors flex lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 6 },
@@ -1090,7 +1090,7 @@ test "layout: justify-content space-evenly" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -1115,7 +1115,7 @@ test "layout: flex-basis overrides the main size" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -1144,7 +1144,7 @@ test "layout: max-width clamps the flex base size" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -1173,7 +1173,7 @@ test "layout: cross auto margins center an item" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 5 },
@@ -1198,7 +1198,7 @@ test "layout: block auto height and auto margins" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
     });
@@ -1225,7 +1225,7 @@ test "layout: bare text in a flex container becomes an item" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 2 },
@@ -1247,7 +1247,7 @@ test "layout: flex item padding and border join the flex base size" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 12 },
         .height = .{ .cells = 2 },
@@ -1281,7 +1281,7 @@ test "layout: row-reverse keeps physical auto margins" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 1 },
@@ -1308,7 +1308,7 @@ test "layout: wrap-reverse aligns items from the cross-start edge" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 5 },
@@ -1343,7 +1343,7 @@ test "layout: flex item shrinks and wraps its text" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
         .display = .flex,
@@ -1372,7 +1372,7 @@ test "layout: nowrap flex item keeps one line and overflows" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
         .display = .flex,
@@ -1400,7 +1400,7 @@ test "layout: an unbreakable word overflows instead of splitting" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
     });
@@ -1424,7 +1424,7 @@ test "taffy flex: basis and grow, row" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1447,7 +1447,7 @@ test "taffy flex: basis and grow, column" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1471,7 +1471,7 @@ test "taffy flex: basis shrink, row" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1495,7 +1495,7 @@ test "taffy flex: row-reverse and column-reverse" {
     defer doc.deinit();
 
     const row = try doc.createElement(.div);
-    row.setStyle(.{
+    try row.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1514,7 +1514,7 @@ test "taffy flex: row-reverse and column-reverse" {
 
     doc.clear();
     const column = try doc.createElement(.div);
-    column.setStyle(.{
+    try column.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1538,7 +1538,7 @@ test "taffy flex: justify-content space-around" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1564,7 +1564,7 @@ test "taffy flex: justify-content space-evenly with zero-width items" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1590,7 +1590,7 @@ test "taffy flex: align-items center with a child margin" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1615,7 +1615,7 @@ test "taffy flex: column gap inflexible" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 80 },
         .height = .{ .cells = 100 },
@@ -1640,7 +1640,7 @@ test "taffy flex: wrapped gap with align-content center" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 100 },
@@ -1675,7 +1675,7 @@ test "taffy flex: align-content center spans three wrapped lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 120 },
         .height = .{ .cells = 100 },
@@ -1706,7 +1706,7 @@ test "taffy flex: align-content stretch grows wrapped rows" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 150 },
         .height = .{ .cells = 100 },
@@ -1733,7 +1733,7 @@ test "taffy flex: row gap aligns items at flex-end" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .height = .{ .cells = 200 },
@@ -1762,7 +1762,7 @@ test "taffy flex: auto bottom margin with align-items center" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 200 },
         .height = .{ .cells = 200 },
@@ -1792,7 +1792,7 @@ test "taffy flex: grow factors below one leave free space" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 500 },
         .height = .{ .cells = 200 },
@@ -1827,7 +1827,7 @@ test "taffy flex: border on the container insets content" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 80 },
         .height = .{ .cells = 80 },
@@ -1851,7 +1851,7 @@ test "taffy flex: column with auto height sizes to its content" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 100 },
         .display = .flex,
@@ -1876,7 +1876,7 @@ test "layout: elementFromPoint hits later wrapped lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 10 },
         .height = .{ .cells = 4 },
@@ -1884,7 +1884,7 @@ test "layout: elementFromPoint hits later wrapped lines" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{ .width = .{ .cells = 5 } });
+    try line.setStyle(.{ .width = .{ .cells = 5 } });
     _ = try root.appendChild(line);
     _ = try line.appendChild(try doc.createText("one two three"));
 
@@ -1905,7 +1905,7 @@ test "layout: non-atomic inline elements fragment across wrapped lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
     });
@@ -1913,7 +1913,7 @@ test "layout: non-atomic inline elements fragment across wrapped lines" {
     _ = try root.appendChild(try doc.createText("foo "));
 
     const span = try doc.createElement(.span);
-    span.setStyle(.{ .display = .inline_ });
+    try span.setStyle(.{ .display = .inline_ });
     _ = try root.appendChild(span);
     const inner = try doc.createText("bar baz");
     _ = try span.appendChild(inner);
@@ -1939,7 +1939,7 @@ test "layout: bare text in a flex container wraps as its anonymous item" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
         .display = .flex,
@@ -1964,7 +1964,7 @@ test "layout: text-align aligns each wrapped line independently" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 3 },
         .text_align = .center,
@@ -1990,7 +1990,7 @@ test "layout: flex column item auto height follows wrapped text" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
         .display = .flex,
@@ -2019,7 +2019,7 @@ test "layout: inline element padding joins the line and fragment box" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 6 },
     });
@@ -2027,7 +2027,7 @@ test "layout: inline element padding joins the line and fragment box" {
     _ = try root.appendChild(try doc.createText("x "));
 
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .display = .inline_,
         .padding = .{ .left = 1, .right = 1 },
     });
@@ -2051,7 +2051,7 @@ test "layout: text-align inherits into a nested block" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -2061,7 +2061,7 @@ test "layout: text-align inherits into a nested block" {
     doc.setRoot(root);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{ .width = .{ .cells = 10 } });
+    try child.setStyle(.{ .width = .{ .cells = 10 } });
     _ = try root.appendChild(child);
     const text = try doc.createText("abc");
     _ = try child.appendChild(text);
@@ -2081,7 +2081,7 @@ test "layout: intrinsic cache invalidates after a retained subtree rebuild" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .display = .flex,
@@ -2117,14 +2117,14 @@ test "layout: layoutSubtree marks a full rebuild when scratch crosses its budget
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 20 },
         .height = .{ .cells = 5 },
     });
     doc.setRoot(root);
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .top = .{ .cells = 0 },
         .width = .{ .cells = 20 },
@@ -2157,7 +2157,7 @@ test "layout: a replaced image uses its intrinsic cell size" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2167,12 +2167,12 @@ test "layout: a replaced image uses its intrinsic cell size" {
     // Absolutely positioned with no width/height: a replaced box takes its
     // intrinsic size instead of filling the containing block.
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 2 },
     });
-    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
     try layoutDocument(&doc);
@@ -2190,7 +2190,7 @@ test "layout: an explicit width scales a replaced image's height" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2198,11 +2198,11 @@ test "layout: an explicit width scales a replaced image's height" {
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 2 },
     });
-    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
     try layoutDocument(&doc);
@@ -2219,7 +2219,7 @@ test "layout: an explicit height scales a replaced image's width" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2227,11 +2227,11 @@ test "layout: an explicit height scales a replaced image's width" {
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .height = .{ .cells = 1 },
     });
-    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
     try layoutDocument(&doc);
@@ -2247,7 +2247,7 @@ test "layout: an inline image is atomic and raises the line box" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2255,13 +2255,13 @@ test "layout: an inline image is atomic and raises the line box" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{ .width = .{ .cells = 10 } });
+    try line.setStyle(.{ .width = .{ .cells = 10 } });
     _ = try root.appendChild(line);
 
     const before = try doc.createText("aa");
     _ = try line.appendChild(before);
     const img = try doc.createElement(.img);
-    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try line.appendChild(img);
     const after = try doc.createText("bb");
     _ = try line.appendChild(after);
@@ -2287,7 +2287,7 @@ test "layout: a narrow line scales an inline image to fit" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2295,11 +2295,11 @@ test "layout: a narrow line scales an inline image to fit" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{ .width = .{ .cells = 3 } });
+    try line.setStyle(.{ .width = .{ .cells = 3 } });
     _ = try root.appendChild(line);
 
     const img = try doc.createElement(.img);
-    img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try line.appendChild(img);
 
     try layoutDocument(&doc);
@@ -2317,7 +2317,7 @@ test "layout: a replaced image is capped to the placeholder grid" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2325,7 +2325,7 @@ test "layout: a replaced image is capped to the placeholder grid" {
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
-    img.setImage(.{ .image_id = 5, .width = 400, .height = 5 });
+    try img.setImage(.{ .image_id = 5, .width = 400, .height = 5 });
     _ = try root.appendChild(img);
 
     try layoutDocument(&doc);
@@ -2343,7 +2343,7 @@ test "layout: an image without content lays out its alt text" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -2351,7 +2351,7 @@ test "layout: an image without content lays out its alt text" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{ .width = .{ .cells = 10 } });
+    try line.setStyle(.{ .width = .{ .cells = 10 } });
     _ = try root.appendChild(line);
 
     const img = try doc.createElement(.img);
@@ -2382,7 +2382,7 @@ test "layout: flex item translation preserves nested text fragments and percent-
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 40 },
         .height = .{ .cells = 10 },
@@ -2395,7 +2395,7 @@ test "layout: flex item translation preserves nested text fragments and percent-
 
     // Item 1: wrapped text translated to right/center by flex Pass 3.
     const item1 = try doc.createElement(.div);
-    item1.setStyle(.{ .width = .{ .cells = 10 } });
+    try item1.setStyle(.{ .width = .{ .cells = 10 } });
     const text_node = try doc.createText("hello world");
     _ = try item1.appendChild(text_node);
     _ = try root.appendChild(item1);
@@ -2403,9 +2403,9 @@ test "layout: flex item translation preserves nested text fragments and percent-
     // Item 2: auto height with a percent-height descendant (must re-layout
     // against definite stretched cross size rather than translating blindly).
     const item2 = try doc.createElement(.div);
-    item2.setStyle(.{ .width = .{ .cells = 10 }, .align_self = .stretch });
+    try item2.setStyle(.{ .width = .{ .cells = 10 }, .align_self = .stretch });
     const pct = try doc.createElement(.div);
-    pct.setStyle(.{ .height = .{ .percent = 50 }, .width = .{ .cells = 10 } });
+    try pct.setStyle(.{ .height = .{ .percent = 50 }, .width = .{ .cells = 10 } });
     _ = try item2.appendChild(pct);
     _ = try root.appendChild(item2);
 
@@ -2436,7 +2436,7 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -2445,7 +2445,7 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
     });
     doc.setRoot(root);
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -2455,7 +2455,7 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
         .overflow = .hidden,
     });
     const matched = try doc.createText("Aud");
-    matched.setStyle(.{ .bold = true });
+    try matched.setStyle(.{ .bold = true });
     _ = try span.appendChild(matched);
     _ = try span.appendChild(try doc.createText("ioDiagnostics.cs"));
     _ = try root.appendChild(span);

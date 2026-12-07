@@ -23,7 +23,7 @@ const TestRow = struct {
         errdefer self.surface.deinit();
         const doc = self.surface.document();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

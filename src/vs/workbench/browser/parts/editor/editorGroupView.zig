@@ -1016,7 +1016,7 @@ const GroupDom = struct {
         const group = try doc.createElement(.div);
         _ = try split_view.appendChild(group);
         try group.addClass(css.editor_group.Class.editor_group_container);
-        group.setStyle(.{ .position = .relative });
+        try group.setStyle(.{ .position = .relative });
         const title = try doc.createElement(.div);
         _ = try group.appendChild(title);
         try title.addClass(css.editor_group.Class.title);
@@ -1027,7 +1027,7 @@ const GroupDom = struct {
 };
 
 fn setStyleIfChanged(node: *ui.Node, style: ui.Style) void {
-    if (!std.meta.eql(node.asElement().style, style)) node.setStyle(style);
+    if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
 }
 
 const TestInput = struct {

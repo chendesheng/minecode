@@ -94,12 +94,31 @@ pub fn resolveElementStylePtr(
     inline_style: *const Style,
     default_display: style_mod.Display,
 ) ComputedStyle {
+    return resolveElementStyleMasked(
+        parent,
+        table,
+        classes,
+        inline_style,
+        inline_style.computeMask(),
+        default_display,
+    );
+}
+
+/// Element cascade using an optional inline style pointer and precomputed group mask.
+pub fn resolveElementStyleMasked(
+    parent: *const ComputedStyle,
+    table: *const StyleTable,
+    classes: anytype,
+    inline_style: ?*const Style,
+    mask: style_mod.StyleMask,
+    default_display: style_mod.Display,
+) ComputedStyle {
     var result = ComputedStyle.initialFromParent(parent, default_display);
     for (classes) |class| {
         const id = classId(class);
         if (table.get(id)) |declaration| declaration.applyTo(&result);
     }
-    inline_style.applyTo(&result);
+    if (inline_style) |style_ptr| style_ptr.applyToMasked(mask, &result);
     return result;
 }
 
@@ -110,7 +129,16 @@ pub fn resolveDisplay(
     inline_style: *const Style,
     default_display: style_mod.Display,
 ) style_mod.Display {
-    if (inline_style.display) |display| return display;
+    return resolveDisplayFrom(table, classes, inline_style.display, default_display);
+}
+
+pub fn resolveDisplayFrom(
+    table: *const StyleTable,
+    classes: []const u16,
+    inline_display: ?style_mod.Display,
+    default_display: style_mod.Display,
+) style_mod.Display {
+    if (inline_display) |display| return display;
     var i = classes.len;
     while (i > 0) {
         i -= 1;
@@ -128,7 +156,15 @@ pub fn resolveOwnVisibility(
     classes: []const u16,
     inline_style: *const Style,
 ) ?style_mod.Visibility {
-    if (inline_style.visibility) |visibility| return visibility;
+    return resolveOwnVisibilityFrom(table, classes, inline_style.visibility);
+}
+
+pub fn resolveOwnVisibilityFrom(
+    table: *const StyleTable,
+    classes: []const u16,
+    inline_visibility: ?style_mod.Visibility,
+) ?style_mod.Visibility {
+    if (inline_visibility) |visibility| return visibility;
     var i = classes.len;
     while (i > 0) {
         i -= 1;

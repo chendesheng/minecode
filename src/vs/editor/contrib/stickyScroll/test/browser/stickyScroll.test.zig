@@ -872,7 +872,7 @@ pub fn Tests(comptime ViewType: type) type {
             const root = try doc.createElement(.div);
             doc.setRoot(root);
             const pane = try doc.createElement(.div);
-            pane.setStyle(.{
+            try pane.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 12 },
                 .top = .{ .cells = 3 },

@@ -202,7 +202,7 @@ pub const RowHost = struct {
 
         const options = self.options;
         const root = try self.doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = options.left },
             .top = .{ .cells = options.top },
@@ -311,13 +311,13 @@ pub const RowHost = struct {
             if (existing) |row| {
                 row.top = placement.top;
                 row.height = placement.height;
-                row.node.setStyle(rowStyle(row.top, row.height, content_width));
+                try row.node.setStyle(rowStyle(row.top, row.height, content_width));
                 row_node = row.node;
                 template = row.template;
             } else {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
-                row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
+                try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
                 template = try self.renderer.render_template(self.renderer.context, row_node);
                 try self.rows.append(.{
                     .index = placement.index,
@@ -354,7 +354,7 @@ pub const RowHost = struct {
         if (self.root == null) return error.NotInitialized;
         if (self.sticky_root == null) {
             const overlay = try self.doc.createElement(.div);
-            overlay.setStyle(.{
+            try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -365,7 +365,7 @@ pub const RowHost = struct {
             _ = try self.root.?.appendChild(overlay);
             self.sticky_root = overlay;
         }
-        self.sticky_root.?.setStyle(.{
+        try self.sticky_root.?.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -407,13 +407,13 @@ pub const RowHost = struct {
             if (existing) |row| {
                 row.top = wanted.top;
                 row.height = wanted.height;
-                row.node.setStyle(rowStyle(row.top, row.height, self.scroll_view.viewportWidth()));
+                try row.node.setStyle(rowStyle(row.top, row.height, self.scroll_view.viewportWidth()));
                 row_node = row.node;
                 template = row.template;
             } else {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
-                row_node.setStyle(rowStyle(wanted.top, wanted.height, self.scroll_view.viewportWidth()));
+                try row_node.setStyle(rowStyle(wanted.top, wanted.height, self.scroll_view.viewportWidth()));
                 template = try self.renderer.render_template(self.renderer.context, row_node);
                 try self.sticky_rows.append(.{
                     .index = wanted.index,

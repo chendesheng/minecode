@@ -562,7 +562,7 @@ pub const MarkersView = struct {
                 const row_fg = if (selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
 
                 const row = try doc.createElement(.div);
-                row.setStyle(.{
+                try row.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(source) },
@@ -667,7 +667,7 @@ fn appendCellText(
 ) !void {
     if (width == 0 or text.len == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -677,7 +677,7 @@ fn appendCellText(
         .overflow = .hidden,
     });
     const text_node = try doc.createText(text);
-    text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
+    try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
     _ = try span.appendChild(text_node);
     _ = try parent.appendChild(span);
 }

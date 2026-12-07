@@ -197,36 +197,31 @@ Reference files:
 
 ```zig
 pub const Node = struct {
-    kind: union(enum) {
-        element: Element,
-        text: Text,
-    },
     parent: ?*Node = null,
     first_child: ?*Node = null, // first_child.?.prev == last child
     next: ?*Node = null,
     prev: ?*Node = null,
     document: *Document,
-    listeners: std.ArrayList(ListenerEntry), // stable order, tombstones
+    rare: ?*NodeRareData = null,
+    ownership: packed struct(u32) { refs: u30 = 0, awaiting_insertion: bool = true, in_use: bool = true },
+    kind: enum(u1) { element, text },
 };
 
 pub const Element = struct {
+    rect: Rect = .{},
+    inline_style: ?*Style = null,        // pooled in Document.style_pool
+    inline_classes: [4]u16 = undefined,    // spills past 4 into rare.extra_classes
+    tab_index: i32 = 0,
     tag: Tag, // .div, .span, .document, ...
-    attributes: AttributeMap,
-    classes: std.ArrayListUnmanaged(u16), // IDs into Document.class_styles
-    style: Style,                          // inline declaration
-    rect: Rect = .{}, // layout result
     focusable: bool = false,
-    tab_index: i32 = 0, // positive first, then 0; negative is Tab-skipped
-    // measurement/layout cache fields later
+    ...
 };
 
-// Document also holds `active_element: ?*Node`, exposed as `activeElement()`
-// with the root as the body-like fallback and `focusedElement()` for the raw
-// value, plus `focus_start` (the last press position) and `generation` (bumped
-// by `clear`, which invalidates node pointers).
-
 pub const Text = struct {
-    data: []u8, // owned
+    rect: Rect = .{},
+    data: []const u8,
+    inline_buf: [24]u8 = undefined,        // SSO; 25..512 B pooled; >512 B heap
+    ...
 };
 ```
 
@@ -235,9 +230,12 @@ pub const Text = struct {
   behavior only where the port needs it: `img` is the replaced element and
   `select`/`option` carry the HTML selection model (§4.5); every other tag has
   no per-tag behavior.
-- **Attributes** are a small string map. `class` is not interpreted; classes
-  are integer IDs into the document's array-backed style table. The class list
-  is cascade order and the inline `style` declaration is applied after it.
+- **Attributes, listeners, hover styles, images, and >4 class IDs** live in a
+  pooled `NodeRareData` attached lazily only to nodes that use them.
+- **Inline styles** are stored out-of-line in `Document.style_pool` when
+  non-empty, with an 8-bit `StyleMask` and cached `inline_display`/
+  `inline_visibility` on `Element`. `setStyle`, `setHoverStyle`, `setImage`,
+  and `setStyleField` return `!void`.
 - **Node identity is the pointer.** No JS wrappers, handles or realms.
 - **Navigation** keeps Lightpanda's invariants: `first_child.?.prev` is the last
   child; `next` of the last child is null; detached nodes have null links.
@@ -245,12 +243,13 @@ pub const Text = struct {
   root. A newly created node is held until its first insertion or until
   `remove()` discards it. `removeChild` returns a strong reference that the
   caller releases after use, including after reinsertion. Independent owners use
-  `retain()` and `release()`; the last release reclaims an unowned subtree,
-  including its node-local strings and listeners. A retained descendant
-  survives with a null parent. Each node is allocated and freed individually.
-  Layout boxes retain their mapped nodes
-  until the mapping is removed. Document reset and teardown invalidate all
-  pointers, including retained ones. Nodes borrow their document.
+  `retain()` and `release()`; the last release reclaims an unowned subtree
+  iteratively, recycling its `ElementNode`/`TextNode`, rare data, inline style,
+  and pooled string buffers back into `Document`'s contiguous slab pools. A
+  retained descendant survives with a null parent. Layout boxes retain their
+  mapped nodes until the mapping is removed. Document reset and teardown
+  invalidate all pointers, including retained ones. Nodes borrow their
+  document.
 - **API subset for the POC:** `createElement`, `createText`, `appendChild`,
   `insertBefore`, `removeChild`, `remove`, `firstChild`, `nextSibling`,
   `parentNode`, `root`, `textContent` (read/write), `setAttribute`,

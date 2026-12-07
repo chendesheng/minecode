@@ -16,7 +16,7 @@ pub const Toggle = struct {
         try node.setCheckboxGlyphs(glyphs);
         try node.setAttribute("aria-label", title);
         try node.setAttribute("title", title);
-        node.setStyle(style);
+        try node.setStyle(style);
         try node.addEventListener(change);
         try node.addEventListener(.{ .context = self, .key_down = keyDown });
         _ = try parent.appendChild(node);

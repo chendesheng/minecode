@@ -1351,7 +1351,7 @@ pub const SCMHistoryViewPane = struct {
             const doc = surface.document();
             doc.clear();
             const root = try doc.createElement(.div);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -1366,7 +1366,7 @@ pub const SCMHistoryViewPane = struct {
 
             if (self.rows.items.len == 0) {
                 const welcome = try doc.createElement(.div);
-                welcome.setStyle(.{ .padding = .{ .left = 1, .right = 1 }, .color = colors.dim });
+                try welcome.setStyle(.{ .padding = .{ .left = 1, .right = 1 }, .color = colors.dim });
                 _ = try welcome.appendText("The selected source control provider does not have any source control history items.");
                 _ = try root.appendChild(welcome);
             } else {
@@ -1385,7 +1385,7 @@ pub const SCMHistoryViewPane = struct {
                 var row_index = self.scroll;
                 while (row_index < end) : (row_index += 1) {
                     const row_node = try doc.createElement(.div);
-                    row_node.setStyle(.{
+                    try row_node.setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = 0 },
                         .top = .{ .cells = @floatFromInt(row_index) },
@@ -1465,7 +1465,7 @@ pub const SCMHistoryViewPane = struct {
         const template = try doc.arena.allocator().create(HistoryDomTemplate);
         const line = try doc.createElement(.div);
         try line.addClass(css.Class.history_item);
-        line.setStyle(.{
+        try line.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -1500,7 +1500,7 @@ pub const SCMHistoryViewPane = struct {
         else
             colors.background;
         template.line.clearChildren();
-        template.line.setStyle(.{
+        try template.line.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -1546,7 +1546,7 @@ pub const SCMHistoryViewPane = struct {
                 const label_width = label_area -| (badges.width + 1);
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
-                label.setStyle(.{ .color = foreground, .bold = vm.kind == .head });
+                try label.setStyle(.{ .color = foreground, .bold = vm.kind == .head });
                 const subject_text = try truncate(self.allocator, vm.history_item.subject, label_width);
                 defer self.allocator.free(subject_text);
                 _ = try label.appendText(subject_text);
@@ -1554,7 +1554,7 @@ pub const SCMHistoryViewPane = struct {
                 if (vm.history_item.author) |author| {
                     if (left > 2) {
                         const description = try doc.createElement(.span);
-                        description.setStyle(.{
+                        try description.setStyle(.{
                             .color = if (selected) colors.selection_foreground else colors.dim,
                             .padding = .{ .left = 1 },
                         });
@@ -1569,7 +1569,7 @@ pub const SCMHistoryViewPane = struct {
                 if (action_start != null) {
                     const button = try doc.createElement(.span);
                     try button.addClass(css.Class.history_action);
-                    button.setStyle(.{
+                    try button.setStyle(.{
                         .color = foreground,
                         .background = if (self.hovered_action and self.hovered_row == row_index) colors.hover_background else null,
                     });
@@ -1577,7 +1577,7 @@ pub const SCMHistoryViewPane = struct {
                     _ = try line.appendChild(button);
                 }
                 const inset = try doc.createElement(.span);
-                inset.setStyle(.{ .width = .{ .cells = css.right_inset }, .flex_shrink = 0 });
+                try inset.setStyle(.{ .width = .{ .cells = css.right_inset }, .flex_shrink = 0 });
                 _ = try line.appendChild(inset);
             },
             .change => |change| {
@@ -1590,19 +1590,19 @@ pub const SCMHistoryViewPane = struct {
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
                 try appendGlyphs(doc, line, placeholder, self.theme);
                 const indent = try doc.createElement(.span);
-                indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
+                try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + change.depth * 2));
                 _ = try line.appendChild(indent);
                 const name = std.fs.path.basename(change.change.path);
                 try appendFileIcon(doc, line, file_icon.file(name));
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
-                label.setStyle(.{ .color = foreground });
+                try label.setStyle(.{ .color = foreground });
                 _ = try label.appendText(name);
                 if (self.view_mode == .list) {
                     if (std.fs.path.dirname(change.change.path)) |dir| {
                         const description = try doc.createElement(.span);
-                        description.setStyle(.{ .color = colors.dim, .padding = .{ .left = 1 } });
+                        try description.setStyle(.{ .color = colors.dim, .padding = .{ .left = 1 } });
                         _ = try description.appendText(dir);
                         _ = try label.appendChild(description);
                     }
@@ -1610,7 +1610,7 @@ pub const SCMHistoryViewPane = struct {
                 _ = try line.appendChild(label);
                 if (change.change.status != 0) {
                     const status = try doc.createElement(.span);
-                    status.setStyle(.{
+                    try status.setStyle(.{
                         .color = statusColor(change.change.status, self.theme),
                         .flex_shrink = 0,
                         .padding = .{ .left = 1, .right = css.right_inset },
@@ -1629,7 +1629,7 @@ pub const SCMHistoryViewPane = struct {
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
                 try appendGlyphs(doc, line, placeholder, self.theme);
                 const indent = try doc.createElement(.span);
-                indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
+                try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + folder.depth * 2));
                 _ = try line.appendChild(indent);
                 const collapsed = self.collapsed_folders.contains(folder.key);
@@ -1637,7 +1637,7 @@ pub const SCMHistoryViewPane = struct {
                 try appendFileIcon(doc, line, file_icon.folder(!collapsed));
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
-                label.setStyle(.{ .color = foreground });
+                try label.setStyle(.{ .color = foreground });
                 _ = try label.appendText(folder.name);
                 _ = try line.appendChild(label);
             },
@@ -1651,13 +1651,13 @@ pub const SCMHistoryViewPane = struct {
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
                 try appendGlyphs(doc, line, placeholder, self.theme);
                 const label = try doc.createElement(.span);
-                label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
+                try label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
                 _ = try label.appendText("\u{25BE} Load More\u{2026}");
                 _ = try line.appendChild(label);
             },
             .welcome => {
                 const label = try doc.createElement(.span);
-                label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
+                try label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
                 _ = try label.appendText(if (self.page_job != null) "Loading history…" else "The selected source control provider does not have any source control history items.");
                 _ = try line.appendChild(label);
             },
@@ -1713,7 +1713,7 @@ pub const SCMHistoryViewPane = struct {
             const label = try truncate(self.allocator, text, available - used - 2);
             defer self.allocator.free(label);
             const badge = try doc.createElement(.span);
-            badge.setStyle(.{
+            try badge.setStyle(.{
                 .padding = .{ .left = 1, .right = 1 },
                 .flex_shrink = 0,
                 .background = if (reference.color) |color| resolveColorId(self.theme, color) else colors.badge_background,
@@ -1803,7 +1803,7 @@ fn indentText(allocator: Allocator, cells: usize) ![]u8 {
 
 fn appendFileIcon(doc: *ui.Document, parent: *ui.Node, icon: file_icon.Icon) !void {
     const node = try doc.createElement(.span);
-    node.setStyle(.{ .color = icon.color, .flex_shrink = 0 });
+    try node.setStyle(.{ .color = icon.color, .flex_shrink = 0 });
     var buffer: [4]u8 = undefined;
     const len = try std.unicode.utf8Encode(icon.glyph, &buffer);
     _ = try node.appendText(buffer[0..len]);
@@ -1851,7 +1851,7 @@ fn appendGlyphs(
             try run.appendSlice(doc.allocator, buffer[0..len]);
         }
         const span = try doc.createElement(.span);
-        span.setStyle(.{ .white_space = .pre, .color = if (color) |id| resolveColorId(theme, id) else null });
+        try span.setStyle(.{ .white_space = .pre, .color = if (color) |id| resolveColorId(theme, id) else null });
         _ = try span.appendText(run.items);
         _ = try graph.appendChild(span);
     }
@@ -1959,7 +1959,7 @@ fn paintScmHistoryHover(
         .white_space = .pre,
         .overflow = .hidden,
     };
-    if (!std.meta.eql(root.asElement().style, style)) root.setStyle(style);
+    if (!std.meta.eql(root.style().*, style)) try root.setStyle(style);
     try surface.paintFrame();
 }
 

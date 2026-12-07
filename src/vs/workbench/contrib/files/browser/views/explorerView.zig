@@ -719,7 +719,7 @@ pub const Sidebar = struct {
             .bg = palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 }),
         } else .{ .fg = ui.cell.unpackColor(header_style.fg), .bg = ui.cell.unpackColor(header_style.bg) };
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -729,7 +729,7 @@ pub const Sidebar = struct {
         });
         doc.setRoot(root);
         const span = try doc.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
@@ -738,7 +738,7 @@ pub const Sidebar = struct {
             .overflow = .hidden,
         });
         const text = try doc.createText(if (focused) " EXPLORER " else " Explorer ");
-        text.setStyle(.{ .color = colors.fg });
+        try text.setStyle(.{ .color = colors.fg });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
         try surface.paintFrame();
@@ -780,7 +780,7 @@ pub const Sidebar = struct {
 
         const background = sidebarBackgroundColor(self.theme);
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -824,7 +824,7 @@ pub const Sidebar = struct {
         while (index < end) : (index += 1) {
             const row_data = self.tree.renderedRow(index) orelse continue;
             const row_node = try doc.createElement(.div);
-            row_node.setStyle(.{
+            try row_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(index) },
@@ -847,7 +847,7 @@ pub const Sidebar = struct {
         const sticky = self.tree.tree.view.stickyScrollNodes();
         if (sticky.len > 0) {
             const overlay = try doc.createElement(.div);
-            overlay.setStyle(.{
+            try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -859,7 +859,7 @@ pub const Sidebar = struct {
                 const last = sticky_index + 1 == sticky.len;
                 _ = self.tree.stickyRenderedRow(sticky_index) orelse continue;
                 const row_node = try doc.createElement(.div);
-                row_node.setStyle(.{
+                try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = node.position },
@@ -910,7 +910,7 @@ pub const Sidebar = struct {
         const surface = try doc.createElement(.div);
         try surface.addClass(explorer_css.Class.explorer_item);
         try surface.addClass(tree_css.Class.monaco_tl_row);
-        surface.setStyle(.{
+        try surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -923,7 +923,7 @@ pub const Sidebar = struct {
         _ = try container.appendChild(surface);
 
         const pad = try doc.createElement(.div);
-        pad.setStyle(.{ .width = .{ .cells = row_padding }, .flex_shrink = 0 });
+        try pad.setStyle(.{ .width = .{ .cells = row_padding }, .flex_shrink = 0 });
         _ = try surface.appendChild(pad);
 
         // Like the upstream tree twistie's indentation padding, this is
@@ -934,28 +934,28 @@ pub const Sidebar = struct {
         const twistie = try doc.createElement(.div);
         try twistie.addClass(explorer_css.Class.twistie);
         try twistie.addClass(tree_css.Class.monaco_tl_twistie);
-        twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
+        try twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
         _ = try surface.appendChild(twistie);
 
         const gap_after_twistie = try doc.createElement(.div);
-        gap_after_twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
+        try gap_after_twistie.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
         _ = try surface.appendChild(gap_after_twistie);
 
         const icon_box = try doc.createElement(.div);
         try icon_box.addClass(explorer_css.Class.icon_label);
-        icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
+        try icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
         _ = try surface.appendChild(icon_box);
         const icon_text = try doc.createText("");
         _ = try icon_box.appendChild(icon_text);
 
         const gap_after_icon = try doc.createElement(.div);
-        gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
+        try gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .none });
         _ = try surface.appendChild(gap_after_icon);
 
         const label = try doc.createElement(.div);
         try label.addClass(explorer_css.Class.label_name);
         try label.addClass(tree_css.Class.monaco_tl_contents);
-        label.setStyle(.{ .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden });
+        try label.setStyle(.{ .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden });
         _ = try surface.appendChild(label);
 
         template.* = .{
@@ -1022,7 +1022,7 @@ pub const Sidebar = struct {
         };
         if (sticky_highlight and details.sticky_focused) surface_style.bold = true;
         if (details.sticky_last and !self.cell_borders) surface_style.underline = true;
-        template.surface.setStyle(surface_style);
+        try template.surface.setStyle(surface_style);
 
         const indent_width = (row_data.depth -| 1) * self.indent_cells;
         var indent_text: std.ArrayList(u8) = .empty;
@@ -1039,7 +1039,7 @@ pub const Sidebar = struct {
             }
         }
         try template.indent.setTextContent(indent_text.items);
-        template.indent.setStyle(.{
+        try template.indent.setStyle(.{
             .width = .{ .cells = @floatFromInt(indent_width) },
             .flex_shrink = 0,
             .white_space = .pre,
@@ -1061,11 +1061,11 @@ pub const Sidebar = struct {
             var icon_buf: [4]u8 = undefined;
             const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
             if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
-            template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
-            template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
+            try template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
+            try template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
         } else {
-            template.icon_box.setStyle(.{ .display = .none });
-            template.gap_after_icon.setStyle(.{ .display = .none });
+            try template.icon_box.setStyle(.{ .display = .none });
+            try template.gap_after_icon.setStyle(.{ .display = .none });
         }
 
         var label_text: std.ArrayList(u8) = .empty;

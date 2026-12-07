@@ -131,7 +131,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -155,7 +155,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     while (child) |node| : (child = node.nextSibling()) {
         const text = node.firstChild() orelse continue;
         const value = switch (text.kind) {
-            .text => |data| data.data,
+            .text => text.asText().data,
             else => continue,
         };
         if (std.mem.indexOf(u8, value, "Heading") != null) heading = node;

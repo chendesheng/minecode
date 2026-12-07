@@ -49,7 +49,7 @@ pub const HoverWidget = struct {
     ) !HoverWidget {
         const root = try doc.createElement(.div);
         try root.addClass(css.Class.monaco_hover);
-        root.setStyle(.{
+        try root.setStyle(.{
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(geometry.root_width) },

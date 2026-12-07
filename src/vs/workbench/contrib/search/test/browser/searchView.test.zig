@@ -172,7 +172,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     const file_row = content.first_child orelse return error.ExpectedRow;
     try std.testing.expect(std.mem.indexOfScalar(
         u16,
-        file_row.asElement().classes.items,
+        file_row.classList(),
         @backingInt(searchview_css.Class.file_match),
     ) != null);
 

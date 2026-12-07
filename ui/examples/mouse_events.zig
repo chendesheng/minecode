@@ -114,7 +114,7 @@ fn build(
             .background = zone_colors[index],
             .text_align = .center,
         });
-        zone.setHoverStyle(.{ .background = zone_hover_colors[index] });
+        try zone.setHoverStyle(.{ .background = zone_hover_colors[index] });
         _ = try common.addText(doc, zone, name, .{
             .color = foreground,
         });
@@ -130,7 +130,7 @@ fn build(
         .background = divider_color,
         .pointer = .ew_resize,
     });
-    divider.setHoverStyle(.{ .background = divider_hover_color });
+    try divider.setHoverStyle(.{ .background = divider_hover_color });
     app.divider = divider;
 
     _ = try common.addLabel(doc, root, "event log (newest at the bottom)", .{

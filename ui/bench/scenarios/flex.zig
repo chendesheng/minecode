@@ -19,7 +19,7 @@ const State = struct {
         errdefer surface.deinit();
         const doc = surface.document();
         const root = try fixtures.fullScreenRoot(doc);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -31,7 +31,7 @@ const State = struct {
         });
 
         const toolbar = try doc.createElement(.div);
-        toolbar.setStyle(.{
+        try toolbar.setStyle(.{
             .height = .{ .cells = 2 },
             .display = .flex,
             .align_items = .center,
@@ -41,14 +41,14 @@ const State = struct {
         _ = try root.appendChild(toolbar);
         for (0..6) |index| {
             const label = try doc.createElement(.div);
-            label.setStyle(.{ .white_space = .pre, .bold = index == 0, .color = fixtures.accent(index) });
+            try label.setStyle(.{ .white_space = .pre, .bold = index == 0, .color = fixtures.accent(index) });
             var buffer: [32]u8 = undefined;
             _ = try label.appendChild(try doc.createText(std.fmt.bufPrint(&buffer, "tool {d}", .{index}) catch "tool"));
             _ = try toolbar.appendChild(label);
         }
 
         const body = try doc.createElement(.div);
-        body.setStyle(.{
+        try body.setStyle(.{
             .flex_grow = 1,
             .display = .flex,
             .flex_wrap = .wrap,
@@ -61,7 +61,7 @@ const State = struct {
 
         for (0..card_count) |index| {
             const card = try doc.createElement(.div);
-            card.setStyle(.{
+            try card.setStyle(.{
                 .width = .{ .cells = 22 },
                 .height = .{ .cells = 4 },
                 .display = .flex,
@@ -76,14 +76,14 @@ const State = struct {
             const title = try doc.createText(std.fmt.bufPrint(&title_buffer, "card {d}", .{index}) catch "card");
             _ = try card.appendChild(title);
             const detail = try doc.createElement(.div);
-            detail.setStyle(.{ .white_space = .pre, .color = .{ .r = 170, .g = 176, .b = 190 } });
+            try detail.setStyle(.{ .white_space = .pre, .color = .{ .r = 170, .g = 176, .b = 190 } });
             _ = try detail.appendChild(try doc.createText("flex item detail"));
             _ = try card.appendChild(detail);
             _ = try body.appendChild(card);
         }
 
         const footer = try doc.createElement(.div);
-        footer.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .background = .{ .r = 20, .g = 22, .b = 28 } });
+        try footer.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .background = .{ .r = 20, .g = 22, .b = 28 } });
         _ = try footer.appendChild(try doc.createText("status: 80 cards"));
         _ = try root.appendChild(footer);
 

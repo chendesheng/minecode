@@ -13592,7 +13592,7 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
             const node = while (child) |item| : (child = item.next) {
                 if (std.mem.eql(u8, item.getAttribute("data-peek-action") orelse "", id)) break item;
             } else return error.TestExpectedPeekAction;
-            const rect = node.kind.element.rect;
+            const rect = node.asElement().rect;
             const surface = pane.view.surfaceContext();
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(rect.x) + 1 - surface.x, .y = ui.cell.snap(rect.y) - surface.y };
             _ = try pane.view.dispatchMouse(&click);
@@ -16593,7 +16593,7 @@ test "overlay surface paints popups above the UI surface and cell content" {
 
     const doc = wb.overlayDocument();
     const popup = try doc.createElement(.div);
-    popup.setStyle(.{
+    try popup.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

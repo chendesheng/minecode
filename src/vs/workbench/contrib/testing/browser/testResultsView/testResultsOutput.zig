@@ -38,7 +38,7 @@ pub fn renderDom(doc: *ui.Document, rect: ui.Rect, title: []const u8, text: []co
 fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, bold: bool) !void {
     if (width == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -50,7 +50,7 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
         .overflow = .hidden,
     });
     const text = try doc.createText(try visibleLine(doc, value));
-    text.setStyle(.{ .color = fg, .bold = bold });
+    try text.setStyle(.{ .color = fg, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }

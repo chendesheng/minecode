@@ -303,8 +303,25 @@ pub const UnderlineStyle = enum(u3) {
     dashed = 4,
 };
 
+/// 8-bit group mask indicating which property groups of a `Style` contain
+/// non-null declarations, allowing cascade resolution to skip untouched groups.
+pub const StyleMask = packed struct(u8) {
+    position: bool = false,
+    size: bool = false,
+    edges: bool = false,
+    display: bool = false,
+    text_flow: bool = false,
+    flex: bool = false,
+    paint: bool = false,
+    other: bool = false,
+
+    pub fn isEmpty(self: StyleMask) bool {
+        return @as(u8, @bitCast(self)) == 0;
+    }
+};
+
 /// An authored style declaration. Unset fields are not specified; class
-/// declarations merge in order, then the inline `Element.style` wins.
+/// declarations merge in order, then the inline `Element` declaration wins.
 pub const Style = struct {
     position: ?Position = null,
     top: ?Dimension = null,
@@ -417,6 +434,123 @@ pub const Style = struct {
                 @field(result, name) = value;
             }
         }
+    }
+
+    /// Computes which property groups in this `Style` have at least one non-null field.
+    pub fn computeMask(self: *const Style) StyleMask {
+        @setEvalBranchQuota(10_000);
+        var mask = StyleMask{};
+        const info = @typeInfo(Style).@"struct";
+        inline for (info.field_names) |name| {
+            if (@field(self, name) != null) {
+                @field(mask, @tagName(fieldGroupName(name))) = true;
+            }
+        }
+        return mask;
+    }
+
+    /// Applies only the property groups marked in `mask` onto `result`.
+    pub fn applyToMasked(self: *const Style, mask: StyleMask, result: *ComputedStyle) void {
+        if (mask.isEmpty()) return;
+        if (mask.position) {
+            if (self.position) |v| result.position = v;
+            if (self.top) |v| result.top = v;
+            if (self.right) |v| result.right = v;
+            if (self.bottom) |v| result.bottom = v;
+            if (self.left) |v| result.left = v;
+        }
+        if (mask.size) {
+            if (self.width) |v| result.width = v;
+            if (self.height) |v| result.height = v;
+            if (self.min_width) |v| result.min_width = v;
+            if (self.max_width) |v| result.max_width = v;
+        }
+        if (mask.edges) {
+            if (self.margin) |decl| {
+                if (decl.top) |v| result.margin.top = v;
+                if (decl.right) |v| result.margin.right = v;
+                if (decl.bottom) |v| result.margin.bottom = v;
+                if (decl.left) |v| result.margin.left = v;
+            }
+            if (self.padding) |decl| {
+                if (decl.top) |v| result.padding.top = v;
+                if (decl.right) |v| result.padding.right = v;
+                if (decl.bottom) |v| result.padding.bottom = v;
+                if (decl.left) |v| result.padding.left = v;
+            }
+            if (self.border) |decl| {
+                if (decl.top) |v| result.border.top = v;
+                if (decl.right) |v| result.border.right = v;
+                if (decl.bottom) |v| result.border.bottom = v;
+                if (decl.left) |v| result.border.left = v;
+            }
+            if (self.border_style) |v| result.border_style = v;
+            if (self.border_color) |v| result.border_color = v;
+        }
+        if (mask.display) {
+            if (self.display) |v| result.display = v;
+            if (self.overflow) |v| result.overflow = v;
+            if (self.text_overflow) |v| result.text_overflow = v;
+            if (self.text_align) |v| result.text_align = v;
+            if (self.visibility) |v| result.visibility = v;
+        }
+        if (mask.text_flow) {
+            if (self.white_space) |v| result.white_space = v;
+            if (self.word_break) |v| result.word_break = v;
+            if (self.overflow_wrap) |v| result.overflow_wrap = v;
+        }
+        if (mask.flex) {
+            if (self.flex_direction) |v| result.flex_direction = v;
+            if (self.flex_wrap) |v| result.flex_wrap = v;
+            if (self.justify_content) |v| result.justify_content = v;
+            if (self.align_items) |v| result.align_items = v;
+            if (self.align_self) |v| result.align_self = v;
+            if (self.align_content) |v| result.align_content = v;
+            if (self.flex_grow) |v| result.flex_grow = v;
+            if (self.flex_shrink) |v| result.flex_shrink = v;
+            if (self.flex_basis) |v| result.flex_basis = v;
+            if (self.order) |v| result.order = v;
+            if (self.gap) |decl| {
+                if (decl.row) |v| result.gap.row = v;
+                if (decl.column) |v| result.gap.column = v;
+            }
+        }
+        if (mask.paint) {
+            if (self.color) |v| result.color = v;
+            if (self.background) |v| result.background = v;
+            if (self.bold) |v| result.bold = v;
+            if (self.italic) |v| result.italic = v;
+            if (self.underline) |v| result.underline = v;
+            if (self.underline_style) |v| result.underline_style = v;
+            if (self.strikethrough) |v| result.strikethrough = v;
+            if (self.dim) |v| result.dim = v;
+            if (self.reverse) |v| result.reverse = v;
+        }
+        if (mask.other) {
+            if (self.pointer) |v| result.pointer = v;
+            if (self.z_index) |v| result.z_index = v;
+            if (self.translate_x) |v| result.translate_x = v;
+            if (self.translate_y) |v| result.translate_y = v;
+        }
+    }
+
+    fn fieldGroupName(comptime name: []const u8) std.meta.FieldEnum(StyleMask) {
+        if (comptime inList(name, &.{ "position", "top", "right", "bottom", "left" })) return .position;
+        if (comptime inList(name, &.{ "width", "height", "min_width", "max_width" })) return .size;
+        if (comptime inList(name, &.{ "margin", "padding", "border", "border_style", "border_color" })) return .edges;
+        if (comptime inList(name, &.{ "display", "overflow", "text_overflow", "text_align", "visibility" })) return .display;
+        if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap" })) return .text_flow;
+        if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
+        if (comptime inList(name, &.{ "color", "background", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
+        if (comptime inList(name, &.{ "pointer", "z_index", "translate_x", "translate_y" })) return .other;
+        @compileError("unmapped Style field: " ++ name);
+    }
+
+    fn inList(comptime target: []const u8, comptime list: []const []const u8) bool {
+        for (list) |item| {
+            if (std.mem.eql(u8, target, item)) return true;
+        }
+        return false;
     }
 
     /// Resolve this declaration against the parent computed style. Inherited

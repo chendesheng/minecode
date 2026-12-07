@@ -57,7 +57,7 @@ pub const Part = struct {
                 .width = .{ .cells = width },
                 .height = .{ .cells = height },
             };
-            if (!std.meta.eql(container.asElement().style, style)) container.setStyle(style);
+            if (!std.meta.eql(container.style().*, style)) container.setStyle(style) catch {};
         }
     }
 

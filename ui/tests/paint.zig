@@ -22,7 +22,7 @@ test "paint: text and backgrounds" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -31,7 +31,7 @@ test "paint: text and backgrounds" {
     doc.setRoot(root);
 
     const text = try doc.createText("hi");
-    text.setStyle(.{ .color = .{ .r = 10, .g = 20, .b = 30 }, .bold = true });
+    try text.setStyle(.{ .color = .{ .r = 10, .g = 20, .b = 30 }, .bold = true });
     _ = try root.appendChild(text);
 
     var grid = try CellGrid.init(allocator, 8, 2);
@@ -55,7 +55,7 @@ test "paint: clipping by a widths box" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -63,7 +63,7 @@ test "paint: clipping by a widths box" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -98,7 +98,7 @@ test "paint: wide glyph writes a continuation cell" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -207,7 +207,7 @@ test "paint: border box and box-drawing glyphs" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -239,7 +239,7 @@ test "paint: box-drawing borders clip at the snapped boundary" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 0 },
@@ -259,7 +259,7 @@ test "paint: box-drawing borders clip at the snapped boundary" {
         .border = style_mod.EdgeDecl.all(1),
         .border_color = .{ .r = 200, .g = 200, .b = 200 },
     };
-    child.setStyle(child_style);
+    try child.setStyle(child_style);
     _ = try root.appendChild(child);
 
     var grid = try CellGrid.init(allocator, 10, 3);
@@ -282,7 +282,7 @@ test "paint: box-drawing borders clip at the snapped boundary" {
 
     // A box whose left corner sits left of the clip starts with a dash at the
     // clip's inclusive left edge; its corner glyph is dropped.
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = -2 },
         .top = .{ .cells = 0 },
@@ -308,7 +308,7 @@ test "paint: cell borders are attributes on the box edge, not glyphs" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -355,7 +355,7 @@ test "paint: transparent text keeps the background underneath it" {
     const explicit = style_mod.Color{ .r = 40, .g = 50, .b = 60 };
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -382,7 +382,7 @@ test "paint: transparent text keeps the background underneath it" {
         .height = .{ .cells = 1 },
     });
     const plain = try doc.createText("hi");
-    plain.setStyle(.{ .color = .{ .r = 255, .g = 255, .b = 255 } });
+    try plain.setStyle(.{ .color = .{ .r = 255, .g = 255, .b = 255 } });
     _ = try first.appendChild(plain);
 
     const second = try commonBox(&doc, root, .{
@@ -393,7 +393,7 @@ test "paint: transparent text keeps the background underneath it" {
         .height = .{ .cells = 1 },
     });
     const filled = try doc.createText("xx");
-    filled.setStyle(.{ .background = explicit });
+    try filled.setStyle(.{ .background = explicit });
     _ = try second.appendChild(filled);
 
     var grid = try CellGrid.init(allocator, 8, 2);
@@ -412,7 +412,7 @@ test "paint: visibility hidden keeps the box but skips its own paint" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -462,7 +462,7 @@ test "paint: ancestor hover visibility reveals a hidden descendant" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -478,7 +478,7 @@ test "paint: ancestor hover visibility reveals a hidden descendant" {
         .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
     });
-    row.setHoverStyle(.{ .visibility = .visible });
+    try row.setHoverStyle(.{ .visibility = .visible });
     const icon = try commonBox(&doc, row, .{
         .position = .absolute,
         .left = .{ .cells = 0 },
@@ -508,7 +508,7 @@ test "paint: ancestor hover visibility reveals a hidden descendant" {
 
 fn commonBox(doc: *dom.Document, parent: *dom.Node, style: style_mod.Style) !*dom.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try parent.appendChild(node);
     return node;
 }
@@ -521,7 +521,7 @@ test "paint: overflow hidden clips text and absolute children to the padding box
     const child_fill = style_mod.Color{ .r = 60, .g = 86, .b = 130 };
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -529,7 +529,7 @@ test "paint: overflow hidden clips text and absolute children to the padding box
     doc.setRoot(root);
 
     const container = try doc.createElement(.div);
-    container.setStyle(.{
+    try container.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -543,7 +543,7 @@ test "paint: overflow hidden clips text and absolute children to the padding box
     _ = try container.appendChild(try doc.createText("overflowing"));
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 4 },
         .top = .{ .cells = 0 },
@@ -575,7 +575,7 @@ test "paint: overflow hidden clips text and absolute children to the padding box
     try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(11, 1)]);
 
     // `clip` cuts the same padding box as `hidden`.
-    container.setStyle(.{
+    try container.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -593,7 +593,7 @@ test "paint: overflow hidden clips text and absolute children to the padding box
     try std.testing.expectEqual(@as(u32, 0), clipped.bg[clipped.index(11, 1)]);
 
     // With overflow visible the child paints past the border and padding.
-    container.setStyle(.{
+    try container.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -616,7 +616,7 @@ test "paint: flex row items and gaps" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 2 },
@@ -656,7 +656,7 @@ test "paint: multiple text nodes keep their own positions" {
     var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 1 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 6 },
         .height = .{ .cells = 1 },
@@ -666,7 +666,7 @@ test "paint: multiple text nodes keep their own positions" {
     const a = try doc.createText("hi");
     _ = try root.appendChild(a);
     const b = try doc.createText(" ");
-    b.setStyle(.{ .reverse = true });
+    try b.setStyle(.{ .reverse = true });
     _ = try root.appendChild(b);
     var grid = try CellGrid.init(allocator, 6, 1);
     defer grid.deinit();
@@ -682,14 +682,14 @@ test "paint: wrapped text paints every line" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 3 },
     });
     doc.setRoot(root);
     const line = try doc.createElement(.div);
-    line.setStyle(.{ .width = .{ .cells = 5 } });
+    try line.setStyle(.{ .width = .{ .cells = 5 } });
     _ = try root.appendChild(line);
     _ = try line.appendChild(try doc.createText("one two three"));
 
@@ -714,7 +714,7 @@ test "paint: inline element background follows each fragment" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 5 },
     });
@@ -722,7 +722,7 @@ test "paint: inline element background follows each fragment" {
     _ = try root.appendChild(try doc.createText("foo "));
 
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .display = .inline_,
         .background = .{ .r = 40, .g = 50, .b = 60 },
     });
@@ -747,14 +747,14 @@ test "paint: overflow hidden clips wrapped continuation lines" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 6 },
         .height = .{ .cells = 3 },
     });
     doc.setRoot(root);
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .width = .{ .cells = 3 },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
@@ -780,10 +780,10 @@ test "paint: underline styles reach the cell attributes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 } });
     doc.setRoot(root);
     const text = try doc.createText("abc");
-    text.setStyle(.{ .underline = true, .underline_style = .dotted });
+    try text.setStyle(.{ .underline = true, .underline_style = .dotted });
     _ = try root.appendChild(text);
 
     var grid = try CellGrid.init(allocator, 6, 1);
@@ -810,7 +810,7 @@ test "paint: class cascade inherits color and an explicit false clears bold" {
     } });
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -837,7 +837,7 @@ test "paint: a replaced image paints placeholder cells with the image id" {
 
     const background = ui.Color{ .r = 1, .g = 2, .b = 3 };
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 2 },
@@ -846,12 +846,12 @@ test "paint: a replaced image paints placeholder cells with the image id" {
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
     });
-    img.setImage(.{ .image_id = 0x123456, .width = 3, .height = 2 });
+    try img.setImage(.{ .image_id = 0x123456, .width = 3, .height = 2 });
     _ = try root.appendChild(img);
 
     var grid = try CellGrid.init(allocator, 8, 2);
@@ -884,7 +884,7 @@ test "paint: a clipped image keeps its image row and column indices" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 6 },
         .height = .{ .cells = 2 },
@@ -893,12 +893,12 @@ test "paint: a clipped image keeps its image row and column indices" {
 
     // Scrolled one row up: grid row 0 shows image row 1.
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = -1 },
     });
-    img.setImage(.{ .image_id = 7, .width = 2, .height = 2 });
+    try img.setImage(.{ .image_id = 7, .width = 2, .height = 2 });
     _ = try root.appendChild(img);
 
     var grid = try CellGrid.init(allocator, 6, 2);
@@ -918,7 +918,7 @@ test "paint: an overflow clip truncates a replaced image" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 3 },
@@ -926,7 +926,7 @@ test "paint: an overflow clip truncates a replaced image" {
     doc.setRoot(root);
 
     const clip_box = try doc.createElement(.div);
-    clip_box.setStyle(.{
+    try clip_box.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -939,14 +939,14 @@ test "paint: an overflow clip truncates a replaced image" {
     // Explicitly sized so the clipping box, not shrink-to-fit, decides the
     // image's size.
     const img = try doc.createElement(.img);
-    img.setStyle(.{
+    try img.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
         .width = .{ .cells = 4 },
         .height = .{ .cells = 2 },
     });
-    img.setImage(.{ .image_id = 9, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 9, .width = 4, .height = 2 });
     _ = try clip_box.appendChild(img);
 
     var grid = try CellGrid.init(allocator, 8, 3);
@@ -967,7 +967,7 @@ test "paint: an image without content paints its alt text" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 8 },
         .height = .{ .cells = 1 },
@@ -993,7 +993,7 @@ test "paint: a hidden replaced image paints nothing" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 4 },
         .height = .{ .cells = 2 },
@@ -1001,8 +1001,8 @@ test "paint: a hidden replaced image paints nothing" {
     doc.setRoot(root);
 
     const img = try doc.createElement(.img);
-    img.setStyle(.{ .visibility = .hidden });
-    img.setImage(.{ .image_id = 3, .width = 2, .height = 2 });
+    try img.setStyle(.{ .visibility = .hidden });
+    try img.setImage(.{ .image_id = 3, .width = 2, .height = 2 });
     _ = try root.appendChild(img);
 
     var grid = try CellGrid.init(allocator, 4, 2);
@@ -1019,7 +1019,7 @@ test "paint: an out-of-flow child of an empty box still paints" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .cells = 6 },
         .height = .{ .cells = 2 },
@@ -1032,7 +1032,7 @@ test "paint: an out-of-flow child of an empty box still paints" {
     _ = try root.appendChild(empty);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -1058,7 +1058,7 @@ test "paint: default measure paints a CJK glyph as a wide cell" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -1082,7 +1082,7 @@ test "paint: default measure keeps a ZWJ emoji cluster in one glyph" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -1108,7 +1108,7 @@ test "paint: default measure composes a combining mark into its base cell" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -1132,7 +1132,7 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -1140,7 +1140,7 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
     doc.setRoot(root);
 
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -1150,7 +1150,7 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
     });
     _ = try root.appendChild(line);
     const text = try doc.createText("中中中");
-    text.setStyle(.{ .white_space = .nowrap });
+    try text.setStyle(.{ .white_space = .nowrap });
     _ = try line.appendChild(text);
 
     var grid = try CellGrid.init(allocator, 6, 2);
@@ -1168,7 +1168,7 @@ test "paint: text overflow ellipsis is a display-only inline line operation" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .width = .{ .percent = 100 },
         .background = .{ .r = 20, .g = 30, .b = 40 },
         .overflow = .hidden,
@@ -1180,7 +1180,7 @@ test "paint: text overflow ellipsis is a display-only inline line operation" {
     const first = try doc.createText("ab");
     _ = try root.appendChild(first);
     const span = try doc.createElement(.span);
-    span.setStyle(.{ .color = .{ .r = 210, .g = 50, .b = 60 } });
+    try span.setStyle(.{ .color = .{ .r = 210, .g = 50, .b = 60 } });
     _ = try root.appendChild(span);
     _ = try span.appendChild(try doc.createText("c👩‍💻def"));
     _ = try root.appendChild(try doc.createText("\nshort\n0123456789"));
@@ -1224,7 +1224,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
         .overflow = .visible,
         .text_overflow = .ellipsis,
     };
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
 
     try surface.paintFrame();
     var grid = surface.grid();
@@ -1233,7 +1233,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
     try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[grid.index(4, 0)]);
 
     label_style.overflow = .hidden;
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
     try surface.paintFrame();
     grid = surface.grid();
     try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(4, 0)]);
@@ -1241,7 +1241,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(5, 0)]);
 
     label_style.text_overflow = .clip;
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
     try surface.paintFrame();
     grid = surface.grid();
     try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[grid.index(4, 0)]);
@@ -1250,7 +1250,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
     label_style.padding = null;
     label_style.text_overflow = .ellipsis;
     label_style.white_space = .normal;
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
     try label.setTextContent("ab cd");
     try surface.paintFrame();
     grid = surface.grid();
@@ -1266,7 +1266,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
 
     // The first grapheme clips rather than being replaced by an ellipsis.
     label_style.width = .{ .cells = 1 };
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
     try surface.paintFrame();
     grid = surface.grid();
     try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
@@ -1274,7 +1274,7 @@ test "paint: text overflow uses the content edge only for clipping blocks" {
     // Don't split a two-cell grapheme to make room at the end of the line.
     label_style.width = .{ .cells = 3 };
     label_style.white_space = .nowrap;
-    label.setStyle(label_style);
+    try label.setStyle(label_style);
     try label.setTextContent("a中中");
     try surface.paintFrame();
     grid = surface.grid();
@@ -1288,7 +1288,7 @@ test "paint: text overflow hides a non-fitting atomic inline item without changi
     var doc = try dom.Document.init(allocator, .{ .cols = 12, .rows = 2 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .width = .{ .cells = 6 },
         .white_space = .nowrap,
         .overflow = .hidden,
@@ -1297,7 +1297,7 @@ test "paint: text overflow hides a non-fitting atomic inline item without changi
     doc.setRoot(root);
     _ = try root.appendChild(try doc.createText("ab"));
     const atomic = try doc.createElement(.span);
-    atomic.setStyle(.{
+    try atomic.setStyle(.{
         .display = .inline_block,
         .width = .{ .cells = 4 },
         .height = .{ .cells = 1 },

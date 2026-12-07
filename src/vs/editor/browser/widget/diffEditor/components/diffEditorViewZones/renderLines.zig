@@ -153,7 +153,7 @@ pub fn renderLines(
     info: RenderInfo,
 ) !*ui.Node {
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
         .background = paint.colors.line_background,
@@ -161,7 +161,7 @@ pub fn renderLines(
         .pointer = .text,
     });
     const content = try doc.createElement(.div);
-    content.setStyle(.{
+    try content.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = -@as(f64, @floatFromInt(info.scroll_left)) },
         .top = .{ .cells = 0 },
@@ -249,11 +249,11 @@ pub fn renderMargin(doc: *ui.Document, info: RenderInfo, render_indicators: bool
     const root = try doc.createElement(.div);
     // Upstream `.inline-deleted-margin-view-zone` paints the removed-gutter
     // tint behind the deleted-code margin.
-    root.setStyle(.{ .height = .{ .percent = 100 }, .width = .{ .percent = 100 }, .background = background });
+    try root.setStyle(.{ .height = .{ .percent = 100 }, .width = .{ .percent = 100 }, .background = background });
     if (!render_indicators or info.width == 0) return root;
     for (0..(info.visible_end_row orelse info.height) -| info.visible_start_row) |row| {
         const marker = try doc.createElement(.div);
-        marker.setStyle(.{
+        try marker.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(info.width - 1) },
             .top = .{ .cells = @floatFromInt(row) },

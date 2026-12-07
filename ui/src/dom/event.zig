@@ -487,14 +487,15 @@ pub const ListenerIterator = struct {
         return .{
             .node = node,
             .generation = node.document.currentGeneration(),
-            .end = node.listeners.items.len,
+            .end = node.listenerItems().len,
         };
     }
 
     pub fn next(self: *ListenerIterator) ?Listener {
         if (!self.generation.isCurrent()) return null;
-        while (self.index < self.end) {
-            const entry = self.node.listeners.items[self.index];
+        const items = self.node.listenerItems();
+        while (self.index < self.end and self.index < items.len) {
+            const entry = items[self.index];
             self.index += 1;
             if (!entry.removed) return entry.listener;
         }
@@ -567,6 +568,7 @@ fn dispatchUiCapture(node: *dom.Node, event: *UiEvent) void {
 }
 
 fn dispatchUiAtTarget(target: *dom.Node, event: *UiEvent) void {
+    if (!target.hasListeners()) return;
     event.current_target = target;
     event.phase = .target;
     var listeners = ListenerIterator.init(target);
@@ -580,6 +582,10 @@ fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
+        if (!node.hasListeners()) {
+            current = node.parent;
+            continue;
+        }
         event.current_target = node;
         event.phase = .bubble;
         const lifetime = node.document.currentGeneration();
@@ -592,6 +598,7 @@ fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
 }
 
 fn invokeUiListeners(node: *dom.Node, event: *UiEvent, capture: bool) void {
+    if (!node.hasListeners()) return;
     var listeners = ListenerIterator.init(node);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
@@ -668,6 +675,7 @@ fn dispatchCapture(node: *dom.Node, event: *KeyEvent) void {
 }
 
 fn dispatchAtTarget(target: *dom.Node, event: *KeyEvent) void {
+    if (!target.hasListeners()) return;
     event.current_target = target;
     event.phase = .target;
     // DOM dispatch invokes the target's listeners once, in registration order
@@ -685,6 +693,10 @@ fn dispatchBubble(target: *dom.Node, event: *KeyEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
+        if (!node.hasListeners()) {
+            current = node.parent;
+            continue;
+        }
         event.current_target = node;
         event.phase = .bubble;
         const lifetime = node.document.currentGeneration();
@@ -697,6 +709,7 @@ fn dispatchBubble(target: *dom.Node, event: *KeyEvent) void {
 }
 
 fn invokeKeyListeners(node: *dom.Node, event: *KeyEvent, capture: bool) void {
+    if (!node.hasListeners()) return;
     var listeners = ListenerIterator.init(node);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
@@ -794,6 +807,7 @@ fn dispatchMouseCapture(node: *dom.Node, event: *MouseEvent) void {
 }
 
 fn dispatchMouseAtTarget(target: *dom.Node, event: *MouseEvent) void {
+    if (!target.hasListeners()) return;
     event.current_target = target;
     event.phase = .target;
     var listeners = ListenerIterator.init(target);
@@ -807,6 +821,10 @@ fn dispatchMouseBubble(target: *dom.Node, event: *MouseEvent) void {
     var current = target.parent;
     while (current) |node| {
         if (event.propagation_stopped) return;
+        if (!node.hasListeners()) {
+            current = node.parent;
+            continue;
+        }
         event.current_target = node;
         event.phase = .bubble;
         const lifetime = node.document.currentGeneration();
@@ -819,6 +837,7 @@ fn dispatchMouseBubble(target: *dom.Node, event: *MouseEvent) void {
 }
 
 fn invokeMouseListeners(node: *dom.Node, event: *MouseEvent, capture: bool) void {
+    if (!node.hasListeners()) return;
     var listeners = ListenerIterator.init(node);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;
@@ -975,7 +994,7 @@ pub fn clearDetachedFocus(document: *dom.Document) void {
 /// `tab_index` stays programmatically focusable but is skipped by Tab.
 pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     if (!node.isElement()) return false;
-    if (!node.kind.element.focusable or (node.isCheckbox() and node.isDisabled())) return false;
+    if (!node.asElementConst().focusable or (node.isCheckbox() and node.isDisabled())) return false;
     const root = document.root orelse return false;
 
     var visibility: ?style_mod.Visibility = null;
@@ -984,18 +1003,19 @@ pub fn canFocus(document: *const dom.Document, node: *const dom.Node) bool {
     while (current) |candidate| : (current = candidate.parent) {
         if (candidate == root) connected = true;
         if (candidate.isElement()) {
-            const element = &candidate.kind.element;
-            if (css.resolveDisplay(
+            const element = candidate.asElementConst();
+            const classes = candidate.classList();
+            if (css.resolveDisplayFrom(
                 &document.class_styles,
-                element.classes.items,
-                &element.style,
+                classes,
+                element.inline_display,
                 dom.defaultDisplay(element.tag),
             ) == .none) return false;
             if (visibility == null) {
-                visibility = css.resolveOwnVisibility(
+                visibility = css.resolveOwnVisibilityFrom(
                     &document.class_styles,
-                    element.classes.items,
-                    &element.style,
+                    classes,
+                    element.inline_visibility,
                 );
             }
         }
@@ -1035,18 +1055,19 @@ fn moveFocusInScope(document: *dom.Document, root: *dom.Node, direction: FocusDi
     var visibility_resolved = false;
     while (ancestor) |candidate| : (ancestor = candidate.parent) {
         if (candidate.isElement()) {
-            const element = &candidate.kind.element;
-            if (css.resolveDisplay(
+            const element = candidate.asElementConst();
+            const classes = candidate.classList();
+            if (css.resolveDisplayFrom(
                 &document.class_styles,
-                element.classes.items,
-                &element.style,
+                classes,
+                element.inline_display,
                 dom.defaultDisplay(element.tag),
             ) == .none) return false;
             if (!visibility_resolved) {
-                if (css.resolveOwnVisibility(
+                if (css.resolveOwnVisibilityFrom(
                     &document.class_styles,
-                    element.classes.items,
-                    &element.style,
+                    classes,
+                    element.inline_visibility,
                 )) |vis| {
                     initial_visibility = vis;
                     visibility_resolved = true;
@@ -1119,6 +1140,7 @@ fn findFocusStartWalk(
     // search walk, which carries the hidden state down the tree.
     var child = node.first_child;
     while (child) |current| : (child = current.next) {
+        if (!current.isElement()) continue;
         if (findFocusStartWalk(document, current, wanted, order)) |found| return found;
     }
     return null;
@@ -1142,22 +1164,23 @@ const FocusSearch = struct {
         var hidden = inherited_hidden;
         var visibility = inherited_visibility;
         if (node.isElement()) {
-            const element = &node.kind.element;
+            const element = node.asElementConst();
+            const classes = node.classList();
             const current_order = self.order;
             self.order += 1;
             if (!hidden) {
-                if (css.resolveDisplay(
+                if (css.resolveDisplayFrom(
                     &self.document.class_styles,
-                    element.classes.items,
-                    &element.style,
+                    classes,
+                    element.inline_display,
                     dom.defaultDisplay(element.tag),
                 ) == .none) {
                     hidden = true;
                 } else {
-                    if (css.resolveOwnVisibility(
+                    if (css.resolveOwnVisibilityFrom(
                         &self.document.class_styles,
-                        element.classes.items,
-                        &element.style,
+                        classes,
+                        element.inline_visibility,
                     )) |own_vis| {
                         visibility = own_vis;
                     }
@@ -1169,7 +1192,9 @@ const FocusSearch = struct {
         }
 
         var child = node.first_child;
-        while (child) |current| : (child = current.next) self.walk(current, hidden, visibility);
+        while (child) |current| : (child = current.next) {
+            if (current.isElement()) self.walk(current, hidden, visibility);
+        }
     }
 
     fn consider(self: *FocusSearch, node: *dom.Node, tab_index: i32, order: usize) void {
@@ -1326,6 +1351,7 @@ fn invokeFocusPass(
     phase: Phase,
     capture: bool,
 ) void {
+    if (!node.hasListeners()) return;
     var listeners = ListenerIterator.init(node);
     while (listeners.next()) |listener| {
         if (event.immediate_stopped) return;

@@ -591,7 +591,7 @@ pub const ViewPaneContainer = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -600,7 +600,7 @@ pub const ViewPaneContainer = struct {
             .background = background,
         });
         const span = try doc.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -613,7 +613,7 @@ pub const ViewPaneContainer = struct {
         const line = try doc.arena.allocator().alloc(u8, width * glyph.len);
         for (0..width) |index| @memcpy(line[index * glyph.len ..][0..glyph.len], glyph[0..]);
         const text = try doc.createText(line);
-        text.setStyle(.{ .color = color });
+        try text.setStyle(.{ .color = color });
         _ = try span.appendChild(text);
         _ = try root.appendChild(span);
         doc.setRoot(root);

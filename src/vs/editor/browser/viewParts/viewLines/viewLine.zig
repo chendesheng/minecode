@@ -462,7 +462,7 @@ pub const ViewLine = struct {
         const column = options.wrap_indicator_column orelse return;
         if (column >= options.width_cells) return;
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(column) },
             .top = .{ .cells = 0 },
@@ -489,7 +489,7 @@ pub const ViewLine = struct {
             .background = options.background,
             .border = if (options.border_color != null) .{ .top = 1, .bottom = 1 } else .{},
             .border_color = options.border_color,
-        });
+        }) catch {};
     }
 
     // The browser's DecorationsOverlay inserts a background rectangle for
@@ -506,7 +506,7 @@ pub const ViewLine = struct {
             const base = options.background orelse options.base_background;
             const alpha = std.math.clamp(background.a, 0, 1);
             const node = try doc.createElement(.div);
-            node.setStyle(.{
+            try node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(start) },
                 .top = .{ .cells = 0 },
@@ -644,7 +644,7 @@ pub const ViewLine = struct {
             // `inline-folded` after-content, painted at the end of the text
             // and outside the selectable line width.
             const ellipsis = try doc.createElement(.div);
-            ellipsis.setStyle(.{
+            try ellipsis.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(cell) },
                 .top = .{ .cells = 0 },
@@ -653,7 +653,7 @@ pub const ViewLine = struct {
                 .white_space = .pre,
             });
             const glyph = try doc.createText("\u{2026}");
-            glyph.setStyle(options.folded_ellipsis_style);
+            try glyph.setStyle(options.folded_ellipsis_style);
             _ = try ellipsis.appendChild(glyph);
             _ = try line.appendChild(ellipsis);
         }
@@ -663,7 +663,7 @@ pub const ViewLine = struct {
         // covers the padding cell still wins.
         for (arrow_overlays[0..arrow_overlay_count]) |arrow| {
             const arrow_node = try doc.createElement(.div);
-            arrow_node.setStyle(.{
+            try arrow_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(arrow.cell) },
                 .top = .{ .cells = 0 },
@@ -683,7 +683,7 @@ pub const ViewLine = struct {
         // a rendered whitespace glyph (`·`/`→`) at the same column.
         for (options.guides) |guide| {
             const guide_node = try doc.createElement(.div);
-            guide_node.setStyle(.{
+            try guide_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(guide.column) },
                 .top = .{ .cells = 0 },
@@ -692,7 +692,7 @@ pub const ViewLine = struct {
                 .white_space = .pre,
             });
             const glyph = try doc.createText("\u{2502}");
-            glyph.setStyle(.{ .color = guide.color });
+            try glyph.setStyle(.{ .color = guide.color });
             _ = try guide_node.appendChild(glyph);
             _ = try line.appendChild(guide_node);
         }

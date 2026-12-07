@@ -644,13 +644,13 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
                 for (line.spans) |span| {
                     if (span.text.len == 0) continue;
                     const prefix = try doc.createText(span.text);
-                    prefix.setStyle(span.style);
+                    try prefix.setStyle(span.style);
                     _ = try rule_row.appendChild(prefix);
                 }
                 const rule_width = width -| line.indent;
                 if (rule_width > 0) {
                     const text = try doc.createText(try repeat(allocator, "─", rule_width));
-                    text.setStyle(.{ .color = rule_color });
+                    try text.setStyle(.{ .color = rule_color });
                     _ = try rule_row.appendChild(text);
                 }
                 continue;
@@ -672,7 +672,7 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
                     for (line.continuation) |span| {
                         if (span.text.len == 0) continue;
                         const prefix = try doc.createText(span.text);
-                        prefix.setStyle(span.style);
+                        try prefix.setStyle(span.style);
                         _ = try line_row.appendChild(prefix);
                         continuation_width += markdown.textWidth(span.text);
                     }
@@ -685,7 +685,7 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
                 for (wrapped) |span| {
                     if (span.text.len == 0) continue;
                     const span_node = try doc.createText(span.text);
-                    span_node.setStyle(span.style);
+                    try span_node.setStyle(span.style);
                     _ = try line_row.appendChild(span_node);
                 }
             }
@@ -696,7 +696,7 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
 
 fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = @floatFromInt(row) },
@@ -721,7 +721,7 @@ fn appendClippedSpans(
         const take = markdown.splitAtWidth(span.text, width - used);
         if (take == 0) break;
         const text = try doc.createText(span.text[0..take]);
-        text.setStyle(span.style);
+        try text.setStyle(span.style);
         _ = try row.appendChild(text);
         used += markdown.textWidth(span.text[0..take]);
     }

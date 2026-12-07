@@ -641,7 +641,7 @@ pub const ExtensionEditor = struct {
         const root = doc.root orelse return;
         const header_height = @min(height, 6);
         const header = try doc.createElement(.div);
-        header.setStyle(.{
+        try header.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -703,7 +703,7 @@ pub const ExtensionEditor = struct {
 
         if (height <= 7) return;
         const body = try doc.createElement(.div);
-        body.setStyle(.{
+        try body.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 7 },
@@ -718,7 +718,7 @@ pub const ExtensionEditor = struct {
             for (self.feature_tab.available[0..@min(self.feature_tab.available.len, self.viewport)], 0..) |feature, index| {
                 const selected = index == self.feature_tab.selected;
                 const row = try doc.createElement(.div);
-                row.setStyle(.{
+                try row.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(index) },
@@ -840,7 +840,7 @@ fn appendEllipsizedText(doc: *ui.Document, parent: *ui.Node, left: usize, top: u
 
 fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, style: TextStyle) !*ui.Node {
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -850,7 +850,7 @@ fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, w
         .overflow = .hidden,
     });
     const text = try doc.createText(value);
-    text.setStyle(.{
+    try text.setStyle(.{
         .color = style.color,
         .background = style.background,
         .bold = style.bold,

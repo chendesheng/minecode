@@ -119,7 +119,7 @@ pub const ZoneWidget = struct {
         const self: *ZoneWidget = @ptrCast(@alignCast(context.?));
         const root = try doc.createElement(.div);
         try root.addClass(css.Class.zone_widget);
-        root.setStyle(.{
+        try root.setStyle(.{
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .border = if (self.options.show_frame and self.view.cellBorders()) .{ .top = 1, .bottom = 1 } else .{},
@@ -132,7 +132,7 @@ pub const ZoneWidget = struct {
         // Upstream applies the frame color as 1 px top/bottom borders when
         // `showFrame` is set; the terminal paints the same edges on the cell
         // border plane.
-        container.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        try container.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
         _ = try root.appendChild(container);
         self.left = info.left;
         self.width = info.width;

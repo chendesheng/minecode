@@ -190,9 +190,9 @@ pub const TerminalScrollbar = struct {
         };
         if (self.horizontal_track == null) {
             const track = try doc.createElement(.div);
-            track.setStyle(track_style);
+            try track.setStyle(track_style);
             const thumb = try doc.createElement(.div);
-            thumb.setStyle(thumb_style);
+            try thumb.setStyle(thumb_style);
             _ = try track.appendChild(thumb);
             _ = try root.appendChild(track);
             self.horizontal_track = track;
@@ -202,8 +202,8 @@ pub const TerminalScrollbar = struct {
             const track = self.horizontal_track.?;
             const thumb = self.horizontal_thumb.?;
             if (!std.meta.eql(track.style().*, track_style) or !std.meta.eql(thumb.style().*, thumb_style)) {
-                track.setStyle(track_style);
-                thumb.setStyle(thumb_style);
+                try track.setStyle(track_style);
+                try thumb.setStyle(thumb_style);
                 if (host) |retained| try retained.rebuildSubtree(track);
             }
         }
@@ -337,7 +337,7 @@ pub const TerminalScrollbar = struct {
         var new_column = false;
         if (self.column == null) {
             const column = try doc.createElement(.div);
-            column.setStyle(columnStyle(left, column_width, text_height));
+            try column.setStyle(columnStyle(left, column_width, text_height));
             _ = try root.appendChild(column);
             self.column = column;
             self.column_left = left;
@@ -349,13 +349,13 @@ pub const TerminalScrollbar = struct {
         var geometry_changed = false;
         if (!new_column) {
             if (self.column_left != left or self.column_width != column_width) {
-                column.setStyle(columnStyle(left, column_width, text_height));
+                try column.setStyle(columnStyle(left, column_width, text_height));
                 self.column_left = left;
                 self.column_width = column_width;
                 self.column_height = text_height;
                 geometry_changed = true;
             } else if (self.column_height != text_height) {
-                column.asElement().style.height = .{ .cells = @floatFromInt(text_height) };
+                try column.setStyleField(.height, .{ .cells = @floatFromInt(text_height) });
                 self.column_height = text_height;
                 geometry_changed = true;
             }
@@ -364,7 +364,7 @@ pub const TerminalScrollbar = struct {
         while (self.cells.items.len < text_height) {
             const cell_row = self.cells.items.len;
             const cell = try doc.createElement(.div);
-            cell.setStyle(cellStyle(cell_row, column_width));
+            try cell.setStyle(cellStyle(cell_row, column_width));
             const glyph = try doc.createTextBorrowed("");
             _ = try cell.appendChild(glyph);
             _ = try column.appendChild(cell);
@@ -377,7 +377,7 @@ pub const TerminalScrollbar = struct {
         }
         if (geometry_changed) {
             for (self.cells.items) |cell| {
-                cell.node.asElement().style.width = .{ .cells = @floatFromInt(column_width) };
+                try cell.node.setStyleField(.width, .{ .cells = @floatFromInt(column_width) });
             }
         }
 
@@ -489,8 +489,8 @@ fn paintCell(cell: *TerminalScrollbar.Cell, glyph: []const u8, cell_color: ui.Co
     cell.color = cell_color;
     // desiredCell selects string literals, so the text survives cell-list growth.
     text.setTextBorrowed(glyph);
-    text.setStyle(.{ .color = cell_color });
-    cell.node.asElement().style.color = cell_color;
+    text.setStyle(.{ .color = cell_color }) catch return false;
+    cell.node.setStyleField(.color, cell_color) catch return false;
     return true;
 }
 

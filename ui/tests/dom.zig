@@ -316,16 +316,16 @@ test "Document: a detached node keeps its own hover style" {
     const root = try doc.createElement(.div);
     doc.setRoot(root);
     const first = try doc.createElement(.div);
-    first.setHoverStyle(.{ .background = .{ .r = 1, .g = 2, .b = 3 } });
-    try std.testing.expect(first.asElement().hover_style != null);
+    try first.setHoverStyle(.{ .background = .{ .r = 1, .g = 2, .b = 3 } });
+    try std.testing.expect(first.hoverStyle() != null);
     _ = first.retain();
     defer first.release();
     first.remove();
 
     const second = try doc.createElement(.div);
     try std.testing.expect(first != second);
-    try std.testing.expect(first.asElement().hover_style != null);
-    try std.testing.expect(second.asElement().hover_style == null);
+    try std.testing.expect(first.hoverStyle() != null);
+    try std.testing.expect(second.hoverStyle() == null);
 }
 
 test "Document: class styles survive clear and nodes hold integer IDs" {
@@ -346,7 +346,7 @@ test "Document: class styles survive clear and nodes hold integer IDs" {
     try child.setClasses(&.{ Class.panel, Class.selected });
     _ = try root.appendChild(child);
     try std.testing.expect(child.hasClass(Class.panel));
-    try std.testing.expectEqual(@as(usize, 2), child.asElement().classes.items.len);
+    try std.testing.expectEqual(@as(usize, 2), child.classList().len);
 
     doc.clear();
     // The stylesheet is document state, like a webpage's stylesheet.
@@ -380,19 +380,19 @@ test "Document: an img element stores replaced content and falls back to alt tex
     try std.testing.expectEqualStrings("logo", img.altText());
     try std.testing.expect(img.imageContent() == null);
 
-    img.setImage(.{ .image_id = 7, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 7, .width = 4, .height = 2 });
     const image = img.imageContent().?;
     try std.testing.expectEqual(@as(u32, 7), image.image_id);
     try std.testing.expectEqual(@as(usize, 4), image.width);
     try std.testing.expectEqual(@as(usize, 2), image.height);
 
     // A payload the terminal cannot paint is treated like a failed load.
-    img.setImage(.{ .image_id = 0, .width = 4, .height = 2 });
+    try img.setImage(.{ .image_id = 0, .width = 4, .height = 2 });
     try std.testing.expect(img.imageContent() == null);
     try img.setAttribute("alt", "other");
     try std.testing.expectEqualStrings("other", img.altText());
 
-    img.setImage(null);
+    try img.setImage(null);
     try std.testing.expect(img.imageContent() == null);
 }
 
@@ -410,7 +410,7 @@ test "Node: independent owners release a detached descendant and its payload" {
     const two = item.retain();
 
     branch.remove();
-    try std.testing.expectEqual(@as(usize, 3), doc.live_nodes.items.len);
+    try std.testing.expectEqual(@as(usize, 3), doc.liveNodeCount());
     try std.testing.expect(item.parent == null);
     try std.testing.expectEqual(item, label.parent.?);
     one.release();
@@ -419,7 +419,16 @@ test "Node: independent owners release a detached descendant and its payload" {
     two.release();
     try std.testing.expectEqual(item, root.firstChild().?);
     root.clearChildren();
-    try std.testing.expectEqual(@as(usize, 1), doc.live_nodes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), doc.liveNodeCount());
+
+    // Warm one transient iteration so initial pool slabs are allocated before
+    // checking steady-state memory reuse.
+    {
+        const row = try root.appendChild(try doc.createElement(.div));
+        try row.setAttribute("role", "row");
+        _ = try row.appendText("transient");
+        root.clearChildren();
+    }
 
     const baseline = memory.total_requested_bytes;
     for (0..1000) |_| {
@@ -429,7 +438,7 @@ test "Node: independent owners release a detached descendant and its payload" {
         root.clearChildren();
     }
     try std.testing.expectEqual(baseline, memory.total_requested_bytes);
-    try std.testing.expectEqual(@as(usize, 1), doc.live_nodes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), doc.liveNodeCount());
 }
 
 test "Node: input listener removes its target before change dispatch" {
@@ -455,5 +464,147 @@ test "Node: input listener removes its target before change dispatch" {
     });
     ui.event.dispatchInputChange(target);
     try std.testing.expect(saw_change);
-    try std.testing.expectEqual(@as(usize, 1), doc.live_nodes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), doc.liveNodeCount());
+}
+
+test "Node: compact struct sizes stay bounded" {
+    try std.testing.expect(@sizeOf(Node) <= 64);
+    try std.testing.expect(@sizeOf(ui.dom.ElementNode) <= 128);
+    try std.testing.expect(@sizeOf(ui.dom.TextNode) <= 176);
+}
+
+test "Node: SSO, pooled and heap text storage with repeated updates and self-aliasing" {
+    var memory: std.heap.DebugAllocator(.{ .enable_memory_limit = true, .stack_trace_frames = 0 }) = .init;
+    defer std.debug.assert(memory.deinit() == .ok);
+    var doc = try Document.init(memory.allocator(), .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const node = try root.appendText("hello world");
+    try std.testing.expectEqual(ui.dom.TextStorage.inline_buf, node.asText().storage);
+    try std.testing.expectEqualStrings("hello world", node.asText().data);
+
+    // Self-aliasing slice inside inline_buf.
+    try node.setTextContent(node.asText().data[6..]);
+    try std.testing.expectEqualStrings("world", node.asText().data);
+
+    // Grow into pooled buckets (64, 128, 256, 512) and heap (> 512).
+    const s60_buf: [60]u8 = @splat('a');
+    const s60 = &s60_buf;
+    try node.setTextContent(s60);
+    try std.testing.expectEqual(ui.dom.TextStorage.pool_64, node.asText().storage);
+    try std.testing.expectEqualStrings(s60, node.asText().data);
+
+    // Self-aliasing shrink from pool_64 back to SSO inline_buf.
+    try node.setTextContent(node.asText().data[0..10]);
+    try std.testing.expectEqual(ui.dom.TextStorage.inline_buf, node.asText().storage);
+    const s10_buf: [10]u8 = @splat('a');
+    try std.testing.expectEqualStrings(&s10_buf, node.asText().data);
+
+    const s200_buf: [200]u8 = @splat('b');
+    const s200 = &s200_buf;
+    try node.setTextContent(s200);
+    try std.testing.expectEqual(ui.dom.TextStorage.pool_256, node.asText().storage);
+
+    const s700_buf: [700]u8 = @splat('c');
+    const s700 = &s700_buf;
+    try node.setTextContent(s700);
+    try std.testing.expectEqual(ui.dom.TextStorage.heap, node.asText().storage);
+    try std.testing.expectEqualStrings(s700, node.asText().data);
+
+    // Self-aliasing shrink from heap to pool_512.
+    try node.setTextContent(node.asText().data[0..400]);
+    try std.testing.expectEqual(ui.dom.TextStorage.pool_512, node.asText().storage);
+    try std.testing.expectEqual(@as(usize, 0), doc.heap_text_count);
+
+    // Repeated text and attribute updates must not leak memory.
+    try node.setTextContent("warm");
+    try root.setAttribute("data-k", "initial");
+    const baseline = memory.total_requested_bytes;
+    for (0..200) |i| {
+        if (i % 2 == 0) {
+            try node.setTextContent("short");
+            try root.setAttribute("data-k", "val-a");
+        } else {
+            try node.setTextContent("medium-length-pooled-text-entry-0123456789");
+            try root.setAttribute("data-k", "val-bbbbbbbbbbbb");
+        }
+    }
+    try node.setTextContent("warm");
+    try root.setAttribute("data-k", "initial");
+    try std.testing.expectEqual(baseline, memory.total_requested_bytes);
+
+    // Clear with live heap text and rare data.
+    try node.setTextContent(s700);
+    try std.testing.expectEqual(@as(usize, 1), doc.heap_text_count);
+    doc.clear();
+    try std.testing.expectEqual(@as(usize, 0), doc.liveNodeCount());
+    try std.testing.expectEqual(@as(usize, 0), doc.heap_text_count);
+}
+
+test "Node: inline classes spill to rare storage past 4 and return on shrink" {
+    var doc = try Document.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+    const el = try doc.createElement(.div);
+    defer el.remove();
+
+    try el.setClasses(&.{ 1, 2, 3, 4 });
+    try std.testing.expect(el.rare == null);
+    try std.testing.expectEqualSlices(u16, &.{ 1, 2, 3, 4 }, el.classList());
+
+    try el.addClass(5);
+    try std.testing.expect(el.rare != null);
+    try std.testing.expectEqualSlices(u16, &.{ 1, 2, 3, 4, 5 }, el.classList());
+
+    el.removeClass(3);
+    try std.testing.expectEqualSlices(u16, &.{ 1, 2, 4, 5 }, el.classList());
+    try std.testing.expect(el.asElement().class_len == 4);
+
+    try el.addClass(6);
+    try std.testing.expectEqualSlices(u16, &.{ 1, 2, 4, 5, 6 }, el.classList());
+    try el.setClasses(&.{ 9, 10 });
+    try std.testing.expectEqualSlices(u16, &.{ 9, 10 }, el.classList());
+    try std.testing.expect(el.asElement().class_len == 2);
+}
+
+test "Node: deep detached subtree collection is iterative and leak-free" {
+    var doc = try Document.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    var parent = root;
+    for (0..5000) |_| {
+        const child = try doc.createElement(.div);
+        _ = try parent.appendChild(child);
+        parent = child;
+    }
+    try std.testing.expectEqual(@as(usize, 5001), doc.liveNodeCount());
+    root.firstChild().?.remove();
+    try std.testing.expectEqual(@as(usize, 1), doc.liveNodeCount());
+}
+
+test "Node: setStyleField syncs style, mask, display and visibility" {
+    var doc = try Document.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const el = try root.appendChild(try doc.createElement(.div));
+
+    try std.testing.expect(el.asElement().inline_style == null);
+    try el.setStyleField(.display, .flex);
+    try std.testing.expect(el.asElement().inline_style != null);
+    try std.testing.expectEqual(ui.style.Display.flex, el.declaredDisplay());
+    try std.testing.expect(el.asElement().style_mask.display);
+
+    try el.setStyleField(.visibility, .hidden);
+    try std.testing.expectEqual(ui.style.Visibility.hidden, el.computedVisibility());
+
+    try el.setStyleField(.display, null);
+    try el.setStyleField(.visibility, null);
+    try std.testing.expect(el.asElement().inline_style == null);
+    try std.testing.expect(el.asElement().style_mask.isEmpty());
+    try std.testing.expectEqual(ui.style.Display.block, el.declaredDisplay());
+    try std.testing.expectEqual(ui.style.Visibility.visible, el.computedVisibility());
 }

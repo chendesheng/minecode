@@ -19,7 +19,7 @@ fn step(state: *State, index: usize) !void {
     const root = try fixtures.fullScreenRoot(doc);
 
     const list = try doc.createElement(.div);
-    list.setStyle(.{
+    try list.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -32,7 +32,7 @@ fn step(state: *State, index: usize) !void {
 
     for (0..span_count) |span_index| {
         const span = try doc.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .color = fixtures.accent(span_index + index),
             .bold = span_index % 7 == 0,
         });

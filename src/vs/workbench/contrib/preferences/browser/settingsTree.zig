@@ -232,7 +232,7 @@ pub const SettingEnumRenderer = struct {
         style.position = .absolute;
         style.left = .{ .cells = @floatFromInt(x) };
         style.top = .{ .cells = @floatFromInt(y) };
-        node.setStyle(style);
+        try node.setStyle(style);
         _ = try parent.appendChild(node);
         const binding = try arena.create(SettingEnumRenderer);
         binding.* = .{ .control = control, .change = change, .key = setting.key, .extra_default = if (created_default and row.element.default_value != null) row.element.default_value.?.* else null };

@@ -48,7 +48,7 @@ const State = struct {
         }
 
         const popup = try fixtures.borderedBox(doc, root, .{ .x = 30, .y = 12, .w = 36, .h = 8 }, "rounded popup", .{ .r = 140, .g = 160, .b = 220 }, .{ .r = 30, .g = 32, .b = 40 });
-        popup.setStyle(.{
+        try popup.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 30 },
             .top = .{ .cells = 12 },
@@ -83,7 +83,7 @@ fn renderStep(state: *State, _: usize) !void {
     else
         ui.Color{ .r = 90, .g = 40, .b = 44 };
     const box = state.boxes[state.changed];
-    box.setStyle(.{
+    try box.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(1 + (state.changed % 6) * 16) },
         .top = .{ .cells = @floatFromInt(1 + (state.changed / 6) * 8) },

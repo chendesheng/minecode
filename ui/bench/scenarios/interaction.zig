@@ -21,7 +21,7 @@ const State = struct {
         var state = State{ .allocator = allocator, .surface = surface };
         for (0..row_count) |index| {
             const line = try doc.createElement(.div);
-            line.setStyle(.{
+            try line.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(index) },

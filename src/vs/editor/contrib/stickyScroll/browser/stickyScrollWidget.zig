@@ -433,7 +433,7 @@ pub const StickyScrollWidget = struct {
         const rows_changed = rebuild != row_count or rebuild != self.rendered_rows.items.len;
         if (!geometry_changed and !positions_changed and !rows_changed) return false;
 
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -446,7 +446,7 @@ pub const StickyScrollWidget = struct {
             .border_color = geometry.colors.border,
             .border_style = .single,
         });
-        if (self.gutter_background_node) |gutter_bg| gutter_bg.setStyle(.{
+        if (self.gutter_background_node) |gutter_bg| try gutter_bg.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -471,10 +471,10 @@ pub const StickyScrollWidget = struct {
         // _updatePosition is independent of content: the last sticky line
         // can slide upwards as its scope leaves the viewport.
         for (self.rendered_rows.items, 0..) |row, index| {
-            var style = row.node.asElement().style;
+            var style = row.node.style().*;
             const top = @as(isize, @intCast(index)) + if (index + 1 == row_count) self.last_line_relative_position else 0;
             style.top = .{ .cells = @floatFromInt(top) };
-            row.node.setStyle(style);
+            try row.node.setStyle(style);
         }
         // The terminal has no CSS z-index: keep the last sliding row behind
         // earlier rows by placing it first, otherwise preserve natural order.
@@ -517,7 +517,7 @@ pub const StickyScrollWidget = struct {
         const background = if (is_highlighted) colors.hover_background else colors.background;
 
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(row_top) },
@@ -534,7 +534,7 @@ pub const StickyScrollWidget = struct {
             const number = self.lineNumberText(model_line, &number_buf);
             if (number.len > 0 and fold_column > 0) {
                 const number_node = try doc.createElement(.div);
-                number_node.setStyle(.{
+                try number_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = 0 },
@@ -544,7 +544,7 @@ pub const StickyScrollWidget = struct {
                     .white_space = .pre,
                 });
                 const number_text = try doc.createText(number);
-                number_text.setStyle(.{
+                try number_text.setStyle(.{
                     .color = colors.line_number,
                     .bold = is_focused,
                 });
@@ -554,7 +554,7 @@ pub const StickyScrollWidget = struct {
 
             if (self.foldingIcon(model_line, is_hovered)) |icon| {
                 const icon_node = try doc.createElement(.div);
-                icon_node.setStyle(.{
+                try icon_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = @floatFromInt(fold_column) },
                     .top = .{ .cells = 0 },
@@ -562,7 +562,7 @@ pub const StickyScrollWidget = struct {
                     .height = .{ .cells = 1 },
                 });
                 const glyph = try doc.createText(if (icon.collapsed) "\u{25B8}" else "\u{25BE}");
-                glyph.setStyle(.{ .color = colors.line_number });
+                try glyph.setStyle(.{ .color = colors.line_number });
                 _ = try icon_node.appendChild(glyph);
                 _ = try row.appendChild(icon_node);
             }
@@ -581,7 +581,7 @@ pub const StickyScrollWidget = struct {
                 // Upstream shifts the sticky lines layer by `-scrollLeft`
                 // (`updateScrollLeftPosition`); the gutter stays fixed.
                 const clip = try doc.createElement(.div);
-                clip.setStyle(.{
+                try clip.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = @floatFromInt(gutter) },
                     .top = .{ .cells = 0 },
@@ -590,7 +590,7 @@ pub const StickyScrollWidget = struct {
                     .overflow = .hidden,
                 });
                 const layer = try doc.createElement(.div);
-                layer.setStyle(.{
+                try layer.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = -@as(f64, @floatFromInt(scroll_left)) },
                     .top = .{ .cells = 0 },

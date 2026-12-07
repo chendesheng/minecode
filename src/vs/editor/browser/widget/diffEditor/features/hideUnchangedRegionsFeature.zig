@@ -188,7 +188,7 @@ pub const HideUnchangedRegionsFeature = struct {
             if (!compact_mode) try self.appendControl(node, true);
             const center = try appendLabel(node, label);
             try center.addClass(css.Class.center);
-            center.setStyle(.{
+            try center.setStyle(.{
                 .background = self.pane.owner.unchanged_region_background,
                 .color = self.pane.owner.unchanged_region_foreground,
             });

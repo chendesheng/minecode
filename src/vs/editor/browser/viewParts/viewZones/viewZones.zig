@@ -370,12 +370,12 @@ pub const ViewZones = struct {
         const info: IViewZone.RenderInfo = .{ .width = width, .height = zone.height, .scroll_left = scroll_left, .viewport_top = zone.top, .left = left, .visible_start_row = visible_start, .visible_end_row = visible_end };
         if (rebuild and updater != null and state.node != null) {
             const node = state.node.?;
-            var style = node.asElement().style;
+            var style = node.style().*;
             style.left = .{ .cells = @floatFromInt(left) };
             style.top = .{ .cells = top };
             style.width = .{ .cells = @floatFromInt(width) };
             style.height = .{ .cells = @floatFromInt(height) };
-            node.setStyle(style);
+            try node.setStyle(style);
             try updater.?(zone.delegate.context, node.first_child.?, info);
             if (host) |retained| try retained.rebuildSubtree(node);
             state.* = .{ .node = node, .top = top, .left = left, .width = width, .height = height, .scroll_left = scroll_left, .visible_start = visible_start, .visible_end = visible_end };
@@ -390,9 +390,9 @@ pub const ViewZones = struct {
         }
         if (state.node) |node| {
             if (state.top != top) {
-                var style = node.asElement().style;
+                var style = node.style().*;
                 style.top = .{ .cells = top };
-                node.setStyle(style);
+                try node.setStyle(style);
                 if (host) |retained| retained.translateSubtree(node, top - state.top);
                 state.top = top;
             }
@@ -400,7 +400,7 @@ pub const ViewZones = struct {
         }
         const node = try doc.createElement(.div);
         errdefer node.remove();
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = top },

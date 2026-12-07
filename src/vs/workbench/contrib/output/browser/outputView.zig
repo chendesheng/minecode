@@ -186,7 +186,7 @@ fn renderBodyDom(
 fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, bold: bool) !void {
     if (width == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -198,7 +198,7 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
         .overflow = .hidden,
     });
     const text = try doc.createText(try visibleLine(doc, value));
-    text.setStyle(.{ .color = fg, .bold = bold });
+    try text.setStyle(.{ .color = fg, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }
@@ -228,7 +228,7 @@ test "View: output body builds the title, lines and no-channel message" {
     const bg = ui.Color{ .r = 30, .g = 30, .b = 33 };
     const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -249,7 +249,7 @@ test "View: output body builds the title, lines and no-channel message" {
     var child = title.nextSibling();
     var row: usize = 1;
     while (child) |span| : (child = span.nextSibling()) {
-        const style = span.asElement().style;
+        const style = span.style().*;
         try std.testing.expectEqual(ui.Position.absolute, style.position.?);
         try std.testing.expectEqual(ui.WhiteSpace.pre, style.white_space.?);
         try std.testing.expectEqual(ui.Overflow.hidden, style.overflow.?);

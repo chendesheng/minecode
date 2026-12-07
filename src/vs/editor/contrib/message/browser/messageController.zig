@@ -181,7 +181,7 @@ pub const MessageController = struct {
         if (self.content) |parsed| {
             for (parsed.lines) |line| {
                 const row = try doc.createElement(.div);
-                row.setStyle(.{ .white_space = .pre, .height = .{ .cells = 1 } });
+                try row.setStyle(.{ .white_space = .pre, .height = .{ .cells = 1 } });
                 for (line.spans) |span| _ = try row.appendChild(try doc.createText(span.text));
                 _ = try content.appendChild(row);
             }

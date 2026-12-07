@@ -403,7 +403,7 @@ const Runner = struct {
         const doc = self.surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -670,7 +670,7 @@ pub fn disableRawMode(orig: std.posix.termios) !void {
 
 pub fn addBox(doc: *ui.Document, parent: *ui.Node, style: ui.Style) !*ui.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try parent.appendChild(node);
     return node;
 }
@@ -686,7 +686,7 @@ pub fn addText(
     // Demo text runs are preformatted one-liners unless a scene opts into
     // flow or wrapping.
     if (text_style.white_space == null) text_style.white_space = .pre;
-    node.setStyle(text_style);
+    try node.setStyle(text_style);
     _ = try parent.appendChild(node);
     return node;
 }

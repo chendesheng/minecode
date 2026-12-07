@@ -513,7 +513,7 @@ pub const StatusbarPart = struct {
         }
 
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .display = .flex,
             .height = .{ .cells = 1 },
             .padding = .{ .left = 1, .right = if (width > 1) 1 else 0 },
@@ -524,7 +524,7 @@ pub const StatusbarPart = struct {
         });
 
         const left = try doc.createElement(.div);
-        left.setStyle(.{
+        try left.setStyle(.{
             .display = .flex,
             .flex_grow = 1,
             .height = .{ .percent = 100 },
@@ -534,7 +534,7 @@ pub const StatusbarPart = struct {
         _ = try root.appendChild(left);
 
         const right = try doc.createElement(.div);
-        right.setStyle(.{
+        try right.setStyle(.{
             .display = .flex,
             .flex_direction = .row_reverse,
             .flex_wrap = .nowrap,
@@ -700,7 +700,7 @@ pub const StatusbarPart = struct {
         const foreground = self.color("editorWidget.foreground", tooltip_foreground);
         if (doc.root == null) {
             const frame = try doc.createElement(.div);
-            frame.setStyle(.{
+            try frame.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -710,7 +710,7 @@ pub const StatusbarPart = struct {
             doc.setRoot(frame);
         }
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

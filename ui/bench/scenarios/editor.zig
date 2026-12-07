@@ -33,7 +33,7 @@ const State = struct {
         };
         for (0..rows) |index| {
             const line = try doc.createElement(.div);
-            line.setStyle(.{
+            try line.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(index) },

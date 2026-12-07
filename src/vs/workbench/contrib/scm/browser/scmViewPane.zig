@@ -1592,7 +1592,7 @@ pub const SCMViewPane = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -1602,7 +1602,7 @@ pub const SCMViewPane = struct {
         });
         doc.setRoot(root);
         const title = try doc.createElement(.span);
-        title.setStyle(.{
+        try title.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
@@ -1611,12 +1611,12 @@ pub const SCMViewPane = struct {
             .overflow = .hidden,
         });
         const title_text = try doc.createText("SOURCE CONTROL");
-        title_text.setStyle(.{ .color = palette.foreground, .bold = focused });
+        try title_text.setStyle(.{ .color = palette.foreground, .bold = focused });
         _ = try title.appendChild(title_text);
         _ = try root.appendChild(title);
         if (rows > 1 and width > 0) {
             const divider = try doc.createElement(.span);
-            divider.setStyle(.{
+            try divider.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 1 },
@@ -1629,7 +1629,7 @@ pub const SCMViewPane = struct {
             var index: usize = 0;
             while (index < width) : (index += 1) try buffer.appendSlice(self.allocator, "─");
             const divider_text = try doc.createText(buffer.items);
-            divider_text.setStyle(.{ .color = palette.dim });
+            try divider_text.setStyle(.{ .color = palette.dim });
             _ = try divider.appendChild(divider_text);
             _ = try root.appendChild(divider);
         }
@@ -1662,7 +1662,7 @@ pub const SCMViewPane = struct {
         const doc = surface.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
@@ -1673,7 +1673,7 @@ pub const SCMViewPane = struct {
         if (first_row == 0 and self.inputVisible()) {
             const editor = try doc.createElement(.div);
             try editor.addClass(css.Class.scm_editor);
-            editor.setStyle(.{
+            try editor.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = css.gutter },
                 .top = .{ .cells = 0 },
@@ -1688,7 +1688,7 @@ pub const SCMViewPane = struct {
             self.input_box.selection_foreground = palette.selection_foreground;
             self.input_box.focused = self.input_focused;
             const holder = try doc.createElement(.div);
-            holder.setStyle(.{
+            try holder.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
                 .top = .{ .cells = 0 },
@@ -1719,7 +1719,7 @@ pub const SCMViewPane = struct {
             } else std.fmt.bufPrint(&label_buffer, "{s} Commit", .{self.iconText(icon_presentation.codicon(codicons.Codicon.check, "✓"))}) catch "Commit";
             const split = try doc.createElement(.div);
             try split.addClass(css.Class.button_container);
-            split.setStyle(.{
+            try split.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = css.gutter },
                 .top = .{ .cells = @floatFromInt(button_row - first_row) },
@@ -1732,7 +1732,7 @@ pub const SCMViewPane = struct {
             _ = try root.appendChild(split);
             const primary = try doc.createElement(.span);
             try primary.addClass(css.Class.primary_button);
-            primary.setStyle(.{
+            try primary.setStyle(.{
                 .pointer = if (enabled) .pointer else .default,
                 .background = if (enabled and self.hovered_input_action == .commit) palette.button_hover else null,
             });
@@ -1742,12 +1742,12 @@ pub const SCMViewPane = struct {
             if (self.showCommitDropdown(control_width)) {
                 const dropdown = try doc.createElement(.span);
                 try dropdown.addClass(css.Class.dropdown_button);
-                dropdown.setStyle(.{
+                try dropdown.setStyle(.{
                     .pointer = .pointer,
                     .background = if (self.hovered_input_action == .dropdown) palette.button_hover else null,
                 });
                 const divider = try doc.createElement(.span);
-                divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
+                try divider.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .color = palette.button_separator });
                 _ = try divider.appendText("│");
                 _ = try dropdown.appendChild(divider);
                 _ = try dropdown.appendText(self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄")));
@@ -1778,7 +1778,7 @@ pub const SCMViewPane = struct {
             const doc = surface.document();
             doc.clear();
             const root = try doc.createElement(.div);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -1803,7 +1803,7 @@ pub const SCMViewPane = struct {
                 const content_row = self.scroll + screen_row;
                 const row_index = self.resourceRowAt(content_row) orelse break;
                 const row_node = try doc.createElement(.div);
-                row_node.setStyle(.{
+                try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(content_row) },
@@ -1887,7 +1887,7 @@ pub const SCMViewPane = struct {
         if (bold) style_value.bold = true;
         if (strike) style_value.strikethrough = true;
         if (background) |bg| style_value.background = bg;
-        node.setStyle(style_value);
+        try node.setStyle(style_value);
         _ = try node.appendText(text);
         _ = try parent.appendChild(node);
     }
@@ -1918,7 +1918,7 @@ pub const SCMViewPane = struct {
         if (width < badge_width + 2) return;
         const start = width - 2 - badge_width;
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(start) },
             .top = .{ .cells = 0 },
@@ -2001,10 +2001,10 @@ pub const SCMViewPane = struct {
         const doc = container.document;
         const template = try doc.arena.allocator().create(ScmDomTemplate);
         const surface = try doc.createElement(.div);
-        surface.setStyle(scmRowSurfaceStyle(.{ .r = 0, .g = 0, .b = 0 }));
+        try surface.setStyle(scmRowSurfaceStyle(.{ .r = 0, .g = 0, .b = 0 }));
         _ = try container.appendChild(surface);
         const guides = try doc.createElement(.div);
-        guides.setStyle(scmHiddenStyle());
+        try guides.setStyle(scmHiddenStyle());
         _ = try surface.appendChild(guides);
         const twistie = try doc.createElement(.div);
         _ = try surface.appendChild(twistie);
@@ -2065,7 +2065,7 @@ pub const SCMViewPane = struct {
             palette.dim;
         const width_f = template.row.style().width.?.cells;
         const width: usize = @intFromFloat(@max(0, width_f));
-        template.surface.setStyle(scmRowSurfaceStyle(background));
+        try template.surface.setStyle(scmRowSurfaceStyle(background));
 
         template.guides.setTextContent("") catch {};
         var guide_text: std.ArrayList(u8) = .empty;
@@ -2086,7 +2086,7 @@ pub const SCMViewPane = struct {
         }
         if (guide_text.items.len > 0) {
             try template.guides.setTextContent(guide_text.items);
-            template.guides.setStyle(.{
+            try template.guides.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
                 .top = .{ .cells = 0 },
@@ -2096,16 +2096,16 @@ pub const SCMViewPane = struct {
                 .color = palette.dim,
             });
         } else {
-            template.guides.setStyle(scmHiddenStyle());
+            try template.guides.setStyle(scmHiddenStyle());
         }
 
         const label_col = 3 + row.depth * 2;
-        template.twistie.setStyle(scmHiddenStyle());
-        template.icon.setStyle(scmHiddenStyle());
-        template.label.setStyle(scmHiddenStyle());
-        template.description.setStyle(scmHiddenStyle());
-        template.badge.setStyle(scmHiddenStyle());
-        for (&template.actions) |action| action.setStyle(scmHiddenStyle());
+        try template.twistie.setStyle(scmHiddenStyle());
+        try template.icon.setStyle(scmHiddenStyle());
+        try template.label.setStyle(scmHiddenStyle());
+        try template.description.setStyle(scmHiddenStyle());
+        try template.badge.setStyle(scmHiddenStyle());
+        for (&template.actions) |action| try action.setStyle(scmHiddenStyle());
 
         const show_twistie = row.kind == .repository or row.kind == .group or row.kind == .folder;
         if (show_twistie) {
@@ -2114,7 +2114,7 @@ pub const SCMViewPane = struct {
             else
                 icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
             try template.twistie.setTextContent(self.iconText(twistie));
-            template.twistie.setStyle(scmRowTextStyle(1 + row.depth * 2, 1, palette.dim));
+            try template.twistie.setStyle(scmRowTextStyle(1 + row.depth * 2, 1, palette.dim));
         }
 
         switch (row.kind) {
@@ -2122,7 +2122,7 @@ pub const SCMViewPane = struct {
                 const value = try ellipsize(self.allocator, row.label, width -| 2);
                 defer self.allocator.free(value.text);
                 try template.label.setTextContent(value.text);
-                template.label.setStyle(scmRowTextStyle(1, width -| 2, palette.dim));
+                try template.label.setStyle(scmRowTextStyle(1, width -| 2, palette.dim));
             },
             .repository => {
                 const badge = if (self.showProviderCount(row.count orelse 0)) row.count else null;
@@ -2132,7 +2132,7 @@ pub const SCMViewPane = struct {
                     const value = try ellipsize(self.allocator, row.label, right - label_col);
                     defer self.allocator.free(value.text);
                     try template.label.setTextContent(value.text);
-                    template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
+                    try template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
                 }
                 if (badge) |count| try self.setScmBadge(template, width, count, palette);
             },
@@ -2145,13 +2145,13 @@ pub const SCMViewPane = struct {
                     const value = try ellipsize(self.allocator, row.label, right - label_col);
                     defer self.allocator.free(value.text);
                     try template.label.setTextContent(value.text);
-                    template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
+                    try template.label.setStyle(scmRowTextStyle(label_col, right - label_col, base_fg));
                 }
                 if (action) |start| {
                     const hovered = self.hovered_row == index and if (self.hovered_col) |col| col >= start and col < start + css.inline_action_width else false;
                     try template.actions[0].setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.gitCompare, "▤")));
-                    template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground));
-                    if (hovered) template.actions[0].setStyle(.{
+                    try template.actions[0].setStyle(scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground));
+                    if (hovered) try template.actions[0].setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = @floatFromInt(start + css.inline_action_width / 2) },
                         .top = .{ .cells = 0 },
@@ -2170,11 +2170,11 @@ pub const SCMViewPane = struct {
                     var buffer: [4]u8 = undefined;
                     const len = std.unicode.utf8Encode(file.glyph, &buffer) catch 0;
                     if (len > 0) try template.icon.setTextContent(buffer[0..len]);
-                    template.icon.setStyle(scmRowTextStyle(label_col, 1, file.color));
+                    try template.icon.setStyle(scmRowTextStyle(label_col, 1, file.color));
                     const value = try ellipsize(self.allocator, row.label, right -| (label_col + 2));
                     defer self.allocator.free(value.text);
                     try template.label.setTextContent(value.text);
-                    template.label.setStyle(scmRowTextStyle(label_col + 2, right -| (label_col + 2), base_fg));
+                    try template.label.setStyle(scmRowTextStyle(label_col + 2, right -| (label_col + 2), base_fg));
                 }
             },
             .resource => try self.renderScmResourceTemplate(template, index, width, background, dim_fg, palette, base_fg, selected and details.focused),
@@ -2189,7 +2189,7 @@ pub const SCMViewPane = struct {
         if (width < badge_width + 2) return;
         const start = width - 2 - badge_width;
         try template.badge.setTextContent(text);
-        template.badge.setStyle(scmRowBadgeStyle(start, badge_width, palette.badge_background, palette.badge_foreground));
+        try template.badge.setStyle(scmRowBadgeStyle(start, badge_width, palette.badge_background, palette.badge_foreground));
     }
 
     fn renderScmResourceTemplate(
@@ -2214,7 +2214,7 @@ pub const SCMViewPane = struct {
         var icon_buf: [4]u8 = undefined;
         const icon_len = std.unicode.utf8Encode(file.glyph, &icon_buf) catch 0;
         if (icon_len > 0) try template.icon.setTextContent(icon_buf[0..icon_len]);
-        template.icon.setStyle(scmRowTextStyle(icon_col, 1, file.color));
+        try template.icon.setStyle(scmRowTextStyle(icon_col, 1, file.color));
 
         var name_color = base_fg;
         if (self.config.decoration_colors and !active_selection) {
@@ -2229,7 +2229,7 @@ pub const SCMViewPane = struct {
         try template.label.setTextContent(value.text);
         var label_style = scmRowTextStyle(label_col, name_width, name_color);
         if (row.strike_through) label_style.strikethrough = true;
-        template.label.setStyle(label_style);
+        try template.label.setStyle(label_style);
         if (!value.truncated) {
             if (row.description) |description| {
                 const description_col = label_col + value.width + 1;
@@ -2239,7 +2239,7 @@ pub const SCMViewPane = struct {
                     try template.description.setTextContent(detail.text);
                     var detail_style = scmRowTextStyle(description_col, right - description_col, dim_fg);
                     if (row.strike_through) detail_style.strikethrough = true;
-                    template.description.setStyle(detail_style);
+                    try template.description.setStyle(detail_style);
                 }
             }
         }
@@ -2255,7 +2255,7 @@ pub const SCMViewPane = struct {
             if (len > 0) try template.actions[slot].setTextContent(buffer[0..len]);
             var style_value = scmRowTextStyle(start + css.inline_action_width / 2, 1, palette.icon_foreground);
             if (hovered) style_value.background = palette.toolbar_hover;
-            template.actions[slot].setStyle(style_value);
+            try template.actions[slot].setStyle(style_value);
         }
 
         if (badge_col) |column| {
@@ -2271,7 +2271,7 @@ pub const SCMViewPane = struct {
                 const letter_len = std.unicode.utf8Encode(@intCast(letter[0]), &letter_buf) catch 0;
                 if (letter_len > 0) {
                     try template.badge.setTextContent(letter_buf[0..letter_len]);
-                    template.badge.setStyle(scmRowTextStyle(column, 1, color));
+                    try template.badge.setStyle(scmRowTextStyle(column, 1, color));
                 }
             }
         }

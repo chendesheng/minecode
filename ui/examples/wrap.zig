@@ -164,7 +164,7 @@ test "wrap example keeps both ellipsis markers inside the gallery preview" {
         defer surface.deinit();
         const doc = surface.document();
         const root = try doc.createElement(.div);
-        root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
         doc.setRoot(root);
         const content = try common.addBox(doc, root, .{
             .position = .absolute,

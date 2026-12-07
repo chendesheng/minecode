@@ -9,7 +9,7 @@ test "scroll view clamps, translates and tracks a thumb" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -98,7 +98,7 @@ test "scroll view without overflow has no scrollbar" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -126,7 +126,7 @@ test "scroll view honours wide scrollbars and initial scroll" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -158,7 +158,7 @@ test "scroll view keeps configured bar widths on resize" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -235,7 +235,7 @@ test "scroll view scrolls horizontally with wheel and bar" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -277,7 +277,7 @@ test "scroll view splits wheel axes and honors external callbacks" {
     var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

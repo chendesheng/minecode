@@ -111,7 +111,7 @@ pub const CodeLensWidget = struct {
         defer content.deinit();
         const column = @max(1, try self.editor.model.getLineFirstNonWhitespaceColumn(self.line_number));
         const indent = CursorColumns.visibleColumnFromColumn(content.items, column, self.editor.tabSize());
-        root.setStyle(.{ .padding = .{ .left = @floatFromInt(indent -| info.scroll_left) }, .color = self.colors.foreground });
+        try root.setStyle(.{ .padding = .{ .left = @floatFromInt(indent -| info.scroll_left) }, .color = self.colors.foreground });
         var has_command = false;
         for (self.data, 0..) |item, i| {
             const command = item.symbol.command orelse continue;
@@ -121,7 +121,7 @@ pub const CodeLensWidget = struct {
             has_command = true;
             const display = try codiconLabel(root.document.arena.allocator(), std.mem.trim(u8, command.title, " \t\r\n"));
             const child = try label(root, display);
-            if (separate) child.setStyle(.{ .padding = .{ .left = 1 } });
+            if (separate) try child.setStyle(.{ .padding = .{ .left = 1 } });
             if (command.id.len == 0) continue;
             try child.addClass(css.Class.link);
             try child.setAttribute("role", "button");
@@ -129,7 +129,7 @@ pub const CodeLensWidget = struct {
             if (command.tooltip) |tooltip| try child.setAttribute("title", tooltip);
             var index: [32]u8 = undefined;
             try child.setAttribute("data-codelens", try std.fmt.bufPrint(&index, "{d}", .{i}));
-            child.setHoverStyle(.{ .color = self.colors.hover, .underline = true });
+            try child.setHoverStyle(.{ .color = self.colors.hover, .underline = true });
             try child.addEventListener(.{ .context = self, .mouse_down = onMouse });
         }
         if (!has_command and self.resolved_empty) _ = try label(root, "no commands");

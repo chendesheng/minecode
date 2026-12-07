@@ -146,7 +146,7 @@ pub fn DropOverlay(comptime Pane: type) type {
                 style.border_style = .single;
                 style.border_color = stroke;
             }
-            if (!std.meta.eql(node.style().*, style)) node.setStyle(style);
+            if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
         }
     };
 }
@@ -506,7 +506,7 @@ pub const EditorDropTarget = struct {
         if (width == 0) return error.EmptyDragImage;
         self.destroyDragGhost();
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -533,7 +533,7 @@ pub const EditorDropTarget = struct {
         var style = ghost.style().*;
         style.left = .{ .cells = @floatFromInt(origin.x) };
         style.top = .{ .cells = @floatFromInt(origin.y) };
-        if (!std.meta.eql(style, ghost.style().*)) ghost.setStyle(style);
+        if (!std.meta.eql(style, ghost.style().*)) ghost.setStyle(style) catch {};
     }
 
     fn destroyDragGhost(self: *EditorDropTarget) void {

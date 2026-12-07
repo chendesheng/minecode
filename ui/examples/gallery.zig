@@ -258,7 +258,7 @@ const Gallery = struct {
             else
                 null;
             style.color = if (index == self.selected or index == self.hovered) foreground else dim;
-            node.setStyle(style);
+            node.setStyle(style) catch {};
         }
     }
 
@@ -274,7 +274,7 @@ const Gallery = struct {
         const content_width = cols -| sidebar;
 
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

@@ -138,7 +138,7 @@ pub fn renderDom(
     palette: ?*const ThemeColors,
 ) !void {
     const strip = try doc.createElement(.div);
-    strip.setStyle(.{
+    try strip.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -193,7 +193,7 @@ pub fn appendRow(
     const description_fg = color(palette, "descriptionForeground", .{ 150, 150, 150 });
 
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -250,7 +250,7 @@ test "terminal tabs: rows render as DOM spans with hover, focus and action accen
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

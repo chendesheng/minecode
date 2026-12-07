@@ -63,7 +63,7 @@ const State = struct {
 
         for (0..rows) |r| {
             const row_el = try doc.createElement(.div);
-            row_el.setStyle(.{
+            try row_el.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(r) },
@@ -72,12 +72,12 @@ const State = struct {
                 .background = fixtures.rowBackground(r),
                 .overflow = .hidden,
             });
-            row_el.setHoverStyle(.{ .background = .{ .r = 42, .g = 46, .b = 58 } });
+            try row_el.setHoverStyle(.{ .background = .{ .r = 42, .g = 46, .b = 58 } });
             _ = try root.appendChild(row_el);
 
             for (0..cols_per_row) |c| {
                 const cell_el = try doc.createElement(.div);
-                cell_el.setStyle(.{
+                try cell_el.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = @floatFromInt(c * 20) },
                     .top = .{ .cells = 0 },
@@ -87,7 +87,7 @@ const State = struct {
                     .pointer = if (c % 2 == 0) .pointer else .text,
                 });
                 cell_el.asElement().focusable = (c % 2 == 0);
-                cell_el.setHoverStyle(.{ .color = .{ .r = 255, .g = 220, .b = 140 }, .bold = true });
+                try cell_el.setHoverStyle(.{ .color = .{ .r = 255, .g = 220, .b = 140 }, .bold = true });
                 try cell_el.addEventListener(.{
                     .context = counter,
                     .mouse_move = Counter.onMove,

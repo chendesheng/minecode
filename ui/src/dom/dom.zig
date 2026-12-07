@@ -21,6 +21,7 @@ const css = @import("../style/css.zig");
 const event = @import("event.zig");
 const image_loader = @import("../image/loader.zig");
 const kitty = @import("../terminal/image.zig");
+const pool = @import("pool.zig");
 const style_mod = @import("../style/style.zig");
 const text_width = @import("../text_width.zig");
 
@@ -62,15 +63,27 @@ pub const Image = struct {
     }
 };
 
+pub const TextStorage = enum(u3) {
+    borrowed,
+    inline_buf,
+    pool_64,
+    pool_128,
+    pool_256,
+    pool_512,
+    heap,
+};
+
 pub const Text = struct {
+    rect: Rect = .{},
     data: []const u8,
     /// Paint properties carried by the text run (the CSS-class analogue). The
     /// editor's class cache sets `paint_ref` to share one object across runs.
-    paint: style_mod.PaintStyle = .{},
     paint_ref: ?*const style_mod.PaintStyle = null,
+    paint: style_mod.PaintStyle = .{},
     /// Text-flow overrides extracted from the last `setStyle`.
     flow: style_mod.TextFlow = .{},
-    rect: Rect = .{},
+    storage: TextStorage = .borrowed,
+    inline_buf: [24]u8 = undefined,
 };
 
 pub const CheckboxGlyphs = struct {
@@ -84,57 +97,113 @@ const CheckboxState = struct {
     glyphs: CheckboxGlyphs = .{},
 };
 
+const empty_style = Style{};
+
+const Attribute = struct {
+    name: []u8,
+    value: []u8,
+};
+
+/// Cold, rare per-node state pooled separately from `ElementNode` / `TextNode`.
+pub const NodeRareData = struct {
+    next_free: ?*NodeRareData = null,
+    /// Event listeners in registration order. Removing marks an entry removed
+    /// instead of shifting the list, so an in-progress dispatch stays valid.
+    listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    attributes: std.ArrayListUnmanaged(Attribute) = .empty,
+    extra_classes: std.ArrayListUnmanaged(u16) = .empty,
+    hover_style: ?HoverStyle = null,
+    image: ?Image = null,
+    tag_data: ?Element.TagData = null,
+
+    fn recycle(self: *NodeRareData, doc: *Document) void {
+        const alloc = doc.allocator;
+        for (self.attributes.items) |attr| {
+            alloc.free(attr.name);
+            alloc.free(attr.value);
+        }
+        if (self.tag_data) |data| {
+            if (data == .image_key) alloc.free(data.image_key);
+        }
+        self.hover_style = null;
+        self.image = null;
+        self.tag_data = null;
+
+        const max_retain_cap = 16;
+        if (self.listeners.capacity > max_retain_cap) {
+            self.listeners.deinit(alloc);
+            self.listeners = .empty;
+        } else {
+            self.listeners.clearRetainingCapacity();
+        }
+        if (self.attributes.capacity > max_retain_cap) {
+            self.attributes.deinit(alloc);
+            self.attributes = .empty;
+        } else {
+            self.attributes.clearRetainingCapacity();
+        }
+        if (self.extra_classes.capacity > max_retain_cap) {
+            self.extra_classes.deinit(alloc);
+            self.extra_classes = .empty;
+        } else {
+            self.extra_classes.clearRetainingCapacity();
+        }
+    }
+
+    fn deinit(self: *NodeRareData, allocator: std.mem.Allocator) void {
+        for (self.attributes.items) |attr| {
+            allocator.free(attr.name);
+            allocator.free(attr.value);
+        }
+        if (self.tag_data) |data| {
+            if (data == .image_key) allocator.free(data.image_key);
+        }
+        self.listeners.deinit(allocator);
+        self.attributes.deinit(allocator);
+        self.extra_classes.deinit(allocator);
+        self.* = .{};
+    }
+};
+
 pub const Element = struct {
-    /// Only checkbox inputs and images with a source need this arena-owned data.
+    /// Only checkbox inputs and images with a source need this rare data.
     const TagData = union(enum) {
         checkbox: CheckboxState,
-        image_key: []const u8,
+        image_key: []u8,
     };
 
-    tag_data: ?*TagData = null,
-    tag: Tag,
-    attributes: std.StringHashMapUnmanaged([]const u8) = .empty,
-    /// Class IDs indexing `Document.class_styles`; order is cascade order.
-    classes: std.ArrayListUnmanaged(u16) = .empty,
-    /// Authored inline declaration. Class declarations resolve first, then
-    /// this declaration wins.
-    style: Style = .{},
-    /// Replaced content of an `img` element; null renders the `alt` text.
-    /// Set it with `Node.setImage`.
-    image: ?Image = null,
-    /// Selectedness of an `option` element (the DOM `selected` property). The
-    /// `selected` attribute is the default selectedness and setting it through
-    /// `setAttribute` also sets this field, the way a browser applies the
-    /// selectedness setting algorithm. A single-select `select` keeps at most
-    /// one option selected; the list lives on the options themselves, so the
-    /// select's own `selectedIndex` is derived.
-    selected: bool = false,
-    /// Paint-only overrides applied while this element is in the hover chain
-    /// (the pointer target or one of its ancestors). `null` opts the element
-    /// out of hover. Kept separate from `Style` so layout boxes never copy it
-    /// and hover cannot invalidate layout. Set it with `Node.setHoverStyle`.
-    hover_style: ?HoverStyle = null,
     rect: Rect = .{},
-    /// Participates in keyboard focus. Natively focusable tags are not
-    /// implicit here; the code that builds the node opts in.
-    focusable: bool = false,
+    /// Out-of-line pooled inline style declaration (null when unset/empty).
+    inline_style: ?*Style = null,
+    /// Inline small-vector for up to 4 class IDs (`0xff` spills to `NodeRareData.extra_classes`).
+    inline_classes: [4]u16 = undefined,
     /// Sequential focus order. Positive values are visited first in ascending
     /// order; `0` uses tree order; negative values are focusable but skipped
     /// by Tab, as in HTML.
     tab_index: i32 = 0,
+    class_len: u8 = 0,
+    tag: Tag,
+    inline_display: ?style_mod.Display = null,
+    inline_visibility: ?style_mod.Visibility = null,
+    style_mask: style_mod.StyleMask = .{},
+    /// Selectedness of an `option` element (the DOM `selected` property).
+    selected: bool = false,
+    /// Participates in keyboard focus. Natively focusable tags are not
+    /// implicit here; the code that builds the node opts in.
+    focusable: bool = false,
     /// CSS `pointer-events` analogue: a transparent container that lays out
     /// children but is not itself a hit-test target.
     pointer_events: bool = true,
+};
 
-    fn checkboxState(self: *const Element) ?*CheckboxState {
-        const data = self.tag_data orelse return null;
-        return if (data.* == .checkbox) &data.checkbox else null;
-    }
+pub const ElementNode = struct {
+    node: Node,
+    element: Element,
+};
 
-    pub fn imageKey(self: *const Element) ?[]const u8 {
-        const data = self.tag_data orelse return null;
-        return if (data.* == .image_key) data.image_key else null;
-    }
+pub const TextNode = struct {
+    node: Node,
+    text: Text,
 };
 
 pub const MutationKind = enum { tree, style, text };
@@ -152,10 +221,52 @@ pub const MutationObserver = struct {
     }
 };
 
+const ElementPool = pool.IntrusiveSlabPool(ElementNode, 32, 2048, elementPoolNext, elementPoolSetNext);
+const TextPool = pool.IntrusiveSlabPool(TextNode, 32, 2048, textPoolNext, textPoolSetNext);
+const StylePool = pool.SlabPool(Style, 16, 512);
+const RarePool = pool.IntrusiveSlabPool(NodeRareData, 16, 256, rarePoolNext, rarePoolSetNext);
+
+fn elementPoolNext(item: *ElementNode) ?*ElementNode {
+    const next_node = item.node.next orelse return null;
+    return @fieldParentPtr("node", next_node);
+}
+
+fn elementPoolSetNext(item: *ElementNode, next: ?*ElementNode) void {
+    item.node.next = if (next) |n| &n.node else null;
+}
+
+fn textPoolNext(item: *TextNode) ?*TextNode {
+    const next_node = item.node.next orelse return null;
+    return @fieldParentPtr("node", next_node);
+}
+
+fn textPoolSetNext(item: *TextNode, next: ?*TextNode) void {
+    item.node.next = if (next) |n| &n.node else null;
+}
+
+fn rarePoolNext(item: *NodeRareData) ?*NodeRareData {
+    return item.next_free;
+}
+
+fn rarePoolSetNext(item: *NodeRareData, next: ?*NodeRareData) void {
+    item.next_free = next;
+}
+
+const max_pool_retain_bytes: usize = 4 * 1024 * 1024;
+
 pub const Document = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
-    live_nodes: std.ArrayList(*Node) = .empty,
+    element_pool: ElementPool = .{},
+    text_pool: TextPool = .{},
+    style_pool: StylePool = .{},
+    rare_pool: RarePool = .{},
+    pool_64: pool.SlabPool([64]u8, 16, 512) = .{},
+    pool_128: pool.SlabPool([128]u8, 16, 512) = .{},
+    pool_256: pool.SlabPool([256]u8, 16, 512) = .{},
+    pool_512: pool.SlabPool([512]u8, 16, 512) = .{},
+    live_node_count: usize = 0,
+    heap_text_count: usize = 0,
     root: ?*Node = null,
     /// The element that owns keyboard focus. Read it through `activeElement`,
     /// which falls back to the root like a browser's body.
@@ -249,19 +360,27 @@ pub const Document = struct {
         return css.mergeClasses(&self.class_styles, classes);
     }
 
+    pub fn liveNodeCount(self: *const Document) usize {
+        return self.live_node_count;
+    }
+
     /// The computed style of a node, resolving declarations from the root
     /// down. This walks ancestors and is intended for DOM-side checks and
     /// tests, not for box derivation (which threads the parent computed style).
     pub fn computedStyle(self: *const Document, node: *const Node) style_mod.ComputedStyle {
         const parent_style = if (node.parent) |parent| self.computedStyle(parent) else style_mod.ComputedStyle{};
         return switch (node.kind) {
-            .element => |*element| css.resolveElementStylePtr(
-                &parent_style,
-                &self.class_styles,
-                element.classes.items,
-                &element.style,
-                defaultDisplay(element.tag),
-            ),
+            .element => blk: {
+                const element = node.asElementConst();
+                break :blk css.resolveElementStyleMasked(
+                    &parent_style,
+                    &self.class_styles,
+                    node.classList(),
+                    element.inline_style,
+                    element.style_mask,
+                    defaultDisplay(element.tag),
+                );
+            },
             .text => parent_style,
         };
     }
@@ -286,8 +405,15 @@ pub const Document = struct {
 
     pub fn deinit(self: *Document) void {
         self.generation +%= 1;
-        self.freeNodes();
-        self.live_nodes.deinit(self.allocator);
+        self.freeExternalPayloads();
+        self.element_pool.deinit(self.allocator);
+        self.text_pool.deinit(self.allocator);
+        self.style_pool.deinit(self.allocator);
+        self.rare_pool.deinit(self.allocator);
+        self.pool_64.deinit(self.allocator);
+        self.pool_128.deinit(self.allocator);
+        self.pool_256.deinit(self.allocator);
+        self.pool_512.deinit(self.allocator);
         self.images.deinit();
         self.class_styles.deinit(self.allocator);
         self.arena.deinit();
@@ -312,15 +438,71 @@ pub const Document = struct {
     ///
     /// Nodes detached earlier in this generation are also invalidated.
     pub fn clear(self: *Document) void {
+        self.generation +%= 1;
         if (self.observer) |observer| if (observer.on_reset) |reset| reset(observer.context);
-        self.freeNodes();
+        self.freeExternalPayloads();
+        self.element_pool.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.text_pool.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.style_pool.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.rare_pool.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.pool_64.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.pool_128.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.pool_256.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
+        self.pool_512.resetRetainingCapacity(self.allocator, max_pool_retain_bytes);
         self.paint_styles = .empty;
         _ = self.arena.reset(.retain_capacity);
         self.root = null;
         self.active_element = null;
         self.hover_target = null;
         self.focus_start = null;
-        self.generation +%= 1;
+        self.live_node_count = 0;
+        self.heap_text_count = 0;
+    }
+
+    fn freeExternalPayloads(self: *Document) void {
+        for (self.rare_pool.slabs.items) |slab| {
+            for (slab.items[0..slab.used]) |*rare| {
+                rare.deinit(self.allocator);
+            }
+        }
+        if (self.heap_text_count > 0) {
+            for (self.text_pool.slabs.items) |slab| {
+                for (slab.items[0..slab.used]) |*slot| {
+                    if (slot.node.ownership.in_use and slot.text.storage == .heap) {
+                        self.allocator.free(slot.text.data);
+                        slot.text.storage = .borrowed;
+                    }
+                }
+            }
+        }
+    }
+
+    fn releaseTextStorage(self: *Document, text: *Text) void {
+        switch (text.storage) {
+            .borrowed, .inline_buf => {},
+            .pool_64 => {
+                const ptr: *[64]u8 = @ptrCast(@alignCast(@constCast(text.data.ptr)));
+                self.pool_64.destroy(ptr);
+            },
+            .pool_128 => {
+                const ptr: *[128]u8 = @ptrCast(@alignCast(@constCast(text.data.ptr)));
+                self.pool_128.destroy(ptr);
+            },
+            .pool_256 => {
+                const ptr: *[256]u8 = @ptrCast(@alignCast(@constCast(text.data.ptr)));
+                self.pool_256.destroy(ptr);
+            },
+            .pool_512 => {
+                const ptr: *[512]u8 = @ptrCast(@alignCast(@constCast(text.data.ptr)));
+                self.pool_512.destroy(ptr);
+            },
+            .heap => {
+                self.allocator.free(text.data);
+                self.heap_text_count -= 1;
+            },
+        }
+        text.storage = .borrowed;
+        text.data = "";
     }
 
     /// Clears the hover target when it lies inside `subtree` (inclusive),
@@ -376,40 +558,37 @@ pub const Document = struct {
     }
 
     pub fn createElement(self: *Document, tag: Tag) !*Node {
-        return self.createNode(.{ .element = .{ .tag = tag } });
-    }
-
-    fn createNode(self: *Document, kind: Node.Kind) !*Node {
-        const node = try self.allocator.create(Node);
-        errdefer self.allocator.destroy(node);
-        node.* = .{
-            .kind = kind,
-            .document = self,
-            .storage = std.heap.ArenaAllocator.init(self.allocator),
-            .live_index = self.live_nodes.items.len,
+        const wrapper = try self.element_pool.create(self.allocator);
+        wrapper.* = .{
+            .node = .{
+                .document = self,
+                .kind = .element,
+            },
+            .element = .{ .tag = tag },
         };
-        try self.live_nodes.append(self.allocator, node);
-        return node;
-    }
-
-    fn freeNodes(self: *Document) void {
-        for (self.live_nodes.items) |node| {
-            node.storage.deinit();
-            self.allocator.destroy(node);
-        }
-        self.live_nodes.clearRetainingCapacity();
+        self.live_node_count += 1;
+        return &wrapper.node;
     }
 
     pub fn createText(self: *Document, data: []const u8) !*Node {
         const node = try self.createTextBorrowed("");
         errdefer node.remove();
-        node.kind.text.data = try node.storage.allocator().dupe(u8, data);
+        try node.setTextOwned(data);
         return node;
     }
 
     /// The caller keeps the bytes valid until the text is replaced or released.
     pub fn createTextBorrowed(self: *Document, data: []const u8) !*Node {
-        return self.createNode(.{ .text = .{ .data = data } });
+        const wrapper = try self.text_pool.create(self.allocator);
+        wrapper.* = .{
+            .node = .{
+                .document = self,
+                .kind = .text,
+            },
+            .text = .{ .data = data },
+        };
+        self.live_node_count += 1;
+        return &wrapper.node;
     }
 
     pub fn setRoot(self: *Document, root: *Node) void {
@@ -531,17 +710,7 @@ pub const Document = struct {
 };
 
 pub const Node = struct {
-    pub const Kind = union(enum) {
-        element: Element,
-        text: Text,
-    };
-
-    kind: Kind,
-    storage: std.heap.ArenaAllocator,
-    live_index: usize,
-    // A successful first insertion adopts the construction reference.
-    // Explicit retains survive insertion and removal.
-    ownership: packed struct(u32) { refs: u31 = 0, awaiting_insertion: bool = true } = .{},
+    pub const Kind = enum(u1) { element, text };
 
     parent: ?*Node = null,
     // The first child's `prev` points at the last child.
@@ -549,13 +718,19 @@ pub const Node = struct {
     next: ?*Node = null,
     prev: ?*Node = null,
     document: *Document,
-    /// Event listeners in registration order. Removing marks an entry removed
-    /// instead of shifting the list, so an in-progress dispatch stays valid.
-    /// The backing list shares the lifetime of the node.
-    listeners: std.ArrayList(event.ListenerEntry) = .empty,
+    rare: ?*NodeRareData = null,
+    // A successful first insertion adopts the construction reference.
+    // Explicit retains survive insertion and removal.
+    ownership: packed struct(u32) {
+        refs: u30 = 0,
+        awaiting_insertion: bool = true,
+        in_use: bool = true,
+    } = .{},
+    kind: Kind,
+
     /// An independent strong reference, valid until the document resets.
     pub fn retain(self: *Node) *Node {
-        self.ownership.refs = std.math.add(u31, self.ownership.refs, 1) catch @panic("DOM node reference count overflow");
+        self.ownership.refs = std.math.add(u30, self.ownership.refs, 1) catch @panic("DOM node reference count overflow");
         return self;
     }
 
@@ -563,35 +738,99 @@ pub const Node = struct {
     pub fn release(self: *Node) void {
         std.debug.assert(self.ownership.refs != 0);
         self.ownership.refs -= 1;
-        self.collectIfUnowned();
+        if (self.ownership.refs == 0 and self.parent == null and !self.ownership.awaiting_insertion) {
+            self.collectCold();
+        }
     }
 
     fn collectIfUnowned(self: *Node) void {
-        const doc = self.document;
-        if (self.parent != null or self.ownership.awaiting_insertion or self.ownership.refs != 0 or doc.root == self) return;
-        var child = self.first_child;
-        while (child) |node| {
-            child = node.next;
-            node.parent = null;
-            node.prev = null;
-            node.next = null;
-            node.collectIfUnowned();
+        if (self.parent == null and !self.ownership.awaiting_insertion and self.ownership.refs == 0) {
+            self.collectCold();
         }
-        if (doc.hover_target == self) doc.hover_target = null;
-        if (doc.focus_start == self) doc.focus_start = null;
-        if (doc.active_element == self) doc.active_element = null;
-        const i = self.live_index;
-        _ = doc.live_nodes.swapRemove(i);
-        if (i < doc.live_nodes.items.len) doc.live_nodes.items[i].live_index = i;
-        self.storage.deinit();
-        doc.allocator.destroy(self);
+    }
+
+    noinline fn collectCold(self: *Node) void {
+        @branchHint(.cold);
+        const doc = self.document;
+        if (doc.root == self) return;
+
+        // Iterative collection using `next` as an intrusive stack to avoid
+        // recursion overhead and stack overflow on deep subtrees.
+        var stack: ?*Node = self;
+        self.next = null;
+        while (stack) |current| {
+            stack = current.next;
+            current.next = null;
+
+            var child = current.first_child;
+            current.first_child = null;
+            while (child) |c| {
+                const next_sibling = c.next;
+                c.parent = null;
+                c.prev = null;
+                c.next = null;
+                if (c.ownership.refs == 0 and !c.ownership.awaiting_insertion and doc.root != c) {
+                    c.next = stack;
+                    stack = c;
+                }
+                child = next_sibling;
+            }
+
+            if (doc.hover_target == current) doc.hover_target = null;
+            if (doc.focus_start == current) doc.focus_start = null;
+            if (doc.active_element == current) doc.active_element = null;
+            current.destroyToPool(doc);
+        }
+    }
+
+    fn destroyToPool(self: *Node, doc: *Document) void {
+        if (self.rare) |rare| {
+            rare.recycle(doc);
+            doc.rare_pool.destroy(rare);
+            self.rare = null;
+        }
+        self.ownership.in_use = false;
+        doc.live_node_count -= 1;
+        switch (self.kind) {
+            .element => {
+                const wrapper: *ElementNode = @fieldParentPtr("node", self);
+                if (wrapper.element.inline_style) |s| {
+                    doc.style_pool.destroy(s);
+                    wrapper.element.inline_style = null;
+                }
+                doc.element_pool.destroy(wrapper);
+            },
+            .text => {
+                const wrapper: *TextNode = @fieldParentPtr("node", self);
+                doc.releaseTextStorage(&wrapper.text);
+                doc.text_pool.destroy(wrapper);
+            },
+        }
+    }
+
+    fn ensureRare(self: *Node) !*NodeRareData {
+        if (self.rare) |rare| return rare;
+        const rare = try self.document.rare_pool.createInit(self.document.allocator, .{});
+        self.rare = rare;
+        return rare;
+    }
+
+    pub fn hasListeners(self: *const Node) bool {
+        const rare = self.rare orelse return false;
+        return rare.listeners.items.len > 0;
+    }
+
+    pub fn listenerItems(self: *const Node) []const event.ListenerEntry {
+        const rare = self.rare orelse return &.{};
+        return rare.listeners.items;
     }
 
     /// Registers a listener. Adding is O(1) amortized; dispatch walks the list
     /// in registration order.
     pub fn addEventListener(self: *Node, listener: Listener) !void {
-        try self.listeners.append(
-            self.storage.allocator(),
+        const rare = try self.ensureRare();
+        try rare.listeners.append(
+            self.document.allocator,
             .{ .listener = listener },
         );
     }
@@ -600,7 +839,8 @@ pub const Node = struct {
     /// found. The entry stays in the list as a tombstone so a dispatch that is
     /// already walking it remains safe and does not invoke it.
     pub fn removeEventListener(self: *Node, listener: Listener) bool {
-        for (self.listeners.items) |*entry| {
+        const rare = self.rare orelse return false;
+        for (rare.listeners.items) |*entry| {
             if (entry.removed) continue;
             if (entry.listener.eql(listener)) {
                 entry.removed = true;
@@ -626,24 +866,36 @@ pub const Node = struct {
     }
 
     pub fn isElement(self: *const Node) bool {
-        return switch (self.kind) {
-            .element => true,
-            .text => false,
-        };
+        return self.kind == .element;
     }
 
     pub fn asElement(self: *Node) *Element {
-        return switch (self.kind) {
-            .element => |*element| element,
-            .text => unreachable,
-        };
+        std.debug.assert(self.kind == .element);
+        const wrapper: *ElementNode = @fieldParentPtr("node", self);
+        return &wrapper.element;
+    }
+
+    pub fn asElementConst(self: *const Node) *const Element {
+        std.debug.assert(self.kind == .element);
+        const wrapper: *const ElementNode = @fieldParentPtr("node", self);
+        return &wrapper.element;
     }
 
     pub fn asText(self: *Node) *Text {
-        return switch (self.kind) {
-            .text => |*text| text,
-            .element => unreachable,
-        };
+        std.debug.assert(self.kind == .text);
+        const wrapper: *TextNode = @fieldParentPtr("node", self);
+        return &wrapper.text;
+    }
+
+    pub fn asTextConst(self: *const Node) *const Text {
+        std.debug.assert(self.kind == .text);
+        const wrapper: *const TextNode = @fieldParentPtr("node", self);
+        return &wrapper.text;
+    }
+
+    pub fn hoverStyle(self: *const Node) ?HoverStyle {
+        const rare = self.rare orelse return null;
+        return rare.hover_style;
     }
 
     /// Sets the paint-only style applied while this element is hovered, or
@@ -651,11 +903,13 @@ pub const Node = struct {
     /// retargets their cells to the parent element). Hover is applied by the
     /// painter from the live DOM, so this needs no mutation notification and
     /// never invalidates layout.
-    pub fn setHoverStyle(self: *Node, value: ?HoverStyle) void {
-        switch (self.kind) {
-            .element => |*element| element.hover_style = value,
-            .text => {},
+    pub fn setHoverStyle(self: *Node, value: ?HoverStyle) !void {
+        if (self.kind != .element) return;
+        if (value == null) {
+            if (self.rare) |rare| rare.hover_style = null;
+            return;
         }
+        (try self.ensureRare()).hover_style = value;
     }
 
     /// Whether this node is in the current hover chain: the pointer target
@@ -681,12 +935,15 @@ pub const Node = struct {
     /// `display: none` is checked by walking the chain.
     pub fn declaredDisplay(self: *const Node) style_mod.Display {
         return switch (self.kind) {
-            .element => |*element| css.resolveDisplay(
-                &self.document.class_styles,
-                element.classes.items,
-                &element.style,
-                defaultDisplay(element.tag),
-            ),
+            .element => blk: {
+                const element = self.asElementConst();
+                break :blk css.resolveDisplayFrom(
+                    &self.document.class_styles,
+                    self.classList(),
+                    element.inline_display,
+                    defaultDisplay(element.tag),
+                );
+            },
             .text => .inline_,
         };
     }
@@ -696,11 +953,12 @@ pub const Node = struct {
         var current: ?*const Node = self;
         while (current) |node| : (current = node.parent) {
             switch (node.kind) {
-                .element => |*element| {
-                    if (css.resolveOwnVisibility(
+                .element => {
+                    const element = node.asElementConst();
+                    if (css.resolveOwnVisibilityFrom(
                         &self.document.class_styles,
-                        element.classes.items,
-                        &element.style,
+                        node.classList(),
+                        element.inline_visibility,
                     )) |visibility| return visibility;
                 },
                 .text => {},
@@ -709,19 +967,102 @@ pub const Node = struct {
         return .visible;
     }
 
+    fn setTextOwned(self: *Node, data: []const u8) !void {
+        const text = self.asText();
+        const doc = self.document;
+        if (data.len == 0) {
+            doc.releaseTextStorage(text);
+            return;
+        }
+        if (data.len <= text.inline_buf.len) {
+            var tmp: [24]u8 = undefined;
+            @memcpy(tmp[0..data.len], data);
+            doc.releaseTextStorage(text);
+            @memcpy(text.inline_buf[0..data.len], tmp[0..data.len]);
+            text.data = text.inline_buf[0..data.len];
+            text.storage = .inline_buf;
+            return;
+        }
+        if (data.len <= 64) {
+            const slot = try doc.pool_64.create(doc.allocator);
+            @memcpy(slot[0..data.len], data);
+            doc.releaseTextStorage(text);
+            text.data = slot[0..data.len];
+            text.storage = .pool_64;
+            return;
+        }
+        if (data.len <= 128) {
+            const slot = try doc.pool_128.create(doc.allocator);
+            @memcpy(slot[0..data.len], data);
+            doc.releaseTextStorage(text);
+            text.data = slot[0..data.len];
+            text.storage = .pool_128;
+            return;
+        }
+        if (data.len <= 256) {
+            const slot = try doc.pool_256.create(doc.allocator);
+            @memcpy(slot[0..data.len], data);
+            doc.releaseTextStorage(text);
+            text.data = slot[0..data.len];
+            text.storage = .pool_256;
+            return;
+        }
+        if (data.len <= 512) {
+            const slot = try doc.pool_512.create(doc.allocator);
+            @memcpy(slot[0..data.len], data);
+            doc.releaseTextStorage(text);
+            text.data = slot[0..data.len];
+            text.storage = .pool_512;
+            return;
+        }
+        const copy = try doc.allocator.dupe(u8, data);
+        doc.releaseTextStorage(text);
+        doc.heap_text_count += 1;
+        text.data = copy;
+        text.storage = .heap;
+    }
+
     /// Borrows bytes until the text is replaced or the document resets.
     pub fn setTextBorrowed(self: *Node, data: []const u8) void {
         switch (self.kind) {
-            .text => |*text| text.data = data,
+            .text => {
+                const text = self.asText();
+                self.document.releaseTextStorage(text);
+                text.data = data;
+            },
             .element => {},
         }
         self.document.notifyMutation(self, .text);
     }
 
-    pub fn setStyle(self: *Node, value: Style) void {
+    pub fn setStyle(self: *Node, value: Style) !void {
         switch (self.kind) {
-            .element => |*element| element.style = value,
-            .text => |*text| {
+            .element => {
+                const element = self.asElement();
+                const doc = self.document;
+                const mask = value.computeMask();
+                if (mask.isEmpty()) {
+                    if (element.inline_style) |s| {
+                        doc.style_pool.destroy(s);
+                        element.inline_style = null;
+                    }
+                    element.style_mask = .{};
+                    element.inline_display = null;
+                    element.inline_visibility = null;
+                } else {
+                    const ptr = element.inline_style orelse blk: {
+                        const s = try doc.style_pool.create(doc.allocator);
+                        element.inline_style = s;
+                        break :blk s;
+                    };
+                    ptr.* = value;
+                    element.style_mask = mask;
+                    element.inline_display = value.display;
+                    element.inline_visibility = value.visibility;
+                }
+            },
+            .text => {
+                const text = self.asText();
                 // Text nodes only paint; layout/text-flow properties are
                 // extracted into the small text payload. The browser analogue
                 // is a style object resolved to CSS class properties.
@@ -733,14 +1074,46 @@ pub const Node = struct {
         self.document.notifyMutation(self, .style);
     }
 
+    /// Updates one inline style field on an element without notifying mutation observers.
+    pub fn setStyleField(
+        self: *Node,
+        comptime field: std.meta.FieldEnum(Style),
+        value: @FieldType(Style, @tagName(field)),
+    ) !void {
+        if (self.kind != .element) return;
+        const element = self.asElement();
+        const doc = self.document;
+        if (element.inline_style == null) {
+            if (value == null) return;
+            const s = try doc.style_pool.create(doc.allocator);
+            s.* = .{};
+            element.inline_style = s;
+        }
+        const ptr = element.inline_style.?;
+        @field(ptr, @tagName(field)) = value;
+        if (field == .display) element.inline_display = value;
+        if (field == .visibility) element.inline_visibility = value;
+        element.style_mask = ptr.computeMask();
+        if (element.style_mask.isEmpty()) {
+            doc.style_pool.destroy(ptr);
+            element.inline_style = null;
+        }
+    }
+
     /// Shares a paint style object with a text node (the editor's class-cache
     /// fast path). No allocation: the cache owns the style.
     pub fn setPaintRef(self: *Node, value: *const style_mod.PaintStyle) void {
         switch (self.kind) {
-            .text => |*text| text.paint_ref = value,
+            .text => self.asText().paint_ref = value,
             .element => {},
         }
         self.document.notifyMutation(self, .style);
+    }
+
+    pub fn imageKey(self: *const Node) ?[]const u8 {
+        const rare = self.rare orelse return null;
+        const data = rare.tag_data orelse return null;
+        return if (data == .image_key) data.image_key else null;
     }
 
     /// Loads an `img` element's source the way a browser does: the document's
@@ -750,21 +1123,23 @@ pub const Node = struct {
     /// performs the load inline. Unsupported or failed sources keep the `alt`
     /// text.
     pub fn setSrc(self: *Node, src: []const u8, io: std.Io) !void {
-        const element = switch (self.kind) {
-            .element => |*value| value,
-            .text => return error.NotElement,
-        };
-        if (element.tag != .img) return error.NotImage;
+        if (self.kind != .element) return error.NotElement;
+        if (self.asElement().tag != .img) return error.NotImage;
         const document = self.document;
         const key = document.images.keyFor(src) catch null;
         if (key) |resolved| {
-            const arena = self.storage.allocator();
-            const data = element.tag_data orelse try arena.create(Element.TagData);
-            data.* = .{ .image_key = try arena.dupe(u8, resolved) };
-            element.tag_data = data;
+            const rare = try self.ensureRare();
+            const copy = try document.allocator.dupe(u8, resolved);
+            if (rare.tag_data) |existing| {
+                if (existing == .image_key) document.allocator.free(existing.image_key);
+            }
+            rare.tag_data = .{ .image_key = copy };
             _ = document.images.request(src, io);
-        } else {
-            element.tag_data = null;
+        } else if (self.rare) |rare| {
+            if (rare.tag_data) |existing| {
+                if (existing == .image_key) document.allocator.free(existing.image_key);
+            }
+            rare.tag_data = null;
         }
         try self.setAttribute("src", src);
         document.notifyMutation(self, .style);
@@ -774,10 +1149,13 @@ pub const Node = struct {
     /// invalid image fall back to the `alt` text. Other tags keep the payload
     /// but never render it. The mutation rebuilds the derived boxes, because
     /// replaced content changes the element's intrinsic size.
-    pub fn setImage(self: *Node, image: ?Image) void {
-        switch (self.kind) {
-            .element => |*element| element.image = image,
-            .text => {},
+    pub fn setImage(self: *Node, image: ?Image) !void {
+        if (self.kind == .element) {
+            if (image == null) {
+                if (self.rare) |rare| rare.image = null;
+            } else {
+                (try self.ensureRare()).image = image;
+            }
         }
         self.document.notifyMutation(self, .style);
     }
@@ -785,11 +1163,9 @@ pub const Node = struct {
     /// The element's usable replaced image, or null for a text node, for an
     /// `img` without a payload, and for a payload that cannot be painted.
     pub fn imageContent(self: *const Node) ?Image {
-        const element = switch (self.kind) {
-            .element => |*value| value,
-            .text => return null,
-        };
-        const image = element.image orelse return null;
+        if (self.kind != .element) return null;
+        const rare = self.rare orelse return null;
+        const image = rare.image orelse return null;
         if (!image.valid()) return null;
         return image;
     }
@@ -799,26 +1175,34 @@ pub const Node = struct {
         return self.getAttribute("alt") orelse "";
     }
 
+    fn checkboxState(self: *const Node) ?*CheckboxState {
+        const rare = self.rare orelse return null;
+        if (rare.tag_data) |*data| {
+            return if (data.* == .checkbox) &data.checkbox else null;
+        }
+        return null;
+    }
+
     pub fn isCheckbox(self: *const Node) bool {
-        return self.isElement() and self.kind.element.checkboxState() != null;
+        return self.isElement() and self.checkboxState() != null;
     }
 
     pub fn isChecked(self: *const Node) bool {
         if (!self.isElement()) return false;
-        const checkbox = self.kind.element.checkboxState() orelse return false;
+        const checkbox = self.checkboxState() orelse return false;
         return checkbox.checked orelse (self.getAttribute("checked") != null);
     }
 
     /// A property write updates the artwork without sending input or change.
     pub fn setChecked(self: *Node, checked: bool) void {
-        self.asElement().checkboxState().?.checked = checked;
+        self.checkboxState().?.checked = checked;
         self.updateCheckboxGlyph();
     }
 
     pub fn setCheckboxGlyphs(self: *Node, glyphs: CheckboxGlyphs) !void {
         // A retained text child can outlive the control that supplied its glyphs.
         const arena = self.document.arena.allocator();
-        self.asElement().checkboxState().?.glyphs = .{
+        self.checkboxState().?.glyphs = .{
             .checked = try arena.dupe(u8, glyphs.checked),
             .unchecked = try arena.dupe(u8, glyphs.unchecked),
         };
@@ -826,34 +1210,29 @@ pub const Node = struct {
     }
 
     fn updateCheckboxGlyph(self: *Node) void {
-        const checkbox = self.asElement().checkboxState() orelse return;
-        const text = self.first_child orelse return;
-        if (text.kind != .text) return;
-        text.asText().data = if (self.isChecked()) checkbox.glyphs.checked else checkbox.glyphs.unchecked;
-        self.document.notifyMutation(text, .text);
+        const checkbox = self.checkboxState() orelse return;
+        const text_node = self.first_child orelse return;
+        if (text_node.kind != .text) return;
+        const text = text_node.asText();
+        self.document.releaseTextStorage(text);
+        text.data = if (self.isChecked()) checkbox.glyphs.checked else checkbox.glyphs.unchecked;
+        self.document.notifyMutation(text_node, .text);
     }
 
     fn clearCheckbox(self: *Node) void {
-        const element = self.asElement();
-        if (element.checkboxState() != null) {
+        if (self.checkboxState() != null) {
             self.clearChildren();
-            element.tag_data = null;
-            element.focusable = false;
+            if (self.rare) |rare| rare.tag_data = null;
+            self.asElement().focusable = false;
         }
     }
 
     pub fn isSelect(self: *const Node) bool {
-        return switch (self.kind) {
-            .element => |element| element.tag == .select,
-            .text => false,
-        };
+        return self.kind == .element and self.asElementConst().tag == .select;
     }
 
     pub fn isOption(self: *const Node) bool {
-        return switch (self.kind) {
-            .element => |element| element.tag == .option,
-            .text => false,
-        };
+        return self.kind == .element and self.asElementConst().tag == .option;
     }
 
     /// The select's option elements in tree order. The HTML options collection
@@ -984,7 +1363,7 @@ pub const Node = struct {
         var child = self.first_child;
         while (child) |node| : (child = node.next) {
             switch (node.kind) {
-                .text => |text| return text.data,
+                .text => return node.asTextConst().data,
                 .element => {},
             }
         }
@@ -1006,10 +1385,9 @@ pub const Node = struct {
     }
 
     pub fn isOptionSelected(self: *const Node) bool {
-        return switch (self.kind) {
-            .element => |element| element.tag == .option and element.selected,
-            .text => false,
-        };
+        if (self.kind != .element) return false;
+        const element = self.asElementConst();
+        return element.tag == .option and element.selected;
     }
 
     /// Sets the option's selectedness. Selecting an option in a single-select
@@ -1082,10 +1460,13 @@ pub const Node = struct {
     }
 
     /// The paint style that applies to this text node. Elements return null;
-    /// their paint flow is merged from `element.style` by the painter.
+    /// their paint flow is merged from the element's style by the painter.
     pub fn paintStyle(self: *const Node) ?*const style_mod.PaintStyle {
         return switch (self.kind) {
-            .text => |*text| text.paint_ref orelse &text.paint,
+            .text => blk: {
+                const text = self.asTextConst();
+                break :blk text.paint_ref orelse &text.paint;
+            },
             .element => null,
         };
     }
@@ -1093,17 +1474,14 @@ pub const Node = struct {
     /// The flow overrides carried by a text node.
     pub fn textFlow(self: *const Node) style_mod.TextFlow {
         return switch (self.kind) {
-            .text => |text| text.flow,
+            .text => self.asTextConst().flow,
             .element => .{},
         };
     }
 
     /// Element style. Text nodes carry paint/flow only; use `paintStyle`.
     pub fn style(self: *const Node) *const Style {
-        return switch (self.kind) {
-            .element => |*element| &element.style,
-            .text => unreachable,
-        };
+        return self.asElementConst().inline_style orelse &empty_style;
     }
 
     pub fn firstChild(self: *const Node) ?*Node {
@@ -1268,16 +1646,15 @@ pub const Node = struct {
 
     pub fn setTextContent(self: *Node, data: []const u8) !void {
         switch (self.kind) {
-            .text => |*text| {
-                const allocator = self.storage.allocator();
-                text.data = try allocator.dupe(u8, data);
+            .text => {
+                try self.setTextOwned(data);
                 self.document.notifyMutation(self, .text);
             },
             .element => {
                 // The input slice can belong to one of the children being replaced.
                 const replacement = if (data.len != 0) try self.document.createText(data) else null;
                 errdefer if (replacement) |node| node.remove();
-                while (self.first_child) |child| child.remove();
+                self.clearChildren();
                 if (replacement) |node| _ = try self.appendChild(node);
                 self.document.notifyMutation(self, .tree);
             },
@@ -1293,7 +1670,7 @@ pub const Node = struct {
 
     fn appendTextContent(node: *Node, allocator: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
         switch (node.kind) {
-            .text => |text| try out.appendSlice(allocator, text.data),
+            .text => try out.appendSlice(allocator, node.asTextConst().data),
             .element => {
                 var child = node.first_child;
                 while (child) |current| : (child = current.next) {
@@ -1304,19 +1681,33 @@ pub const Node = struct {
     }
 
     pub fn setAttribute(self: *Node, name: []const u8, value: []const u8) !void {
-        const allocator = self.storage.allocator();
+        if (self.kind != .element) return;
         const element = self.asElement();
-        const key = try allocator.dupe(u8, name);
-        const val = try allocator.dupe(u8, value);
-        try element.attributes.put(allocator, key, val);
+        const doc = self.document;
+        const rare = try self.ensureRare();
+        var updated = false;
+        for (rare.attributes.items) |*attr| {
+            if (std.mem.eql(u8, attr.name, name)) {
+                const val = try doc.allocator.dupe(u8, value);
+                doc.allocator.free(attr.value);
+                attr.value = val;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            try rare.attributes.ensureUnusedCapacity(doc.allocator, 1);
+            const key = try doc.allocator.dupe(u8, name);
+            errdefer doc.allocator.free(key);
+            const val = try doc.allocator.dupe(u8, value);
+            rare.attributes.appendAssumeCapacity(.{ .name = key, .value = val });
+        }
         if (element.tag == .input) {
             if (std.mem.eql(u8, name, "type")) {
                 if (std.ascii.eqlIgnoreCase(value, "checkbox")) {
-                    if (element.checkboxState() == null) {
-                        const data = try allocator.create(Element.TagData);
-                        data.* = .{ .checkbox = .{} };
+                    if (self.checkboxState() == null) {
                         try self.setTextContent("☐");
-                        element.tag_data = data;
+                        rare.tag_data = .{ .checkbox = .{} };
                         element.focusable = true;
                         self.updateCheckboxGlyph();
                     }
@@ -1328,20 +1719,31 @@ pub const Node = struct {
         if (element.tag == .option and std.mem.eql(u8, name, "selected")) {
             _ = self.applyOptionSelected(true);
         }
-        self.document.notifyMutation(self, .style);
+        doc.notifyMutation(self, .style);
     }
 
     pub fn getAttribute(self: *const Node, name: []const u8) ?[]const u8 {
-        return switch (self.kind) {
-            .element => |element| element.attributes.get(name),
-            .text => null,
-        };
+        if (self.kind != .element) return null;
+        const rare = self.rare orelse return null;
+        for (rare.attributes.items) |attr| {
+            if (std.mem.eql(u8, attr.name, name)) return attr.value;
+        }
+        return null;
     }
 
     pub fn removeAttribute(self: *Node, name: []const u8) void {
-        switch (self.kind) {
-            .element => |*element| _ = element.attributes.remove(name),
-            .text => {},
+        if (self.kind == .element) {
+            if (self.rare) |rare| {
+                const alloc = self.document.allocator;
+                for (rare.attributes.items, 0..) |attr, i| {
+                    if (std.mem.eql(u8, attr.name, name)) {
+                        alloc.free(attr.name);
+                        alloc.free(attr.value);
+                        _ = rare.attributes.swapRemove(i);
+                        break;
+                    }
+                }
+            }
         }
         if (self.isCheckbox()) {
             if (std.mem.eql(u8, name, "type")) self.clearCheckbox() else if (std.mem.eql(u8, name, "checked")) self.updateCheckboxGlyph();
@@ -1354,58 +1756,81 @@ pub const Node = struct {
         self.asElement().pointer_events = enabled;
     }
 
+    pub fn classList(self: *const Node) []const u16 {
+        return switch (self.kind) {
+            .element => blk: {
+                const element = self.asElementConst();
+                if (element.class_len == 0xff) {
+                    break :blk self.rare.?.extra_classes.items;
+                }
+                break :blk element.inline_classes[0..element.class_len];
+            },
+            .text => &.{},
+        };
+    }
+
     /// Replaces the element's class list. Class names are enum values (or
     /// plain integers) indexing the document's stylesheet.
     pub fn setClasses(self: *Node, classes: anytype) !void {
-        switch (self.kind) {
-            .element => |*element| {
-                const allocator = self.storage.allocator();
-                element.classes.clearRetainingCapacity();
-                if (comptime isTuplePointer(@TypeOf(classes))) {
-                    inline for (classes.*) |class| try appendClassId(element, allocator, class);
-                } else {
-                    for (classes) |class| try appendClassId(element, allocator, class);
-                }
-            },
-            .text => return,
+        if (self.kind != .element) return;
+        const element = self.asElement();
+        if (element.class_len == 0xff) {
+            self.rare.?.extra_classes.clearRetainingCapacity();
+        }
+        element.class_len = 0;
+        if (comptime isTuplePointer(@TypeOf(classes))) {
+            inline for (classes.*) |class| try self.appendClassId(class);
+        } else {
+            for (classes) |class| try self.appendClassId(class);
         }
         self.document.notifyMutation(self, .style);
     }
 
     pub fn addClass(self: *Node, class: anytype) !void {
+        if (self.kind != .element) return;
         const id = css.classId(class);
-        switch (self.kind) {
-            .element => |*element| {
-                if (hasClassId(element, id)) return;
-                try element.classes.append(self.storage.allocator(), id);
-            },
-            .text => return,
-        }
+        if (hasClassId(self.classList(), id)) return;
+        try self.appendClassId(id);
         self.document.notifyMutation(self, .style);
     }
 
     pub fn hasClass(self: *const Node, class: anytype) bool {
-        const id = css.classId(class);
-        return switch (self.kind) {
-            .element => |element| hasClassId(&element, id),
-            .text => false,
-        };
+        if (self.kind != .element) return false;
+        return hasClassId(self.classList(), css.classId(class));
     }
 
     pub fn removeClass(self: *Node, class: anytype) void {
+        if (self.kind != .element) return;
         const id = css.classId(class);
-        switch (self.kind) {
-            .element => |*element| {
-                var i: usize = 0;
-                while (i < element.classes.items.len) {
-                    if (element.classes.items[i] == id) {
-                        _ = element.classes.orderedRemove(i);
-                    } else {
-                        i += 1;
+        const element = self.asElement();
+        if (element.class_len != 0xff) {
+            var i: usize = 0;
+            while (i < element.class_len) {
+                if (element.inline_classes[i] == id) {
+                    var j = i;
+                    while (j + 1 < element.class_len) : (j += 1) {
+                        element.inline_classes[j] = element.inline_classes[j + 1];
                     }
+                    element.class_len -= 1;
+                } else {
+                    i += 1;
                 }
-            },
-            .text => return,
+            }
+        } else {
+            const extra = &self.rare.?.extra_classes;
+            var i: usize = 0;
+            while (i < extra.items.len) {
+                if (extra.items[i] == id) {
+                    _ = extra.orderedRemove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            if (extra.items.len <= element.inline_classes.len) {
+                @memcpy(element.inline_classes[0..extra.items.len], extra.items);
+                element.class_len = @intCast(extra.items.len);
+                extra.clearRetainingCapacity();
+            }
         }
         self.document.notifyMutation(self, .style);
     }
@@ -1418,13 +1843,27 @@ pub const Node = struct {
             try self.addClass(id);
         }
     }
-};
 
-fn appendClassId(element: *Element, allocator: std.mem.Allocator, class: anytype) !void {
-    const id = css.classId(class);
-    if (hasClassId(element, id)) return;
-    try element.classes.append(allocator, id);
-}
+    fn appendClassId(self: *Node, class: anytype) !void {
+        const id = css.classId(class);
+        if (hasClassId(self.classList(), id)) return;
+        const element = self.asElement();
+        if (element.class_len < element.inline_classes.len) {
+            element.inline_classes[element.class_len] = id;
+            element.class_len += 1;
+            return;
+        }
+        if (element.class_len != 0xff) {
+            const rare = try self.ensureRare();
+            try rare.extra_classes.ensureTotalCapacity(self.document.allocator, element.inline_classes.len + 1);
+            rare.extra_classes.appendSliceAssumeCapacity(element.inline_classes[0..element.class_len]);
+            rare.extra_classes.appendAssumeCapacity(id);
+            element.class_len = 0xff;
+            return;
+        }
+        try self.rare.?.extra_classes.append(self.document.allocator, id);
+    }
+};
 
 fn isTuplePointer(comptime T: type) bool {
     switch (@typeInfo(T)) {
@@ -1439,8 +1878,8 @@ fn isTuplePointer(comptime T: type) bool {
     }
 }
 
-fn hasClassId(element: *const Element, id: u16) bool {
-    for (element.classes.items) |item| {
+fn hasClassId(items: []const u16, id: u16) bool {
+    for (items) |item| {
         if (item == id) return true;
     }
     return false;

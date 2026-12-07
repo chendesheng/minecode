@@ -11,7 +11,7 @@ const ui = @import("ui");
 
 fn fullRoot(doc: *ui.Document) !*ui.Node {
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -31,7 +31,7 @@ fn row(
     background: ?ui.Color,
 ) !*ui.Node {
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = @floatFromInt(top) },
@@ -139,7 +139,7 @@ test "stress: 64-level nested boxes solve, hit test and resize" {
     var depth: usize = 0;
     while (depth < 64) : (depth += 1) {
         const child = try doc.createElement(.div);
-        child.setStyle(.{
+        try child.setStyle(.{
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .overflow = .hidden,
@@ -166,7 +166,7 @@ test "stress: 120-line wrapped paragraph produces linear fragments" {
     const root = try fullRoot(doc);
 
     const paragraph = try doc.createElement(.div);
-    paragraph.setStyle(.{
+    try paragraph.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

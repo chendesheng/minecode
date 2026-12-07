@@ -187,9 +187,9 @@ pub const SuggestWidget = struct {
             while (lines.next()) |line| {
                 if (count >= max_rows) break;
                 const row = try doc.createElement(.div);
-                row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+                try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
                 const text = try doc.createText(line);
-                text.setStyle(.{ .color = self.theme.dim_foreground });
+                try text.setStyle(.{ .color = self.theme.dim_foreground });
                 _ = try row.appendChild(text);
                 _ = try panel.appendChild(row);
                 count += 1;
@@ -199,10 +199,10 @@ pub const SuggestWidget = struct {
         defer parsed.deinit();
         for (parsed.lines[0..@min(parsed.lines.len, max_rows)]) |line| {
             const row = try doc.createElement(.div);
-            row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+            try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
             for (line.spans) |span| {
                 const text = try doc.createText(span.text);
-                text.setStyle(span.style);
+                try text.setStyle(span.style);
                 _ = try row.appendChild(text);
             }
             _ = try panel.appendChild(row);
@@ -224,8 +224,8 @@ pub const SuggestWidget = struct {
         if (text.len == 0) return;
         const node = try doc.createText(text);
         if (matched) {
-            node.setStyle(.{ .color = color, .underline = true, .bold = true });
-        } else node.setStyle(.{ .color = color });
+            try node.setStyle(.{ .color = color, .underline = true, .bold = true });
+        } else try node.setStyle(.{ .color = color });
         _ = try parent.appendChild(node);
     }
 
@@ -322,7 +322,7 @@ pub const SuggestWidget = struct {
         const fresh = try build(context, doc);
         defer fresh.remove();
         node.clearChildren();
-        node.setStyle(fresh.style().*);
+        try node.setStyle(fresh.style().*);
         node.asElement().focusable = fresh.asElement().focusable;
         var child = fresh.first_child;
         while (child) |current| {
@@ -348,7 +348,7 @@ pub const SuggestWidget = struct {
         self.root = root;
         self.details_node = null;
         root.asElement().focusable = true;
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -363,33 +363,33 @@ pub const SuggestWidget = struct {
         // Upstream uses a one-cell border around the suggest list. The
         // terminal widget reserves the same space with fixed flex spacers.
         const top = try doc.createElement(.div);
-        top.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0, .background = if (self.focused) self.theme.focus_border else self.theme.border });
+        try top.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0, .background = if (self.focused) self.theme.focus_border else self.theme.border });
         _ = try root.appendChild(top);
 
         const count = self.itemCount();
         const visible = self.visibleRows();
         if (count == 0) {
             const message = try doc.createElement(.div);
-            message.setStyle(.{
+            try message.setStyle(.{
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .padding = .{ .left = 1 },
                 .overflow = .hidden,
             });
             const text = try doc.createText(if (self.model.isLoading()) "Loading…" else "No suggestions");
-            text.setStyle(.{ .color = self.theme.dim_foreground });
+            try text.setStyle(.{ .color = self.theme.dim_foreground });
             _ = try message.appendChild(text);
             _ = try root.appendChild(message);
 
             const rest = try doc.createElement(.div);
-            rest.setStyle(.{ .flex_grow = 1 });
+            try rest.setStyle(.{ .flex_grow = 1 });
             _ = try root.appendChild(rest);
             return root;
         }
 
         // `.suggest-widget` is a flex column: border row, body, border row.
         const body = try doc.createElement(.div);
-        body.setStyle(.{
+        try body.setStyle(.{
             .display = .flex,
             .align_items = .flex_start,
             .height = .{ .cells = @floatFromInt(visible) },
@@ -399,7 +399,7 @@ pub const SuggestWidget = struct {
         _ = try root.appendChild(body);
 
         const list = try doc.createElement(.div);
-        list.setStyle(.{
+        try list.setStyle(.{
             .position = .relative,
             .width = .{ .cells = @floatFromInt(list_width) },
             .height = .{ .cells = @floatFromInt(visible) },
@@ -421,7 +421,7 @@ pub const SuggestWidget = struct {
             // Upstream's `.monaco-list-row > .contents > .main` is a flex row
             // with a fixed icon, a growing label and a right-aligned detail.
             const row_node = try doc.createElement(.div);
-            row_node.setStyle(.{
+            try row_node.setStyle(.{
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .display = .flex,
@@ -434,7 +434,7 @@ pub const SuggestWidget = struct {
             });
 
             const kind = try doc.createElement(.div);
-            kind.setStyle(.{
+            try kind.setStyle(.{
                 .width = .{ .cells = 2 },
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
@@ -442,12 +442,12 @@ pub const SuggestWidget = struct {
             });
             const kind_icon = kindIcon(item.kind);
             const kind_text = try doc.createText(if (self.theme.icons) |icons| icons.resolveIcon(kind_icon) else kind_icon.fallback);
-            kind_text.setStyle(.{ .color = if (selected) self.theme.selected_icon else self.theme.dim_foreground });
+            try kind_text.setStyle(.{ .color = if (selected) self.theme.selected_icon else self.theme.dim_foreground });
             _ = try kind.appendChild(kind_text);
             _ = try row_node.appendChild(kind);
 
             const label = try doc.createElement(.div);
-            label.setStyle(.{
+            try label.setStyle(.{
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .flex_grow = 1,
@@ -470,14 +470,14 @@ pub const SuggestWidget = struct {
             if (!highlighted) try appendLabelText(doc, label, item.label, label_color, false);
             if (item.label_detail) |detail| {
                 const suffix = try doc.createText(detail);
-                suffix.setStyle(.{ .color = self.theme.dim_foreground });
+                try suffix.setStyle(.{ .color = self.theme.dim_foreground });
                 _ = try label.appendChild(suffix);
             }
             _ = try row_node.appendChild(label);
 
             if (item.label_description orelse item.detail) |detail| {
                 const detail_node = try doc.createElement(.div);
-                detail_node.setStyle(.{
+                try detail_node.setStyle(.{
                     .width = .{ .cells = @floatFromInt(@max(list_width / 2, 1)) },
                     .height = .{ .cells = 1 },
                     .white_space = .pre,
@@ -486,7 +486,7 @@ pub const SuggestWidget = struct {
                     .overflow = .hidden,
                 });
                 const detail_text = try doc.createText(detail);
-                detail_text.setStyle(.{ .color = self.theme.dim_foreground });
+                try detail_text.setStyle(.{ .color = self.theme.dim_foreground });
                 _ = try detail_node.appendChild(detail_text);
                 _ = try row_node.appendChild(detail_node);
             }
@@ -503,7 +503,7 @@ pub const SuggestWidget = struct {
 
         if (count > visible) {
             const bar = try doc.createElement(.div);
-            bar.setStyle(.{
+            try bar.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(list_width -| 1) },
                 .top = .{ .cells = 0 },
@@ -515,9 +515,9 @@ pub const SuggestWidget = struct {
             else
                 0;
             const text = try doc.createText("█");
-            text.setStyle(.{ .color = self.theme.scrollbar_foreground });
+            try text.setStyle(.{ .color = self.theme.scrollbar_foreground });
             const span = try doc.createElement(.div);
-            span.setStyle(.{
+            try span.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(thumb_row) },
@@ -535,7 +535,7 @@ pub const SuggestWidget = struct {
                 // Upstream's `.suggest-details` sits beside the list; the
                 // terminal separator is a one-cell left border.
                 const separator = try doc.createElement(.div);
-                separator.setStyle(.{
+                try separator.setStyle(.{
                     .width = .{ .cells = 1 },
                     .height = .{ .cells = @floatFromInt(visible + 1) },
                     .flex_shrink = 0,
@@ -547,7 +547,7 @@ pub const SuggestWidget = struct {
                 const panel = try doc.createElement(.div);
                 panel.asElement().focusable = true;
                 self.details_node = panel;
-                panel.setStyle(.{
+                try panel.setStyle(.{
                     .display = .flex,
                     .flex_direction = .column,
                     .height = .{ .cells = @floatFromInt(visible + 1) },
@@ -558,14 +558,14 @@ pub const SuggestWidget = struct {
                 _ = try body.appendChild(panel);
 
                 const header = try doc.createElement(.div);
-                header.setStyle(.{
+                try header.setStyle(.{
                     .height = .{ .cells = 1 },
                     .white_space = .pre,
                     .flex_shrink = 0,
                     .overflow = .hidden,
                 });
                 const header_text = try doc.createText(if (self.model.selectedItem()) |item| item.label else "");
-                header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
+                try header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
                 _ = try header.appendChild(header_text);
                 _ = try panel.appendChild(header);
 
@@ -578,7 +578,7 @@ pub const SuggestWidget = struct {
                 const panel = try doc.createElement(.div);
                 panel.asElement().focusable = true;
                 self.details_node = panel;
-                panel.setStyle(.{
+                try panel.setStyle(.{
                     .display = .flex,
                     .flex_direction = .column,
                     .height = .{ .cells = @floatFromInt(self.details_below_rows) },
@@ -588,9 +588,9 @@ pub const SuggestWidget = struct {
                     .overflow = .hidden,
                 });
                 const header = try doc.createElement(.div);
-                header.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
+                try header.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .flex_shrink = 0, .overflow = .hidden });
                 const header_text = try doc.createText(if (self.model.selectedItem()) |item| item.label else "");
-                header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
+                try header_text.setStyle(.{ .color = self.theme.foreground, .bold = true });
                 _ = try header.appendChild(header_text);
                 _ = try panel.appendChild(header);
                 try self.buildDetailsRows(doc, panel, docs, self.details_below_rows -| 1);
@@ -600,7 +600,7 @@ pub const SuggestWidget = struct {
 
         if (self.show_status_bar) {
             const status = try doc.createElement(.div);
-            status.setStyle(.{
+            try status.setStyle(.{
                 .height = .{ .cells = 1 },
                 .flex_shrink = 0,
                 .white_space = .pre,
@@ -611,7 +611,7 @@ pub const SuggestWidget = struct {
             if (self.model.selectedItem()) |selected_item| {
                 if (selected_item.documentation != null) {
                     const read_more = try doc.createText("Read more");
-                    read_more.setStyle(.{ .color = self.theme.status_foreground });
+                    try read_more.setStyle(.{ .color = self.theme.status_foreground });
                     _ = try status.appendChild(read_more);
                 }
             }

@@ -530,7 +530,7 @@ pub const SettingsEditor2 = struct {
         const search_width = width -| (search_x + filter_width + count_width + 1);
         if (search_width > 4) {
             const container = try doc.createElement(.div);
-            container.setStyle(.{
+            try container.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(search_x) },
                 .top = .{ .cells = 0 },
@@ -621,20 +621,20 @@ pub const SettingsEditor2 = struct {
             const selected = index == self.selected_row and (self.focus == .tree or self.focus == .control);
             const parent = try doc.createElement(.div);
             try parent.addClass(settingsCss.Class.settings_row_inner_container);
-            parent.setStyle(.{
+            try parent.setStyle(.{
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(row.top) },
                 .width = .{ .cells = @floatFromInt(view.viewportWidth()) },
                 .height = .{ .cells = @floatFromInt(row.height) },
                 .background = if (selected) focused_bg else null,
             });
-            if (!selected) if (hovered_bg) |color| parent.setHoverStyle(.{ .background = color });
+            if (!selected) if (hovered_bg) |color| try parent.setHoverStyle(.{ .background = color });
             _ = try view.contentNode().appendChild(parent);
             if (row.element.is_configured) {
                 const marker = try doc.createElement(.div);
                 try marker.addClass(settingsCss.Class.setting_item_modified_indicator);
                 try marker.setAttribute("title", "The setting has been configured in the current scope.");
-                marker.setStyle(.{
+                try marker.setStyle(.{
                     .height = .{ .cells = @floatFromInt(row.height -| 1) },
                     .border_color = if (self.palette) |p| p.color(row_colors.modifiedItemIndicator, .{ 12, 125, 157 }) else .{ .r = 12, .g = 125, .b = 157 },
                 });
@@ -804,7 +804,7 @@ pub const SettingsEditor2 = struct {
         input.focus_background = input.background;
         input.borderless = true;
         const container = try doc.createElement(.div);
-        container.setStyle(.{
+        try container.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -1688,7 +1688,7 @@ fn addTextWithClass(parent: *ui.Node, x: usize, y: usize, width: usize, text: []
     const doc = parent.document;
     const node = try doc.createElement(.div);
     if (class) |id| try node.addClass(id);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(x) },
         .top = .{ .cells = @floatFromInt(y) },
@@ -1724,7 +1724,7 @@ fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const m
 fn addBox(parent: *ui.Node, x: usize, y: usize, width: usize, height: usize, color: ui.Color) !void {
     const doc = parent.document;
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(x) },
         .top = .{ .cells = @floatFromInt(y) },

@@ -644,7 +644,7 @@ pub const DiffEditorViewZones = struct {
     fn buildRevertMargin(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
         const data: *ArrowData = @ptrCast(@alignCast(context.?));
         const node = try doc.createElement(.div);
-        node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .pointer = .pointer, .color = data.owner.colors.indicator });
+        try node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .pointer = .pointer, .color = data.owner.colors.indicator });
         const text = try doc.createText("→");
         _ = try node.appendChild(text);
         try node.addEventListener(.{ .context = data, .click = onRevertArrow });
@@ -668,7 +668,7 @@ pub const DiffEditorViewZones = struct {
     fn buildFiller(context: ?*anyopaque, doc: *ui.Document, _: ZoneView.IViewZone.RenderInfo) anyerror!*ui.Node {
         const self: *DiffEditorViewZones = @ptrCast(@alignCast(context.?));
         const node = try doc.createElement(.div);
-        node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .background = self.colors.filler });
+        try node.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .background = self.colors.filler });
         return node;
     }
 

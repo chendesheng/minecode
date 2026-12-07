@@ -111,7 +111,7 @@ pub const NotificationsList = struct {
         const doc = self.surface.?.document();
         doc.clear();
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -155,7 +155,7 @@ pub const NotificationsList = struct {
         const left = ui.cell.snap(bounds.x) -| self.frame_origin_x;
         const top = ui.cell.snap(bounds.y) -| self.frame_origin_y;
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
             .top = .{ .cells = @floatFromInt(top) },
@@ -316,7 +316,7 @@ pub const NotificationsList = struct {
                     const button_fg = color(theme, if (group == 0) "button.foreground" else "button.secondaryForeground", .{ 255, 255, 255 });
                     const button_bg = color(theme, if (group == 0) "button.background" else "button.secondaryBackground", .{ 14, 99, 156 });
                     const button = try doc.createElement(.div);
-                    button.setStyle(.{
+                    try button.setStyle(.{
                         .position = .absolute,
                         .left = .{ .cells = @floatFromInt(action_x) },
                         .top = .{ .cells = @floatFromInt(next_row) },

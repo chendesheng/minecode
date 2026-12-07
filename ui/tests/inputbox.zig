@@ -700,7 +700,7 @@ test "InputBox: dragging past the edge autoscrolls" {
     // input inside a wrapper so the pointer can be left of its rect.
     const doc = surface.document();
     const wrapper = try doc.createElement(.div);
-    wrapper.setStyle(.{
+    try wrapper.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 0 },

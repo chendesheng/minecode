@@ -11,8 +11,8 @@ pub const FloatingClickWidget = struct {
 
     pub fn build(self: *FloatingClickWidget, doc: *ui.Document, foreground: ui.Color, background: ui.Color, hover: ui.Color) !*ui.Node {
         const root = try doc.createElement(.div);
-        root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .padding = .{ .left = 1, .right = 1 }, .background = background, .color = foreground, .pointer = .pointer, .overflow = .hidden });
-        root.setHoverStyle(.{ .background = hover });
+        try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 }, .padding = .{ .left = 1, .right = 1 }, .background = background, .color = foreground, .pointer = .pointer, .overflow = .hidden });
+        try root.setHoverStyle(.{ .background = hover });
         try root.setAttribute("role", "button");
         try root.setAttribute("aria-label", self.label);
         try root.setAttribute("class", "floating-click-widget");

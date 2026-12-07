@@ -205,7 +205,7 @@ pub const ViewOverlayWidgets = struct {
             }
             const container = if (existing) |entry| entry.node else try doc.createElement(.div);
             const geometry_changed = if (existing) |entry| entry.left != left or entry.top != top or entry.width != width or entry.height != height else true;
-            if (geometry_changed) container.setStyle(.{
+            if (geometry_changed) try container.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(left) },
                 .top = .{ .cells = @floatFromInt(top) },

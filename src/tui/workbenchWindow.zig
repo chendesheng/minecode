@@ -667,7 +667,7 @@ pub const TerminalWorkbench = struct {
         });
         errdefer self.overlay_surface.deinit();
         const overlay_root = try self.overlay_surface.document().createElement(.div);
-        overlay_root.setStyle(.{
+        try overlay_root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

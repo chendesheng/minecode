@@ -121,7 +121,7 @@ fn galleryDeinit(context: ?*anyopaque) void {
 
 fn createRoot(doc: *ui.Document) !*ui.Node {
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -409,7 +409,7 @@ const App = struct {
 
         if (!compact) {
             const gap = try doc.createElement(.div);
-            gap.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0 });
+            try gap.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0 });
             _ = try card.appendChild(gap);
         }
 
@@ -616,7 +616,7 @@ const App = struct {
             // No scrolling list at this height; a growing gap keeps the footer
             // at the bottom while the card grows.
             const grow = try doc.createElement(.div);
-            grow.setStyle(.{ .flex_grow = 1 });
+            try grow.setStyle(.{ .flex_grow = 1 });
             _ = try card.appendChild(grow);
         }
 
@@ -650,7 +650,7 @@ const App = struct {
 
             if (!narrow_footer) {
                 const left_gap = try doc.createElement(.div);
-                left_gap.setStyle(.{ .flex_grow = 1 });
+                try left_gap.setStyle(.{ .flex_grow = 1 });
                 _ = try top.appendChild(left_gap);
 
                 if (filters_visible) {
@@ -666,7 +666,7 @@ const App = struct {
                 }
 
                 const right_gap = try doc.createElement(.div);
-                right_gap.setStyle(.{ .flex_grow = 1 });
+                try right_gap.setStyle(.{ .flex_grow = 1 });
                 _ = try top.appendChild(right_gap);
 
                 if (clear_visible) {
@@ -675,7 +675,7 @@ const App = struct {
                 }
             } else if (filters_visible) {
                 const left_gap = try doc.createElement(.div);
-                left_gap.setStyle(.{ .flex_grow = 1 });
+                try left_gap.setStyle(.{ .flex_grow = 1 });
                 _ = try top.appendChild(left_gap);
 
                 const filter_row = try common.addBox(doc, footer, .{

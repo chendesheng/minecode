@@ -242,6 +242,6 @@ const Item = struct {
             common.rgb(255, 255, 255)
         else
             common.rgb(190, 190, 210);
-        self.node.setStyle(style);
+        self.node.setStyle(style) catch {};
     }
 };

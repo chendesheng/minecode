@@ -194,7 +194,7 @@ pub const EditorGroupWatermark = struct {
         if (!show_shortcuts) return;
         var rows = ui.dom.children(shortcuts);
         while (rows.next()) |row| {
-            row.setHoverStyle(.{ .background = colors.hover });
+            row.setHoverStyle(.{ .background = colors.hover }) catch {};
             setStyle(row.first_child.?, .{ .color = colors.description });
             setStyle(row.first_child.?.prev.?, .{ .color = colors.key_foreground, .background = colors.key_background });
         }
@@ -283,5 +283,5 @@ fn appendText(parent: *ui.Node, class: Class, label: []const u8) !*ui.Node {
 }
 
 fn setStyle(node: *ui.Node, style: ui.Style) void {
-    if (!std.meta.eql(node.asElement().style, style)) node.setStyle(style);
+    if (!std.meta.eql(node.style().*, style)) node.setStyle(style) catch {};
 }

@@ -49,7 +49,7 @@ pub const BodySurface = struct {
         const doc = surface.document();
         doc.clear();
         const body_root = try doc.createElement(.div);
-        body_root.setStyle(.{
+        try body_root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

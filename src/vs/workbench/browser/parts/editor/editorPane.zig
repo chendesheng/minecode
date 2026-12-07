@@ -685,7 +685,7 @@ pub const Tab = struct {
         const element = self.element orelse created: {
             const node = try doc.createElement(.div);
             try node.addClass(@import("../../workbenchCss.zig").editor_group.Class.editor_instance);
-            node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
+            try node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
             self.element = node.retain();
             break :created node;
         };

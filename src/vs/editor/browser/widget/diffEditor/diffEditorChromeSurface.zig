@@ -57,7 +57,7 @@ pub const Canvas = struct {
     /// the recorded blit rectangles are translated back to the pane.
     pub fn part(self: *Canvas, class_name: []const u8, x: usize, y: usize, width: usize, height: usize) !*ui.Node {
         const node = try self.document.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -77,7 +77,7 @@ pub const Canvas = struct {
     pub fn background(self: *Canvas, x: usize, y: usize, width: usize, height: usize, color: ui.Color) !void {
         if (width == 0 or height == 0) return;
         const node = try self.document.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -117,7 +117,7 @@ pub const Canvas = struct {
     ) !void {
         if (width == 0 or value.len == 0) return;
         const span = try self.document.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -131,7 +131,7 @@ pub const Canvas = struct {
             .pointer = pointer,
         });
         const text_node = try self.document.createText(value);
-        text_node.setStyle(.{ .color = color });
+        try text_node.setStyle(.{ .color = color });
         _ = try span.appendChild(text_node);
         _ = try self.root.appendChild(span);
         try self.mark(x, y, width, 1);
@@ -198,7 +198,7 @@ pub const Surface = struct {
             break :blk created;
         };
         root.clearChildren();
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },

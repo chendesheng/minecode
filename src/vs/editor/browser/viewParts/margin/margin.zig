@@ -257,7 +257,7 @@ pub const TerminalMargin = struct {
         // the terminal margin overlays container; when the pointer is over any
         // gutter row it is in the hover chain and its paint-only visibility
         // overlay reveals the hidden expanded icons. This never dirties layout.
-        root.setHoverStyle(if (fold_width > 0) folding_css.hoverStyle() else null);
+        try root.setHoverStyle(if (fold_width > 0) folding_css.hoverStyle() else null);
 
         self.next_rows.clearRetainingCapacity();
         var old_index: usize = 0;
@@ -299,7 +299,7 @@ pub const TerminalMargin = struct {
                 if (row.painted_top != screen_row) {
                     const dy = @as(f64, @floatFromInt(screen_row)) -
                         @as(f64, @floatFromInt(row.painted_top));
-                    row.node.asElement().style.top = .{ .cells = @floatFromInt(screen_row) };
+                    try row.node.setStyleField(.top, .{ .cells = @floatFromInt(screen_row) });
                     if (host) |retained| retained.translateSubtree(row.node, dy);
                     row.painted_top = screen_row;
                 }
@@ -434,7 +434,7 @@ pub const TerminalMargin = struct {
     ) !*Row {
         const row_cells: f64 = @floatFromInt(screen_row);
         const row_node = try doc.createElement(.div);
-        row_node.setStyle(.{
+        try row_node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = row_cells },
@@ -444,7 +444,7 @@ pub const TerminalMargin = struct {
         });
 
         const highlight = try doc.createElement(.div);
-        highlight.setStyle(.{
+        try highlight.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -458,7 +458,7 @@ pub const TerminalMargin = struct {
         var glyph_texts: [3]*ui.Node = undefined;
         for (0..3) |lane| {
             const cell = try doc.createElement(.div);
-            cell.setStyle(.{
+            try cell.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(lane) },
                 .top = .{ .cells = 0 },
@@ -474,7 +474,7 @@ pub const TerminalMargin = struct {
         }
 
         const number_line = try doc.createElement(.div);
-        number_line.setStyle(.{
+        try number_line.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(glyph_width) },
             .top = .{ .cells = 0 },
@@ -488,7 +488,7 @@ pub const TerminalMargin = struct {
         _ = try number_line.appendChild(number_text);
 
         const filler_line = try doc.createElement(.div);
-        filler_line.setStyle(.{
+        try filler_line.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(glyph_width) },
             .top = .{ .cells = 0 },
@@ -499,12 +499,12 @@ pub const TerminalMargin = struct {
             .display = if (paint.filler_visible) .block else .none,
         });
         const filler_text = try doc.createTextBorrowed("~");
-        filler_text.setStyle(.{ .color = self.theme.filler });
+        try filler_text.setStyle(.{ .color = self.theme.filler });
         _ = try filler_line.appendChild(filler_text);
 
         const fold_cell = try doc.createElement(.div);
         try setFoldClasses(fold_cell, paint.fold, paint.fold_visible);
-        fold_cell.setStyle(.{
+        try fold_cell.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(fold_column) },
             .top = .{ .cells = 0 },
@@ -514,11 +514,11 @@ pub const TerminalMargin = struct {
             .display = .none,
         });
         const fold_text = try doc.createTextBorrowed("");
-        fold_text.setStyle(.{ .color = self.theme.folding_control });
+        try fold_text.setStyle(.{ .color = self.theme.folding_control });
         _ = try fold_cell.appendChild(fold_text);
 
         const marker_cell = try doc.createElement(.div);
-        marker_cell.setStyle(.{
+        try marker_cell.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(marker_column) },
             .top = .{ .cells = 0 },
@@ -528,7 +528,7 @@ pub const TerminalMargin = struct {
             .display = .none,
         });
         const marker_text = try doc.createTextBorrowed("");
-        marker_text.setStyle(.{ .color = self.theme.line_number });
+        try marker_text.setStyle(.{ .color = self.theme.line_number });
         _ = try marker_cell.appendChild(marker_text);
 
         for (0..3) |lane| _ = try row_node.appendChild(glyph_cells[lane]);
@@ -608,7 +608,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         row.number_active = paint.number_active;
         row.number_dimmed = paint.number_dimmed;
         row.number_relative_current = paint.number_relative_current;
-        row.number_text.setStyle(.{
+        try row.number_text.setStyle(.{
             .color = if (paint.number_dimmed)
                 self.theme.line_number_dimmed
             else if (paint.number_active)
@@ -628,7 +628,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         const background = paint.margin_decoration orelse
             (if (paint.margin_highlight) self.theme.current_line_background else null);
         if (background) |color| {
-            row.highlight.setStyle(.{
+            try row.highlight.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -656,8 +656,8 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
             var bytes: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(glyph.codepoint, &bytes) catch 0;
             try row.glyph_texts[lane].setTextContent(bytes[0..len]);
-            row.glyph_texts[lane].setStyle(.{ .color = glyph.color });
-            row.glyph_cells[lane].asElement().style.pointer = if (glyph.interactive) .pointer else .default;
+            try row.glyph_texts[lane].setStyle(.{ .color = glyph.color });
+            try row.glyph_cells[lane].setStyleField(.pointer, if (glyph.interactive) .pointer else .default);
             setDisplay(row.glyph_cells[lane], true);
         } else {
             setDisplay(row.glyph_cells[lane], false);
@@ -700,8 +700,8 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
                     else => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
                 };
                 try row.marker_text.setTextContent(if (self.theme.icons) |icons| icons.resolveIcon(marker_icon) else marker_icon.fallback);
-                row.marker_text.setStyle(.{ .color = marker.color });
-                row.marker_cell.asElement().style.color = marker.color;
+                try row.marker_text.setStyle(.{ .color = marker.color });
+                try row.marker_cell.setStyleField(.color, marker.color);
             } else {
                 setDisplay(row.marker_cell, false);
             }
@@ -732,7 +732,7 @@ fn setFoldClasses(node: *ui.Node, fold: TerminalMargin.FoldPaint, always_visible
 }
 
 fn setDisplay(node: *ui.Node, visible: bool) void {
-    node.asElement().style.display = if (visible) .block else .none;
+    node.setStyleField(.display, if (visible) .block else .none) catch {};
 }
 
 /// Maps the upstream `dirty-diff-*` class names (see
@@ -986,7 +986,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 ui.Visibility.hidden,
                 margin.rows.items[0].fold_cell.computedStyle().visibility,
             );
-            try std.testing.expectEqual(ui.Visibility.visible, root.asElement().hover_style.?.visibility.?);
+            try std.testing.expectEqual(ui.Visibility.visible, root.hoverStyle().?.visibility.?);
 
             // `showFoldingControls: always` selects the upstream
             // `alwaysShowFoldIcons` decoration class.

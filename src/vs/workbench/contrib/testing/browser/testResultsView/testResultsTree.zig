@@ -282,7 +282,7 @@ pub const OutputPeekTree = struct {
         const sticky = view.stickyScrollNodes();
         if (sticky.len > 0) {
             const overlay = try doc.createElement(.div);
-            overlay.setStyle(.{
+            try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -344,7 +344,7 @@ pub const OutputPeekTree = struct {
         }
 
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = top },
@@ -369,7 +369,7 @@ pub const OutputPeekTree = struct {
             }
         }
         const indent = try doc.createElement(.span);
-        indent.setStyle(.{
+        try indent.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
@@ -381,7 +381,7 @@ pub const OutputPeekTree = struct {
         _ = try row.appendChild(indent);
 
         const twistie = try doc.createElement(.span);
-        twistie.setStyle(.{
+        try twistie.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width) },
             .top = .{ .cells = 0 },
@@ -408,7 +408,7 @@ pub const OutputPeekTree = struct {
             else => pending_foreground,
         };
         const glyph_node = try doc.createElement(.span);
-        glyph_node.setStyle(.{
+        try glyph_node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width + 2) },
             .top = .{ .cells = 0 },
@@ -422,7 +422,7 @@ pub const OutputPeekTree = struct {
         _ = try row.appendChild(glyph_node);
 
         const label = try doc.createElement(.span);
-        label.setStyle(.{
+        try label.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(1 + indent_width + 4) },
             .top = .{ .cells = 0 },

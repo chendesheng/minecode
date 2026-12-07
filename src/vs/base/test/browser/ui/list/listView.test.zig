@@ -245,7 +245,7 @@ test "ListView: DOM rows reuse their template while the window is stable" {
     defer doc.deinit();
     defer view.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

@@ -1251,7 +1251,7 @@ pub const SearchView = struct {
 
         if (self.header_rows > 0) {
             const header = try doc.createElement(.div);
-            header.setStyle(.{
+            try header.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -1377,7 +1377,7 @@ pub const SearchView = struct {
                     .file => try row_node.addClass(css.Class.file_match),
                     .match => try row_node.addClass(css.Class.line_match),
                 }
-                row_node.setStyle(.{
+                try row_node.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = @floatFromInt(index) },
@@ -1606,7 +1606,7 @@ pub const SearchView = struct {
 
                 const content = try doc.createElement(.div);
                 try content.addClass(css.Class.line_match_text);
-                content.setStyle(.{
+                try content.setStyle(.{
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = 0 },
@@ -2010,7 +2010,7 @@ fn appendCellText(
     const used = textWidth(clipped);
     if (used == 0) return 0;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -2021,7 +2021,7 @@ fn appendCellText(
         .background = paint.bg,
     });
     const node = try doc.createText(clipped);
-    node.setStyle(.{
+    try node.setStyle(.{
         .color = paint.fg,
         .bold = paint.bold,
         .underline = paint.underline,

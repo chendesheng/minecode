@@ -281,7 +281,7 @@ try panel.setClasses(&.{ Class.panel, Class.selected });
 _ = try panel.appendChild(try doc.createText("selected panel"));
 
 // Later classes win; the inline declaration wins over all classes.
-panel.setStyle(.{ .position = .absolute, .width = .{ .cells = 24 } });
+try panel.setStyle(.{ .position = .absolute, .width = .{ .cells = 24 } });
 
 // The library helper returns the merged declaration, not a computed style.
 const merged = doc.mergedClassStyle(&.{ Class.panel, Class.selected });
@@ -310,7 +310,7 @@ pub fn main(init: std.process.Init) !void {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -320,7 +320,7 @@ pub fn main(init: std.process.Init) !void {
     doc.setRoot(root);
 
     const label = try doc.createElement(.div);
-    label.setStyle(.{
+    try label.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 1 },
@@ -467,7 +467,7 @@ target from motion and paints the declaration on the target and its ancestors:
 
 ```zig
 const action = try doc.createElement(.div);
-action.setHoverStyle(.{ .background = highlight, .color = white, .bold = true });
+try action.setHoverStyle(.{ .background = highlight, .color = white, .bold = true });
 
 // In the host's mouse loop: dispatch the motion...
 var move = mouse;
@@ -511,7 +511,7 @@ Only elements carry the property; text nodes are paint-only and drop it.
 
 ```zig
 const link = try doc.createElement(.span);
-link.setStyle(.{ .display = .inline_, .pointer = .pointer });
+try link.setStyle(.{ .display = .inline_, .pointer = .pointer });
 _ = try link.appendChild(try doc.createText("docs"));
 ```
 
@@ -551,7 +551,7 @@ are not implemented.
 
 ```zig
 const bar = try doc.createElement(.div);
-bar.setStyle(.{
+try bar.setStyle(.{
     .display = .flex,
     .gap = .{ .column = 1 },
     .padding = .all(1),
@@ -559,7 +559,7 @@ bar.setStyle(.{
 _ = try bar.appendChild(try doc.createText("left"));
 
 const spacer = try doc.createElement(.div);
-spacer.setStyle(.{ .flex_grow = 1 });
+try spacer.setStyle(.{ .flex_grow = 1 });
 _ = try bar.appendChild(spacer);
 
 _ = try bar.appendChild(try doc.createText("right"));
@@ -579,7 +579,7 @@ Width bounds are content-box constraints, like `width`:
 
 ```zig
 const card = try doc.createElement(.div);
-card.setStyle(.{
+try card.setStyle(.{
     .width = .{ .cells = 20 },
     .min_width = .{ .cells = 12 },
     .max_width = .{ .percent = 80 },
@@ -617,7 +617,7 @@ can be overridden on a text node:
 
 ```zig
 const paragraph = try doc.createElement(.div);
-paragraph.setStyle(.{
+try paragraph.setStyle(.{
     .width = .{ .cells = 40 },
     .white_space = .normal,      // the initial value
 });
@@ -626,7 +626,7 @@ _ = try paragraph.appendChild(try doc.createText(
 ));
 
 const chrome = try doc.createElement(.div);
-chrome.setStyle(.{
+try chrome.setStyle(.{
     .width = .{ .cells = 40 },
     .height = .{ .cells = 1 },
     .overflow = .hidden,
@@ -636,7 +636,7 @@ chrome.setStyle(.{
 _ = try chrome.appendChild(try doc.createText("single-line label"));
 
 const code = try doc.createElement(.div);
-code.setStyle(.{ .white_space = .pre }); // preserve spaces and newlines
+try code.setStyle(.{ .white_space = .pre }); // preserve spaces and newlines
 _ = try code.appendChild(try doc.createText("  indented\n    block"));
 ```
 

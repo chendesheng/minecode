@@ -200,7 +200,7 @@ fn build(
     });
     const picture = try doc.createElement(.img);
     try picture.setAttribute("alt", "internet image (loading or unavailable)");
-    picture.setStyle(.{
+    try picture.setStyle(.{
         .position = .absolute,
         // CSS blockifies an absolutely positioned element. The explicit size
         // matches the frame's content box.
@@ -254,12 +254,12 @@ fn build(
         _ = try common.addText(doc, inline_line, "inline: text before ", .{ .color = foreground });
         const inline_image = try doc.createElement(.img);
         try inline_image.setAttribute("alt", "inline image");
-        inline_image.setStyle(.{
+        try inline_image.setStyle(.{
             .width = .{ .cells = @floatFromInt(inline_cols) },
             .height = .{ .cells = @floatFromInt(inline_rows) },
         });
         if (enabled) {
-            inline_image.setImage(.{
+            try inline_image.setImage(.{
                 .image_id = inline_image_id,
                 .width = inline_cols,
                 .height = inline_rows,
@@ -284,7 +284,7 @@ fn build(
         _ = try common.addText(doc, fallback, "alt fallback: ", .{ .color = dim });
         const missing = try doc.createElement(.img);
         try missing.setAttribute("alt", "logo.png");
-        missing.setStyle(.{ .color = alt_color });
+        try missing.setStyle(.{ .color = alt_color });
         _ = try fallback.appendChild(missing);
         _ = try common.addText(doc, fallback, " (no image data, so the alt text paints)", .{ .color = dim });
     }

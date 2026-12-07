@@ -264,7 +264,7 @@ pub const GhostText = struct {
     fn buildZone(context: ?*anyopaque, doc: *ui.Document, info: RenderInfo) anyerror!*ui.Node {
         const self: *GhostText = @ptrCast(@alignCast(context.?));
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -279,7 +279,7 @@ pub const GhostText = struct {
         var index: usize = 0;
         while (iterator.next()) |text| : (index += 1) {
             const row = try doc.createElement(.div);
-            row.setStyle(.{
+            try row.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(index) },
@@ -345,12 +345,12 @@ pub const GhostText = struct {
     fn build(context: *anyopaque, doc: *ui.Document) anyerror!*ui.Node {
         const self = get(context);
         const node = try doc.createElement(.div);
-        node.setStyle(.{ .color = self.foreground, .background = self.background, .white_space = .pre, .overflow = .hidden });
+        try node.setStyle(.{ .color = self.foreground, .background = self.background, .white_space = .pre, .overflow = .hidden });
         if (self.mode == .edit) {
             if (self.removed) |removed| {
                 if (removed.len != 0) {
                     const span = try doc.createElement(.span);
-                    span.setStyle(.{ .strikethrough = true });
+                    try span.setStyle(.{ .strikethrough = true });
                     _ = try span.appendChild(try doc.createText(firstLine(removed)));
                     _ = try node.appendChild(span);
                 }
@@ -370,7 +370,7 @@ pub const GhostText = struct {
         const first = ghost[0 .. std.mem.indexOfAny(u8, ghost, "\r\n") orelse ghost.len];
         if (self.removed_length != 0) {
             const removed = try doc.createElement(.span);
-            removed.setStyle(.{ .strikethrough = true, .background = self.removed_background });
+            try removed.setStyle(.{ .strikethrough = true, .background = self.removed_background });
             _ = try removed.appendChild(try doc.createText(self.trailing.?[0..self.removed_length]));
             _ = try node.appendChild(removed);
         }
@@ -379,7 +379,7 @@ pub const GhostText = struct {
             _ = try node.appendChild(try doc.createText(" ↵"));
         } else if (self.trailing) |tail| {
             const suffix = try doc.createElement(.span);
-            suffix.setStyle(.{ .color = self.editor_foreground, .white_space = .pre });
+            try suffix.setStyle(.{ .color = self.editor_foreground, .white_space = .pre });
             _ = try suffix.appendChild(try doc.createText(tail[self.removed_length..]));
             _ = try node.appendChild(suffix);
         }

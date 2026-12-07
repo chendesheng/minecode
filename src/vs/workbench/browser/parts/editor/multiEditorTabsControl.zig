@@ -320,7 +320,7 @@ pub const TabDom = struct {
         const visible = @min(width, self.width - col);
         if (visible == 0) return;
         const node = try self.doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(col) },
             .top = .{ .cells = 0 },
@@ -351,7 +351,7 @@ pub const TabDom = struct {
     fn glyphText(self: *TabDom, col: usize, value: []const u8, paint: PaintStyle) !void {
         if (value.len == 0 or self.height == 0 or col >= self.width) return;
         const span = try self.doc.createElement(.span);
-        span.setStyle(.{
+        try span.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(col) },
             .top = .{ .cells = 0 },
@@ -361,7 +361,7 @@ pub const TabDom = struct {
             .pointer = .pointer,
         });
         const text = try self.doc.createText(value);
-        text.setStyle(textPaint(paint));
+        try text.setStyle(textPaint(paint));
         _ = try span.appendChild(text);
         _ = try self.root.appendChild(span);
     }
@@ -384,7 +384,7 @@ pub const TabDom = struct {
         const visible = @min(width, self.width - col);
         if (visible == 0) return;
         const node = try self.doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(col) },
             .top = .{ .cells = 0 },
@@ -402,7 +402,7 @@ pub const TabDom = struct {
     fn borderSegment(self: *TabDom, col: usize, segment: u12, color: ui.Color) !void {
         if (self.height == 0 or col >= self.width) return;
         const node = try self.doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(col) },
             .top = .{ .cells = 0 },
@@ -872,7 +872,7 @@ pub fn drawDragImage(
         style.border = .all(1);
         style.border_style = .single;
         style.border_color = if (palette) |colors| colors.color("list.focusOutline", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
-        root.setStyle(style);
+        try root.setStyle(style);
     }
 }
 
@@ -1017,7 +1017,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         .background = if (background.bg == 0) null else ui.cell.unpackColor(background.bg),
         .color = if (background.fg == 0) null else ui.cell.unpackColor(background.fg),
     };
-    if (!std.meta.eql(root.asElement().style, root_style)) root.setStyle(root_style);
+    if (!std.meta.eql(root.style().*, root_style)) try root.setStyle(root_style);
 
     pane.title_action_hit.* = try tab_dom.drawDom(
         infos,

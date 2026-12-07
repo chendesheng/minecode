@@ -14,7 +14,7 @@ test "Surface: resize replaces the frame and re-solves layout" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -60,7 +60,7 @@ test "Surface: text, diff and resize-free redraw" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -90,7 +90,7 @@ test "Surface: host overlay paints into the frame and clears on the next render"
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -129,7 +129,7 @@ test "Surface: text and style mutations repaint" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -139,7 +139,7 @@ test "Surface: text and style mutations repaint" {
     const text = try doc.createText("a");
     const red = style.Color{ .r = 255, .g = 0, .b = 0 };
     const blue = style.Color{ .r = 0, .g = 0, .b = 255 };
-    text.setStyle(.{ .color = red });
+    try text.setStyle(.{ .color = red });
     _ = try root.appendChild(text);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -157,7 +157,7 @@ test "Surface: text and style mutations repaint" {
     defer allocator.free(second_row);
     try std.testing.expectEqualStrings("b", second_row);
 
-    text.setStyle(.{ .color = blue });
+    try text.setStyle(.{ .color = blue });
     try surface.render(&out.writer, .{});
     try std.testing.expectEqual(cell.packColor(blue), surface.grid().fg[surface.grid().index(0, 0)]);
 }
@@ -169,7 +169,7 @@ test "Surface: elementFromPoint hits the topmost box and retargets text" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -180,7 +180,7 @@ test "Surface: elementFromPoint hits the topmost box and retargets text" {
     doc.setRoot(root);
 
     const under = try doc.createElement(.div);
-    under.setStyle(.{
+    try under.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -191,7 +191,7 @@ test "Surface: elementFromPoint hits the topmost box and retargets text" {
     _ = try root.appendChild(under);
 
     const over = try doc.createElement(.div);
-    over.setStyle(.{
+    try over.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -216,7 +216,7 @@ test "Surface: elementFromPoint clips and lets visible overflow through" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -227,7 +227,7 @@ test "Surface: elementFromPoint clips and lets visible overflow through" {
     doc.setRoot(root);
 
     const under = try doc.createElement(.div);
-    under.setStyle(.{
+    try under.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 3 },
         .top = .{ .cells = 0 },
@@ -237,7 +237,7 @@ test "Surface: elementFromPoint clips and lets visible overflow through" {
     _ = try root.appendChild(under);
 
     const clipping = try doc.createElement(.div);
-    clipping.setStyle(.{
+    try clipping.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -246,7 +246,7 @@ test "Surface: elementFromPoint clips and lets visible overflow through" {
         .overflow = .hidden,
     });
     const spill = try doc.createElement(.div);
-    spill.setStyle(.{
+    try spill.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 0 },
@@ -263,7 +263,7 @@ test "Surface: elementFromPoint clips and lets visible overflow through" {
     try std.testing.expectEqual(spill, (try surface.elementFromPoint(2, 0)).?);
 
     // A non-clipping parent lets the pointer reach a child outside its rect.
-    clipping.setStyle(.{
+    try clipping.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -285,7 +285,7 @@ test "Surface: cell borders paint edges and fall back to glyphs" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -325,7 +325,7 @@ test "Surface: cell-border render uses the pen and drops box glyphs" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -352,7 +352,7 @@ test "Surface: cell-border render uses the pen and drops box glyphs" {
     defer fallback.deinit();
     const fallback_doc = fallback.document();
     const fallback_root = try fallback_doc.createElement(.div);
-    fallback_root.setStyle(.{
+    try fallback_root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -377,7 +377,7 @@ test "Surface: pointerAt resolves inherited styles and hit clipping" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -388,7 +388,7 @@ test "Surface: pointerAt resolves inherited styles and hit clipping" {
     doc.setRoot(root);
 
     const link = try doc.createElement(.div);
-    link.setStyle(.{
+    try link.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -405,7 +405,7 @@ test "Surface: pointerAt resolves inherited styles and hit clipping" {
     try std.testing.expectEqual(Pointer.text, (try surface.pointerAt(6, 1)).?);
 
     // A clipping parent keeps the pointer out of the clipped area.
-    link.setStyle(.{
+    try link.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -415,7 +415,7 @@ test "Surface: pointerAt resolves inherited styles and hit clipping" {
         .pointer = .pointer,
     });
     const spill = try doc.createElement(.div);
-    spill.setStyle(.{
+    try spill.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 3 },
         .top = .{ .cells = 0 },
@@ -437,7 +437,7 @@ test "Surface: render emits OSC 22 only when the pointer shape changes" {
 
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
@@ -487,7 +487,7 @@ test "Surface: hover paints the pointer element and reverts on leave" {
     const hover_fg = style.Color{ .r = 255, .g = 255, .b = 255 };
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -499,7 +499,7 @@ test "Surface: hover paints the pointer element and reverts on leave" {
     doc.setRoot(root);
 
     const row = try doc.createElement(.div);
-    row.setStyle(.{
+    try row.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -507,12 +507,12 @@ test "Surface: hover paints the pointer element and reverts on leave" {
         .height = .{ .cells = 1 },
         .color = base_fg,
     });
-    row.setHoverStyle(.{ .background = hover_bg, .color = hover_fg, .bold = true });
+    try row.setHoverStyle(.{ .background = hover_bg, .color = hover_fg, .bold = true });
     _ = try row.appendChild(try doc.createText("ab"));
     _ = try root.appendChild(row);
 
     const other = try doc.createElement(.div);
-    other.setStyle(.{
+    try other.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 5 },
         .top = .{ .cells = 0 },
@@ -520,7 +520,7 @@ test "Surface: hover paints the pointer element and reverts on leave" {
         .height = .{ .cells = 1 },
         .color = base_fg,
     });
-    other.setHoverStyle(.{ .background = hover_bg });
+    try other.setHoverStyle(.{ .background = hover_bg });
     _ = try other.appendChild(try doc.createText("cd"));
     _ = try root.appendChild(other);
 
@@ -574,7 +574,7 @@ test "Surface: hover applies to the pointer's ancestor chain" {
     const hover_fg = style.Color{ .r = 250, .g = 250, .b = 250 };
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -585,7 +585,7 @@ test "Surface: hover applies to the pointer's ancestor chain" {
     doc.setRoot(root);
 
     const parent = try doc.createElement(.div);
-    parent.setStyle(.{
+    try parent.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -593,9 +593,9 @@ test "Surface: hover applies to the pointer's ancestor chain" {
         .height = .{ .cells = 1 },
         .color = base_fg,
     });
-    parent.setHoverStyle(.{ .background = hover_bg, .color = hover_fg });
+    try parent.setHoverStyle(.{ .background = hover_bg, .color = hover_fg });
     const child = try doc.createElement(.div);
-    child.setStyle(.{
+    try child.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 1 },
         .top = .{ .cells = 0 },
@@ -632,7 +632,7 @@ test "Surface: hover can clear base attributes and repaint the border" {
     const hover_border = style.Color{ .r = 200, .g = 120, .b = 20 };
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -642,7 +642,7 @@ test "Surface: hover can clear base attributes and repaint the border" {
     doc.setRoot(root);
 
     const bordered = try doc.createElement(.div);
-    bordered.setStyle(.{
+    try bordered.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -653,7 +653,7 @@ test "Surface: hover can clear base attributes and repaint the border" {
         .color = base_fg,
         .bold = true,
     });
-    bordered.setHoverStyle(.{
+    try bordered.setHoverStyle(.{
         .border_color = hover_border,
         .color = hover_fg,
         .bold = false,
@@ -688,7 +688,7 @@ test "Surface: hover re-resolves from the stored pointer after a rebuild" {
     const build = struct {
         fn run(d: *dom.Document, background: style.Color, hover: style.Color) !*dom.Node {
             const root = try d.createElement(.div);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -697,14 +697,14 @@ test "Surface: hover re-resolves from the stored pointer after a rebuild" {
                 .background = background,
             });
             const row = try d.createElement(.div);
-            row.setStyle(.{
+            try row.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = 4 },
                 .height = .{ .cells = 1 },
             });
-            row.setHoverStyle(.{ .background = hover });
+            try row.setHoverStyle(.{ .background = hover });
             _ = try row.appendChild(try d.createText("ab"));
             _ = try root.appendChild(row);
             d.setRoot(root);
@@ -743,7 +743,7 @@ test "Surface: hover updates are paint-only" {
     const doc = surface.document();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -751,14 +751,14 @@ test "Surface: hover updates are paint-only" {
         .height = .{ .percent = 100 },
     });
     const row = try doc.createElement(.div);
-    row.setStyle(.{
+    try row.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
         .width = .{ .cells = 4 },
         .height = .{ .cells = 1 },
     });
-    row.setHoverStyle(.{ .background = .{ .r = 1, .g = 2, .b = 3 } });
+    try row.setHoverStyle(.{ .background = .{ .r = 1, .g = 2, .b = 3 } });
     _ = try row.appendChild(try doc.createText("ab"));
     _ = try root.appendChild(row);
     doc.setRoot(root);

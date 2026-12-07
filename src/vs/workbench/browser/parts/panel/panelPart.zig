@@ -470,7 +470,7 @@ pub fn renderTitle(
 
     const groups = part.titleActionGroups();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .display = .flex,
         .flex_direction = .row,
         .width = .{ .percent = 100 },
@@ -486,7 +486,7 @@ pub fn renderTitle(
     // the composite bar after measuring both toolbars.
     const minimum = @import("../../../services/layout/browser/layoutService.zig").widthInCells(50);
     const composites_width = @min(available, @max(minimum, available -| active_toolbar_width));
-    composite_row.setStyle(.{ .display = .flex, .flex_direction = .row, .width = .{ .cells = @floatFromInt(composites_width) }, .height = .{ .cells = 1 }, .flex_shrink = 0, .overflow = .hidden });
+    try composite_row.setStyle(.{ .display = .flex, .flex_direction = .row, .width = .{ .cells = @floatFromInt(composites_width) }, .height = .{ .cells = 1 }, .flex_shrink = 0, .overflow = .hidden });
     _ = try root.appendChild(composite_row);
 
     for (part.pane.bar.items.items) |item| {
@@ -501,7 +501,7 @@ pub fn renderTitle(
         else
             "?";
         const tab = try doc.createElement(.div);
-        tab.setStyle(.{
+        try tab.setStyle(.{
             .display = .flex,
             .flex_direction = .row,
             .align_items = .center,
@@ -522,17 +522,17 @@ pub fn renderTitle(
 
         var name_buf: [96]u8 = undefined;
         const icon = try doc.createElement(.span);
-        icon.setStyle(.{ .flex_shrink = 0, .padding = .{ .right = 1 } });
+        try icon.setStyle(.{ .flex_shrink = 0, .padding = .{ .right = 1 } });
         _ = try icon.appendText(glyph);
         _ = try tab.appendChild(icon);
         const label = try doc.createElement(.span);
-        label.setStyle(.{ .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
+        try label.setStyle(.{ .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
         _ = try label.appendText(upperAscii(&name_buf, descriptor.name));
         _ = try tab.appendChild(label);
 
         if (badge.len > 0) {
             const badge_node = try doc.createElement(.span);
-            badge_node.setStyle(.{
+            try badge_node.setStyle(.{
                 .padding = .{ .left = 1 },
                 .color = description_foreground,
             });
@@ -545,13 +545,13 @@ pub fn renderTitle(
     }
 
     const spacer = try doc.createElement(.div);
-    spacer.setStyle(.{ .width = .{ .cells = @floatFromInt(available - composites_width) }, .flex_shrink = 0 });
+    try spacer.setStyle(.{ .width = .{ .cells = @floatFromInt(available - composites_width) }, .flex_shrink = 0 });
     _ = try root.appendChild(spacer);
 
     for (groups) |group| for (group) |action| {
         const button = try doc.createElement(.div);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
-        button.setStyle(.{
+        try button.setStyle(.{
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,

@@ -251,11 +251,11 @@ pub const MessageWidget = struct {
         self.scroll_left = @min(self.scroll_left, self.longest -| (width -| 1));
         body.clearChildren();
         try body.addClass(css.Class.marker_widget);
-        body.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(height) }, .background = self.owner.color("editorMarkerNavigation.background", .{ 30, 30, 30 }) });
+        try body.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(height) }, .background = self.owner.color("editorMarkerNavigation.background", .{ 30, 30, 30 }) });
         const container = try doc.createElement(.div);
         try container.addClass(css.Class.descriptioncontainer);
         if (self.stale) try container.addClass(css.Class.stale);
-        container.setStyle(.{ .top = .{ .cells = 0 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        try container.setStyle(.{ .top = .{ .cells = 0 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
         _ = try body.appendChild(container);
         const label = try std.fmt.allocPrint(self.owner.allocator, "{s}: {s} at {d}:{d}.", .{ markers.MarkerSeverity.toString(marker.severity), marker.message, marker.start_line_number, marker.start_column });
         defer self.owner.allocator.free(label);
@@ -292,7 +292,7 @@ pub const MessageWidget = struct {
     fn createRow(self: *MessageWidget, parent: *ui.Node, index: usize) !?*ui.Node {
         if (index < self.scroll_top or index >= self.scroll_top + self.height) return null;
         const child = try parent.document.createElement(.div);
-        child.setStyle(.{ .position = .absolute, .left = .{ .cells = -@as(f64, @floatFromInt(self.scroll_left)) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
+        try child.setStyle(.{ .position = .absolute, .left = .{ .cells = -@as(f64, @floatFromInt(self.scroll_left)) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
         _ = try parent.appendChild(child);
         return child;
     }
@@ -310,7 +310,7 @@ pub const MessageWidget = struct {
         const doc = parent.document;
         const link = try doc.createElement(.span);
         try link.addClass(class);
-        link.setStyle(.{ .color = self.owner.color("textLink.activeForeground", .{ 55, 148, 255 }) });
+        try link.setStyle(.{ .color = self.owner.color("textLink.activeForeground", .{ 55, 148, 255 }) });
         link.asElement().focusable = true;
         try link.setTextContent(text);
         const context = try doc.arena.allocator().create(Link);

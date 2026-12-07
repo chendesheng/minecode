@@ -428,7 +428,7 @@ fn blitHostTextSurface(
     const doc = surface.*.?.document();
     doc.clear();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -440,7 +440,7 @@ fn blitHostTextSurface(
     for (segments) |segment| {
         if (segment.x >= width) continue;
         const node = try doc.createElement(.div);
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(segment.x) },
             .top = .{ .cells = 0 },

@@ -18,7 +18,7 @@ pub const InlineDiffDeletedCodeMargin = struct {
         const row = self.hovered_row orelse return root;
         if (info.width == 0 or row < info.visible_start_row or row >= (info.visible_end_row orelse info.height)) return root;
         const icon = try doc.createElement(.div);
-        icon.setStyle(.{
+        try icon.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(info.width - 1) },
             .top = .{ .cells = @floatFromInt(row - info.visible_start_row) },

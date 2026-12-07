@@ -202,7 +202,7 @@ pub const StatusbarItem = struct {
         state: ItemState,
     ) !ItemNodes {
         const container = try doc.createElement(.div);
-        container.setStyle(.{
+        try container.setStyle(.{
             .display = .inline_block,
             .height = .{ .percent = 100 },
             .max_width = if (options.max_width_cells > 0)
@@ -232,7 +232,7 @@ pub const StatusbarItem = struct {
         const inner_budget = max_width -| @as(usize, @intFromFloat(padding.left + padding.right)) -| prefix_width;
 
         const label = try doc.createElement(.span);
-        label.setStyle(.{
+        try label.setStyle(.{
             .display = .flex,
             .align_items = .center,
             .height = .{ .percent = 100 },

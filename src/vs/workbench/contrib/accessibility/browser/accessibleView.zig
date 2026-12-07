@@ -185,7 +185,7 @@ const SpanStyle = struct {
 fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, options: SpanStyle) !void {
     if (width == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -196,7 +196,7 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, 
         .pointer = options.pointer,
     });
     const text = try doc.createText(value);
-    text.setStyle(.{ .color = fg, .bold = options.bold, .dim = options.dim, .reverse = options.reverse });
+    try text.setStyle(.{ .color = fg, .bold = options.bold, .dim = options.dim, .reverse = options.reverse });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }

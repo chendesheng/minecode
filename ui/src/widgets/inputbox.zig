@@ -320,7 +320,7 @@ pub const InputBox = struct {
         self.releaseNode();
         self.node = root.retain();
         self.document_generation = doc.currentGeneration();
-        root.setStyle(self.rootStyle(text_width));
+        try root.setStyle(self.rootStyle(text_width));
         // A click places the caret; dragging with the button held selects.
         // The press is not canceled, so the host's press-to-focus still runs.
         // A horizontal wheel scrolls the visible window.
@@ -626,7 +626,7 @@ pub const InputBox = struct {
             style.background = null;
         }
         if (!self.borderless) style.border_color = self.borderColorFor(self.focused);
-        node.setStyle(style);
+        node.setStyle(style) catch {};
     }
 
     /// The block caret inverts the cell under it, the terminal form of the
@@ -1079,7 +1079,7 @@ fn isWordSpace(cp: u21) bool {
 fn appendText(doc: *Document, parent: *Node, text: []const u8, style: style_mod.Style) !void {
     if (text.len == 0) return;
     const node = try doc.createText(text);
-    node.setStyle(style);
+    try node.setStyle(style);
     _ = try parent.appendChild(node);
 }
 

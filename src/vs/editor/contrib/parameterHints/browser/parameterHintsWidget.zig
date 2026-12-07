@@ -142,7 +142,7 @@ pub const ParameterHintsWidget = struct {
         try signature.addClass(css.Class.code);
         const parameter_doc = if (data.parameter < data.signature.parameters.len) data.signature.parameters[data.parameter].documentation else null;
         const has_docs = data.signature.documentation != null or parameter_doc != null;
-        if (has_docs) signature.setStyle(.{
+        if (has_docs) try signature.setStyle(.{
             .border = .{ .bottom = 1 },
             .border_color = .{ .r = 69, .g = 69, .b = 69 },
         });

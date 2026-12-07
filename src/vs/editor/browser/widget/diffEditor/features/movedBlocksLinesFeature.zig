@@ -149,9 +149,9 @@ pub const MovedBlocksLinesFeature = struct {
             const comparing = self.pane.owner.model.movedTextToCompare() == self.index;
             const button_label = if (comparing) "[✓Compare]" else "[Compare]";
             const button_width = @min(info.width, @as(usize, 10));
-            root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(info.width) }, .height = .{ .cells = 1 }, .white_space = .pre, .overflow = .hidden });
-            caption.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(info.width - button_width) }, .height = .{ .cells = 1 }, .overflow = .hidden });
-            button.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(info.width - button_width) }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(button_width) }, .height = .{ .cells = 1 }, .overflow = .hidden });
+            try root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(info.width) }, .height = .{ .cells = 1 }, .white_space = .pre, .overflow = .hidden });
+            try caption.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(info.width - button_width) }, .height = .{ .cells = 1 }, .overflow = .hidden });
+            try button.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(info.width - button_width) }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(button_width) }, .height = .{ .cells = 1 }, .overflow = .hidden });
             var label: [128]u8 = undefined;
             try caption.setTextContent(try std.fmt.bufPrint(&label, "Code moved{s} {s} line {d}-{d}", .{
                 if (move.changes.len > 0) " with changes" else "",

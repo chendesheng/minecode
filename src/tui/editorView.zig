@@ -598,9 +598,9 @@ pub const View = struct {
             if (self.root_node) |root| {
                 if (root.parent != parent) _ = try parent.appendChild(root);
                 if (previous.left != left) {
-                    var style = root.asElement().style;
+                    var style = root.style().*;
                     style.left = .{ .cells = @floatFromInt(left) };
-                    root.setStyle(style);
+                    try root.setStyle(style);
                 }
             }
         } else if (self.owns_surface) {
@@ -800,7 +800,7 @@ pub const View = struct {
                 .top = .{ .cells = inset_f },
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = height_f },
-            });
+            }) catch {};
         }
         const zone_roots = [_]?*ui.Node{ self.zone_content_root, self.zone_margin_root };
         for (zone_roots) |maybe_node| {
@@ -812,7 +812,7 @@ pub const View = struct {
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = @floatFromInt(self.editor.textHeight()) },
                 .overflow = .hidden,
-            });
+            }) catch {};
         }
     }
 
@@ -1384,10 +1384,10 @@ pub const View = struct {
             try self.surface.resize(width, height);
             self.surface.document().tab_size = self.editor.tabSize();
         } else if (self.root_node) |root| {
-            var style = root.asElement().style;
+            var style = root.style().*;
             style.width = .{ .cells = @floatFromInt(width) };
             style.height = .{ .cells = @floatFromInt(height) };
-            root.setStyle(style);
+            try root.setStyle(style);
         }
         self.viewport_width = width;
         self.viewport_height = height;
@@ -1927,7 +1927,7 @@ pub const View = struct {
                 created_new = true;
                 break :blk created;
             };
-            node.setStyle(.{
+            try node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(left) },
                 .top = .{ .cells = @floatFromInt(top) },
@@ -2297,7 +2297,7 @@ pub const View = struct {
             self.resetChromeRoots();
             try root.addClass(editor_css.code_editor.Class.monaco_editor);
             try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = if (self.mount) |mount| @floatFromInt(mount.left) else 0 },
                 .top = .{ .cells = 0 },
@@ -2311,10 +2311,10 @@ pub const View = struct {
             });
             const overflow_guard = try doc.createElement(.div);
             try overflow_guard.addClass(editor_css.code_editor.Class.overflow_guard);
-            overflow_guard.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+            try overflow_guard.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             _ = try root.appendChild(overflow_guard);
             const zone_content_root = try doc.createElement(.div);
-            zone_content_root.setStyle(.{
+            try zone_content_root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -2325,7 +2325,7 @@ pub const View = struct {
             self.zone_content_root = zone_content_root;
 
             const content_root = try doc.createElement(.div);
-            content_root.setStyle(.{
+            try content_root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -2353,7 +2353,7 @@ pub const View = struct {
             try self.line_scroll.contentNode().addClass(editor_css.view_lines.Class.view_lines);
 
             const chrome_root = try doc.createElement(.div);
-            chrome_root.setStyle(.{
+            try chrome_root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -2380,7 +2380,7 @@ pub const View = struct {
             self.overlay_widgets_root = try appendChromePartRoot(doc, chrome_root);
             try self.overlay_widgets_root.?.addClass(editor_css.overlay_widgets.Class.overlay_widgets);
             const block_root = try doc.createElement(.div);
-            block_root.setStyle(.{
+            try block_root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -2762,8 +2762,8 @@ fn updateStatus(
         (view.status_left_len > 0 or view.status_right_len > 0);
     if (!active) {
         const bar = view.status_bar orelse return;
-        if (bar.asElement().style.display != .none) {
-            bar.asElement().style.display = .none;
+        if (bar.style().display != .none) {
+            try bar.setStyleField(.display, .none);
             view.status_active = false;
             view.status_signature = 0;
             if (host) |retained| try retained.rebuildSubtree(root);
@@ -2783,13 +2783,13 @@ fn updateStatus(
     var changed = false;
     const bar = view.status_bar.?;
     if (!view.status_active) {
-        bar.asElement().style.display = .block;
+        try bar.setStyleField(.display, .block);
         view.status_active = true;
         changed = true;
     }
     if (view.status_row != rows - 1) {
         view.status_row = rows - 1;
-        bar.asElement().style.top = .{ .cells = @floatFromInt(view.status_row) };
+        try bar.setStyleField(.top, .{ .cells = @floatFromInt(view.status_row) });
         changed = true;
     }
     if (view.status_signature != signature) {
@@ -2800,9 +2800,9 @@ fn updateStatus(
     }
     if (view.status_right_box) |right_box| {
         const left = cols -| view.status_right_len;
-        const current_left = if (right_box.asElement().style.left) |dimension| dimension.cells else null;
+        const current_left = if (right_box.style().left) |dimension| dimension.cells else null;
         if (current_left != @as(f64, @floatFromInt(left))) {
-            right_box.asElement().style.left = .{ .cells = @floatFromInt(left) };
+            try right_box.setStyleField(.left, .{ .cells = @floatFromInt(left) });
             changed = true;
         }
     }
@@ -2814,7 +2814,7 @@ fn updateStatus(
 fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, cols: usize) !void {
     view.status_row = rows - 1;
     const bar = try doc.createElement(.div);
-    bar.setStyle(.{
+    try bar.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = @floatFromInt(view.status_row) },
@@ -2830,7 +2830,7 @@ fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, 
     view.status_left_text = left;
 
     const right_box = try doc.createElement(.div);
-    right_box.setStyle(.{
+    try right_box.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(cols -| view.status_right_len) },
         .top = .{ .cells = 0 },
@@ -2860,7 +2860,7 @@ fn statusSignature(view: *const View) u64 {
 /// the text still reaches the content lines painted underneath.
 fn appendChromePartRoot(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -2876,7 +2876,7 @@ fn appendChromePartRoot(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
 /// editor's clipped document while still using editor-relative coordinates.
 fn appendOverflowPartRoot(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -4091,7 +4091,7 @@ const TestOverlay = struct {
         const self: *TestOverlay = @ptrCast(@alignCast(context));
         const node = try doc.createElement(.div);
         node.asElement().focusable = true;
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -4212,7 +4212,7 @@ const TestContentWidget = struct {
         const self: *TestContentWidget = @ptrCast(@alignCast(context));
         const node = try doc.createElement(.div);
         node.asElement().focusable = true;
-        node.setStyle(.{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -7876,7 +7876,7 @@ test "View: embedded editor releases its mounted document before view-zone clipp
         fn build(context: ?*anyopaque, doc: *ui.Document, info: editorBrowser.IViewZone.RenderInfo) !*ui.Node {
             const self: *@This() = @ptrCast(@alignCast(context.?));
             const root = try doc.createElement(.div);
-            root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+            try root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             const mount = self.parent.surfaceContext();
             self.child.editor.setViewport(info.width, info.height);
             try self.child.mountInto(mount.surface, root, mount.x + info.left, mount.y + @as(usize, @intFromFloat(@max(0, info.viewport_top))), 0);

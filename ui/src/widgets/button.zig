@@ -9,8 +9,8 @@ pub const Button = struct {
         node.asElement().focusable = true;
         try node.setAttribute("role", "button");
         try node.setAttribute("aria-label", label);
-        node.setStyle(normal);
-        node.setHoverStyle(.{ .background = hover });
+        try node.setStyle(normal);
+        try node.setHoverStyle(.{ .background = hover });
         try node.setTextContent(label);
         try node.addEventListener(action);
         try node.addEventListener(.{ .context = node, .key_down = onKey });

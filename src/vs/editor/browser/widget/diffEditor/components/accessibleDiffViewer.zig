@@ -318,7 +318,7 @@ const View = struct {
         self.root = null;
         const root = try doc.createElement(.div);
         const background = self.color("editor.background", .{ 30, 30, 30 });
-        root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(self.width) }, .height = .{ .cells = @floatFromInt(self.height) }, .background = background, .overflow = .hidden, .white_space = .pre });
+        try root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(self.width) }, .height = .{ .cells = @floatFromInt(self.height) }, .background = background, .overflow = .hidden, .white_space = .pre });
         try root.setAttribute("role", "list");
         try root.setAttribute("aria-label", "Accessible Diff Viewer. Use arrow up and down to navigate.");
         if (model.currentGroup()) |group| {
@@ -331,7 +331,7 @@ const View = struct {
                     .added => self.color("diffEditor.insertedLineBackground", .{ 55, 61, 41 }),
                     else => background,
                 };
-                row.setStyle(.{
+                try row.setStyle(.{
                     .position = .absolute,
                     .top = .{ .cells = @floatFromInt(index - self.scroll_top) },
                     .left = .{ .cells = 0 },
@@ -370,7 +370,7 @@ const View = struct {
                     const prefix = try std.fmt.bufPrint(&numbers, "{s: >5} {s: >5} {c} ", .{ left, right, marker });
                     const label = try doc.createElement(.div);
                     _ = try row.appendChild(label);
-                    label.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .width = .{ .cells = @floatFromInt(prefix.len) }, .white_space = .pre });
+                    try label.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .height = .{ .cells = 1 }, .width = .{ .cells = @floatFromInt(prefix.len) }, .white_space = .pre });
                     try label.setTextContent(prefix);
                     var source = try editor.model.getLineContent(line_number);
                     defer source.deinit();
@@ -396,13 +396,13 @@ const View = struct {
                         var paint_options = self.paint_options;
                         paint_options.colors = .{ .line_background = row_background, .text_background = row_background };
                         const content = try render_lines.renderLines(self.allocator, doc, editor.model, range, &.{}, &measurement, &editor.view_lines.classifier, options, paint_options, .{ .width = self.width - prefix.len, .height = 1, .scroll_left = 0 });
-                        var style = content.asElement().style;
+                        var style = content.style().*;
                         style.position = .absolute;
                         style.left = .{ .cells = @floatFromInt(prefix.len) };
                         style.top = .{ .cells = 0 };
                         style.width = .{ .cells = @floatFromInt(self.width - prefix.len) };
                         style.height = .{ .cells = 1 };
-                        content.setStyle(style);
+                        try content.setStyle(style);
                         _ = try row.appendChild(content);
                     }
                 }
@@ -411,7 +411,7 @@ const View = struct {
         if (can_close and self.width >= 3 and self.height > 0) {
             const close = try doc.createElement(.div);
             _ = try root.appendChild(close);
-            close.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(self.width - 3) }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .background = background });
+            try close.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(self.width - 3) }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .background = background });
             try close.setTextContent("[x]");
             try close.setAttribute("aria-label", "Close");
         }

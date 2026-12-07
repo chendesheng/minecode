@@ -34,7 +34,7 @@ const Strip = struct {
         errdefer surface.deinit();
         const dom_doc = surface.document();
         const root = try dom_doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -362,7 +362,7 @@ test "tabBar: drag image renders the dragged tab as an overlay DOM row" {
 
     const doc = strip.document();
     const ghost = try doc.createElement(.div);
-    ghost.setStyle(.{
+    try ghost.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -398,7 +398,7 @@ test "tabBar: label drag image truncates and uses the focus outline" {
 
     const doc = strip.document();
     const ghost = try doc.createElement(.div);
-    ghost.setStyle(.{
+    try ghost.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

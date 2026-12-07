@@ -647,7 +647,7 @@ pub const OutlinePane = struct {
         if (width == 0 or height == 0) return;
         const paint = rowColors(self.theme, details.selected, details.focused_selection, details.hovered);
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(top) },
@@ -727,7 +727,7 @@ pub const OutlinePane = struct {
         const sticky = view.stickyScrollNodes();
         if (sticky.len == 0 or content_width == 0 or height == 0) return;
         const overlay = try doc.createElement(.div);
-        overlay.setStyle(.{
+        try overlay.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -1021,7 +1021,7 @@ fn appendCellText(
 ) !void {
     if (width == 0 or text.len == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -1031,7 +1031,7 @@ fn appendCellText(
         .overflow = .hidden,
     });
     const text_node = try doc.createText(text);
-    text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
+    try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
     _ = try span.appendChild(text_node);
     _ = try parent.appendChild(span);
 }

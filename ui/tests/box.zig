@@ -11,7 +11,7 @@ test "BoxTree: principal, text and anonymous boxes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -24,11 +24,11 @@ test "BoxTree: principal, text and anonymous boxes" {
     _ = try root.appendChild(text);
 
     const block = try doc.createElement(.div);
-    block.setStyle(.{ .position = .absolute, .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
+    try block.setStyle(.{ .position = .absolute, .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
     _ = try root.appendChild(block);
 
     const hidden = try doc.createElement(.div);
-    hidden.setStyle(.{ .display = .none });
+    try hidden.setStyle(.{ .display = .none });
     _ = try root.appendChild(hidden);
 
     var tree = try BoxTree.init(allocator);
@@ -62,7 +62,7 @@ test "BoxTree: display:contents promotes children into the inline run" {
     _ = try root.appendChild(try doc.createText("a"));
 
     const contents = try doc.createElement(.span);
-    contents.setStyle(.{ .display = .contents });
+    try contents.setStyle(.{ .display = .contents });
     _ = try root.appendChild(contents);
     _ = try contents.appendChild(try doc.createText("b"));
 
@@ -84,7 +84,7 @@ test "BoxTree: flex text runs become anonymous flex items" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .display = .flex });
+    try root.setStyle(.{ .display = .flex });
     doc.setRoot(root);
     _ = try root.appendChild(try doc.createText("a"));
 
@@ -123,7 +123,7 @@ test "BoxTree: style, text and tree mutations rebuild" {
     try std.testing.expect(!tree.needs_layout);
     try std.testing.expect(!tree.needs_rebuild);
 
-    root.setStyle(.{ .color = .{ .r = 1, .g = 2, .b = 3 } });
+    try root.setStyle(.{ .color = .{ .r = 1, .g = 2, .b = 3 } });
     try std.testing.expect(tree.needs_rebuild);
     try std.testing.expect(tree.needs_layout);
     try tree.rebuild(&doc);
@@ -146,19 +146,19 @@ test "BoxTree: flex order sorts children stably" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .display = .flex });
+    try root.setStyle(.{ .display = .flex });
     doc.setRoot(root);
 
     const first = try doc.createElement(.div);
-    first.setStyle(.{ .order = 2 });
+    try first.setStyle(.{ .order = 2 });
     _ = try root.appendChild(first);
 
     const second = try doc.createElement(.div);
-    second.setStyle(.{ .order = 0 });
+    try second.setStyle(.{ .order = 0 });
     _ = try root.appendChild(second);
 
     const third = try doc.createElement(.div);
-    third.setStyle(.{ .order = 0 });
+    try third.setStyle(.{ .order = 0 });
     _ = try root.appendChild(third);
 
     var tree = try BoxTree.init(allocator);
@@ -178,12 +178,12 @@ test "BoxTree: text styles inherit from ancestors and can be overridden" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .white_space = .nowrap, .word_break = .keep_all });
+    try root.setStyle(.{ .white_space = .nowrap, .word_break = .keep_all });
     doc.setRoot(root);
     const plain = try doc.createText("a");
     _ = try root.appendChild(plain);
     const override = try doc.createText("b");
-    override.setStyle(.{ .white_space = .pre, .word_break = .break_all });
+    try override.setStyle(.{ .white_space = .pre, .word_break = .break_all });
     _ = try root.appendChild(override);
 
     var tree = try BoxTree.init(allocator);
@@ -202,20 +202,20 @@ test "BoxTree: pointer inherits through elements and text boxes" {
     defer doc.deinit();
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .pointer = .text });
+    try root.setStyle(.{ .pointer = .text });
     doc.setRoot(root);
 
     const plain = try doc.createText("a");
     _ = try root.appendChild(plain);
 
     const child = try doc.createElement(.div);
-    child.setStyle(.{ .pointer = .pointer });
+    try child.setStyle(.{ .pointer = .pointer });
     _ = try root.appendChild(child);
     const linked = try doc.createText("b");
     _ = try child.appendChild(linked);
 
     const reset = try doc.createElement(.div);
-    reset.setStyle(.{ .pointer = .default });
+    try reset.setStyle(.{ .pointer = .default });
     _ = try root.appendChild(reset);
     const plain_again = try doc.createText("c");
     _ = try reset.appendChild(plain_again);
@@ -248,7 +248,7 @@ test "BoxTree: translateSubtree refreshes descendant pointers" {
     try tree.rebuild(&doc);
     try std.testing.expectEqual(style_mod.Pointer.default, tree.find(text).?.pointer);
 
-    root.setStyle(.{ .pointer = .text });
+    try root.setStyle(.{ .pointer = .text });
     try std.testing.expect(tree.translateSubtree(root, 0, 0));
     try std.testing.expectEqual(style_mod.Pointer.text, tree.find(text).?.pointer);
 }
@@ -320,7 +320,7 @@ test "BoxTree: class declarations cascade and inherit computed values" {
     } });
 
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

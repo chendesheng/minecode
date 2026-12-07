@@ -393,7 +393,7 @@ pub const MultiDiffEditorFileList = struct {
             fg = self.color("list.hoverForeground", .{ .r = 255, .g = 255, .b = 255 });
         }
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(index) },
@@ -531,7 +531,7 @@ const TextOptions = struct {
 fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize, text: []const u8, options: TextOptions) !void {
     if (width == 0 or text.len == 0) return;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = 0 },
@@ -541,7 +541,7 @@ fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, width: usize
         .overflow = .hidden,
     });
     const value = try span.appendText(text);
-    value.setStyle(.{
+    try value.setStyle(.{
         .color = options.color,
         .bold = options.bold,
         .strikethrough = options.strikethrough,

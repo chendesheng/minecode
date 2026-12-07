@@ -151,7 +151,7 @@ pub const ScrollView = struct {
         scroll_y.offset = @min(scroll_y.offset, scroll_y.maxOffset());
 
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = options.left },
             .top = .{ .cells = options.top },
@@ -162,7 +162,7 @@ pub const ScrollView = struct {
         _ = try parent.appendChild(root);
 
         const viewport = try doc.createElement(.div);
-        viewport.setStyle(.{
+        try viewport.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -173,7 +173,7 @@ pub const ScrollView = struct {
         _ = try root.appendChild(viewport);
 
         const content = try doc.createElement(.div);
-        content.setStyle(.{
+        try content.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -188,7 +188,7 @@ pub const ScrollView = struct {
         var thumb: ?*Node = null;
         if (has_vertical) {
             const track_node = try doc.createElement(.div);
-            track_node.setStyle(.{
+            try track_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(viewport_width) },
                 .top = .{ .cells = 0 },
@@ -201,7 +201,7 @@ pub const ScrollView = struct {
 
             const thumb_height = verticalThumbHeight(viewport_height, options.content_height);
             const thumb_node = try doc.createElement(.div);
-            thumb_node.setStyle(.{
+            try thumb_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -217,7 +217,7 @@ pub const ScrollView = struct {
         var horizontal_thumb: ?*Node = null;
         if (has_horizontal) {
             const track_node = try doc.createElement(.div);
-            track_node.setStyle(.{
+            try track_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(viewport_height) },
@@ -230,7 +230,7 @@ pub const ScrollView = struct {
 
             const thumb_width = horizontalThumbWidth(viewport_width, content_width);
             const thumb_node = try doc.createElement(.div);
-            thumb_node.setStyle(.{
+            try thumb_node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -420,24 +420,24 @@ pub const ScrollView = struct {
         root_style.top = .{ .cells = top };
         root_style.width = .{ .cells = @floatFromInt(width) };
         root_style.height = .{ .cells = @floatFromInt(height) };
-        self.root.setStyle(root_style);
+        self.root.setStyle(root_style) catch {};
 
         var viewport_style = self.viewport.style().*;
         viewport_style.width = .{ .cells = @floatFromInt(viewport_width) };
         viewport_style.height = .{ .cells = @floatFromInt(viewport_height) };
-        self.viewport.setStyle(viewport_style);
+        self.viewport.setStyle(viewport_style) catch {};
 
         if (self.track) |track| {
             var track_style = track.style().*;
             track_style.left = .{ .cells = @floatFromInt(viewport_width) };
             track_style.height = .{ .cells = @floatFromInt(viewport_height) };
-            track.setStyle(track_style);
+            track.setStyle(track_style) catch {};
         }
         if (self.horizontal_track) |track| {
             var track_style = track.style().*;
             track_style.top = .{ .cells = @floatFromInt(viewport_height) };
             track_style.width = .{ .cells = @floatFromInt(viewport_width) };
-            track.setStyle(track_style);
+            track.setStyle(track_style) catch {};
         }
 
         self.viewport_width = viewport_width;
@@ -462,7 +462,7 @@ pub const ScrollView = struct {
         var content_style = self.content.style().*;
         content_style.width = .{ .cells = @floatFromInt(content_width) };
         content_style.height = .{ .cells = @floatFromInt(height) };
-        self.content.setStyle(content_style);
+        self.content.setStyle(content_style) catch {};
         self.scroll_left = self.scroll_x.offset;
         self.scroll_top = self.scroll_y.offset;
         self.thumb_height = verticalThumbHeight(self.viewport_height, height);
@@ -488,14 +488,14 @@ pub const ScrollView = struct {
         var content_style = self.content.style().*;
         content_style.translate_x = -@as(f64, @floatFromInt(self.scroll_left));
         content_style.translate_y = -@as(f64, @floatFromInt(self.scroll_top));
-        self.content.setStyle(content_style);
+        self.content.setStyle(content_style) catch {};
 
         if (self.thumb) |thumb| {
             const thumb_top = self.verticalThumbTop();
             var thumb_style = thumb.style().*;
             thumb_style.top = .{ .cells = @floatFromInt(thumb_top) };
             thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
-            thumb.setStyle(thumb_style);
+            thumb.setStyle(thumb_style) catch {};
         }
 
         if (self.horizontal_thumb) |thumb| {
@@ -508,7 +508,7 @@ pub const ScrollView = struct {
             var thumb_style = thumb.style().*;
             thumb_style.left = .{ .cells = @floatFromInt(thumb_left) };
             thumb_style.width = .{ .cells = @floatFromInt(self.thumb_width) };
-            thumb.setStyle(thumb_style);
+            thumb.setStyle(thumb_style) catch {};
         }
     }
 

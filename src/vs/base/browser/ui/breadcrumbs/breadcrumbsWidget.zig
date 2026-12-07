@@ -237,7 +237,7 @@ pub const BreadcrumbsWidget = struct {
         const cols = width;
 
         const root = try doc.createElement(.div);
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -363,7 +363,7 @@ fn textSpan(
     background: ?ui.Color,
 ) !*ui.Node {
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = 0 },
@@ -374,7 +374,7 @@ fn textSpan(
         .pointer = .pointer,
     });
     const text = try doc.createText(value);
-    text.setStyle(.{
+    try text.setStyle(.{
         .color = ui.cell.unpackColor(paint.fg),
         .bold = paint.attrs & ui.cell.Attr.bold != 0,
         .italic = paint.attrs & ui.cell.Attr.italic != 0,
@@ -428,7 +428,7 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

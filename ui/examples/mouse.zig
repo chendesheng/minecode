@@ -225,7 +225,7 @@ const App = struct {
             const hovered = item_index < items.len and self.hovered == item_index;
             var row_style = row.box.style().*;
             row_style.background = if (selected) accent else if (hovered) hover_background else null;
-            row.box.setStyle(row_style);
+            row.box.setStyle(row_style) catch {};
 
             const paint = row.text.paintStyle().?;
             var text_style = ui.Style{
@@ -240,7 +240,7 @@ const App = struct {
                 .white_space = row.text.textFlow().white_space,
             };
             text_style.color = if (selected or hovered) selected_text else foreground;
-            row.text.setStyle(text_style);
+            row.text.setStyle(text_style) catch {};
 
             if (item_index < items.len) {
                 var label: [64]u8 = undefined;

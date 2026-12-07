@@ -87,13 +87,13 @@ const PaintState = struct {
         const doc = surface.document();
         const root = try fixtures.fullScreenRoot(doc);
         const img = try doc.createElement(.img);
-        img.setStyle(.{
+        try img.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 4 },
             .top = .{ .cells = 2 },
             .background = .{ .r = 24, .g = 26, .b = 34 },
         });
-        img.setImage(.{ .image_id = 42, .width = 60, .height = 20 });
+        try img.setImage(.{ .image_id = 42, .width = 60, .height = 20 });
         _ = try root.appendChild(img);
 
         return .{
@@ -116,7 +116,7 @@ fn paintPlaceholdersStep(state: *PaintState, index: usize) !void {
     // and the opposite step verifies unchanged diffing after painting.
     if (index % 2 == 0) {
         const id: u32 = @intCast(43 + (index / 2) % 8);
-        state.img_node.setImage(.{ .image_id = id, .width = 60, .height = 20 });
+        try state.img_node.setImage(.{ .image_id = id, .width = 60, .height = 20 });
     }
     state.writer.clearRetainingCapacity();
     try state.surface.render(&state.writer.writer, .{});

@@ -573,7 +573,7 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     const row_node = content.first_child orelse return error.ExpectedRow;
     try testing.expect(std.mem.indexOfScalar(
         u16,
-        row_node.asElement().classes.items,
+        row_node.classList(),
         @backingInt(tree_css.Class.monaco_tl_row),
     ) != null);
 

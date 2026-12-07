@@ -1839,8 +1839,8 @@ fn copyRects(current: *LayoutBox) void {
     current.needs_layout = false;
     if (current.owner) |owner| {
         switch (owner.kind) {
-            .element => |*element| element.rect = current.rect,
-            .text => |*text| text.rect = current.rect,
+            .element => owner.asElement().rect = current.rect,
+            .text => owner.asText().rect = current.rect,
         }
     }
     for (current.children.items) |child| copyRects(child);

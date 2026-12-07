@@ -163,7 +163,7 @@ pub const Header = struct {
 
             const root = try doc.createElement(.div);
             try root.addClass(css.Class.pane_header);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .background = if (focused and !self.native_outline) colors.focus_background else colors.background,
                 .color = colors.foreground,
             });
@@ -186,7 +186,7 @@ pub const Header = struct {
 
             if (self.outdated) {
                 const badge = try doc.createElement(.span);
-                badge.setStyle(.{
+                try badge.setStyle(.{
                     .padding = .{ .left = 1, .right = 1 },
                     .flex_shrink = 0,
                     .background = colors.badge_background,
@@ -202,7 +202,7 @@ pub const Header = struct {
             for (self.actions, 0..) |action, action_index| {
                 const action_focused = self.focused_action == action_index;
                 const button = try titleActionButton(doc, action, palette, if (action_focused and !self.native_outline) colors.focus_background else null);
-                button.setHoverStyle(.{ .background = colors.hover_background });
+                try button.setHoverStyle(.{ .background = colors.hover_background });
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(.{ .id = action.id, .node = button });
             }
@@ -268,7 +268,7 @@ pub fn titleActionButton(doc: *ui.Document, action: views.TitleAction, palette: 
         (if (palette) |colors| colors.icon(icon) else icon.fallback)
     else
         glyph_buf[0..(std.unicode.utf8Encode(action.glyph, &glyph_buf) catch 0)];
-    button.setStyle(.{
+    try button.setStyle(.{
         .background = background,
         .dim = !action.enabled,
         .flex_shrink = if (named) 1 else 0,
@@ -281,7 +281,7 @@ pub fn titleActionButton(doc: *ui.Document, action: views.TitleAction, palette: 
     if (named) {
         const name = try doc.createElement(.span);
         try name.addClass(css.Class.action_name);
-        if (action.label_max_width) |max| name.setStyle(.{ .max_width = .{ .cells = @floatFromInt(max) } });
+        if (action.label_max_width) |max| try name.setStyle(.{ .max_width = .{ .cells = @floatFromInt(max) } });
         _ = try name.appendText(action.label);
         _ = try button.appendChild(name);
     }

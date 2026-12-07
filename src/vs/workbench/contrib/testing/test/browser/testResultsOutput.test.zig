@@ -64,8 +64,7 @@ test "Testing output builds absolute title and line spans and focuses the title"
     var third_span: ?*ui.Node = null;
     var child = root.firstChild();
     while (child) |node| : (child = node.nextSibling()) {
-        const span = node.asElement();
-        const span_style = span.style;
+        const span_style = node.style();
         try std.testing.expectEqual(ui.Position.absolute, span_style.position.?);
         // `pre` keeps indentation and still never wraps; the cell painter
         // wrote every space, so a collapsing white-space mode would shift text.

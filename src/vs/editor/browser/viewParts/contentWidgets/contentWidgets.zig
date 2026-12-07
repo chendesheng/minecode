@@ -183,7 +183,7 @@ pub const ViewContentWidgets = struct {
             .width = .{ .cells = 0 },
             .height = .{ .cells = 0 },
             .display = if (widget.use_display_none or !widget.is_focused(widget.context)) .none else .block,
-        });
+        }) catch {};
         self.next_entries.append(self.allocator, entry.*) catch {};
     }
 
@@ -210,7 +210,7 @@ pub const ViewContentWidgets = struct {
         entry.width = placement.width;
         entry.height = placement.height;
         entry.visible = true;
-        entry.container.setStyle(.{
+        try entry.container.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(placement.left) },
             .top = .{ .cells = @floatFromInt(placement.top) },

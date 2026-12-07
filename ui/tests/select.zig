@@ -24,7 +24,7 @@ fn buildScene(surface: *ui.Surface, select: *Select, width: usize) !*Node {
     const doc = surface.document();
     doc.clear();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -34,7 +34,7 @@ fn buildScene(surface: *ui.Surface, select: *Select, width: usize) !*Node {
     doc.setRoot(root);
 
     const row = try doc.createElement(.div);
-    row.setStyle(.{
+    try row.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 2 },
         .top = .{ .cells = 1 },

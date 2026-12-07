@@ -117,7 +117,7 @@ const CascadeState = struct {
         var buf: [96]u8 = undefined;
         for (0..500) |i| {
             const line = try doc.createElement(.div);
-            line.setStyle(.{
+            try line.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(i) },

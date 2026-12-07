@@ -384,7 +384,7 @@ pub const TerminalTabbedView = struct {
             doc.clear();
             self.dom_blit_count = 0;
             const root = try doc.createElement(.div);
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -461,7 +461,7 @@ pub const TerminalTabbedView = struct {
     /// action keeps its full cell box, including the dropdown and its padding.
     fn appendToolbarDom(self: *TerminalTabbedView, doc: *ui.Document, root: *ui.Node, t: Toolbar, title: ?[]const u8, rect: ui.Rect, palette: ?*const ThemeColors) !void {
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(t.left - ui.cell.snap(rect.x)) },
             .top = .{ .cells = 0 },
@@ -475,11 +475,11 @@ pub const TerminalTabbedView = struct {
         _ = try root.appendChild(row);
         if (t.items.picker_width > 0) {
             const picker = try doc.createElement(.div);
-            picker.setStyle(.{ .display = .flex, .width = .{ .cells = @floatFromInt(t.newStart() - t.left) }, .flex_shrink = 0, .overflow = .hidden });
+            try picker.setStyle(.{ .display = .flex, .width = .{ .cells = @floatFromInt(t.newStart() - t.left) }, .flex_shrink = 0, .overflow = .hidden });
             _ = try row.appendChild(picker);
             try appendToolbarIcon(doc, picker, tabs.runningIcon(palette), 1);
             const label = try doc.createElement(.span);
-            label.setStyle(.{ .flex_grow = 1, .padding = .{ .left = 1 }, .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
+            try label.setStyle(.{ .flex_grow = 1, .padding = .{ .left = 1 }, .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
             _ = try label.appendText(title orelse "");
             _ = try picker.appendChild(label);
             try appendToolbarIcon(doc, picker, tabs.dropdownIcon(palette), 2);
@@ -495,7 +495,7 @@ pub const TerminalTabbedView = struct {
 
     fn appendToolbarIcon(doc: *ui.Document, row: *ui.Node, text: []const u8, width: usize) !void {
         const button = try doc.createElement(.div);
-        button.setStyle(.{ .display = .flex, .align_items = .center, .justify_content = .center, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
+        try button.setStyle(.{ .display = .flex, .align_items = .center, .justify_content = .center, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
         _ = try button.appendText(text);
         _ = try row.appendChild(button);
     }
@@ -686,7 +686,7 @@ fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, h
     if (height == 0) return;
     const foreground = tabs.color(palette, "terminal.border", .{ 69, 69, 69 });
     const column = try doc.createElement(.div);
-    column.setStyle(.{
+    try column.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },

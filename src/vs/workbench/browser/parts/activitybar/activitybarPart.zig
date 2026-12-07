@@ -352,7 +352,7 @@ pub fn renderDom(
     if (!part.visible or width == 0 or height == 0) {
         if (part.dom_root) |root| {
             if (part.dom_doc == doc and part.dom_visible) {
-                root.setStyle(.{ .display = .none });
+                try root.setStyle(.{ .display = .none });
                 part.dom_visible = false;
             }
         }
@@ -385,7 +385,7 @@ pub fn renderDom(
         height != part.dom_height or
         overflow != part.dom_overflow)
     {
-        root.setStyle(.{
+        try root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
@@ -406,7 +406,7 @@ pub fn renderDom(
         part.dom_overflow = overflow;
         part.dom_visible = true;
     } else if (!part.dom_visible) {
-        root.setStyle(.{ .display = .block });
+        try root.setStyle(.{ .display = .block });
         part.dom_visible = true;
     }
 }
@@ -464,7 +464,7 @@ fn buildActivityRows(
         if (is_active) active_row = row;
         if (is_active) {
             const selection = try doc.createElement(.div);
-            selection.setStyle(.{
+            try selection.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(row) },
@@ -558,7 +558,7 @@ fn appendGlyph(
     if (glyph.len == 0) return;
     const measured = doc.measureText(glyph);
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(left) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -569,7 +569,7 @@ fn appendGlyph(
         .pointer = .pointer,
     });
     const text = try doc.createText(glyph);
-    text.setStyle(.{ .color = foreground, .bold = bold });
+    try text.setStyle(.{ .color = foreground, .bold = bold });
     _ = try span.appendChild(text);
     _ = try parent.appendChild(span);
 }
@@ -607,7 +607,7 @@ test "activityBar: draws the active entry from the model" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -655,7 +655,7 @@ test "activityBar: overflow row lists hidden entries" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

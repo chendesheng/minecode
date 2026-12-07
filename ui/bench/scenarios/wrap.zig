@@ -26,7 +26,7 @@ const State = struct {
         var state = State{ .allocator = allocator, .surface = surface };
         for (0..paragraph_count) |index| {
             const paragraph = try doc.createElement(.div);
-            paragraph.setStyle(.{ .width = .{ .percent = 100 }, .white_space = .normal });
+            try paragraph.setStyle(.{ .width = .{ .percent = 100 }, .white_space = .normal });
             _ = try root.appendChild(paragraph);
             const text = try doc.createText(fixtures.paragraphText(&state.buffers[index], index));
             _ = try paragraph.appendChild(text);

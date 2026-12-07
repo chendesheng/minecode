@@ -115,9 +115,9 @@ pub const Surface = struct {
         self.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
+        self.doc.deinit();
         self.box_tree.destroy();
         self.frame.deinit();
-        self.doc.deinit();
     }
 
     /// Attaches or replaces the kitty runtime used by `Node.setSrc` images.

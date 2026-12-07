@@ -70,7 +70,7 @@ test "RowHost: materializes the visible window and recycles stable rows" {
     var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 3 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -127,7 +127,7 @@ test "RowHost: paints rows at their content positions" {
     defer surface.deinit();
     const doc = surface.document();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -167,7 +167,7 @@ test "RowHost: sticky rows live in an overlay above the scrolling content" {
     var doc = try ui.Document.init(allocator, .{ .cols = 10, .rows = 4 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },

@@ -264,7 +264,7 @@ pub const QuickPickWidget = struct {
         const root = try self.ensureRoot(doc);
         const state_hash = self.fingerprint(picker, layout);
         if (self.dom_dirty or state_hash != self.dom_fingerprint) {
-            root.setStyle(.{
+            try root.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
@@ -323,7 +323,7 @@ pub const QuickPickWidget = struct {
         try self.buildInput(doc, root, inner_x, inner_y, inner.width);
         if (self.caps.has(.round)) {
             const focus = try doc.createElement(.div);
-            focus.setStyle(.{
+            try focus.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(inner_x) },
                 .top = .{ .cells = @floatFromInt(inner_y) },
@@ -361,7 +361,7 @@ pub const QuickPickWidget = struct {
             frame_style.border_style = .rounded;
             frame_style.border_color = border;
         }
-        frame.setStyle(frame_style);
+        try frame.setStyle(frame_style);
         _ = try root.appendChild(frame);
         if (!self.caps.has(.round)) try buildGlyphFrame(doc, frame, layout.width, layout.height, border);
     }
@@ -375,7 +375,7 @@ pub const QuickPickWidget = struct {
         width: usize,
     ) !void {
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
@@ -496,7 +496,7 @@ pub const QuickPickWidget = struct {
         // The list row itself is absolutely positioned (virtualization); its
         // content follows the upstream quick-input flex tree.
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(row_top) },
@@ -515,7 +515,7 @@ pub const QuickPickWidget = struct {
 
         if (index > 0 and picker.items.items[index - 1] == .separator and index != picker.rows.items[0] and self.caps.has(.pen)) {
             const line = try doc.createElement(.div);
-            line.setStyle(.{
+            try line.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = @floatFromInt(row_top) },
@@ -594,7 +594,7 @@ pub const QuickPickWidget = struct {
                 const key_width = textWidth(key);
                 const chip = try doc.createElement(.div);
                 try chip.addClass(css.Class.keycap);
-                chip.setStyle(.{
+                try chip.setStyle(.{
                     .display = .flex,
                     .align_items = .center,
                     .flex_shrink = 0,
@@ -605,7 +605,7 @@ pub const QuickPickWidget = struct {
                 });
                 _ = try keybinding.appendChild(chip);
                 const text_span = try doc.createElement(.span);
-                text_span.setStyle(.{
+                try text_span.setStyle(.{
                     .display = .block,
                     .flex_shrink = 0,
                     .height = .{ .cells = 1 },
@@ -671,7 +671,7 @@ pub const QuickPickWidget = struct {
         const bottom = ui.cell.snap(y + state.getSliderSize());
         const height = @max(bottom -| top, @as(usize, 1));
         const bar = try doc.createElement(.div);
-        bar.setStyle(.{
+        try bar.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(inner_x + inner_width - 1) },
             .top = .{ .cells = @floatFromInt(top) },
@@ -700,7 +700,7 @@ pub const QuickPickWidget = struct {
             node_style.border = .{ .bottom = 3 };
             node_style.border_color = self.progressColor();
         }
-        node.setStyle(node_style);
+        try node.setStyle(node_style);
         node.setPointerEvents(false);
         try node.setAttribute("data-part", "progress");
         _ = try root.appendChild(node);
@@ -1299,7 +1299,7 @@ fn appendFlexText(
     if (text.len == 0) return null;
     const span = try doc.createElement(.span);
     try span.addClass(class);
-    span.setStyle(.{
+    try span.setStyle(.{
         .color = paint.fg,
         .bold = if (paint.bold) true else null,
         .dim = if (paint.dim) true else null,
@@ -1347,7 +1347,7 @@ fn addTextSpan(
 ) !?*ui.Node {
     if (max_width == 0 or text.len == 0) return null;
     const span = try doc.createElement(.span);
-    span.setStyle(.{
+    try span.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(x) },
         .top = .{ .cells = @floatFromInt(y) },
@@ -1389,7 +1389,7 @@ fn appendTextRuns(doc: *ui.Document, span: *ui.Node, text: []const u8, matches: 
 fn appendRun(doc: *ui.Document, span: *ui.Node, text: []const u8, paint: SpanPaint, bold: bool) !void {
     if (text.len == 0) return;
     const node = try doc.createText(text);
-    node.setStyle(.{
+    try node.setStyle(.{
         .color = paint.fg,
         .bold = if (bold) true else null,
         .dim = if (paint.dim) true else null,

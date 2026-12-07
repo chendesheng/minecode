@@ -603,7 +603,7 @@ pub fn renderTitle(
 
     const colors = sidebarColors(palette);
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .display = .flex,
         .flex_direction = .row,
         .align_items = .center,
@@ -616,7 +616,7 @@ pub fn renderTitle(
 
     const label = try doc.createElement(.span);
     const source_control = std.mem.eql(u8, part.pane.active_id orelse "", "scm");
-    label.setStyle(.{
+    try label.setStyle(.{
         .padding = .{ .left = 1 },
         .min_width = .{ .cells = 0 },
         .overflow = .hidden,
@@ -641,7 +641,7 @@ pub fn renderTitle(
     }
 
     const inset = try doc.createElement(.span);
-    inset.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
+    try inset.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0 });
     _ = try root.appendChild(inset);
 
     doc.setRoot(root);
@@ -698,7 +698,7 @@ pub fn renderCompositeBar(
 
     const colors = sidebarColors(palette);
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .display = .flex,
         .flex_direction = .row,
         .align_items = .center,
@@ -716,7 +716,7 @@ pub fn renderCompositeBar(
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_composite_id != null and std.mem.eql(u8, part.hovered_composite_id.?, item.id);
         const button = try doc.createElement(.div);
-        button.setStyle(.{
+        try button.setStyle(.{
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
@@ -740,7 +740,7 @@ pub fn renderCompositeBar(
         _ = try button.appendText(glyph);
         if (badgeText(badges, item.id)) |text| {
             const badge_node = try doc.createElement(.span);
-            badge_node.setStyle(.{ .color = colors.badge_foreground });
+            try badge_node.setStyle(.{ .color = colors.badge_foreground });
             _ = try badge_node.appendText(activity_bar_mod.badgeText(text, palette));
             _ = try button.appendChild(badge_node);
         }

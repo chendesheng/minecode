@@ -8,7 +8,7 @@ pub const Rect = struct { x: usize, y: usize, w: usize, h: usize };
 
 pub fn fullScreenRoot(doc: *ui.Document) !*ui.Node {
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -31,7 +31,7 @@ pub fn row(
     white_space: ui.WhiteSpace,
 ) !*ui.Node {
     const line = try doc.createElement(.div);
-    line.setStyle(.{
+    try line.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(rect.x) },
         .top = .{ .cells = @floatFromInt(top) },
@@ -61,7 +61,7 @@ pub fn borderedBox(
     background: ?ui.Color,
 ) !*ui.Node {
     const box = try doc.createElement(.div);
-    box.setStyle(.{
+    try box.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = @floatFromInt(rect.x) },
         .top = .{ .cells = @floatFromInt(rect.y) },

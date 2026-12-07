@@ -132,7 +132,7 @@ test "marker hover: multiline message, source and code render as rows" {
     var doc = try ui.Document.init(allocator, .{ .cols = 60, .rows = 8 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
 
     const rendered_part = rendered[0];
@@ -190,7 +190,7 @@ test "marker hover: preserves a single diagnostic with multiline text, code and 
     var doc = try ui.Document.init(a, .{ .cols = 60, .rows = 8 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
     _ = try rendered[0].build(rendered[0].context, &doc, root, 40, 0);
     var grid = try ui.CellGrid.init(a, 60, 8);

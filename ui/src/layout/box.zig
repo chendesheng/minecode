@@ -345,8 +345,9 @@ pub const BoxTree = struct {
         const allocator = self.arena.allocator();
         const inherited = &parent_box.style;
         const box = switch (node.kind) {
-            .text => |*text| try createTextBox(self, parent_box, node, text, inherited, parent_box.paint_delta),
-            .element => |*element| blk: {
+            .text => try createTextBox(self, parent_box, node, node.asText(), inherited, parent_box.paint_delta),
+            .element => blk: {
+                const element = node.asElement();
                 const computed = elementStyle(inherited, node, element);
                 switch (computed.display) {
                     .none => return null,
@@ -580,11 +581,12 @@ fn elementStyle(
     node: *dom.Node,
     element: *dom.Element,
 ) style_mod.ComputedStyle {
-    var computed = css.resolveElementStylePtr(
+    var computed = css.resolveElementStyleMasked(
         inherited,
         &node.document.class_styles,
-        element.classes.items,
-        &element.style,
+        node.classList(),
+        element.inline_style,
+        element.style_mask,
         dom.defaultDisplay(element.tag),
     );
     // CSS Display blockifies out-of-flow boxes: an absolutely positioned span
@@ -682,8 +684,8 @@ fn shiftBox(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: f64, dy:
     // twice.
     if (box.owner) |owner| {
         switch (owner.kind) {
-            .element => |*element| element.rect = box.rect,
-            .text => |*text| text.rect = box.rect,
+            .element => owner.asElement().rect = box.rect,
+            .text => owner.asText().rect = box.rect,
         }
     }
     for (box.children.items) |child| shiftBox(child, line_ellipses, dx, dy);
@@ -740,11 +742,10 @@ const ResolvedImage = struct {
 /// decoded pixel size into the intrinsic cell grid.
 fn elementImage(node: *dom.Node, element: *const dom.Element) ?ResolvedImage {
     if (element.tag != .img) return null;
-    if (element.image) |image| {
-        if (!image.valid()) return null;
+    if (node.imageContent()) |image| {
         return .{ .image = image };
     }
-    const key = element.imageKey() orelse return null;
+    const key = node.imageKey() orelse return null;
     const loaded = node.document.images.entryForKey(key) orelse return null;
     const cells = node.document.images.intrinsicCells(loaded) orelse return null;
     return .{
@@ -804,15 +805,16 @@ fn collectChildren(
     var child = dom_parent.first_child;
     while (child) |node| : (child = node.next) {
         switch (node.kind) {
-            .text => |*text| {
-                const box = try createTextBox(tree, parent, node, text, inherited, paint_delta);
+            .text => {
+                const box = try createTextBox(tree, parent, node, node.asText(), inherited, paint_delta);
                 if (inline_parent) {
                     try parent.children.append(allocator, box);
                 } else {
                     try run.append(allocator, box);
                 }
             },
-            .element => |*element| {
+            .element => {
+                const element = node.asElement();
                 const computed = elementStyle(inherited, node, element);
                 switch (computed.display) {
                     .none => continue,
@@ -868,7 +870,7 @@ fn populateBox(
 ) std.mem.Allocator.Error!void {
     if (element.tag == .img) {
         if (box.image != null) return;
-        const alt = element.attributes.get("alt") orelse "";
+        const alt = node.altText();
         if (alt.len > 0) try appendAltTextBox(tree, box, alt, computed, paint_delta);
         return;
     }

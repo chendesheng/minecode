@@ -234,7 +234,7 @@ pub const EditorHoverStatusBar = struct {
         if (height == 0) return 0;
 
         const row = try doc.createElement(.div);
-        row.setStyle(.{
+        try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(top) },
@@ -254,7 +254,7 @@ pub const EditorHoverStatusBar = struct {
             const length = textWidth(message);
             const left = advance(width, length, &column, &row_offset);
             const placeholder = try doc.createElement(.div);
-            placeholder.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(left) }, .top = .{ .cells = @floatFromInt(row_offset) }, .width = .{ .cells = @floatFromInt(@min(length, width -| left)) }, .height = .{ .cells = 1 }, .overflow = .hidden });
+            try placeholder.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(left) }, .top = .{ .cells = @floatFromInt(row_offset) }, .width = .{ .cells = @floatFromInt(@min(length, width -| left)) }, .height = .{ .cells = 1 }, .overflow = .hidden });
             _ = try placeholder.appendChild(try doc.createText(message));
             _ = try row.appendChild(placeholder);
         }
@@ -271,7 +271,7 @@ pub const EditorHoverStatusBar = struct {
             action_node.asElement().focusable = action.enabled;
             var index_buffer: [32]u8 = undefined;
             try action_node.setAttribute("data-hover-status-action", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
-            action_node.setStyle(.{
+            try action_node.setStyle(.{
                 .height = .{ .cells = 1 },
                 .position = .absolute,
                 .left = .{ .cells = @floatFromInt(left) },
@@ -346,7 +346,7 @@ test "status bar: renders action labels in one row" {
     var doc = try ui.Document.init(allocator, .{ .cols = 40, .rows = 4 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{
+    try root.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = 0 },
@@ -388,7 +388,7 @@ test "status bar: transient message and distinct focusable actions retain their 
     var doc = try ui.Document.init(a, .{ .cols = 16, .rows = 5 });
     defer doc.deinit();
     const root = try doc.createElement(.div);
-    root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
     doc.setRoot(root);
     _ = try bar.build(&doc, root, 16, 0);
     var grid = try ui.CellGrid.init(a, 16, 5);

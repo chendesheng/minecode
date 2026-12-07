@@ -593,7 +593,7 @@ fn buildRenderedMarker(
             for (wrapped) |span| {
                 if (span.text.len == 0) continue;
                 const text = try doc.createText(span.text);
-                text.setStyle(span.style);
+                try text.setStyle(span.style);
                 if (span.link != null and state.opener != null) {
                     const target = span.link.?;
                     const same_link = if (previous_link) |last| std.mem.eql(u8, last, target) else false;
@@ -603,7 +603,7 @@ fn buildRenderedMarker(
                         // A wrapped link has one keyboard stop, while every
                         // visible segment remains clickable.
                         link.asElement().focusable = !same_link;
-                        link.setStyle(.{ .pointer = .pointer });
+                        try link.setStyle(.{ .pointer = .pointer });
                         const node_arena = doc.arena.allocator();
                         const action = try node_arena.create(OpenLink);
                         if (std.mem.eql(u8, target, "code")) {
@@ -657,7 +657,7 @@ const OpenLink = struct {
 
 fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
     const node = try doc.createElement(.div);
-    node.setStyle(.{
+    try node.setStyle(.{
         .position = .absolute,
         .left = .{ .cells = 0 },
         .top = .{ .cells = @floatFromInt(row) },
