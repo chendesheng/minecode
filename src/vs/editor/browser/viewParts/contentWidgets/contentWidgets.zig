@@ -68,12 +68,21 @@ pub const ViewContentWidgets = struct {
     }
 
     pub fn deinit(self: *ViewContentWidgets) void {
-        for (self.entries.items) |entry| {
-            if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
-        }
+        self.prepareNodeReset();
         self.widgets.deinit(self.allocator);
         self.entries.deinit(self.allocator);
         self.next_entries.deinit(self.allocator);
+    }
+
+    /// The host will discard the document subtree. Keep registrations so
+    /// visible widgets build into the replacement document on the next render.
+    pub fn prepareNodeReset(self: *ViewContentWidgets) void {
+        for (self.entries.items) |entry| {
+            if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
+        }
+        self.entries.clearRetainingCapacity();
+        self.next_entries.clearRetainingCapacity();
+        self.doc = null;
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {

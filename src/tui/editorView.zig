@@ -606,6 +606,7 @@ pub const View = struct {
             self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
             self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
             self.terminal_view_host.viewRef().getViewLines().flushWindow();
+            self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
             self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
             self.surface.deinit();
             self.owns_surface = false;
@@ -636,6 +637,7 @@ pub const View = struct {
         self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
         self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
         self.terminal_view_host.viewRef().getViewLines().flushWindow();
+        self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
         self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
         if (self.root_node) |root| mounted.surface.document().destroy(root);
         self.mount = null;
@@ -2265,6 +2267,7 @@ pub const View = struct {
 
         const doc = self.renderSurface().document();
         if (!self.document_ready) {
+            self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
             self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
             self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
             self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
@@ -4372,6 +4375,35 @@ test "View: content widgets try preferences in order and retain their container"
     try std.testing.expectEqual(container, retained.container);
     try std.testing.expect(retained.reused);
     try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
+}
+
+test "View: content widget rebuilds after its document is reset" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "abc", "test.txt", 20, 5);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+
+    var widget = TestContentWidget{ .position = Position.init(1, 1), .focused = true };
+    var registration = widget.widget();
+    registration.update = struct {
+        fn update(_: *anyopaque, _: *ui.Document, _: *ui.Node) !bool {
+            return error.UpdatedDiscardedNode;
+        }
+    }.update;
+    try view.addContentWidget(registration);
+    try view.refresh();
+    try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
+
+    try view.setStatusBarVisible(false);
+    try view.refresh();
+    const entry = view.terminal_view_host.viewRef().contentWidgets().entries.items[0];
+    try std.testing.expect(!entry.reused);
+    try std.testing.expectEqual(view.content_widgets_root, entry.container.parent);
+    try std.testing.expectEqual(entry.child, view.surface.document().activeElement());
 }
 
 test "View: exact content widgets stay at the caret and only clamp their extent" {

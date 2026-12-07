@@ -102,6 +102,7 @@ pub const SuggestWidget = struct {
             .update = update,
             .focus_node = focusNode,
             .is_focused = isFocused,
+            .on_before_node_removed = beforeNodeRemoved,
         };
     }
 
@@ -302,6 +303,12 @@ pub const SuggestWidget = struct {
     fn focusNode(context: *anyopaque) ?*ui.Node {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
         return if (self.details_focused) self.details_node orelse self.root else self.root;
+    }
+
+    fn beforeNodeRemoved(context: *anyopaque) void {
+        const self: *SuggestWidget = @ptrCast(@alignCast(context));
+        self.root = null;
+        self.details_node = null;
     }
 
     fn isFocused(context: *anyopaque) bool {
