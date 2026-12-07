@@ -7,8 +7,9 @@
 // the quick-diff marker width. This part paints the line-number / continuation
 // cells, the folding control from the ported `FoldingDecorationProvider`, and
 // the quick-diff marker cell from the ported `LinesDecorationsOverlay` class
-// lists. Hit testing and the fold toggle stay in
-// the host. A line-number map supplied by a diff snapshot can render a blank
+// lists. A left half block represents the full-height border in upstream
+// `dirtydiffDecorator.css`. A triangle marks a deletion at its anchor row.
+// Hit testing and the fold toggle stay in the host. A diff snapshot can map a blank
 // number for filler rows. Line-number, active-line, folding-control and
 // quick-diff colors come from the terminal `Theme` bundle resolved by the TUI
 // from the `editorLineNumber.*` and `editorGutter.*` ids.
@@ -90,8 +91,20 @@ pub const Theme = struct {
 };
 
 const QuickDiffMarker = struct {
-    glyph: u8,
+    glyph: enum { bar, deletion_triangle, insert_sign, delete_sign, comment_range, first_line },
     color: ui.Color,
+
+    fn text(self: QuickDiffMarker, icons: ?icon_presentation.IIconPresenter) []const u8 {
+        const icon = switch (self.glyph) {
+            .bar => return "▌",
+            .deletion_triangle => return "▸",
+            .insert_sign => icon_presentation.codicon(codicons.Codicon.diffAdded, "+"),
+            .delete_sign => icon_presentation.codicon(codicons.Codicon.diffRemoved, "-"),
+            .comment_range => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
+            .first_line => icon_presentation.codicon(codicons.Codicon.triangleRight, ">"),
+        };
+        return if (icons) |presenter| presenter.resolveIcon(icon) else icon.fallback;
+    }
 };
 
 /// Port of the terminal-visible `Margin` paint subset.
@@ -147,7 +160,6 @@ pub const TerminalMargin = struct {
         /// collapsed range).
         fold_visible: bool = false,
         marker: ?QuickDiffMarker = null,
-        marker_buf: [1]u8 = undefined,
     };
 
     /// The paint inputs for one screen row, computed from the current editor
@@ -692,14 +704,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
             row.marker = paint.marker;
             if (paint.marker) |marker| {
                 setDisplay(row.marker_cell, true);
-                const marker_icon: icon_presentation.Icon = switch (marker.glyph) {
-                    '+' => icon_presentation.codicon(codicons.Codicon.diffAdded, "+"),
-                    '~' => icon_presentation.codicon(codicons.Codicon.diffModified, "~"),
-                    '-' => icon_presentation.codicon(codicons.Codicon.diffRemoved, "-"),
-                    '>' => icon_presentation.codicon(codicons.Codicon.triangleRight, ">"),
-                    else => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
-                };
-                try row.marker_text.setTextContent(if (self.theme.icons) |icons| icons.resolveIcon(marker_icon) else marker_icon.fallback);
+                try row.marker_text.setTextContent(marker.text(self.theme.icons));
                 try row.marker_text.setStyle(.{ .color = marker.color });
                 try row.marker_cell.setStyleField(.color, marker.color);
             } else {
@@ -760,7 +765,10 @@ pub fn quickDiffMarkerWithTheme(
                 .modified => if (parsed.primary and !parsed.dimmed) theme.modified_primary else theme.modified_secondary,
                 .deleted => if (parsed.primary and !parsed.dimmed) theme.deleted_primary else theme.deleted_secondary,
             };
-            result = .{ .glyph = parsed.glyph, .color = marker_color };
+            result = .{
+                .glyph = if (parsed.kind == .deleted) .deletion_triangle else .bar,
+                .color = marker_color,
+            };
             result_primary = parsed.primary;
         }
     }
@@ -778,10 +786,10 @@ pub fn lineDecorationMarkerWithTheme(
     for (line.getDecorations()) |decoration| {
         var tokens = std.mem.tokenizeScalar(u8, decoration.class_name, ' ');
         while (tokens.next()) |token| {
-            if (std.mem.eql(u8, token, "insert-sign")) return .{ .glyph = '+', .color = theme.added_primary };
-            if (std.mem.eql(u8, token, "delete-sign")) return .{ .glyph = '-', .color = theme.deleted_primary };
-            if (std.mem.eql(u8, token, "comment-range-glyph")) return .{ .glyph = '|', .color = theme.modified_primary };
-            if (std.mem.eql(u8, token, "first-line")) return .{ .glyph = '>', .color = theme.line_number_active };
+            if (std.mem.eql(u8, token, "insert-sign")) return .{ .glyph = .insert_sign, .color = theme.added_primary };
+            if (std.mem.eql(u8, token, "delete-sign")) return .{ .glyph = .delete_sign, .color = theme.deleted_primary };
+            if (std.mem.eql(u8, token, "comment-range-glyph")) return .{ .glyph = .comment_range, .color = theme.modified_primary };
+            if (std.mem.eql(u8, token, "first-line")) return .{ .glyph = .first_line, .color = theme.line_number_active };
         }
     }
     return null;
@@ -790,7 +798,6 @@ pub fn lineDecorationMarkerWithTheme(
 const QuickDiffKind = enum { added, modified, deleted };
 
 const ParsedQuickDiffClass = struct {
-    glyph: u8,
     kind: QuickDiffKind,
     primary: bool,
     dimmed: bool,
@@ -814,14 +821,8 @@ fn parseQuickDiffClass(classes: []const u8) ?ParsedQuickDiffClass {
             dimmed = true;
         }
     }
-    const resolved = kind orelse return null;
     return .{
-        .glyph = switch (resolved) {
-            .added => '+',
-            .modified => '~',
-            .deleted => '-',
-        },
-        .kind = resolved,
+        .kind = kind orelse return null,
         .primary = primary,
         .dimmed = dimmed,
     };
@@ -851,19 +852,19 @@ test "margin: quick diff marker classes map to glyph and color" {
     var added = try lineWith(allocator, "dirty-diff-glyph dirty-diff-added primary");
     defer added.deinit();
     const marker = quickDiffMarker(&added).?;
-    try testing.expectEqual(@as(u8, '+'), marker.glyph);
+    try testing.expectEqual(.bar, marker.glyph);
     try testing.expect(marker.color.eql(Theme.dark().added_primary));
 
     var modified_pattern = try lineWith(allocator, "dirty-diff-glyph dirty-diff-modified primary pattern");
     defer modified_pattern.deinit();
     const pattern_marker = quickDiffMarker(&modified_pattern).?;
-    try testing.expectEqual(@as(u8, '~'), pattern_marker.glyph);
+    try testing.expectEqual(.bar, pattern_marker.glyph);
     try testing.expect(pattern_marker.color.eql(Theme.dark().modified_secondary));
 
     var deleted = try lineWith(allocator, "dirty-diff-glyph dirty-diff-deleted secondary");
     defer deleted.deinit();
     const deleted_marker = quickDiffMarker(&deleted).?;
-    try testing.expectEqual(@as(u8, '-'), deleted_marker.glyph);
+    try testing.expectEqual(.deletion_triangle, deleted_marker.glyph);
     try testing.expect(deleted_marker.color.eql(Theme.dark().deleted_secondary));
 
     try testing.expect(quickDiffMarker(null) == null);
@@ -879,7 +880,7 @@ test "margin: primary marker wins over secondary on the same line" {
     try rendered.add(.{ .class_name = "dirty-diff-added secondary", .z_index = 0, .tooltip = null });
     try rendered.add(.{ .class_name = "dirty-diff-modified primary", .z_index = 0, .tooltip = null });
     const marker = quickDiffMarker(&rendered).?;
-    try testing.expectEqual(@as(u8, '~'), marker.glyph);
+    try testing.expect(marker.color.eql(Theme.dark().modified_primary));
 }
 
 pub fn EditorTests(comptime editor_factory: type) type {
@@ -1071,6 +1072,12 @@ pub fn EditorTests(comptime editor_factory: type) type {
 
             var margin = TerminalMargin.init(allocator);
             defer margin.deinit();
+            // A product icon theme can replace icons, but quick diff paints a border.
+            margin.theme.icons = .{ .context = &doc, .resolve = struct {
+                fn resolve(_: *anyopaque, _: icon_presentation.Icon) []const u8 {
+                    return "□";
+                }
+            }.resolve };
             const folding = FoldingDecorationProvider{};
             try margin.render(
                 &doc,
@@ -1101,7 +1108,7 @@ pub fn EditorTests(comptime editor_factory: type) type {
             try testing.expect(std.mem.indexOf(u8, text, "10") != null);
             try testing.expect(std.mem.indexOf(u8, text, "12") != null);
             try testing.expect(std.mem.indexOf(u8, text, "11") == null);
-            try testing.expect(std.mem.indexOf(u8, text, "+") != null);
+            try testing.expect(std.mem.indexOf(u8, text, "▌") != null);
         }
 
         test "margin: without a map the model line number is painted" {

@@ -2508,7 +2508,9 @@ Terminal substitutions and their reasons:
   the editor reserves `line_decorations_width` (0 or 1) after the fold cell and
   exposes `foldCellColumn()`/`quickDiffCellColumn()` so hit testing and the fold
   toggle stay correct. The gutter cell is reserved while a Quick Diff provider
-  is registered and gutter decorations are enabled. The marker glyph is `+`/`~`/`-`.
+  is registered and gutter decorations are enabled. Added and modified markers use the
+  full-height left half block (`▌`). A small triangle (`▸`) represents the
+  deletion marker within its anchor row.
 - **Whole-line decoration data.** The ported `DecorationsOverlay` produces
   per-visible-line class lists instead of positioned `<div>`s; the terminal maps
   `line-insert`/`line-delete`/`diff-filler` to row backgrounds and

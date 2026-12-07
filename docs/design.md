@@ -1769,9 +1769,11 @@ in [terminal-ui.md](terminal-ui.md).
 ### Quick diff
 
 - Quick diff is applied as `TextModel` decorations with the upstream
-  `dirty-diff-*` classes: whole-line added/modified/deleted ranges, the
-  one-cell gutter marker (`+`/`~`/`-`, primary/secondary/pattern variants
-  dimmed) and overview-ruler entries. `QuickDiffWorkbenchController` in `quickDiffDecorator.zig`
+  `dirty-diff-*` classes and overview-ruler entries. Added and modified
+  lines paint a left half block (`▌`) in their theme color. Consecutive rows
+  form a continuous bar. A deletion paints a small triangle (`▸`) on its
+  anchor row. Secondary and patterned decorations use dimmed colors.
+  `QuickDiffWorkbenchController` in `quickDiffDecorator.zig`
   attaches a `QuickDiffDecorator` per visible file editor, skips diff tabs,
   and acquires a resource/options-keyed model reference from the window's
   `QuickDiffModelService`. Split editors and the peek share that model; its
@@ -3474,7 +3476,7 @@ a palette item.
   breadcrumbs), quick-pick checkboxes/buttons/actions, context-menu marks,
   Explorer twisties, editor/diff title toolbars, the code-action lightbulb,
   parameter-hint overload controls, the SCM commit/sync button and the
-  line-number margin's fold/quick-diff markers. File/folder theme icons remain
+  line-number margin's folding controls. File/folder theme icons remain
   the existing Nerd Font file-icon presentation (outside the inventory).
 - Pane and sidebar titles use a one-row flex layout. Action icons keep their
   cell width and padding as the title ellipsizes. The SCM Graph picker can

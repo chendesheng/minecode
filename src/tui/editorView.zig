@@ -7360,7 +7360,7 @@ test "View: char-insert fills the rest of a continuing row but not the final row
 test "View: quick-diff gutter marker" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
-    const editor = try editor_all.createFromText(allocator, io, "one\ntwo", "test.txt", 40, 5);
+    const editor = try editor_all.createFromText(allocator, io, "one\ntwo\nthree\nfour\nfive", "test.txt", 40, 7);
     defer {
         editor.deinit();
         allocator.destroy(editor);
@@ -7370,8 +7370,15 @@ test "View: quick-diff gutter marker" {
     var options = ModelDecorationOptions.init("dirty-diff-added", .AlwaysGrowsWhenTypingAtEdges);
     options.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-added primary";
     options.isWholeLine = true;
+    var modified = options;
+    modified.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-modified primary pattern";
+    var deleted = options;
+    deleted.linesDecorationsClassName = "dirty-diff-glyph dirty-diff-deleted primary";
+    deleted.isWholeLine = false;
     const deltas = [_]ModelDeltaDecoration{
-        .{ .range = Range.init(2, 1, 2, 1), .options = &options },
+        .{ .range = Range.init(2, 1, 3, 1), .options = &options },
+        .{ .range = Range.init(4, 1, 4, 1), .options = &modified },
+        .{ .range = Range.init(5, 5, 5, 5), .options = &deleted },
     };
     const ids = try editor.model.deltaDecorations(&.{}, &deltas, 62);
     defer allocator.free(ids);
@@ -7386,12 +7393,15 @@ test "View: quick-diff gutter marker" {
     try std.testing.expectEqual(@as(usize, 7), editor.gutterWidth());
     try std.testing.expectEqual(@as(usize, 5), editor.foldCellColumn());
     try std.testing.expectEqual(@as(usize, 6), editor.quickDiffCellColumn());
-    const row0 = try rowText(view, allocator, 0);
-    defer allocator.free(row0);
+    const col = editor.quickDiffCellColumn();
+    try std.testing.expect(grid.cluster[grid.index(col, 0)] != '▌');
+    for (1..4) |row| {
+        try std.testing.expectEqual(@as(u32, '▌'), grid.cluster[grid.index(col, row)]);
+    }
+    try std.testing.expect(grid.fg[grid.index(col, 2)] != grid.fg[grid.index(col, 3)]);
+    try std.testing.expectEqual(@as(u32, '▸'), grid.cluster[grid.index(col, 4)]);
     const row1 = try rowText(view, allocator, 1);
     defer allocator.free(row1);
-    try std.testing.expect(std.mem.indexOf(u8, row0, "+") == null);
-    try std.testing.expectEqual(@as(u32, '+'), grid.cluster[grid.index(editor.quickDiffCellColumn(), 1)]);
     // The number and fold cells still line up before the marker cell.
     try std.testing.expect(std.mem.indexOf(u8, row1, "2") != null);
 }
