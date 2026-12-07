@@ -131,7 +131,6 @@ pub const HideUnchangedRegionsFeature = struct {
         fn build(context: ?*anyopaque, doc: *ui.Document, info: browser.IViewZone.RenderInfo) anyerror!*ui.Node {
             const self: *Binding = @ptrCast(@alignCast(context.?));
             const node = try doc.createElement(.div);
-            errdefer doc.destroy(node);
             node.asElement().focusable = true;
             node.asElement().tab_index = 0;
             try node.setAttribute("role", "button");
@@ -145,7 +144,6 @@ pub const HideUnchangedRegionsFeature = struct {
 
         fn appendLabel(node: *ui.Node, label: []const u8) !*ui.Node {
             const child = try node.document.createElement(.span);
-            errdefer node.document.destroy(child);
             try child.setTextContent(label);
             _ = try node.appendChild(child);
             return child;
@@ -181,7 +179,7 @@ pub const HideUnchangedRegionsFeature = struct {
             node.asElement().focusable = !compact_mode and !hidden_original;
             node.asElement().tab_index = if (compact_mode or hidden_original) -1 else 0;
             if (compact_mode or hidden_original) node.removeAttribute("role") else try node.setAttribute("role", "button");
-            node.document.destroyChildren(node);
+            node.clearChildren();
             if (hidden_original) {
                 node.removeAttribute("aria-label");
                 node.removeAttribute("aria-expanded");

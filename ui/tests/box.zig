@@ -253,12 +253,7 @@ test "BoxTree: translateSubtree refreshes descendant pointers" {
     try std.testing.expectEqual(style_mod.Pointer.text, tree.find(text).?.pointer);
 }
 
-test "BoxTree: rebuilding a line keeps boxes of recycled DOM nodes" {
-    // Retained view parts recycle DOM nodes before the owning line is rebuilt:
-    // `ViewLine.paint` drops the line's children while their boxes are still in
-    // the tree, and a part rendered later in the same frame may reuse those
-    // nodes and give them new boxes. Rebuilding the line afterwards must only
-    // drop the old boxes, not the mappings of the reused nodes.
+test "BoxTree: rebuilding a line preserves the box mappings of its reparented run" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
     defer doc.deinit();
@@ -283,20 +278,15 @@ test "BoxTree: rebuilding a line keeps boxes of recycled DOM nodes" {
     // `syncBoxes` rebuilds the line.
     line.clearChildren();
 
-    // A part rendered before that rebuild reuses the recycled nodes (the free
-    // list is LIFO: the element and then its text node).
-    const row = try doc.createElement(.div);
-    try std.testing.expectEqual(run, row);
-    _ = try gutter.appendChild(row);
-    const label = try doc.createTextBorrowed("y");
-    try std.testing.expectEqual(run_text, label);
-    _ = try row.appendChild(label);
+    // Reattach the same run before the line's old boxes are rebuilt.
+    const row = try gutter.appendChild(run);
+    const label = run_text;
     const row_box = (try tree.addSubtree(row)).?;
     try std.testing.expectEqual(row_box, tree.find(row).?);
     try std.testing.expect(tree.find(label) != null);
 
     // Rebuilding the line drops its stale boxes without unlinking the
-    // recycled nodes' current mappings.
+    // reattached nodes' current mappings.
     _ = try tree.rebuildSubtree(line);
     try std.testing.expectEqual(@as(usize, 0), line_box.children.items.len);
     try std.testing.expectEqual(row_box, tree.find(row).?);

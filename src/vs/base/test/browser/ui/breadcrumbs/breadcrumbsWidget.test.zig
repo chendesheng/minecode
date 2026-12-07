@@ -40,7 +40,7 @@ const TestRow = struct {
     fn draw(self: *TestRow, widget: *BreadcrumbsWidget, style: Style, focused: bool) !void {
         const doc = self.surface.document();
         const root = doc.root.?;
-        doc.destroyChildren(root);
+        root.clearChildren();
         try widget.drawDom(doc, root, 0, self.width, style, focused);
         try self.surface.paintFrame();
     }

@@ -74,7 +74,7 @@ pub const Surface = struct {
     /// cleared or rebuilt tree can re-resolve its hover target on the next
     /// paint without the host re-sending the pointer position.
     hover_cell: ?[2]usize = null,
-    pressed_control: ?u64 = null,
+    pressed_control: ?ControlId = null,
     /// Retained ANSI scratch buffer reused across `renderWithOverlay` calls so
     /// steady-state frames do not allocate/free an output slice every render.
     ansi_buf: std.ArrayList(u8) = .empty,
@@ -111,6 +111,7 @@ pub const Surface = struct {
     }
 
     pub fn deinit(self: *Surface) void {
+        self.setPressedControl(null);
         self.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
         self.doc.setObserver(null);
@@ -286,24 +287,32 @@ pub const Surface = struct {
         const moving = event.kind == .move;
         const changed = moving and try self.updateHoverAt(event.x, event.y);
         const target = (if (moving) self.doc.hoverTarget() else try self.elementFromPoint(event.x, event.y)) orelse {
-            self.pressed_control = null;
+            self.setPressedControl(null);
             return changed;
         };
         const control = activationControl(target);
         // Registered pane bodies can rebuild the DOM between a press and a
         // release. An explicit element ID keeps the same control identifiable.
-        const control_id = if (control) |node| controlId(node) else null;
+        const control_id: ?ControlId = if (control) |node| controlId(node) else null;
         const pressed = self.pressed_control;
-        if (event.kind == .down) self.pressed_control = if (event.button == .left) control_id else null;
-        if (event.kind == .up or (moving and control_id != pressed)) self.pressed_control = null;
+        // Mouseup can replace the control and rebuild layout before click.
+        // Keep its pointer identity reserved throughout that comparison.
+        if (event.kind == .up) {
+            if (self.controlNode(pressed)) |node| _ = node.retain();
+        }
+        defer if (event.kind == .up) {
+            if (self.controlNode(pressed)) |node| node.release();
+        };
+        if (event.kind == .down) self.setPressedControl(if (event.button == .left) control_id else null);
+        if (event.kind == .up or (moving and !std.meta.eql(control_id, pressed))) self.setPressedControl(null);
         self.doc.dispatchMouse(target, event);
         if (control != null and event.button == .left) {
-            if (event.kind == .up and pressed == control_id) {
+            if (event.kind == .up and std.meta.eql(pressed, control_id)) {
                 var click = dom.MouseEvent{ .kind = .click, .button = .left, .x = event.x, .y = event.y, .mods = event.mods };
                 // A mouseup listener may have removed or replaced the control.
                 if (try self.elementFromPoint(event.x, event.y)) |hit| {
                     if (activationControl(hit)) |current| {
-                        if (controlId(current) == pressed.?) self.doc.dispatchMouse(current, &click);
+                        if (std.meta.eql(controlId(current), pressed.?)) self.doc.dispatchMouse(current, &click);
                     }
                 }
             }
@@ -320,8 +329,22 @@ pub const Surface = struct {
         return null;
     }
 
-    fn controlId(node: *dom.Node) u64 {
-        return if (node.getAttribute("id")) |id| std.hash.Wyhash.hash(0, id) else node.serial;
+    const ControlId = union(enum) { id_hash: u64, node: struct { address: *dom.Node, generation: u64 } };
+
+    fn controlNode(self: *Surface, id: ?ControlId) ?*dom.Node {
+        const control = id orelse return null;
+        return if (control == .node and control.node.generation == self.doc.generation) control.node.address else null;
+    }
+
+    fn setPressedControl(self: *Surface, id: ?ControlId) void {
+        if (self.controlNode(id)) |node| _ = node.retain();
+        if (self.controlNode(self.pressed_control)) |old| old.release();
+        self.pressed_control = id;
+    }
+
+    fn controlId(node: *dom.Node) ControlId {
+        if (node.getAttribute("id")) |id| return .{ .id_hash = std.hash.Wyhash.hash(0, id) };
+        return .{ .node = .{ .address = node, .generation = node.document.generation } };
     }
 
     /// The computed mouse pointer shape under a viewport cell, or null when no

@@ -151,7 +151,7 @@ pub const ViewOverlayWidgets = struct {
             if (width == 0 or height == 0) {
                 if (old_index) |index| {
                     if (widget.on_before_node_removed) |callback| callback(widget.context, false);
-                    removeEntry(doc, host, old.orderedRemove(index));
+                    removeEntry(host, old.orderedRemove(index));
                 }
                 continue;
             }
@@ -172,7 +172,7 @@ pub const ViewOverlayWidgets = struct {
                 const coordinates = position(widget.context, cols, editor_height, width, height) orelse {
                     if (old_index) |index| {
                         if (widget.on_before_node_removed) |callback| callback(widget.context, false);
-                        removeEntry(doc, host, old.orderedRemove(index));
+                        removeEntry(host, old.orderedRemove(index));
                     }
                     continue;
                 };
@@ -200,7 +200,7 @@ pub const ViewOverlayWidgets = struct {
                     existing = entry;
                 } else {
                     if (widget.on_before_node_removed) |callback| callback(widget.context, false);
-                    removeEntry(doc, host, entry);
+                    removeEntry(host, entry);
                 }
             }
             const container = if (existing) |entry| entry.node else try doc.createElement(.div);
@@ -234,12 +234,12 @@ pub const ViewOverlayWidgets = struct {
                 if (widget.focus_node(widget.context)) |node| _ = doc.focus(node);
             }
         }
-        for (old.items) |entry| removeEntry(doc, host, entry);
+        for (old.items) |entry| removeEntry(host, entry);
     }
 
-    fn removeEntry(doc: *ui.Document, host: ?*editorBrowser.RetainedViewPartHost, entry: WidgetRect) void {
+    fn removeEntry(host: ?*editorBrowser.RetainedViewPartHost, entry: WidgetRect) void {
         if (host) |retained| retained.removeSubtree(entry.node);
-        doc.destroy(entry.node);
+        entry.node.remove();
     }
 };
 

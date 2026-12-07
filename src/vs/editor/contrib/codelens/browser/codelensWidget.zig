@@ -91,7 +91,6 @@ pub const CodeLensWidget = struct {
 
     fn build(context: ?*anyopaque, doc: *ui.Document, info: browser.IViewZone.RenderInfo) anyerror!*ui.Node {
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.codelens_decoration);
         try update(context, root, info);
         return root;
@@ -99,7 +98,6 @@ pub const CodeLensWidget = struct {
 
     fn label(root: *ui.Node, text: []const u8) !*ui.Node {
         const node = try root.document.createElement(.span);
-        errdefer root.document.destroy(node);
         try node.setTextContent(text);
         _ = try root.appendChild(node);
         return node;
@@ -107,7 +105,7 @@ pub const CodeLensWidget = struct {
 
     fn update(context: ?*anyopaque, root: *ui.Node, info: browser.IViewZone.RenderInfo) anyerror!void {
         const self: *CodeLensWidget = @ptrCast(@alignCast(context.?));
-        root.document.destroyChildren(root);
+        root.clearChildren();
         self.displayed_data = self.data.ptr;
         var content = try self.editor.model.getLineContent(self.line_number);
         defer content.deinit();

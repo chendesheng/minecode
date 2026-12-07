@@ -349,5 +349,5 @@ fn build(
 
     // Start on the first field so a keyboard user can drive the form at once.
     app.fields[0].select.focused = true;
-    _ = doc.focus(app.fields[0].select.element orelse return);
+    _ = doc.focus(app.fields[0].select.currentElement() orelse return);
 }

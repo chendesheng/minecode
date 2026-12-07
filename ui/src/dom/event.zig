@@ -468,7 +468,7 @@ pub const Listener = struct {
 /// One entry in a node's listener list. Removing a listener marks the entry
 /// removed instead of shifting the list, so a dispatch in progress keeps valid
 /// indices while handlers add or remove listeners. Entries are arena-owned with
-/// the node's backing list, which is reused when the node is recycled.
+/// the node's backing list.
 pub const ListenerEntry = struct {
     listener: Listener,
     removed: bool = false,
@@ -476,26 +476,26 @@ pub const ListenerEntry = struct {
 
 /// Iterates the entries that were present when the dispatch reached the node.
 /// Entries appended during dispatch are not visited; removed entries are
-/// skipped. The node's serial guards against a recycled node reusing the slot.
+/// skipped.
 pub const ListenerIterator = struct {
     node: *dom.Node,
+    generation: dom.Document.Generation,
     index: usize = 0,
     end: usize,
-    serial: u64,
 
     pub fn init(node: *dom.Node) ListenerIterator {
         return .{
             .node = node,
+            .generation = node.document.currentGeneration(),
             .end = node.listeners.items.len,
-            .serial = node.serial,
         };
     }
 
     pub fn next(self: *ListenerIterator) ?Listener {
-        while (self.index < self.end and self.index < self.node.listeners.items.len) {
+        if (!self.generation.isCurrent()) return null;
+        while (self.index < self.end) {
             const entry = self.node.listeners.items[self.index];
             self.index += 1;
-            if (self.node.serial != self.serial) return null;
             if (!entry.removed) return entry.listener;
         }
         return null;
@@ -523,6 +523,9 @@ pub fn dispatchEvent(document: *dom.Document, event: *KeyEvent) void {
 
 /// Dispatches one bubbling `input` or `change` event at `target`.
 pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
+    const lifetime = target.document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
     var event = UiEvent{ .kind = kind, .target = target };
     event.current_target = null;
     event.phase = .target;
@@ -531,20 +534,30 @@ pub fn dispatchUiEvent(target: *dom.Node, kind: UiEventKind) void {
     event.immediate_stopped = false;
 
     dispatchUiCapture(target, &event);
+    if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchUiAtTarget(target, &event);
+    if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchUiBubble(target, &event);
 }
 
 /// The user changed a form control's value: fire `input` and then `change`,
 /// in that order, as browsers do for selects.
 pub fn dispatchInputChange(target: *dom.Node) void {
+    const lifetime = target.document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
     dispatchUiEvent(target, .input);
+    if (!lifetime.isCurrent()) return;
     dispatchUiEvent(target, .change);
 }
 
 fn dispatchUiCapture(node: *dom.Node, event: *UiEvent) void {
+    const lifetime = node.document.currentGeneration();
+    _ = node.retain();
+    defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
         dispatchUiCapture(parent, event);
+        if (!lifetime.isCurrent()) return;
         if (event.propagation_stopped) return;
     }
     if (node == event.target) return;
@@ -565,11 +578,16 @@ fn dispatchUiAtTarget(target: *dom.Node, event: *UiEvent) void {
 
 fn dispatchUiBubble(target: *dom.Node, event: *UiEvent) void {
     var current = target.parent;
-    while (current) |node| : (current = node.parent) {
+    while (current) |node| {
         if (event.propagation_stopped) return;
         event.current_target = node;
         event.phase = .bubble;
+        const lifetime = node.document.currentGeneration();
+        _ = node.retain();
         invokeUiListeners(node, event, false);
+        if (!lifetime.isCurrent()) return;
+        current = node.parent;
+        node.release();
     }
 }
 
@@ -602,12 +620,26 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
     event.immediate_stopped = false;
 
     const target = event.target orelse return false;
+    const lifetime = target.document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
+    defer {
+        event.current_target = null;
+        if (!lifetime.isCurrent() or !isConnected(document, target)) event.target = null;
+    }
+    if (scope) |root| _ = root.retain();
+    defer if (lifetime.isCurrent()) {
+        if (scope) |root| root.release();
+    };
     if (scope) |root| {
         if (!isWithinScope(target, root)) return false;
     }
     dispatchCapture(target, event);
+    if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) dispatchAtTarget(target, event);
+    if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) dispatchBubble(target, event);
+    if (!lifetime.isCurrent()) return false;
     const default_handled = if (!event.default_prevented) runDefaultAction(document, event, scope) else false;
     return event.default_prevented or event.propagation_stopped or default_handled;
 }
@@ -621,8 +653,12 @@ fn isWithinScope(node: *dom.Node, scope: *dom.Node) bool {
 }
 
 fn dispatchCapture(node: *dom.Node, event: *KeyEvent) void {
+    const lifetime = node.document.currentGeneration();
+    _ = node.retain();
+    defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
         dispatchCapture(parent, event);
+        if (!lifetime.isCurrent()) return;
         if (event.propagation_stopped) return;
     }
     if (node == event.target) return;
@@ -647,11 +683,16 @@ fn dispatchAtTarget(target: *dom.Node, event: *KeyEvent) void {
 
 fn dispatchBubble(target: *dom.Node, event: *KeyEvent) void {
     var current = target.parent;
-    while (current) |node| : (current = node.parent) {
+    while (current) |node| {
         if (event.propagation_stopped) return;
         event.current_target = node;
         event.phase = .bubble;
+        const lifetime = node.document.currentGeneration();
+        _ = node.retain();
         invokeKeyListeners(node, event, false);
+        if (!lifetime.isCurrent()) return;
+        current = node.parent;
+        node.release();
     }
 }
 
@@ -695,6 +736,13 @@ fn runDefaultAction(document: *dom.Document, event: *KeyEvent, scope: ?*dom.Node
 /// records `target` as the document's hover target; `Element.hover_style` is
 /// applied by the painter.
 pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEvent) void {
+    const lifetime = target.document.currentGeneration();
+    _ = target.retain();
+    defer if (lifetime.isCurrent()) target.release();
+    defer {
+        event.current_target = null;
+        if (!lifetime.isCurrent() or !isConnected(document, target)) event.target = null;
+    }
     event.target = target;
     event.current_target = null;
     event.phase = .target;
@@ -715,12 +763,12 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         if (input.isDisabled()) return;
         input.setChecked(!previous);
     }
-    const generation = document.generation;
-    const serial = target.serial;
     dispatchMouseCapture(target, event);
+    if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchMouseAtTarget(target, event);
+    if (!lifetime.isCurrent()) return;
     if (!event.propagation_stopped) dispatchMouseBubble(target, event);
-    if (document.generation != generation or target.serial != serial) return;
+    if (!lifetime.isCurrent()) return;
     if (checkbox) |input| {
         if (input.isCheckbox()) {
             if (event.default_prevented) input.setChecked(previous) else if (input.isChecked() != previous) dispatchInputChange(input);
@@ -731,8 +779,12 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
 }
 
 fn dispatchMouseCapture(node: *dom.Node, event: *MouseEvent) void {
+    const lifetime = node.document.currentGeneration();
+    _ = node.retain();
+    defer if (lifetime.isCurrent()) node.release();
     if (node.parent) |parent| {
         dispatchMouseCapture(parent, event);
+        if (!lifetime.isCurrent()) return;
         if (event.propagation_stopped) return;
     }
     if (node == event.target) return;
@@ -753,11 +805,16 @@ fn dispatchMouseAtTarget(target: *dom.Node, event: *MouseEvent) void {
 
 fn dispatchMouseBubble(target: *dom.Node, event: *MouseEvent) void {
     var current = target.parent;
-    while (current) |node| : (current = node.parent) {
+    while (current) |node| {
         if (event.propagation_stopped) return;
         event.current_target = node;
         event.phase = .bubble;
+        const lifetime = node.document.currentGeneration();
+        _ = node.retain();
         invokeMouseListeners(node, event, false);
+        if (!lifetime.isCurrent()) return;
+        current = node.parent;
+        node.release();
     }
 }
 
@@ -783,8 +840,12 @@ fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
 
 fn runMouseDefaultAction(document: *dom.Document, event: *MouseEvent) void {
     if (event.kind != .down) return;
+    const lifetime = document.currentGeneration();
     if (focusableAncestor(document, event.target)) |node| {
+        _ = node.retain();
+        defer if (lifetime.isCurrent()) node.release();
         _ = focus(document, node);
+        if (!lifetime.isCurrent() or !isConnected(document, node)) return;
         // The next Tab starts at the element that was pressed, matching the
         // browser's sequential focus navigation starting point.
         document.focus_start = node;
@@ -792,7 +853,11 @@ fn runMouseDefaultAction(document: *dom.Document, event: *MouseEvent) void {
         if (document.active_element != null) blur(document);
         // A press on non-focusable content still sets the starting point; Tab
         // then continues in tree order from that position instead of restarting.
-        document.focus_start = event.target;
+        if (lifetime.isCurrent()) {
+            if (event.target) |node| {
+                if (isConnected(document, node)) document.focus_start = node;
+            }
+        }
     }
 }
 
@@ -833,16 +898,25 @@ pub fn activeElement(document: *const dom.Document) ?*dom.Node {
 /// or focus handler retargets focus. That keeps `activeElement` and the events
 /// observers see consistent with the final focused element.
 pub fn focus(document: *dom.Document, node: *dom.Node) bool {
+    const lifetime = node.document.currentGeneration();
+    _ = node.retain();
+    defer if (lifetime.isCurrent()) node.release();
     if (document.active_element == node) return true;
     if (!canFocus(document, node)) return false;
 
     const previous = document.active_element;
+    if (previous) |old| _ = old.retain();
+    defer if (lifetime.isCurrent()) {
+        if (previous) |old| old.release();
+    };
     // The browser's activeElement is the body (our root fallback) while blur
     // and focusout run; the next focused element is only installed afterwards.
     document.active_element = null;
     if (previous) |old| {
         dispatchFocusEvent(old, .blur, .{ .related_target = node });
+        if (!lifetime.isCurrent()) return false;
         dispatchFocusEvent(old, .focus_out, .{ .related_target = node });
+        if (!lifetime.isCurrent()) return false;
         // A handler moved focus (or already installed the requested node);
         // the outer call must not dispatch focus/focusin again.
         if (document.active_element != null) return document.active_element == node;
@@ -851,6 +925,7 @@ pub fn focus(document: *dom.Document, node: *dom.Node) bool {
     if (!canFocus(document, node)) return false;
     document.active_element = node;
     dispatchFocusEvent(node, .focus, .{ .related_target = previous });
+    if (!lifetime.isCurrent()) return false;
     // focusin is delivered only while the node still owns focus. A focus
     // handler may blur it or move focus elsewhere.
     if (document.active_element != node) return false;
@@ -861,8 +936,13 @@ pub fn focus(document: *dom.Document, node: *dom.Node) bool {
 /// Clears focus from the active element, if any.
 pub fn blur(document: *dom.Document) void {
     const previous = document.active_element orelse return;
+    const lifetime = previous.document.currentGeneration();
+    _ = previous.retain();
+    defer if (lifetime.isCurrent()) previous.release();
+
     document.active_element = null;
     dispatchFocusEvent(previous, .blur, .{});
+    if (!lifetime.isCurrent()) return;
     dispatchFocusEvent(previous, .focus_out, .{});
 }
 
@@ -1189,34 +1269,37 @@ fn dispatchFocusEvent(target: *dom.Node, kind: FocusKind, options: FocusEventOpt
 /// Each nested dispatch builds its own path, even when handlers move a subtree.
 const FocusPath = struct {
     node: *dom.Node,
-    serial: u64,
     child: ?*const FocusPath,
 
-    fn dispatch(self: *const FocusPath, kind: FocusKind, event: *FocusEvent) void {
+    fn dispatch(self: *const FocusPath, kind: FocusKind, event: *FocusEvent, generation: dom.Document.Generation) void {
         if (self.child) |child| {
-            self.invoke(kind, event, .capture);
+            self.invoke(kind, event, .capture, generation);
             if (event.propagation_stopped) return;
-            child.dispatch(kind, event);
+            child.dispatch(kind, event, generation);
             if (event.propagation_stopped) return;
-            self.invoke(kind, event, .bubble);
+            self.invoke(kind, event, .bubble, generation);
         } else {
-            self.invoke(kind, event, .target);
+            self.invoke(kind, event, .target, generation);
         }
     }
 
-    fn invoke(self: *const FocusPath, kind: FocusKind, event: *FocusEvent, phase: Phase) void {
-        if (self.node.serial != self.serial) return;
-        event.current_target = self.node;
-        invokeFocusListeners(self.node, kind, event, phase);
+    fn invoke(self: *const FocusPath, kind: FocusKind, event: *FocusEvent, phase: Phase, generation: dom.Document.Generation) void {
+        if (!generation.isCurrent()) return;
+        const node = self.node;
+        event.current_target = node;
+        invokeFocusListeners(node, kind, event, phase);
     }
 };
 
 fn dispatchFocusPath(node: *dom.Node, child: ?*const FocusPath, kind: FocusKind, event: *FocusEvent) void {
-    const path = FocusPath{ .node = node, .serial = node.serial, .child = child };
+    const lifetime = node.document.currentGeneration();
+    _ = node.retain();
+    defer if (lifetime.isCurrent()) node.release();
+    const path = FocusPath{ .node = node, .child = child };
     if (node.parent) |parent| {
         dispatchFocusPath(parent, &path, kind, event);
     } else {
-        path.dispatch(kind, event);
+        path.dispatch(kind, event, node.document.currentGeneration());
     }
 }
 
@@ -1227,8 +1310,9 @@ fn invokeFocusListeners(node: *dom.Node, kind: FocusKind, event: *FocusEvent, ph
         // target phase), then the non-capture listeners. stopPropagation in the
         // capture group prevents the bubble group.
         .target => {
+            const lifetime = node.document.currentGeneration();
             invokeFocusPass(node, kind, event, .target, true);
-            if (event.propagation_stopped) return;
+            if (!lifetime.isCurrent() or event.propagation_stopped) return;
             invokeFocusPass(node, kind, event, .target, false);
         },
         .bubble => invokeFocusPass(node, kind, event, .bubble, false),

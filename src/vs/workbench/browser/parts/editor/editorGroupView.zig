@@ -186,8 +186,8 @@ pub fn EditorGroupView(comptime View: type) type {
             if (self.dom) |dom| {
                 // A tab can already belong to another group before its editor
                 // instance is moved to the new group's container.
-                if (dom.editor_container.first_child) |child| _ = dom.editor_container.removeChild(child);
-                dom.split_view.document.destroy(dom.split_view);
+                if (dom.editor_container.first_child) |child| child.remove();
+                dom.split_view.remove();
             }
             for (self.tabs.items) |tab| tab.deinit();
             self.panes.clearActive();
@@ -267,7 +267,7 @@ pub fn EditorGroupView(comptime View: type) type {
                     height,
                 );
             } else if (container.first_child) |child| {
-                _ = container.removeChild(child);
+                child.remove();
             }
         }
 
@@ -1010,7 +1010,7 @@ const GroupDom = struct {
     fn create(grid: *ui.Node) !GroupDom {
         const doc = grid.document;
         const split_view = try doc.createElement(.div);
-        errdefer doc.destroy(split_view);
+        errdefer split_view.remove();
         try split_view.addClass(css.splitview.Class.split_view_view);
         _ = try grid.appendChild(split_view);
         const group = try doc.createElement(.div);

@@ -917,19 +917,19 @@ fn textPaint(paint: PaintStyle) ui.Style {
 
 /// Drops the strip's retained subtree and hit caches, for a group whose title
 /// row is hidden or has no editors.
-pub fn clearDom(pane: TabStrip, doc: *ui.Document) void {
+pub fn clearDom(pane: TabStrip) void {
     pane.title_action_hit.* = null;
     pane.toolbar_hits.clearRetainingCapacity();
     pane.hits.clearRetainingCapacity();
     if (pane.tab_dom_root.*) |root| {
-        doc.destroy(root);
+        root.remove();
         pane.tab_dom_root.* = null;
     }
 }
 
 pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     if (!pane.visible) {
-        clearDom(pane, doc);
+        clearDom(pane);
         return;
     }
     const x = ui.cell.snap(pane.rect.x);
@@ -992,12 +992,12 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         return;
     };
     if (pane.tab_dom_root.* == null or pane.tab_dom_root.*.?.parent != title or pane.tab_dom_root.*.?.document != doc) {
-        if (pane.tab_dom_root.*) |old| old.document.destroy(old);
+        if (pane.tab_dom_root.*) |old| old.remove();
         pane.tab_dom_root.* = try doc.createElement(.div);
         _ = try title.appendChild(pane.tab_dom_root.*.?);
     }
     const root = pane.tab_dom_root.*.?;
-    doc.destroyChildren(root);
+    root.clearChildren();
 
     var tab_dom = TabDom.init(doc, root, x, y, width, 1);
     if (tab_dom.width == 0) {

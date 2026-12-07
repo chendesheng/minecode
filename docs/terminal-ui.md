@@ -207,8 +207,6 @@ pub const Node = struct {
     prev: ?*Node = null,
     document: *Document,
     listeners: std.ArrayList(ListenerEntry), // stable order, tombstones
-    recycled: bool = false,
-    serial: u64 = 0,                    // document-assigned identity
 };
 
 pub const Element = struct {
@@ -243,10 +241,16 @@ pub const Text = struct {
 - **Node identity is the pointer.** No JS wrappers, handles or realms.
 - **Navigation** keeps Lightpanda's invariants: `first_child.?.prev` is the last
   child; `next` of the last child is null; detached nodes have null links.
-- **Ownership:** a `Document` owns its node allocation. `createElement` /
-  `createText` allocate; `remove`/`removeChild` detach; `destroy` (or a
-  document-level sweep) recycles a subtree's nodes and strings. `Document.deinit`
-  frees everything. Allocators are explicit, no globals.
+- **Ownership.** A parent owns its children, and the document owns its current
+  root. A newly created node is held until its first insertion or until
+  `remove()` discards it. `removeChild` returns a strong reference that the
+  caller releases after use, including after reinsertion. Independent owners use
+  `retain()` and `release()`; the last release reclaims an unowned subtree,
+  including its node-local strings and listeners. A retained descendant
+  survives with a null parent. Each node is allocated and freed individually.
+  Layout boxes retain their mapped nodes
+  until the mapping is removed. Document reset and teardown invalidate all
+  pointers, including retained ones. Nodes borrow their document.
 - **API subset for the POC:** `createElement`, `createText`, `appendChild`,
   `insertBefore`, `removeChild`, `remove`, `firstChild`, `nextSibling`,
   `parentNode`, `root`, `textContent` (read/write), `setAttribute`,
@@ -515,9 +519,8 @@ lines instead of rewriting them, and the layout scratch is not reset by a
 targeted solve, so clean lines keep their text fragments. All line retirement
 paths (scroll, flush, and rows removed or ejected by `ViewLinesDeleted` /
 `ViewLinesInserted`, including wrapped injected text) invoke the retained DOM
-and box disposal hook before freeing the render allocation borrowed by the
-text nodes. Nodes are recycled through `Document.destroy`/`Node.clearChildren`; the document arena is reset
-only when it crosses a bound. Text runs share interned `PaintStyle` objects
+and box disposal hook. Detached runs keep their document-owned text and paint
+styles after the line renderer releases its buffers. Text runs share interned `PaintStyle` objects
 (the CSS-class analogue); `Element.pointer_events` is the hit-testing
 `pointer-events` analogue for transparent layout containers.
 
@@ -1270,7 +1273,7 @@ Public surface for the POC:
   the previous grid -> ANSI to the writer. Tests read `Surface.grid()` instead of
   parsing ANSI.
 - Ownership: the document owns all nodes; text/attribute buffers are
-  document-allocated; `remove()` detaches and queues recycle; `Document.deinit`
+  document-allocated; `remove()` detaches the intact subtree; `Document.deinit`
   frees everything. The allocator is always explicit, no globals.
 - Events: `ui/src/dom/event.zig` (keys, mouse, focus, listener dispatch),
   `ui/src/layout/box.zig`/`ui/src/surface.zig` (`elementFromPoint`, `pointerAt`) and

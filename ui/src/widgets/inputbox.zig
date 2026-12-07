@@ -101,13 +101,9 @@ pub const InputBox = struct {
     /// video, which works in every terminal theme.
     selection_background: ?Color = null,
     selection_foreground: ?Color = null,
-    /// The node built for the last frame, used to map pointer cells back into
-    /// the value. Rebuilt every frame; `node_document` and `node_generation`
-    /// keep it from being dereferenced after `Document.clear` reset the arena.
+    /// The last built input, used for focus and pointer hit testing.
     node: ?*Node = null,
-    node_document: ?*Document = null,
-    node_generation: u64 = 0,
-    node_serial: u64 = 0,
+    document_generation: Document.Generation = .{},
 
     /// Whether layout should keep the caret inside the visible window. Manual
     /// scrolling clears it; edits, caret moves and resizes re-arm it.
@@ -137,10 +133,20 @@ pub const InputBox = struct {
     }
 
     pub fn deinit(self: *InputBox) void {
+        self.releaseNode();
         self.clearHistory();
         self.undo_stack.deinit(self.allocator);
         self.redo_stack.deinit(self.allocator);
         self.value.deinit(self.allocator);
+    }
+
+    pub fn releaseNode(self: *InputBox) void {
+        if (self.currentNode()) |node| node.release();
+        self.node = null;
+    }
+
+    pub fn currentNode(self: *const InputBox) ?*Node {
+        return if (self.node != null and self.document_generation.isCurrent()) self.node else null;
     }
 
     pub fn getValue(self: *const InputBox) []const u8 {
@@ -234,7 +240,7 @@ pub const InputBox = struct {
 
     pub fn enable(self: *InputBox) void {
         self.enabled = true;
-        if (self.liveNode()) |node| node.asElement().focusable = true;
+        if (self.currentNode()) |node| node.asElement().focusable = true;
     }
 
     /// Disables the box and drops the focused flag. When the last built node
@@ -244,7 +250,7 @@ pub const InputBox = struct {
         self.enabled = false;
         self.focused = false;
         self.last_edit_group = .none;
-        if (self.liveNode()) |node| {
+        if (self.currentNode()) |node| {
             node.asElement().focusable = false;
             node.blur();
         }
@@ -311,10 +317,9 @@ pub const InputBox = struct {
         const text_width = self.textWidth(width);
         const root = try doc.createElement(.div);
         root.asElement().focusable = self.enabled;
-        self.node = root;
-        self.node_document = doc;
-        self.node_generation = doc.generation;
-        self.node_serial = root.serial;
+        self.releaseNode();
+        self.node = root.retain();
+        self.document_generation = doc.currentGeneration();
         root.setStyle(self.rootStyle(text_width));
         // A click places the caret; dragging with the button held selects.
         // The press is not canceled, so the host's press-to-focus still runs.
@@ -429,7 +434,7 @@ pub const InputBox = struct {
     /// horizontal wheel scrolls the visible window.
     pub fn handleMouse(self: *InputBox, event: *MouseEvent) bool {
         if (!self.enabled) return false;
-        const root = self.liveNode() orelse return false;
+        const root = self.currentNode() orelse return false;
         const doc = root.document;
 
         switch (event.kind) {
@@ -611,7 +616,7 @@ pub const InputBox = struct {
     /// focuses or blurs the box without rebuilding still gets the focus border
     /// and background.
     fn updateRootStyle(self: *InputBox) void {
-        const node = self.liveNode() orelse return;
+        const node = self.currentNode() orelse return;
         var style = node.style().*;
         if (self.focused) {
             if (self.focus_background) |color| style.background = color;
@@ -1064,17 +1069,6 @@ pub const InputBox = struct {
         var at = index;
         while (at > 0 and (self.value.items[at] & 0xc0) == 0x80) : (at -= 1) {}
         return at;
-    }
-
-    /// The last built node, or null when the document was cleared or the node
-    /// was recycled since. Never dereference `node` without this check.
-    fn liveNode(self: *const InputBox) ?*Node {
-        const node = self.node orelse return null;
-        const doc = self.node_document orelse return null;
-        if (doc.generation != self.node_generation) return null;
-        if (node.recycled) return null;
-        if (node.serial != self.node_serial) return null;
-        return node;
     }
 };
 

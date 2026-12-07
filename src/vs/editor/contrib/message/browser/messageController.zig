@@ -171,7 +171,6 @@ pub const MessageController = struct {
     fn build(context_value: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *MessageController = @ptrCast(@alignCast(context_value));
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.monaco_editor_overlaymessage);
         try root.setAttribute("data-message-overlay", "true");
         try root.setAttribute("role", "alert");

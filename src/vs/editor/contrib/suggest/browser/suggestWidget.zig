@@ -320,14 +320,13 @@ pub const SuggestWidget = struct {
     /// into it, so focus and container-local listeners survive a repaint.
     fn update(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
         const fresh = try build(context, doc);
-        defer doc.destroy(fresh);
-        doc.destroyChildren(node);
+        defer fresh.remove();
+        node.clearChildren();
         node.setStyle(fresh.style().*);
         node.asElement().focusable = fresh.asElement().focusable;
         var child = fresh.first_child;
         while (child) |current| {
             child = current.next;
-            _ = fresh.removeChild(current);
             _ = try node.appendChild(current);
         }
         const self: *SuggestWidget = @ptrCast(@alignCast(context));

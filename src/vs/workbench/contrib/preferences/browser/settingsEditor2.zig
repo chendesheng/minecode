@@ -1385,7 +1385,7 @@ pub const SettingsEditor2 = struct {
     }
 
     fn openSelect(control: *ui.Select) void {
-        if (control.element) |node| _ = node.focus();
+        if (control.currentElement()) |node| _ = node.focus();
         _ = control.openPopup();
     }
 

@@ -127,7 +127,6 @@ pub const MovedBlocksLinesFeature = struct {
 
         fn build(context: ?*anyopaque, doc: *ui.Document, info: browser.IViewZone.RenderInfo) anyerror!*ui.Node {
             const root = try doc.createElement(.div);
-            errdefer doc.destroy(root);
             const caption = try doc.createElement(.div);
             _ = try root.appendChild(caption);
             const button = try doc.createElement(.div);

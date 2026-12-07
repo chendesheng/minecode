@@ -118,7 +118,6 @@ pub const ZoneWidget = struct {
     fn build(context: ?*anyopaque, doc: *ui.Document, info: browser.IViewZone.RenderInfo) !*ui.Node {
         const self: *ZoneWidget = @ptrCast(@alignCast(context.?));
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.zone_widget);
         root.setStyle(.{
             .width = .{ .percent = 100 },

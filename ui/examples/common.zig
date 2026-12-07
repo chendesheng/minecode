@@ -168,7 +168,14 @@ pub const MouseRouter = struct {
         const doc = surface.document();
         const target = (try surface.elementFromPoint(event.x, event.y)) orelse
             (doc.root orelse return);
+        const generation = doc.currentGeneration();
+        _ = target.retain();
+        defer if (generation.isCurrent()) target.release();
         doc.dispatchMouse(target, event);
+        if (!generation.isCurrent()) {
+            self.press = null;
+            return;
+        }
 
         switch (event.kind) {
             .down => if (event.button == .left) {

@@ -48,7 +48,6 @@ pub const HoverWidget = struct {
         theme: Theme,
     ) !HoverWidget {
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.monaco_hover);
         root.setStyle(.{
             .left = .{ .cells = 0 },

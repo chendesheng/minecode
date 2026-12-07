@@ -132,7 +132,6 @@ pub const PeekViewWidget = struct {
 
     fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
         const node = try parent.document.createElement(tag);
-        errdefer parent.document.destroy(node);
         try node.addClass(class);
         _ = try parent.appendChild(node);
         return node;
@@ -170,7 +169,7 @@ pub const PeekViewWidget = struct {
 
     fn renderActions(self: *PeekViewWidget) !void {
         const bar = self.action_bar orelse return;
-        bar.document.destroyChildren(bar);
+        bar.clearChildren();
         if (self.pending_actions) |pending| {
             if (self.extra_actions) |*old| old.deinit();
             self.extra_actions = pending;
@@ -183,7 +182,6 @@ pub const PeekViewWidget = struct {
     fn renderAction(self: *PeekViewWidget, action: *const Action) !void {
         const bar = self.action_bar.?;
         const button = try bar.document.createElement(.span);
-        errdefer bar.document.destroy(button);
         try button.setAttribute("role", "button");
         try button.setAttribute("aria-label", action.label);
         try button.setAttribute("data-peek-action", action.id);

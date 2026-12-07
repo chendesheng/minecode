@@ -773,10 +773,10 @@ test "SearchWidget: an unchanged frame keeps its retained nodes" {
 
     try widget.render(32);
     const more = widget.controls[@backingInt(Control.more)].?;
-    const search_box = widget.search.node.?;
+    const search_box = widget.search.currentNode().?;
     try widget.render(32);
     try std.testing.expectEqual(more, widget.controls[@backingInt(Control.more)].?);
-    try std.testing.expectEqual(search_box, widget.search.node.?);
+    try std.testing.expectEqual(search_box, widget.search.currentNode().?);
 
     // A state change rebuilds the tree and updates the signature.
     widget.match_case = true;

@@ -249,7 +249,7 @@ pub const MessageWidget = struct {
         self.height = height;
         self.scroll_top = @min(self.scroll_top, self.rows -| height);
         self.scroll_left = @min(self.scroll_left, self.longest -| (width -| 1));
-        doc.destroyChildren(body);
+        body.clearChildren();
         try body.addClass(css.Class.marker_widget);
         body.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .cells = @floatFromInt(height) }, .background = self.owner.color("editorMarkerNavigation.background", .{ 30, 30, 30 }) });
         const container = try doc.createElement(.div);

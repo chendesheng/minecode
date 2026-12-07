@@ -197,7 +197,7 @@ pub const Surface = struct {
             doc.setRoot(created);
             break :blk created;
         };
-        doc.destroyChildren(root);
+        root.clearChildren();
         root.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },

@@ -214,7 +214,7 @@ const DomLayer = struct {
     const Prepared = struct { node: *ui.Node, rebuild: bool };
 
     fn deinit(self: *DomLayer) void {
-        if (self.node) |node| if (self.document) |document| document.destroy(node);
+        if (self.node) |node| if (self.document != null) node.remove();
         self.node = null;
         self.document = null;
         self.visible = false;
@@ -237,7 +237,7 @@ const DomLayer = struct {
         cell_borders: bool,
     ) !Prepared {
         if (self.document != document) {
-            if (self.node) |node| if (self.document) |old| old.destroy(node);
+            if (self.node) |node| if (self.document != null) node.remove();
             self.node = null;
             self.document = document;
             self.visible = false;
@@ -262,7 +262,7 @@ const DomLayer = struct {
             self.rows != rows or
             self.cell_borders != cell_borders;
         if (rebuild) {
-            document.destroyChildren(node);
+            node.clearChildren();
             self.dirty = false;
             self.cols = cols;
             self.rows = rows;

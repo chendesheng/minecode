@@ -373,7 +373,6 @@ pub const DiffEditorItemTemplate = struct {
         }
         fn addToolbarButton(self: *Binding, button: *ToolbarButton, glyph: []const u8, label: []const u8, enabled: bool, checked: bool) !void {
             const node = try self.template.actions.document.createElement(.span);
-            errdefer self.template.actions.document.destroy(node);
             try node.setTextContent(glyph);
             try node.setAttribute("role", "button");
             try node.setAttribute("aria-label", label);
@@ -790,7 +789,6 @@ pub const DiffEditorItemTemplate = struct {
     }
     fn element(parent: *ui.Node, class: css.Class, tag: ui.dom.Tag) !*ui.Node {
         const node = try parent.document.createElement(tag);
-        errdefer parent.document.destroy(node);
         try node.addClass(class);
         _ = try parent.appendChild(node);
         return node;

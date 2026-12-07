@@ -198,9 +198,11 @@ keeps its immutable text while edits invalidate the tree’s reference.
   The layout emits upstream's `ViewScrollChanged`; `ViewLines` reuses the
   overlapping rendered-line window, re-renders only lines invalidated by the
   view events, and paints the retained output. The editor keeps a retained,
-  windowed line DOM (only the visible `ViewLine` elements exist); a scroll
+  windowed line DOM (only the visible `ViewLine` elements are attached); a scroll
   updates their box geometry and leaves their text nodes alone, an entering
-  line gets the recycled node, and a changed line rewrites only its own runs.
+  line gets a new node, and a changed line rewrites only its own runs.
+  Layout boxes and clients can retain detached runs. Once their last owner
+  releases them, the DOM frees the runs and their node-local storage.
   Text runs share interned paint styles keyed like CSS classes (`mtk*` +
   decoration classes). A scroll no longer rebuilds the whole editor model,
   the line DOM or the workbench chrome.

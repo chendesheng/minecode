@@ -6,8 +6,8 @@
 //! prototype chain because it needs JS/WebIDL interop. We do not, so the node
 //! payload is a tagged union instead.
 //!
-//! Nodes and their strings are owned by a document arena. The POC builds a
-//! fresh tree per surface; a later retained tree will add a freelist.
+//! Nodes are owned by their tree, by detached builders, and by explicit
+//! retain/release pairs. The document is the lifetime boundary on reset.
 //!
 //! `img` is the only replaced element. `Node.setImage` publishes already
 //! resolved content; `Node.setSrc(uri, io)` is the browser path: the document's
@@ -145,6 +145,7 @@ pub const MutationKind = enum { tree, style, text };
 pub const MutationObserver = struct {
     context: *anyopaque,
     on_mutation: *const fn (context: *anyopaque, node: *Node, kind: MutationKind) void,
+    on_reset: ?*const fn (context: *anyopaque) void = null,
 
     pub fn notify(self: MutationObserver, node: *Node, kind: MutationKind) void {
         self.on_mutation(self.context, node, kind);
@@ -154,6 +155,7 @@ pub const MutationObserver = struct {
 pub const Document = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
+    live_nodes: std.ArrayList(*Node) = .empty,
     root: ?*Node = null,
     /// The element that owns keyboard focus. Read it through `activeElement`,
     /// which falls back to the root like a browser's body.
@@ -170,10 +172,8 @@ pub const Document = struct {
     /// pointer. Widgets that retain a node across frames compare it with the
     /// value captured in `build` before dereferencing the node.
     generation: u64 = 1,
-    /// Monotonic identity assigned to each node when it is created or reused
-    /// from the free list. Widgets that retain a node pointer compare it with
-    /// `Node.serial` to reject a recycled node reusing the same address.
-    next_node_serial: u64 = 1,
+    /// Shared text paint values have the same lifetime as their nodes.
+    paint_styles: std.AutoHashMapUnmanaged(style_mod.PaintStyle, *const style_mod.PaintStyle) = .empty,
     cols: usize,
     rows: usize,
     tab_size: usize,
@@ -182,14 +182,26 @@ pub const Document = struct {
     /// Array-backed class stylesheet. Class IDs are indices into this table;
     /// `clear()` keeps it (like a webpage's stylesheets), `deinit` frees it.
     class_styles: css.StyleTable = .{},
-    /// Retired nodes available for reuse. The document arena has no per-node
-    /// free; the retained editor view recycles nodes explicitly so long
-    /// sessions do not grow without bound between document resets.
-    free_nodes: std.ArrayListUnmanaged(*Node) = .empty,
     /// Decoded document images and their terminal uploads. Created with the
     /// document, survives `clear()` like the stylesheet, and is fed by
     /// `Node.setSrc`.
     images: *image_loader.Store,
+
+    /// Captures the arena lifetime for owners that span clear(). The document
+    /// must outlive the check. One generation covers all of its nodes.
+    pub const Generation = struct {
+        document: ?*const Document = null,
+        value: u64 = 0,
+
+        pub fn isCurrent(self: Generation) bool {
+            const doc = self.document orelse return false;
+            return doc.generation == self.value;
+        }
+    };
+
+    pub fn currentGeneration(self: *const Document) Generation {
+        return .{ .document = self, .value = self.generation };
+    }
 
     pub const Options = struct {
         cols: usize,
@@ -273,9 +285,11 @@ pub const Document = struct {
     }
 
     pub fn deinit(self: *Document) void {
+        self.generation +%= 1;
+        self.freeNodes();
+        self.live_nodes.deinit(self.allocator);
         self.images.deinit();
         self.class_styles.deinit(self.allocator);
-        self.free_nodes.deinit(self.allocator);
         self.arena.deinit();
     }
 
@@ -296,10 +310,11 @@ pub const Document = struct {
     /// settings and the arena's capacity. Callers must not use any node pointer
     /// handed out before the call; build a new tree and `setRoot` it.
     ///
-    /// This is what lets a view rebuild its tree per frame without allocating a
-    /// new document (and without losing the renderer's previous frame diff).
+    /// Nodes detached earlier in this generation are also invalidated.
     pub fn clear(self: *Document) void {
-        self.free_nodes.clearRetainingCapacity();
+        if (self.observer) |observer| if (observer.on_reset) |reset| reset(observer.context);
+        self.freeNodes();
+        self.paint_styles = .empty;
         _ = self.arena.reset(.retain_capacity);
         self.root = null;
         self.active_element = null;
@@ -308,42 +323,8 @@ pub const Document = struct {
         self.generation +%= 1;
     }
 
-    /// Retires `node` and its subtree into the free list. The caller must not
-    /// use any pointer into that subtree afterwards.
-    pub fn destroy(self: *Document, node: *Node) void {
-        self.clearHoverWithin(node);
-        if (self.root == node) {
-            self.root = null;
-            event.clearDetachedFocus(self);
-            self.notifyMutation(node, .tree);
-        }
-        if (node.parent) |parent| _ = parent.detachChild(node, true);
-        self.recycleNode(node);
-        event.clearDetachedFocus(self);
-    }
-
-    /// Unlinks and recycles every child of `node`, emitting one tree mutation.
-    pub fn destroyChildren(self: *Document, node: *Node) void {
-        if (self.hover_target) |target| {
-            if (target != node and isAncestorOf(node, target)) self.hover_target = null;
-        }
-        var child = node.first_child;
-        node.first_child = null;
-        while (child) |current| {
-            const next = current.next;
-            current.parent = null;
-            current.next = null;
-            current.prev = null;
-            self.recycleNode(current);
-            child = next;
-        }
-        self.notifyMutation(node, .tree);
-        event.clearDetachedFocus(self);
-    }
-
     /// Clears the hover target when it lies inside `subtree` (inclusive),
-    /// before the subtree is unlinked or recycled. A dangling hover target
-    /// would otherwise let a reused node inherit hover state.
+    /// before the subtree is unlinked.
     fn clearHoverWithin(self: *Document, subtree: *Node) void {
         const target = self.hover_target orelse return;
         if (isAncestorOf(subtree, target)) self.hover_target = null;
@@ -358,33 +339,6 @@ pub const Document = struct {
             return;
         };
         if (!isAncestorOf(root, target)) self.hover_target = null;
-    }
-
-    fn recycleNode(self: *Document, node: *Node) void {
-        var child = node.first_child;
-        node.first_child = null;
-        while (child) |current| {
-            const next = current.next;
-            current.parent = null;
-            current.next = null;
-            current.prev = null;
-            self.recycleNode(current);
-            child = next;
-        }
-        node.parent = null;
-        node.next = null;
-        node.prev = null;
-        node.listeners.clearRetainingCapacity();
-        node.recycled = true;
-        node.serial = 0;
-        self.free_nodes.append(self.allocator, node) catch {};
-    }
-
-    fn takeNodeSerial(self: *Document) u64 {
-        const serial = self.next_node_serial;
-        self.next_node_serial +%= 1;
-        if (self.next_node_serial == 0) self.next_node_serial = 1;
-        return serial;
     }
 
     /// Applies the HTML select reset algorithm for an option that entered a
@@ -411,68 +365,62 @@ pub const Document = struct {
         _ = old_parent.resetSelectSelection();
     }
 
+    pub fn internPaint(self: *Document, value: style_mod.PaintStyle) !*const style_mod.PaintStyle {
+        const arena = self.arena.allocator();
+        if (self.paint_styles.get(value)) |existing| return existing;
+        try self.paint_styles.ensureUnusedCapacity(arena, 1);
+        const copy = try arena.create(style_mod.PaintStyle);
+        copy.* = value;
+        self.paint_styles.putAssumeCapacity(value, copy);
+        return copy;
+    }
+
     pub fn createElement(self: *Document, tag: Tag) !*Node {
-        if (self.free_nodes.pop()) |node| {
-            node.kind = .{ .element = .{ .tag = tag } };
-            node.parent = null;
-            node.first_child = null;
-            node.next = null;
-            node.prev = null;
-            node.document = self;
-            node.listeners.clearRetainingCapacity();
-            node.recycled = false;
-            node.serial = self.takeNodeSerial();
-            return node;
-        }
-        const allocator = self.arena.allocator();
-        const node = try allocator.create(Node);
+        return self.createNode(.{ .element = .{ .tag = tag } });
+    }
+
+    fn createNode(self: *Document, kind: Node.Kind) !*Node {
+        const node = try self.allocator.create(Node);
+        errdefer self.allocator.destroy(node);
         node.* = .{
-            .kind = .{ .element = .{ .tag = tag } },
+            .kind = kind,
             .document = self,
-            .serial = self.takeNodeSerial(),
+            .storage = std.heap.ArenaAllocator.init(self.allocator),
+            .live_index = self.live_nodes.items.len,
         };
+        try self.live_nodes.append(self.allocator, node);
         return node;
+    }
+
+    fn freeNodes(self: *Document) void {
+        for (self.live_nodes.items) |node| {
+            node.storage.deinit();
+            self.allocator.destroy(node);
+        }
+        self.live_nodes.clearRetainingCapacity();
     }
 
     pub fn createText(self: *Document, data: []const u8) !*Node {
-        const owned = try self.arena.allocator().dupe(u8, data);
-        return self.createTextOwned(owned);
-    }
-
-    /// Creates a text node that borrows `data`. The caller guarantees the
-    /// slice stays valid until the node is destroyed or re-pointed.
-    pub fn createTextBorrowed(self: *Document, data: []const u8) !*Node {
-        return self.createTextOwned(data);
-    }
-
-    fn createTextOwned(self: *Document, data: []const u8) !*Node {
-        if (self.free_nodes.pop()) |node| {
-            node.kind = .{ .text = .{ .data = data } };
-            node.parent = null;
-            node.first_child = null;
-            node.next = null;
-            node.prev = null;
-            node.document = self;
-            node.listeners.clearRetainingCapacity();
-            node.recycled = false;
-            node.serial = self.takeNodeSerial();
-            return node;
-        }
-        const allocator = self.arena.allocator();
-        const node = try allocator.create(Node);
-        node.* = .{
-            .kind = .{ .text = .{ .data = data } },
-            .document = self,
-            .serial = self.takeNodeSerial(),
-        };
+        const node = try self.createTextBorrowed("");
+        errdefer node.remove();
+        node.kind.text.data = try node.storage.allocator().dupe(u8, data);
         return node;
     }
 
+    /// The caller keeps the bytes valid until the text is replaced or released.
+    pub fn createTextBorrowed(self: *Document, data: []const u8) !*Node {
+        return self.createNode(.{ .text = .{ .data = data } });
+    }
+
     pub fn setRoot(self: *Document, root: *Node) void {
-        root.parent = null;
+        std.debug.assert(root.document == self);
+        const previous = self.root;
+        if (root.parent) |parent| _ = parent.detachChild(root, true);
+        root.ownership.awaiting_insertion = false;
         self.root = root;
         event.clearDetachedFocus(self);
         self.clearDetachedHover();
+        if (previous) |old| if (old != root) old.collectIfUnowned();
         self.notifyMutation(root, .tree);
     }
 
@@ -583,10 +531,18 @@ pub const Document = struct {
 };
 
 pub const Node = struct {
-    kind: union(enum) {
+    pub const Kind = union(enum) {
         element: Element,
         text: Text,
-    },
+    };
+
+    kind: Kind,
+    storage: std.heap.ArenaAllocator,
+    live_index: usize,
+    // A successful first insertion adopts the construction reference.
+    // Explicit retains survive insertion and removal.
+    ownership: packed struct(u32) { refs: u31 = 0, awaiting_insertion: bool = true } = .{},
+
     parent: ?*Node = null,
     // The first child's `prev` points at the last child.
     first_child: ?*Node = null,
@@ -595,19 +551,47 @@ pub const Node = struct {
     document: *Document,
     /// Event listeners in registration order. Removing marks an entry removed
     /// instead of shifting the list, so an in-progress dispatch stays valid.
-    /// The backing list is arena-owned and reused when the node is recycled.
+    /// The backing list shares the lifetime of the node.
     listeners: std.ArrayList(event.ListenerEntry) = .empty,
-    /// Set while this node sits in the document's free list. A widget that
-    /// retains a node pointer across frames can check this before using it.
-    recycled: bool = false,
-    /// Identity assigned by the document. Zero while recycled.
-    serial: u64 = 0,
+    /// An independent strong reference, valid until the document resets.
+    pub fn retain(self: *Node) *Node {
+        self.ownership.refs = std.math.add(u31, self.ownership.refs, 1) catch @panic("DOM node reference count overflow");
+        return self;
+    }
+
+    /// Balances one successful retain(). The node may be freed by this call.
+    pub fn release(self: *Node) void {
+        std.debug.assert(self.ownership.refs != 0);
+        self.ownership.refs -= 1;
+        self.collectIfUnowned();
+    }
+
+    fn collectIfUnowned(self: *Node) void {
+        const doc = self.document;
+        if (self.parent != null or self.ownership.awaiting_insertion or self.ownership.refs != 0 or doc.root == self) return;
+        var child = self.first_child;
+        while (child) |node| {
+            child = node.next;
+            node.parent = null;
+            node.prev = null;
+            node.next = null;
+            node.collectIfUnowned();
+        }
+        if (doc.hover_target == self) doc.hover_target = null;
+        if (doc.focus_start == self) doc.focus_start = null;
+        if (doc.active_element == self) doc.active_element = null;
+        const i = self.live_index;
+        _ = doc.live_nodes.swapRemove(i);
+        if (i < doc.live_nodes.items.len) doc.live_nodes.items[i].live_index = i;
+        self.storage.deinit();
+        doc.allocator.destroy(self);
+    }
 
     /// Registers a listener. Adding is O(1) amortized; dispatch walks the list
     /// in registration order.
     pub fn addEventListener(self: *Node, listener: Listener) !void {
         try self.listeners.append(
-            self.document.arena.allocator(),
+            self.storage.allocator(),
             .{ .listener = listener },
         );
     }
@@ -676,8 +660,7 @@ pub const Node = struct {
 
     /// Whether this node is in the current hover chain: the pointer target
     /// itself or one of its ancestors (CSS `:hover` semantics). Derived from
-    /// `Document.hover_target` so it stays correct across reparenting and
-    /// node reuse.
+    /// `Document.hover_target` so it stays correct across reparenting.
     pub fn isHovered(self: *const Node) bool {
         const target = self.document.hover_target orelse return false;
         var current: ?*Node = target;
@@ -726,8 +709,7 @@ pub const Node = struct {
         return .visible;
     }
 
-    /// Re-points a text node without allocating. Used for retained gutter and
-    /// status rows whose text is formatted into stable per-row buffers.
+    /// Borrows bytes until the text is replaced or the document resets.
     pub fn setTextBorrowed(self: *Node, data: []const u8) void {
         switch (self.kind) {
             .text => |*text| text.data = data,
@@ -776,7 +758,7 @@ pub const Node = struct {
         const document = self.document;
         const key = document.images.keyFor(src) catch null;
         if (key) |resolved| {
-            const arena = document.arena.allocator();
+            const arena = self.storage.allocator();
             const data = element.tag_data orelse try arena.create(Element.TagData);
             data.* = .{ .image_key = try arena.dupe(u8, resolved) };
             element.tag_data = data;
@@ -834,6 +816,7 @@ pub const Node = struct {
     }
 
     pub fn setCheckboxGlyphs(self: *Node, glyphs: CheckboxGlyphs) !void {
+        // A retained text child can outlive the control that supplied its glyphs.
         const arena = self.document.arena.allocator();
         self.asElement().checkboxState().?.glyphs = .{
             .checked = try arena.dupe(u8, glyphs.checked),
@@ -1143,8 +1126,10 @@ pub const Node = struct {
     }
 
     pub fn appendChild(self: *Node, child: *Node) !*Node {
+        if (child.document != self.document) return error.WrongDocument;
         if (child == self or isAncestorOf(child, self)) return error.Cycle;
         self.detachForMove(child);
+        child.ownership.awaiting_insertion = false;
 
         child.parent = self;
         child.next = null;
@@ -1165,9 +1150,11 @@ pub const Node = struct {
     pub fn insertBefore(self: *Node, child: *Node, reference: ?*Node) !*Node {
         const ref = reference orelse return self.appendChild(child);
         if (ref.parent != self) return error.NotFound;
+        if (child.document != self.document) return error.WrongDocument;
         if (child == self or isAncestorOf(child, self)) return error.Cycle;
         if (child == ref) return child;
         self.detachForMove(child);
+        child.ownership.awaiting_insertion = false;
 
         child.parent = self;
         child.next = ref;
@@ -1183,12 +1170,21 @@ pub const Node = struct {
         return child;
     }
 
+    /// Returns an owning reference. Balance it with release(), including after reinsertion.
     pub fn removeChild(self: *Node, child: *Node) *Node {
+        _ = child.retain();
         return self.detachChild(child, true);
     }
 
     fn detachForMove(destination: *Node, child: *Node) void {
-        const parent = child.parent orelse return;
+        const parent = child.parent orelse {
+            if (child.document.root == child) {
+                child.document.root = null;
+                child.document.clearDetachedHover();
+                event.clearDetachedFocus(child.document);
+            }
+            return;
+        };
         const doc = parent.document;
         const stays_connected = if (doc.root) |root| isAncestorOf(root, destination) else false;
         _ = parent.detachChild(child, !stays_connected);
@@ -1199,8 +1195,7 @@ pub const Node = struct {
         // Focus does not survive leaving the tree, and no blur fires for an
         // element that is already gone (Lightpanda and TermDOM both do this).
         if (clear_focus) event.clearFocusWithin(self.document, child);
-        // Hover is pointer-derived paint state; a detached target must not
-        // survive into the free list (or a subsequent move/reinsert).
+        // Hover follows the pointer when a node leaves its parent.
         self.document.clearHoverWithin(child);
         const first = self.first_child.?;
         if (child == first) {
@@ -1227,29 +1222,63 @@ pub const Node = struct {
     }
 
     pub fn remove(self: *Node) void {
-        if (self.parent) |parent| _ = parent.removeChild(self);
+        if (self.parent) |parent| {
+            _ = parent.detachChild(self, true);
+        } else if (self.document.root == self) {
+            const doc = self.document;
+            doc.root = null;
+            doc.clearDetachedHover();
+            event.clearDetachedFocus(doc);
+            doc.notifyMutation(self, .tree);
+        }
+        self.ownership.awaiting_insertion = false;
+        self.collectIfUnowned();
     }
 
-    /// Destroys every child through the document's free list. Used by retained
-    /// part roots that rebuild their own subtree in place.
+    /// Drops the ownership of each child. Independently retained subtrees survive.
     pub fn clearChildren(self: *Node) void {
-        self.document.destroyChildren(self);
+        const doc = self.document;
+        if (doc.hover_target) |target| {
+            if (target != self and isAncestorOf(self, target)) doc.hover_target = null;
+        }
+        if (self.first_child == null) return;
+        if (doc.active_element) |node| if (node != self and isAncestorOf(self, node)) {
+            doc.active_element = null;
+        };
+        if (doc.focus_start) |node| if (node != self and isAncestorOf(self, node)) {
+            doc.focus_start = null;
+        };
+        var child = self.first_child;
+        self.first_child = null;
+        while (child) |current| {
+            child = current.next;
+            current.parent = null;
+            current.next = null;
+            current.prev = null;
+            current.collectIfUnowned();
+        }
+        doc.notifyMutation(self, .tree);
     }
 
     pub fn appendText(self: *Node, data: []const u8) !*Node {
-        return self.appendChild(try self.document.createText(data));
+        const child = try self.document.createText(data);
+        errdefer child.remove();
+        return self.appendChild(child);
     }
 
     pub fn setTextContent(self: *Node, data: []const u8) !void {
         switch (self.kind) {
             .text => |*text| {
-                const allocator = self.document.arena.allocator();
+                const allocator = self.storage.allocator();
                 text.data = try allocator.dupe(u8, data);
                 self.document.notifyMutation(self, .text);
             },
             .element => {
-                while (self.first_child) |child| _ = self.removeChild(child);
-                if (data.len != 0) _ = try self.appendText(data);
+                // The input slice can belong to one of the children being replaced.
+                const replacement = if (data.len != 0) try self.document.createText(data) else null;
+                errdefer if (replacement) |node| node.remove();
+                while (self.first_child) |child| child.remove();
+                if (replacement) |node| _ = try self.appendChild(node);
                 self.document.notifyMutation(self, .tree);
             },
         }
@@ -1275,7 +1304,7 @@ pub const Node = struct {
     }
 
     pub fn setAttribute(self: *Node, name: []const u8, value: []const u8) !void {
-        const allocator = self.document.arena.allocator();
+        const allocator = self.storage.allocator();
         const element = self.asElement();
         const key = try allocator.dupe(u8, name);
         const val = try allocator.dupe(u8, value);
@@ -1330,7 +1359,7 @@ pub const Node = struct {
     pub fn setClasses(self: *Node, classes: anytype) !void {
         switch (self.kind) {
             .element => |*element| {
-                const allocator = self.document.arena.allocator();
+                const allocator = self.storage.allocator();
                 element.classes.clearRetainingCapacity();
                 if (comptime isTuplePointer(@TypeOf(classes))) {
                     inline for (classes.*) |class| try appendClassId(element, allocator, class);
@@ -1348,7 +1377,7 @@ pub const Node = struct {
         switch (self.kind) {
             .element => |*element| {
                 if (hasClassId(element, id)) return;
-                try element.classes.append(self.document.arena.allocator(), id);
+                try element.classes.append(self.storage.allocator(), id);
             },
             .text => return,
         }

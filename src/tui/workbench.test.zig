@@ -3909,7 +3909,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     // The terminal read loop refreshes the active tab after each input batch.
     try wb.activeTab().?.refresh();
     const select = pane.enum_controls.get(pane.selected_row) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(ui.dom.Tag.select, select.element.?.asElement().tag);
+    try std.testing.expectEqual(ui.dom.Tag.select, select.currentElement().?.asElement().tag);
     try std.testing.expectEqual(@as(usize, 5), select.optionCount());
     try std.testing.expect(try pane.handleKey(&.{ .key = .end }));
     try pane.paint(&wb.frame, 0, 0, 46, 36);
@@ -16449,8 +16449,11 @@ test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM 
     const lines = tab.view.terminal_view_host.viewRef().getViewLines();
     try std.testing.expect(lines.windowEnd() > 4);
     const tree = wb.editor_surface.box_tree;
-    const old_tail = lines.lineAt(lines.windowEnd()).dom_node.?;
+    const old_tail = lines.lineAt(lines.windowEnd()).dom_node.?.retain();
+    defer old_tail.release();
     try std.testing.expect(old_tail.parent != null and tree.find(old_tail) != null);
+    const tail_text = try old_tail.textContentAlloc(a);
+    defer a.free(tail_text);
 
     var options = model_types.ModelDecorationOptions.init("InlayHint", .AlwaysGrowsWhenTypingAtEdges);
     options.after = .{ .content = " a very long type hint which causes this previously short line to wrap into several visible rows", .inlineClassName = "inlay-hint-type", .inlineClassNameAffectsLetterSpacing = false, .attachedData = null, .cursorStops = .Right };
@@ -16459,22 +16462,25 @@ test "Workbench: wrapping inlay hints retire inserted and deleted view line DOM 
     defer a.free(ids);
     try std.testing.expect(editor.viewLineCount() > previous_count);
     // The injected-text ViewLinesInserted event must remove ejected lines
-    // and their borrowed DOM nodes before the next layout.
-    try std.testing.expect(old_tail.recycled);
+    // from both the DOM and the box tree before the next layout.
+    try std.testing.expect(old_tail.parent == null);
     try std.testing.expect(tree.find(old_tail) == null);
     try renderFrame(wb, &output.writer);
 
-    const removed = lines.lineAt(3).dom_node.?;
+    const removed = lines.lineAt(3).dom_node.?.retain();
+    defer removed.release();
     try std.testing.expect(removed.parent != null and tree.find(removed) != null);
     const empty = try model.deltaDecorations(ids, &.{}, 0);
     defer a.free(empty);
     try std.testing.expectEqual(previous_count, editor.viewLineCount());
-    // Removing the hint emits ViewLinesDeleted; the wrapped view row and
-    // its borrowed text must be retired through the same lifecycle.
-    try std.testing.expect(removed.recycled);
+    // Removing the hint emits ViewLinesDeleted and detaches the wrapped row.
+    try std.testing.expect(removed.parent == null);
     try std.testing.expect(tree.find(removed) == null);
     tree.markFullRebuild();
     try renderFrame(wb, &output.writer);
+    const detached_text = try old_tail.textContentAlloc(a);
+    defer a.free(detached_text);
+    try std.testing.expectEqualStrings(tail_text, detached_text);
     try expectLine(model, 2, "line 1");
 }
 
@@ -16603,7 +16609,7 @@ test "overlay surface paints popups above the UI surface and cell content" {
     try std.testing.expect(std.mem.indexOf(u8, painted, "OVERLAY") != null);
 
     // Removing the node restores the pre-popup frame.
-    doc.destroy(popup);
+    popup.remove();
     try renderFrame(wb, &out.writer);
     const after = try wb.frame.prev.rowText(allocator, 0);
     defer allocator.free(after);

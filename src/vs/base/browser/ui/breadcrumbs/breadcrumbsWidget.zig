@@ -459,7 +459,7 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
 
     widget.setSelection(null);
     widget.hovered = 0;
-    doc.destroyChildren(root);
+    root.clearChildren();
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
     try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(0, 0)]);

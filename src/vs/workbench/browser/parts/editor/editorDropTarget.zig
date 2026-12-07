@@ -506,7 +506,6 @@ pub const EditorDropTarget = struct {
         if (width == 0) return error.EmptyDragImage;
         self.destroyDragGhost();
         const node = try doc.createElement(.div);
-        errdefer doc.destroy(node);
         node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -541,13 +540,13 @@ pub const EditorDropTarget = struct {
         const node = self.drag_ghost orelse return;
         self.drag_ghost = null;
         self.drag_ghost_width = 0;
-        node.document.destroy(node);
+        node.remove();
     }
 
     fn destroyDropPreview(self: *EditorDropTarget) void {
         const node = self.drop_preview orelse return;
         self.drop_preview = null;
-        node.document.destroy(node);
+        node.remove();
     }
 
     fn destroyDragNodes(self: *EditorDropTarget) void {
@@ -574,7 +573,6 @@ pub const EditorDropTarget = struct {
         if (self.drop_preview != null) return;
         const root = doc.root orelse return error.MissingOverlayRoot;
         const node = try doc.createElement(.div);
-        errdefer doc.destroy(node);
         if (self.drag_ghost) |ghost| {
             _ = try root.insertBefore(node, ghost);
         } else {

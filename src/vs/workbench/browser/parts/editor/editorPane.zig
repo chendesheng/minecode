@@ -684,14 +684,13 @@ pub const Tab = struct {
         const doc = surface.document();
         const element = self.element orelse created: {
             const node = try doc.createElement(.div);
-            errdefer doc.destroy(node);
             try node.addClass(@import("../../workbenchCss.zig").editor_group.Class.editor_instance);
             node.setStyle(.{ .position = .relative, .width = .{ .percent = 100 } });
-            self.element = node;
+            self.element = node.retain();
             break :created node;
         };
         if (element.parent != container) {
-            if (container.first_child) |old| _ = container.removeChild(old);
+            if (container.first_child) |old| old.remove();
             _ = try container.appendChild(element);
         }
         if (self.registered_pane != null or self.terminal_control != null or self.isImage() or self.markdown_preview != null or self.multi_diff != null) return;
@@ -1127,7 +1126,10 @@ pub const Tab = struct {
             self.on_will_dispose = null;
         }
         const instance_element = self.element;
-        defer if (instance_element) |element| element.document.destroy(element);
+        defer if (instance_element) |element| {
+            element.remove();
+            element.release();
+        };
         if (self.selection_handler_added) {
             self.editor.removeViewEventHandler(&self.selection_handler);
             self.selection_handler_added = false;

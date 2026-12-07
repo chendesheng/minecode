@@ -160,6 +160,7 @@ pub const BoxTree = struct {
     /// through paint and hit testing.
     scratch: std.heap.ArenaAllocator,
     root: *LayoutBox,
+    node_generation: dom.Document.Generation = .{},
     node_boxes: std.AutoHashMapUnmanaged(*dom.Node, *LayoutBox) = .empty,
     /// Sparse overflow ellipsis records for inline runs, backed by `scratch`.
     line_ellipses: LineEllipsisMap = .empty,
@@ -213,9 +214,24 @@ pub const BoxTree = struct {
     }
 
     pub fn deinit(self: *BoxTree) void {
+        self.releaseNodeMappings();
         self.node_boxes.deinit(self.allocator);
         self.scratch.deinit();
         self.arena.deinit();
+    }
+
+    fn releaseNodeMappings(self: *BoxTree) void {
+        if (self.node_generation.isCurrent()) {
+            var owners = self.node_boxes.keyIterator();
+            while (owners.next()) |owner| owner.*.release();
+        }
+        self.node_boxes.clearRetainingCapacity();
+    }
+
+    fn mapBox(self: *BoxTree, node: *dom.Node, box: *LayoutBox) !void {
+        const entry = try self.node_boxes.getOrPut(self.allocator, node);
+        if (!entry.found_existing) _ = node.retain();
+        entry.value_ptr.* = box;
     }
 
     pub fn destroy(self: *BoxTree) void {
@@ -225,7 +241,7 @@ pub const BoxTree = struct {
     }
 
     pub fn observer(self: *BoxTree) dom.MutationObserver {
-        return .{ .context = self, .on_mutation = onMutation };
+        return .{ .context = self, .on_mutation = onMutation, .on_reset = onReset };
     }
 
     pub fn find(self: *const BoxTree, node: *dom.Node) ?*LayoutBox {
@@ -438,7 +454,8 @@ pub const BoxTree = struct {
         const arena_retain_limit: usize = 4 * 1024 * 1024;
         self.needs_rebuild = true;
         self.needs_layout = true;
-        self.node_boxes.clearRetainingCapacity();
+        self.releaseNodeMappings();
+        self.node_generation = doc.currentGeneration();
         self.line_ellipses = .empty;
         _ = self.arena.reset(if (self.arena.queryCapacity() > arena_retain_limit) .free_all else .retain_capacity);
 
@@ -591,7 +608,10 @@ fn removeBoxMappings(tree: *BoxTree, box: *LayoutBox) void {
     // would strand the newer box in the tree without a mapping.
     if (box.owner) |owner| {
         if (tree.node_boxes.get(owner)) |mapped| {
-            if (mapped == box) _ = tree.node_boxes.remove(owner);
+            if (mapped == box) {
+                _ = tree.node_boxes.remove(owner);
+                owner.release();
+            }
         }
     }
     if (tree.line_ellipses.count() > 0) _ = tree.line_ellipses.remove(box);
@@ -705,7 +725,7 @@ fn createElementBox(
         box.cell_border = style_mod.borderWidthsPtr(computed);
         box.style.border = .{};
     }
-    try tree.node_boxes.put(tree.allocator, node, box);
+    try tree.mapBox(node, box);
     return box;
 }
 
@@ -757,7 +777,7 @@ fn createTextBox(
         .text = text.data,
         .parent = parent,
     };
-    try tree.node_boxes.put(tree.allocator, node, box);
+    try tree.mapBox(node, box);
     return box;
 }
 
@@ -943,6 +963,12 @@ fn flushRun(
     for (box.children.items) |child| child.parent = box;
     try parent.children.append(allocator, box);
     run.clearRetainingCapacity();
+}
+
+fn onReset(context: *anyopaque) void {
+    const tree: *BoxTree = @ptrCast(@alignCast(context));
+    tree.releaseNodeMappings();
+    tree.markFullRebuild();
 }
 
 fn onMutation(context: *anyopaque, _: *dom.Node, kind: dom.MutationKind) void {

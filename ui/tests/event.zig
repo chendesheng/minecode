@@ -348,7 +348,7 @@ test "event: removing a focused subtree clears focus silently" {
     try focused.addEventListener(log.listener());
 
     try std.testing.expect(doc.focus(focused));
-    _ = root.removeChild(branch);
+    root.removeChild(branch).release();
     try std.testing.expect(doc.activeElement() == root);
     try std.testing.expectEqual(@as(usize, 0), log.blur_count);
     try std.testing.expectEqual(@as(usize, 0), log.focus_out_count);

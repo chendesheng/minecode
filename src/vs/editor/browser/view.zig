@@ -269,24 +269,6 @@ pub const View = struct {
         }
     }
 
-    /// Unlinks a widget container's current children. With an explicit host the
-    /// old box subtrees are dropped before their nodes are recycled, so a
-    /// recycled pointer can never be looked up as a stale box. Without a host
-    /// the box tree is about to be rebuilt from scratch.
-    fn clearPartRoot(doc: *ui.Document, root: *ui.Node, host: ?*RetainedViewPartHost) void {
-        if (host) |retained| {
-            var child = root.first_child;
-            while (child) |node| {
-                const next = node.next;
-                retained.removeSubtree(node);
-                doc.destroy(node);
-                child = next;
-            }
-        } else {
-            doc.destroyChildren(root);
-        }
-    }
-
     /// Port of upstream `View._getViewPartsToRender`: the view parts that
     /// currently need a render pass. The caller owns the returned slice.
     pub fn getViewPartsToRender(self: *View, allocator: Allocator) ![]*ViewPart {

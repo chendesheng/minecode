@@ -109,7 +109,7 @@ test "stress: retained 200-step scroll window stays bounded" {
         }
         const leaving = lines[head];
         surface.box_tree.removeSubtree(leaving);
-        doc.destroy(leaving);
+        leaving.remove();
         const text = lineText(&buffers[head], next_line);
         lines[head] = try row(doc, root, visible - 1, text, null);
         const added = (try surface.box_tree.addSubtree(lines[head])).?;

@@ -273,7 +273,7 @@ pub const QuickPickWidget = struct {
                 .overflow = .hidden,
                 .background = self.colors.background,
             });
-            doc.destroyChildren(root);
+            root.clearChildren();
             try self.buildDom(doc, root, picker, layout);
             self.dom_fingerprint = state_hash;
             self.dom_dirty = false;
@@ -284,7 +284,7 @@ pub const QuickPickWidget = struct {
     fn ensureRoot(self: *QuickPickWidget, doc: *ui.Document) !*ui.Node {
         if (self.dom_root == null or self.dom_document != doc) {
             if (self.dom_root) |old| {
-                if (self.dom_document) |old_doc| old_doc.destroy(old);
+                if (self.dom_document != null) old.remove();
             }
             const root = try doc.createElement(.div);
             doc.setRoot(root);

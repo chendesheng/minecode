@@ -314,10 +314,9 @@ const View = struct {
 
     fn renderWindow(self: *View, model: *const ViewModel, can_close: bool) !void {
         const doc = self.surface.document();
-        if (self.root) |root| doc.destroy(root);
+        if (self.root) |root| root.remove();
         self.root = null;
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         const background = self.color("editor.background", .{ 30, 30, 30 });
         root.setStyle(.{ .position = .relative, .width = .{ .cells = @floatFromInt(self.width) }, .height = .{ .cells = @floatFromInt(self.height) }, .background = background, .overflow = .hidden, .white_space = .pre });
         try root.setAttribute("role", "list");

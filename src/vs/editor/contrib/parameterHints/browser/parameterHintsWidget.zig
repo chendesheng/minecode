@@ -107,7 +107,6 @@ pub const ParameterHintsWidget = struct {
         const self: *ParameterHintsWidget = @ptrCast(@alignCast(context));
         const data = self.selected() orelse return error.NoSignatureHelp;
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.parameter_hints_widget);
         try root.setAttribute("data-parameter-hints", "true");
         const wrapper = try doc.createElement(.div);
@@ -169,7 +168,6 @@ pub const ParameterHintsWidget = struct {
 
     fn textElement(doc: *ui.Document, text: []const u8, class: css.Class) !*ui.Node {
         const node = try doc.createElement(.div);
-        errdefer doc.destroy(node);
         try node.addClass(class);
         _ = try node.appendChild(try doc.createText(text));
         return node;

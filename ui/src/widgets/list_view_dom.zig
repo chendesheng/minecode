@@ -8,7 +8,7 @@
 //!
 //! - a `ScrollView` owns the clipped viewport, content box and scrollbar;
 //! - only the rows passed in the current window are materialized; rows that
-//!   leave the window are disposed and their nodes destroyed;
+//!   leave the window are disposed and their nodes detached;
 //! - the same absolute row index keeps its template and node while it stays
 //!   visible, so a one-row scroll creates exactly one row and disposes one;
 //! - sticky rows live in a separate overlay above the scrolling content;
@@ -171,11 +171,11 @@ pub const RowHost = struct {
         self.sticky_rows.deinit();
     }
 
-    /// Disposes templates and destroys the host's node subtree. Only valid
+    /// Disposes templates and detaches the host's node subtree. Only valid
     /// while the document still owns those nodes.
     pub fn destroy(self: *RowHost) void {
         self.disposeTemplates();
-        if (self.root) |root| self.doc.destroy(root);
+        if (self.root) |root| root.remove();
         self.root = null;
         self.sticky_root = null;
     }
@@ -196,7 +196,7 @@ pub const RowHost = struct {
 
     fn rebuild(self: *RowHost) !void {
         self.disposeTemplates();
-        if (self.root) |root| self.doc.destroy(root);
+        if (self.root) |root| root.remove();
         self.root = null;
         self.sticky_root = null;
 
@@ -291,7 +291,7 @@ pub const RowHost = struct {
             const placement = placementFor(placements, row.index);
             if (placement == null or placement.?.element != row.element) {
                 self.disposeRow(&row);
-                self.doc.destroy(row.node);
+                row.node.remove();
                 _ = self.rows.swapRemove(pool_index);
                 continue;
             }
@@ -346,7 +346,7 @@ pub const RowHost = struct {
             if (self.sticky_root) |root| {
                 for (self.sticky_rows.items) |*row| self.disposeRow(row);
                 self.sticky_rows.clearRetainingCapacity();
-                self.doc.destroy(root);
+                root.remove();
                 self.sticky_root = null;
             }
             return;
@@ -382,13 +382,13 @@ pub const RowHost = struct {
             const row = self.sticky_rows.items[i];
             const wanted = stickyFor(sticky, row.index) orelse {
                 self.disposeRow(&row);
-                self.doc.destroy(row.node);
+                row.node.remove();
                 _ = self.sticky_rows.swapRemove(i);
                 continue;
             };
             if (wanted.element != row.element) {
                 self.disposeRow(&row);
-                self.doc.destroy(row.node);
+                row.node.remove();
                 _ = self.sticky_rows.swapRemove(i);
                 continue;
             }

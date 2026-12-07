@@ -480,16 +480,15 @@ pub const ContentHoverWidget = struct {
     fn updateContent(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
         const self: *ContentHoverWidget = @ptrCast(@alignCast(context));
         const fresh = try build(context, doc);
-        doc.destroyChildren(node);
+        defer fresh.remove();
+        node.clearChildren();
         while (fresh.first_child) |child| {
-            _ = fresh.removeChild(child);
             _ = try node.appendChild(child);
         }
         node.setClasses(fresh.asElement().classes.items) catch {};
         node.asElement().style = fresh.asElement().style;
         node.asElement().hover_style = fresh.asElement().hover_style;
         node.asElement().focusable = true;
-        doc.destroy(fresh);
         self.root = node;
         return true;
     }

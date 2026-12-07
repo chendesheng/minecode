@@ -393,10 +393,6 @@ pub const ViewLine = struct {
         folded_ellipsis: bool = false,
         folded_ellipsis_style: ui.Style = .{},
         guides: []const Guide = &.{},
-        /// Borrow the rendered bytes for the text nodes. Retained editor lines
-        /// keep their `RenderedViewLine` alive, so borrowing is safe; a
-        /// temporary line (sticky scroll) must copy.
-        borrow_text: bool = true,
         /// Focus changes selection/current-line paint without changing the
         /// line data; include it so the retained DOM repaints.
         focused: bool = false,
@@ -446,19 +442,15 @@ pub const ViewLine = struct {
     }
 
     /// The same ViewLine cell compositor used by upstream renderLines.ts-
-    /// shaped diff zones. Unlike retained editor lines the temporary token
-    /// runs are released after painting, so document text nodes own bytes.
+    /// shaped diff zones. Document text owns the bytes of each painted run.
     pub fn paintTransient(
         doc: *ui.Document,
         input: *const view_line_renderer.Input,
         rendered: *const view_line_renderer.RenderedLine,
-        paint_options: PaintOptions,
+        options: PaintOptions,
         style_fn: PartStyleFn,
     ) !*ui.Node {
-        var options = paint_options;
-        options.borrow_text = false;
         const line = try doc.createElement(.div);
-        errdefer doc.destroy(line);
         try line.addClass(view_lines_css.Class.view_line);
         setPaintGeometry(line, options);
         try paintDecorationBackgrounds(doc, line, options);
@@ -609,11 +601,8 @@ pub const ViewLine = struct {
             // lists; the view's class cache interns each style once.
             if (run_style == null or run_style.? != style) {
                 if (run_style != null and absolute > run_start) {
-                    const node = if (options.borrow_text)
-                        try doc.createTextBorrowed(rendered.bytes[run_start..absolute])
-                    else
-                        try doc.createText(rendered.bytes[run_start..absolute]);
-                    node.setPaintRef(run_style.?);
+                    const node = try doc.createText(rendered.bytes[run_start..absolute]);
+                    node.setPaintRef(try doc.internPaint(run_style.?.*));
                     _ = try line.appendChild(node);
                 }
                 run_start = absolute;
@@ -626,11 +615,8 @@ pub const ViewLine = struct {
         }
 
         if (run_style != null and absolute > run_start) {
-            const node = if (options.borrow_text)
-                try doc.createTextBorrowed(rendered.bytes[run_start..absolute])
-            else
-                try doc.createText(rendered.bytes[run_start..absolute]);
-            node.setPaintRef(run_style.?);
+            const node = try doc.createText(rendered.bytes[run_start..absolute]);
+            node.setPaintRef(try doc.internPaint(run_style.?.*));
             _ = try line.appendChild(node);
         }
 
@@ -649,7 +635,7 @@ pub const ViewLine = struct {
             @memset(spaces_text, ' ');
             const trailing = try doc.createTextBorrowed(spaces_text);
             const style = try style_fn.apply(style_fn.context, trailing_part, flag);
-            trailing.setPaintRef(style);
+            trailing.setPaintRef(try doc.internPaint(style.*));
             _ = try line.appendChild(trailing);
             tail = end - 1;
         }
@@ -686,7 +672,7 @@ pub const ViewLine = struct {
                 .white_space = .pre,
             });
             const glyph = try doc.createText("\u{2192}");
-            glyph.setPaintRef(arrow.style);
+            glyph.setPaintRef(try doc.internPaint(arrow.style.*));
             _ = try arrow_node.appendChild(glyph);
             _ = try line.appendChild(arrow_node);
         }

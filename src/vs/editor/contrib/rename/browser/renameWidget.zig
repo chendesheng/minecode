@@ -82,7 +82,6 @@ pub const RenameWidget = struct {
     fn build(context: *anyopaque, doc: *ui.Document) !*ui.Node {
         const self: *RenameWidget = @ptrCast(@alignCast(context));
         const root = try doc.createElement(.div);
-        errdefer doc.destroy(root);
         try root.addClass(css.Class.rename_box);
         try root.setAttribute("role", "dialog");
         try root.setAttribute("aria-label", "Rename input. Type new name and press Enter to commit.");

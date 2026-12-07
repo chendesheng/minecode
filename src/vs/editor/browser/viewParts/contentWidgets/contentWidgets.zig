@@ -96,7 +96,7 @@ pub const ViewContentWidgets = struct {
             for (self.entries.items, 0..) |entry, entry_index| {
                 if (entry.widget.context != widget.context) continue;
                 _ = self.entries.orderedRemove(entry_index);
-                self.destroyEntry(entry);
+                removeEntry(entry);
                 break;
             }
             return true;
@@ -155,7 +155,7 @@ pub const ViewContentWidgets = struct {
 
         for (self.entries.items, 0..) |entry, index| {
             if (used[index]) continue;
-            self.destroyEntry(entry);
+            removeEntry(entry);
         }
         std.mem.swap(std.ArrayList(ContentWidgetEntry), &self.entries, &self.next_entries);
     }
@@ -198,7 +198,6 @@ pub const ViewContentWidgets = struct {
         var entry = if (old_index) |index| blk: {
             used[index] = true;
             var old = self.entries.items[index];
-            old.container.remove();
             old.reused = true;
             break :blk old;
         } else ContentWidgetEntry{
@@ -233,24 +232,20 @@ pub const ViewContentWidgets = struct {
             // Widgets that cannot update retain the container but replace the
             // subtree when it is rebuilt; node-local listeners stay inside the
             // widget's own retained state.
-            if (entry.child) |child| {
-                _ = entry.container.removeChild(child);
-                self.doc.?.destroy(child);
-            }
+            if (entry.child) |child| child.remove();
             entry.child = try widget.build(widget.context, self.doc.?);
             _ = try entry.container.appendChild(entry.child.?);
         }
         return entry;
     }
 
-    fn destroyEntry(self: *ViewContentWidgets, entry: ContentWidgetEntry) void {
+    fn removeEntry(entry: ContentWidgetEntry) void {
         if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
         entry.container.remove();
-        if (self.doc) |doc| doc.destroy(entry.container);
     }
 
     fn removeAllEntries(self: *ViewContentWidgets) void {
-        for (self.entries.items) |entry| self.destroyEntry(entry);
+        for (self.entries.items) |entry| removeEntry(entry);
         self.entries.clearRetainingCapacity();
     }
 

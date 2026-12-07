@@ -53,7 +53,7 @@ fn step(state: *State, _: usize) !void {
     // Recycle the row that left the viewport and append the entering row.
     const leaving = state.lines[state.head];
     state.surface.box_tree.removeSubtree(leaving);
-    state.surface.document().destroy(leaving);
+    leaving.remove();
 
     const slot = state.head;
     state.lines[slot] = try state.makeLine(slot, state.next_line, visible_rows - 1);

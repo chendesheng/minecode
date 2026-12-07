@@ -64,7 +64,7 @@ const Strip = struct {
         options: tabs_control.DrawOptions,
     ) !?tabs_control.TitleActionHit {
         const dom_doc = self.document();
-        dom_doc.destroyChildren(self.root);
+        self.root.clearChildren();
         var dom = TabDom.init(dom_doc, self.root, 0, 0, dom_doc.cols, 1);
         const result = try dom.drawDom(tabs, active, hits, options, null);
         try self.surface.paintFrame();

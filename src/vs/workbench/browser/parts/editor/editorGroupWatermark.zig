@@ -96,7 +96,7 @@ pub const EditorGroupWatermark = struct {
     pub fn init(group: *ui.Node) !EditorGroupWatermark {
         const doc = group.document;
         const root = try appendElement(group, .editor_group_watermark_wrapper);
-        errdefer doc.destroy(root);
+        errdefer root.remove();
         const content = try appendElement(root, .editor_group_watermark);
         const mark = try appendElement(content, .letterpress);
         try mark.setAttribute("aria-hidden", "true");
@@ -115,7 +115,7 @@ pub const EditorGroupWatermark = struct {
     ) !void {
         const doc = self.root.document;
         const shortcuts = try appendElement(self.content, .shortcuts);
-        errdefer doc.destroy(shortcuts);
+        errdefer shortcuts.remove();
         try shortcuts.setAttribute("role", "toolbar");
         try shortcuts.setAttribute("aria-label", "Editor Shortcuts");
         var width: usize = 0;
@@ -142,7 +142,7 @@ pub const EditorGroupWatermark = struct {
             width = @max(width, row_width);
             count += 1;
         }
-        if (self.shortcuts) |old| doc.destroy(old);
+        if (self.shortcuts) |old| old.remove();
         self.shortcuts = shortcuts;
         self.shortcuts_width = std.mem.alignForward(usize, @max(width, 36), 2);
         self.shortcuts_height = (count * 2) -| 1;
@@ -151,7 +151,7 @@ pub const EditorGroupWatermark = struct {
     pub fn invalidateShortcuts(self: *EditorGroupWatermark) void {
         const shortcuts = self.shortcuts orelse return;
         self.blur();
-        shortcuts.document.destroy(shortcuts);
+        shortcuts.remove();
         self.shortcuts = null;
         self.shortcuts_height = 0;
     }
@@ -272,7 +272,6 @@ fn onBlur(_: ?*anyopaque, event: *ui.event.FocusEvent) void {
 
 fn appendElement(parent: *ui.Node, class: Class) !*ui.Node {
     const node = try parent.document.createElement(.div);
-    errdefer parent.document.destroy(node);
     try node.addClass(class);
     return parent.appendChild(node);
 }

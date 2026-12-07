@@ -25,6 +25,7 @@ pub const ViewZones = struct {
     /// zone paint and `onDomNodeTop` notifications must follow creation order.
     zones: std.StringArrayHashMapUnmanaged(Zone) = .empty,
     retired_nodes: std.ArrayList(*ui.Node) = .empty,
+    retired_generation: ui.Document.Generation = .{},
     render_error: ?anyerror = null,
 
     const Props = struct {
@@ -179,16 +180,17 @@ pub const ViewZones = struct {
             self.changed.* = true;
             try owner.retired_nodes.ensureUnusedCapacity(owner.allocator, 2);
             try self.whitespace.remove(id);
-            // Dispose focus and hit-testing immediately. Recycling waits for
-            // the next retained paint so an in-flight event can finish.
+            // Detach now and remove the old layout boxes on the next paint.
             if (zone.content.node) |node| {
                 if (zone.delegate.on_before_node_removed) |notify| notify(zone.delegate.context);
+                owner.retired_generation = node.document.currentGeneration();
+                owner.retired_nodes.appendAssumeCapacity(node.retain());
                 node.remove();
-                owner.retired_nodes.appendAssumeCapacity(node);
             }
             if (zone.margin.node) |node| {
+                owner.retired_generation = node.document.currentGeneration();
+                owner.retired_nodes.appendAssumeCapacity(node.retain());
                 node.remove();
-                owner.retired_nodes.appendAssumeCapacity(node);
             }
             _ = owner.zones.orderedRemove(id);
             owner.base.handler.forceShouldRender();
@@ -307,12 +309,16 @@ pub const ViewZones = struct {
             zone.margin = .{};
             zone.dirty = true;
         }
-        self.retired_nodes.clearRetainingCapacity();
+        self.releaseRetiredNodes(null);
     }
 
     pub fn releaseRetiredNodes(self: *ViewZones, host: ?*browser.RetainedViewPartHost) void {
-        for (self.retired_nodes.items) |node| destroyNode(node.document, node, host);
-        self.retired_nodes.clearRetainingCapacity();
+        defer self.retired_nodes.clearRetainingCapacity();
+        if (self.retired_nodes.items.len == 0 or !self.retired_generation.isCurrent()) return;
+        for (self.retired_nodes.items) |node| {
+            if (host) |retained| retained.removeSubtree(node);
+            node.release();
+        }
     }
 
     pub fn renderDocument(self: *ViewZones, doc: *ui.Document, content_root: *ui.Node, margin_root: *ui.Node, gutter: usize, text_width: usize, scroll_left: usize, host: ?*browser.RetainedViewPartHost) !void {
@@ -331,16 +337,16 @@ pub const ViewZones = struct {
         }
     }
 
-    fn destroyNode(doc: *ui.Document, node: *ui.Node, host: ?*browser.RetainedViewPartHost) void {
+    fn removeNode(node: *ui.Node, host: ?*browser.RetainedViewPartHost) void {
         if (host) |retained| retained.removeSubtree(node);
-        doc.destroy(node);
+        node.remove();
     }
 
     fn renderNode(doc: *ui.Document, host: ?*browser.RetainedViewPartHost, root: *ui.Node, state: *NodeState, zone: *Zone, builder: ?IViewZone.Build, updater: ?IViewZone.Update, before_remove: ?*const fn (?*anyopaque) void, left: usize, width: usize, scroll_left: usize, viewport_height: usize) !void {
         if (!zone.visible or builder == null or width == 0) {
             if (state.node) |node| {
                 if (before_remove) |notify| notify(zone.delegate.context);
-                destroyNode(doc, node, host);
+                removeNode(node, host);
             }
             state.* = .{};
             return;
@@ -355,7 +361,7 @@ pub const ViewZones = struct {
         if (height == 0) {
             if (state.node) |node| {
                 if (before_remove) |notify| notify(zone.delegate.context);
-                destroyNode(doc, node, host);
+                removeNode(node, host);
             }
             state.* = .{};
             return;
@@ -378,7 +384,7 @@ pub const ViewZones = struct {
         if (rebuild) {
             if (state.node) |node| {
                 if (before_remove) |notify| notify(zone.delegate.context);
-                destroyNode(doc, node, host);
+                removeNode(node, host);
             }
             state.* = .{};
         }
@@ -393,7 +399,7 @@ pub const ViewZones = struct {
             return;
         }
         const node = try doc.createElement(.div);
-        errdefer doc.destroy(node);
+        errdefer node.remove();
         node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },

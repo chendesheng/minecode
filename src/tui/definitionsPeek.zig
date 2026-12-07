@@ -101,7 +101,7 @@ pub const DefinitionsPeek = struct {
     fn layoutBody(context: *anyopaque, body: *ui.Node, info: RenderInfo, height: usize) !void {
         const self: *DefinitionsPeek = @ptrCast(@alignCast(context));
         const doc = body.document;
-        doc.destroyChildren(body);
+        body.clearChildren();
         body.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },

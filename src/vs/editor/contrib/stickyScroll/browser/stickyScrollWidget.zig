@@ -455,7 +455,7 @@ pub const StickyScrollWidget = struct {
             .background = geometry.colors.gutter_background,
         });
 
-        for (self.rendered_rows.items[rebuild..]) |row| doc.destroy(row.node);
+        for (self.rendered_rows.items[rebuild..]) |row| row.node.remove();
         self.rendered_rows.shrinkRetainingCapacity(rebuild);
         try self.rendered_rows.ensureTotalCapacity(self.allocator, row_count);
         for (rebuild..row_count) |index| {
@@ -681,7 +681,6 @@ pub const StickyScrollWidget = struct {
             .background = background,
             .flags = flags,
             .decoration_bits_fn = host.decoration_bits_fn,
-            .borrow_text = false,
         }, .{ .context = &style, .apply = Style.apply });
         try content.setAttribute("data-sticky-content", "true");
         return content;

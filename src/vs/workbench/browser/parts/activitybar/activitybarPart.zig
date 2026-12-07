@@ -64,7 +64,7 @@ pub const ActivityBarPart = struct {
 
     pub fn deinit(self: *ActivityBarPart) void {
         if (self.dom_root) |root| {
-            if (self.dom_doc) |doc| doc.destroy(root);
+            if (self.dom_doc != null) root.remove();
         }
         self.dom_root = null;
         self.dom_doc = null;
@@ -361,7 +361,7 @@ pub fn renderDom(
 
     if (part.dom_doc != doc) {
         if (part.dom_root) |root| {
-            if (part.dom_doc) |old| old.destroy(root);
+            if (part.dom_doc != null) root.remove();
         }
         part.dom_root = null;
         part.dom_doc = doc;
@@ -395,7 +395,7 @@ pub fn renderDom(
             .overflow = .hidden,
             .display = .block,
         });
-        doc.destroyChildren(root);
+        root.clearChildren();
         try buildActivityRows(part, service, doc, root, rect, active, focused, colors, palette, overflow);
         part.dom_dirty = false;
         part.dom_active = active;

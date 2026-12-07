@@ -115,10 +115,10 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row)]);
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(sash, tabs_row + 1)]);
 
-    // The tree is retained across unchanged frames (same root serial).
-    const retained = view.dom_root.?.serial;
+    // The tree is retained across unchanged frames (same root node).
+    const retained = view.dom_root.?;
     try view.render(&grid, service, rect, title_end, title_right, null);
-    try std.testing.expectEqual(retained, view.dom_root.?.serial);
+    try std.testing.expectEqual(retained, view.dom_root.?);
 
     // Hover repaints the hovered, not-active tab row with the list hover
     // color; the active row keeps the active-selection background.

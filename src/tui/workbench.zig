@@ -653,7 +653,7 @@ fn renderPane(self: *Workbench, pane: *shell.GroupPane) !void {
     // protocol; the surface must paint borders the same way the frame grid did.
     self.editor_surface.setCellBorders(self.part.cell_borders);
     if (pane.isEmpty()) {
-        tab_bar.clearDom(pane.tabStrip(), self.editor_surface.document());
+        tab_bar.clearDom(pane.tabStrip());
         return;
     }
 

@@ -265,12 +265,12 @@ test "View: output body builds the title, lines and no-channel message" {
 
     // Scrolling up keeps the existing offset semantics: one line per unit.
     scroll = 1;
-    doc.destroyChildren(root);
+    root.clearChildren();
     try renderBodyDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg);
     try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.asText().data);
 
     // Without an active channel the body is the no-channel message only.
-    doc.destroyChildren(root);
+    root.clearChildren();
     try renderBodyDom(doc, .{ .x = 0, .y = 0, .w = 20, .h = 4 }, null, "", &scroll, &page_rows, false, fg);
     try std.testing.expect(root.firstChild() != null);
     try std.testing.expect(root.firstChild().?.nextSibling() == null);

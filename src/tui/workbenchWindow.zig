@@ -2542,7 +2542,7 @@ pub const TerminalWorkbench = struct {
         self.disk_resource_provider.deinit();
         self.resource_file_service.deinit();
         self.window_events.deinitWindowEvents();
-        if (self.layout.main_container) |main| main.document.destroy(main);
+        if (self.layout.main_container) |main| main.remove();
         self.overlay_surface.deinit();
         self.terminal_tabbed_view.deinit(self.allocator);
         if (self.terminal_service) |service| {

@@ -103,8 +103,6 @@ const QuickDiffMarker = struct {
 /// and rebuilds only that row's box subtree. Geometry changes reset the row set.
 pub const TerminalMargin = struct {
     allocator: std.mem.Allocator,
-    /// Heap-owned rows: their inline text buffers are borrowed by the text
-    /// nodes, so a row must not move when the list grows or swaps.
     rows: std.array_list.Managed(*Row),
     next_rows: std.array_list.Managed(*Row),
     /// Last gutter layout; a change invalidates every retained row's geometry.
@@ -143,10 +141,6 @@ pub const TerminalMargin = struct {
         number_dimmed: bool = false,
         number_relative_current: bool = false,
         glyphs: [3]?Glyph = .{ null, null, null },
-        glyph_bufs: [3][4]u8 = undefined,
-        /// Owned copy of the painted number/continuation text. The text node
-        /// borrows it, so a custom line-number renderer of any length is kept.
-        number_owned: ?[]u8 = null,
         filler: bool = false,
         fold: FoldPaint = .none,
         /// The icon stays visible without hover (`alwaysShowFoldIcons` or a
@@ -182,10 +176,6 @@ pub const TerminalMargin = struct {
         }
     };
 
-    fn rowNumberText(row: *const Row) []const u8 {
-        return row.number_owned orelse "";
-    }
-
     pub fn init(allocator: std.mem.Allocator) TerminalMargin {
         return .{
             .allocator = allocator,
@@ -211,7 +201,6 @@ pub const TerminalMargin = struct {
     /// is being cleared or replaced. The nodes are not touched.
     pub fn resetNodes(self: *TerminalMargin) void {
         for (self.rows.items) |row| {
-            if (row.number_owned) |owned| self.allocator.free(owned);
             self.allocator.destroy(row);
         }
         self.rows.clearRetainingCapacity();
@@ -246,7 +235,7 @@ pub const TerminalMargin = struct {
         const glyph_width = context.glyph_width;
 
         if (self.theme_dirty) {
-            try self.resetRows(doc, host);
+            self.resetRows(host);
             self.geometry_ready = false;
             self.theme_dirty = false;
         }
@@ -256,7 +245,7 @@ pub const TerminalMargin = struct {
             self.fold_column != fold_column or
             self.marker_width != marker_width)
         {
-            try self.resetRows(doc, host);
+            self.resetRows(host);
             self.gutter_width = gutter;
             self.number_width = number_width;
             self.fold_column = fold_column;
@@ -283,7 +272,7 @@ pub const TerminalMargin = struct {
             while (old_index < self.rows.items.len and
                 self.rows.items[old_index].view_line < view_line) : (old_index += 1)
             {
-                self.destroyRow(doc, host, self.rows.items[old_index]);
+                self.destroyRow(host, self.rows.items[old_index]);
             }
 
             const paint = self.computePaint(
@@ -337,7 +326,7 @@ pub const TerminalMargin = struct {
         }
 
         while (old_index < self.rows.items.len) : (old_index += 1) {
-            self.destroyRow(doc, host, self.rows.items[old_index]);
+            self.destroyRow(host, self.rows.items[old_index]);
         }
         std.mem.swap(std.array_list.Managed(*Row), &self.rows, &self.next_rows);
     }
@@ -574,27 +563,19 @@ pub const TerminalMargin = struct {
 
     fn destroyRow(
         self: *TerminalMargin,
-        doc: *ui.Document,
         host: ?*RetainedViewPartHost,
         row: *Row,
     ) void {
         if (host) |retained| retained.removeSubtree(row.node);
-        doc.destroy(row.node);
-        if (row.number_owned) |owned| self.allocator.free(owned);
+        row.node.remove();
         self.allocator.destroy(row);
     }
 
     fn resetRows(
         self: *TerminalMargin,
-        doc: *ui.Document,
         host: ?*RetainedViewPartHost,
-    ) !void {
-        for (self.rows.items) |row| {
-            if (host) |retained| retained.removeSubtree(row.node);
-            doc.destroy(row.node);
-            if (row.number_owned) |owned| self.allocator.free(owned);
-            self.allocator.destroy(row);
-        }
+    ) void {
+        for (self.rows.items) |row| self.destroyRow(host, row);
         self.rows.clearRetainingCapacity();
         self.next_rows.clearRetainingCapacity();
     }
@@ -620,16 +601,13 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         row.number_active != paint.number_active or
         row.number_dimmed != paint.number_dimmed or
         row.number_relative_current != paint.number_relative_current or
-        !std.mem.eql(u8, TerminalMargin.rowNumberText(row), number))
+        !std.mem.eql(u8, row.number_text.asText().data, number))
     {
-        const copy = try self.allocator.dupe(u8, number);
-        if (row.number_owned) |owned| self.allocator.free(owned);
-        row.number_owned = copy;
+        try row.number_text.setTextContent(number);
         row.number_kind = paint.number_kind;
         row.number_active = paint.number_active;
         row.number_dimmed = paint.number_dimmed;
         row.number_relative_current = paint.number_relative_current;
-        row.number_text.setTextBorrowed(copy);
         row.number_text.setStyle(.{
             .color = if (paint.number_dimmed)
                 self.theme.line_number_dimmed
@@ -675,8 +653,9 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
         if (!glyph_changed) continue;
         row.glyphs[lane] = next;
         if (next) |glyph| {
-            const len = std.unicode.utf8Encode(glyph.codepoint, &row.glyph_bufs[lane]) catch 0;
-            row.glyph_texts[lane].setTextBorrowed(row.glyph_bufs[lane][0..len]);
+            var bytes: [4]u8 = undefined;
+            const len = std.unicode.utf8Encode(glyph.codepoint, &bytes) catch 0;
+            try row.glyph_texts[lane].setTextContent(bytes[0..len]);
             row.glyph_texts[lane].setStyle(.{ .color = glyph.color });
             row.glyph_cells[lane].asElement().style.pointer = if (glyph.interactive) .pointer else .default;
             setDisplay(row.glyph_cells[lane], true);
@@ -698,7 +677,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
                 icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
             else
                 icon_presentation.codicon(codicons.Codicon.chevronDown, "▾");
-            row.fold_text.setTextBorrowed(if (self.theme.icons) |icons| icons.resolveIcon(fold_icon) else fold_icon.fallback);
+            try row.fold_text.setTextContent(if (self.theme.icons) |icons| icons.resolveIcon(fold_icon) else fold_icon.fallback);
         }
         changed = true;
     }
@@ -720,7 +699,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
                     '>' => icon_presentation.codicon(codicons.Codicon.triangleRight, ">"),
                     else => icon_presentation.codicon(codicons.Codicon.circleSmallFilled, "•"),
                 };
-                row.marker_text.setTextBorrowed(if (self.theme.icons) |icons| icons.resolveIcon(marker_icon) else marker_icon.fallback);
+                try row.marker_text.setTextContent(if (self.theme.icons) |icons| icons.resolveIcon(marker_icon) else marker_icon.fallback);
                 row.marker_text.setStyle(.{ .color = marker.color });
                 row.marker_cell.asElement().style.color = marker.color;
             } else {

@@ -140,7 +140,7 @@ test "DOM select: the selected attribute sets selectedness and deselects sibling
     try std.testing.expect(third.isOptionSelected());
 
     // Removing the selected option applies the reset algorithm.
-    _ = select.removeChild(third);
+    select.removeChild(third).release();
     try std.testing.expectEqual(@as(?usize, 0), select.selectedIndex());
     try std.testing.expect(first.isOptionSelected());
 }
@@ -308,6 +308,59 @@ test "Select widget: keyboard changes the value and fires input then change" {
     try std.testing.expect(edge.default_prevented);
     try std.testing.expectEqual(@as(?usize, 0), select.selectedIndex());
     try std.testing.expectEqual(@as(usize, 3), counters.changes);
+}
+
+test "Select widget: a detached popup can be replaced and a detached control cannot open one" {
+    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
+    defer surface.deinit();
+    var select = Select.init(std.testing.allocator);
+    defer select.deinit();
+    try select.setOptions(&.{ .{ .label = "First" }, .{ .label = "Second" } });
+    const element = try buildScene(&surface, &select, 18);
+    try render(&surface);
+    try std.testing.expect(select.select(1));
+    const old_label = select.label_node.?.retain();
+    defer old_label.release();
+    try std.testing.expect(select.openPopup());
+    const first_popup = select.popup.?.retain();
+    defer first_popup.release();
+    first_popup.remove();
+    try std.testing.expect(!select.isOpen());
+    try std.testing.expect(surface.document().focus(element));
+    _ = surface.document().dispatchKey(.enter, .{});
+    try std.testing.expect(select.isOpen());
+    try std.testing.expect(first_popup != select.popup.?);
+    select.closePopup();
+    element.remove();
+    try std.testing.expect(!select.openPopup());
+
+    _ = try select.build(surface.document(), 18);
+    try select.setOptions(&.{.{ .label = "Replacement" }});
+    try std.testing.expectEqualStrings("Second", old_label.asText().data);
+}
+
+test "Select widget: document reset discards all control and popup pointers" {
+    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 32, .rows = 12 });
+    defer surface.deinit();
+    var select = Select.init(std.testing.allocator);
+    defer select.deinit();
+    try select.setOptions(&.{.{ .label = "Old" }});
+    _ = try buildScene(&surface, &select, 18);
+    try render(&surface);
+    try std.testing.expect(select.openPopup());
+
+    const doc = surface.document();
+    doc.clear();
+    const replacement = try doc.createElement(.div);
+    doc.setRoot(replacement);
+    const marker = try replacement.appendText("new tree");
+    try std.testing.expect(select.currentElement() == null);
+    try std.testing.expect(!select.isOpen());
+    try select.setOptions(&.{.{ .label = "New" }});
+    try std.testing.expectEqual(marker, replacement.firstChild().?);
+    const control = try replacement.appendChild(try select.build(doc, 18));
+    try std.testing.expectEqual(control, select.currentElement().?);
+    try std.testing.expectEqualStrings("New", select.label_node.?.asText().data);
 }
 
 test "Select widget: popup navigation commits on Enter and cancels on Escape" {

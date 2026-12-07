@@ -772,11 +772,16 @@ caret; a horizontal wheel (`delta_x`, including Shift+wheel) or
 when no background is set). `setEnabled(false)`/`disable()` makes the box
 non-focusable, dim and keyless; `enable()` restores it.
 
-`InputBox` retains the last built node only while it is live: `Document.clear`
-bumps the document generation, so `disable`/`handleMouse` ignore a stale node
-instead of dereferencing the reset arena. `deinit` itself does not touch the
-document. Do not deinitialize a box while its built node is still connected and
-receiving events; clear the document (or remove the node) first.
+A parent owns its children. `const child = parent.removeChild(node)` returns
+a strong reference. Pair it with `defer child.release()`, even if you later
+insert it elsewhere. Newly created nodes are adopted on first insertion.
+Call `remove()` to discard an unused new node. Use `const saved = node.retain()` and
+`defer saved.release()` to hold an independent reference across a removal
+or `clearChildren()`. Removing the last owner frees the node and its local
+storage. `Document.clear()` and `Document.deinit()` invalidate every node,
+including retained references. Release owner references before teardown.
+Listener contexts
+must stay alive until the owner unregisters them or stops dispatching events.
 
 There is no double-click word selection (terminal reports carry no click
 counts), no grapheme/IME segmentation (selection is codepoint based), and no

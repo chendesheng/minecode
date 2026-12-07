@@ -19,7 +19,7 @@
 //! positioned node appended to the document root, so it paints above the rest
 //! of the document without CSS stacking support. It anchors from the select's
 //! laid-out rect, so the control must have been laid out once before it opens;
-//! the popup is created on open and destroyed on close. A host that rebuilds
+//! the popup is created on open and detached on close. A host that rebuilds
 //! its document every frame therefore closes the list on the rebuild: `build`
 //! starts from the closed control, matching `InputBox`, whose focus state the
 //! host restores explicitly.
@@ -115,21 +115,17 @@ pub const Select = struct {
     popup_hover_background: ?Color = null,
     popup_disabled_color: ?Color = null,
 
-    /// The control built by the last `build`, and its identity guard.
+    document_generation: Document.Generation = .{},
+
+    /// The control and label built by the last `build`.
     element: ?*Node = null,
     label_node: ?*Node = null,
     option_nodes: std.ArrayListUnmanaged(*Node) = .empty,
-    node_document: ?*Document = null,
-    node_generation: u64 = 0,
-    element_serial: u64 = 0,
-    label_serial: u64 = 0,
 
     /// The open list, appended to the document root while it is shown.
     popup: ?*Node = null,
     popup_root: ?*Node = null,
     popup_rows: std.ArrayListUnmanaged(*Node) = .empty,
-    popup_serial: u64 = 0,
-    popup_root_serial: u64 = 0,
 
     pub fn init(allocator: Allocator) Select {
         return .{ .allocator = allocator };
@@ -138,10 +134,40 @@ pub const Select = struct {
     /// Frees the widget's own model. Listeners and DOM nodes belong to the
     /// document, so the widget must stay alive while its control is attached.
     pub fn deinit(self: *Select) void {
+        self.closePopup();
+        self.releaseControl();
         self.freeItems();
         self.items.deinit(self.allocator);
         self.option_nodes.deinit(self.allocator);
         self.popup_rows.deinit(self.allocator);
+    }
+
+    fn releaseControl(self: *Select) void {
+        if (self.currentElement()) |element| {
+            for (self.option_nodes.items) |option| option.release();
+            if (self.label_node) |label| label.release();
+            element.release();
+        }
+        self.element = null;
+        self.label_node = null;
+        self.option_nodes.clearRetainingCapacity();
+    }
+
+    fn releasePopupRows(self: *Select) void {
+        if (self.popup_rows.items.len > 0 and self.document_generation.isCurrent()) {
+            for (self.popup_rows.items) |row| row.release();
+        }
+        self.popup_rows.clearRetainingCapacity();
+    }
+
+    pub fn currentElement(self: *const Select) ?*Node {
+        const node = self.element orelse return null;
+        return if (self.document_generation.isCurrent()) node else null;
+    }
+
+    fn currentPopup(self: *const Select) ?*Node {
+        const node = self.popup orelse return null;
+        return if (self.document_generation.isCurrent()) node else null;
     }
 
     pub fn optionCount(self: *const Select) usize {
@@ -162,7 +188,10 @@ pub const Select = struct {
     }
 
     pub fn isOpen(self: *const Select) bool {
-        return self.open and self.livePopup() != null;
+        if (!self.open) return false;
+        const popup = self.currentPopup() orelse return false;
+        const root = popup.document.root orelse return false;
+        return popup.parent == root;
     }
 
     /// Replaces the option list and selects the first enabled option, as a
@@ -188,8 +217,7 @@ pub const Select = struct {
         self.closePopup();
         self.selected = self.firstEnabled(true);
         self.active = null;
-        self.syncSelection();
-        if (self.liveElement()) |element| try self.rebuildLiveOptions(element);
+        if (self.currentElement()) |element| try self.rebuildLiveOptions(element);
     }
 
     /// Selects `index` programmatically. Out-of-range indices are rejected;
@@ -218,12 +246,12 @@ pub const Select = struct {
         if (!enabled) {
             self.focused = false;
             self.closePopup();
-            if (self.liveElement()) |element| {
+            if (self.currentElement()) |element| {
                 element.asElement().focusable = false;
                 element.setDisabled(true) catch {};
                 element.blur();
             }
-        } else if (self.liveElement()) |element| {
+        } else if (self.currentElement()) |element| {
             element.asElement().focusable = true;
             element.setDisabled(false) catch {};
         }
@@ -234,20 +262,19 @@ pub const Select = struct {
     /// the returned select element to the document tree and may focus it.
     pub fn build(self: *Select, doc: *Document, width: usize) !*Node {
         self.closePopup();
-        self.node_document = doc;
-        self.node_generation = doc.generation;
         self.width = @max(width, 1);
 
         const root = try doc.createElement(.select);
         root.asElement().focusable = self.enabled;
         if (!self.enabled) try root.setAttribute("disabled", "");
         root.setStyle(self.rootStyle());
-        self.element = root;
-        self.element_serial = root.serial;
+        self.releaseControl();
+        self.document_generation = doc.currentGeneration();
+        self.element = root.retain();
 
-        self.label_node = try doc.createText(self.labelText());
-        self.label_serial = self.label_node.?.serial;
-        _ = try root.appendChild(self.label_node.?);
+        const label = try doc.createText(self.labelText());
+        self.label_node = label.retain();
+        _ = try root.appendChild(label);
 
         const marker = try doc.createElement(.span);
         marker.setStyle(.{
@@ -258,11 +285,11 @@ pub const Select = struct {
         _ = try marker.appendText(marker_glyph);
         _ = try root.appendChild(marker);
 
-        self.option_nodes.clearRetainingCapacity();
         for (self.items.items) |option| {
             const node = try createOptionNode(doc, option);
             _ = try root.appendChild(node);
             try self.option_nodes.append(self.allocator, node);
+            _ = node.retain();
         }
         root.setSelectedIndex(self.selected);
 
@@ -288,7 +315,7 @@ pub const Select = struct {
                 const forward = event.key == .down;
                 if (event.mods.alt) {
                     handled = self.openPopup();
-                } else if (self.open) {
+                } else if (self.isOpen()) {
                     self.moveActive(forward, 1);
                     handled = true;
                 } else {
@@ -301,7 +328,7 @@ pub const Select = struct {
             },
             .home, .end => {
                 const forward = event.key == .end;
-                if (self.open) {
+                if (self.isOpen()) {
                     self.moveActive(forward, self.items.items.len);
                     handled = true;
                 } else {
@@ -310,7 +337,7 @@ pub const Select = struct {
                 }
             },
             .page_down, .page_up => {
-                if (!self.open) return false;
+                if (!self.isOpen()) return false;
                 const forward = event.key == .page_down;
                 self.moveActive(forward, @max(self.visible_rows, 1));
                 handled = true;
@@ -331,7 +358,7 @@ pub const Select = struct {
                 }
             },
             .escape => {
-                if (self.open) {
+                if (self.isOpen()) {
                     self.closePopup();
                     handled = true;
                 }
@@ -340,7 +367,7 @@ pub const Select = struct {
                 // A browser commits the highlighted option and then moves
                 // focus, so the closing is ours and the Tab default stays the
                 // document's.
-                if (self.open) {
+                if (self.isOpen()) {
                     const index = self.active;
                     self.closePopup();
                     if (index) |chosen| _ = self.commitUser(chosen);
@@ -404,7 +431,7 @@ pub const Select = struct {
     /// enabled state. Copies the current declaration first so host-added layout
     /// properties are preserved.
     fn updateRootStyle(self: *Select) void {
-        const element = self.liveElement() orelse return;
+        const element = self.currentElement() orelse return;
         var style = element.style().*;
         if (!self.borderless) {
             style.border_color = if (self.focused)
@@ -433,12 +460,19 @@ pub const Select = struct {
     }
 
     fn updateLabel(self: *Select) void {
-        const label = self.liveLabel() orelse return;
-        label.setTextBorrowed(self.labelText());
+        if (!self.document_generation.isCurrent()) return;
+        const label = self.label_node orelse return;
+        const index = self.selected orelse {
+            label.setTextBorrowed("");
+            return;
+        };
+        if (index < self.option_nodes.items.len) {
+            label.setTextContent(self.option_nodes.items[index].optionText()) catch return;
+        }
     }
 
     fn syncSelection(self: *Select) void {
-        if (self.liveElement()) |element| element.setSelectedIndex(self.selected);
+        if (self.currentElement()) |element| element.setSelectedIndex(self.selected);
         self.updateLabel();
     }
 
@@ -453,48 +487,20 @@ pub const Select = struct {
     /// Mirror a changed option list into the already-built select without
     /// rebuilding the whole control.
     fn rebuildLiveOptions(self: *Select, element: *Node) !void {
-        const doc = self.node_document orelse return;
-        for (self.option_nodes.items) |node| doc.destroy(node);
+        const doc = element.document;
+        for (self.option_nodes.items) |node| {
+            node.remove();
+            node.release();
+        }
         self.option_nodes.clearRetainingCapacity();
         for (self.items.items) |option| {
             const node = try createOptionNode(doc, option);
             _ = try element.appendChild(node);
             try self.option_nodes.append(self.allocator, node);
+            _ = node.retain();
         }
         element.setSelectedIndex(self.selected);
         self.updateLabel();
-    }
-
-    fn liveElement(self: *const Select) ?*Node {
-        const node = self.element orelse return null;
-        const doc = self.node_document orelse return null;
-        if (doc.generation != self.node_generation) return null;
-        if (node.recycled or node.serial != self.element_serial) return null;
-        return node;
-    }
-
-    fn liveLabel(self: *const Select) ?*Node {
-        const node = self.label_node orelse return null;
-        const doc = self.node_document orelse return null;
-        if (doc.generation != self.node_generation) return null;
-        if (node.recycled or node.serial != self.label_serial) return null;
-        return node;
-    }
-
-    fn livePopup(self: *const Select) ?*Node {
-        const node = self.popup orelse return null;
-        const doc = self.node_document orelse return null;
-        if (doc.generation != self.node_generation) return null;
-        if (node.recycled or node.serial != self.popup_serial) return null;
-        return node;
-    }
-
-    fn livePopupRoot(self: *const Select) ?*Node {
-        const node = self.popup_root orelse return null;
-        const doc = self.node_document orelse return null;
-        if (doc.generation != self.node_generation) return null;
-        if (node.recycled or node.serial != self.popup_root_serial) return null;
-        return node;
     }
 
     fn firstEnabled(self: *const Select, forward: bool) ?usize {
@@ -581,7 +587,7 @@ pub const Select = struct {
             if (self.items.items[index].disabled) continue;
             const label = self.items.items[index].label;
             if (!startsWithCodepoint(label, cp)) continue;
-            if (self.open) {
+            if (self.isOpen()) {
                 self.active = index;
                 self.revealActive();
                 self.styleRows();
@@ -609,7 +615,7 @@ pub const Select = struct {
     /// Enter/Space: opens the list when closed, commits the highlighted option
     /// when open.
     fn activate(self: *Select) bool {
-        if (!self.open) return self.openPopup();
+        if (!self.isOpen()) return self.openPopup();
         const index = self.active orelse self.selected orelse return false;
         self.closePopup();
         _ = self.commitUser(index);
@@ -625,17 +631,19 @@ pub const Select = struct {
         }
         self.selected = index;
         self.syncSelection();
-        if (self.liveElement()) |element| event_mod.dispatchInputChange(element);
+        if (self.currentElement()) |element| event_mod.dispatchInputChange(element);
         return true;
     }
 
     /// Opens the options of a laid-out control, including from host focus navigation.
     pub fn openPopup(self: *Select) bool {
         if (!self.enabled) return false;
-        if (self.open) return true;
-        const element = self.liveElement() orelse return false;
+        if (self.isOpen()) return true;
+        if (self.open) self.closePopup();
+        const element = self.currentElement() orelse return false;
         const doc = element.document;
         const root = doc.root orelse return false;
+        if (!isInclusiveAncestor(root, element)) return false;
         if (self.items.items.len == 0) return false;
         const rect = element.asElement().rect;
         const cols = doc.cols;
@@ -683,8 +691,10 @@ pub const Select = struct {
         self.first_visible = @min(self.first_visible, max_first);
 
         const popup = doc.createElement(.div) catch return false;
-        self.popup = popup;
-        self.popup_serial = popup.serial;
+        defer if (self.popup != popup) {
+            self.releasePopupRows();
+            popup.remove();
+        };
         popup.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
@@ -699,48 +709,34 @@ pub const Select = struct {
             .overflow = .hidden,
             .pointer = .pointer,
         });
-        popup.addEventListener(.{
-            .context = self,
-            .mouse_down = onPopupMouseDown,
-            .mouse_move = onPopupMouseMove,
-            .wheel = onPopupWheel,
-        }) catch {
-            doc.destroy(popup);
-            self.popup = null;
-            return false;
-        };
-
-        self.populateRows(doc, popup) catch {
-            doc.destroy(popup);
-            self.popup = null;
-            return false;
-        };
-        _ = root.appendChild(popup) catch {
-            doc.destroy(popup);
-            self.popup = null;
-            return false;
-        };
-        self.popup_root = root;
-        self.popup_root_serial = root.serial;
+        popup.addEventListener(self.popupListener()) catch return false;
+        self.populateRows(doc, popup) catch return false;
+        _ = root.appendChild(popup) catch return false;
         root.addEventListener(.{
             .context = self,
             .capture = true,
             .mouse_down = dismissOutside,
             .wheel = dismissOutside,
-        }) catch {
-            doc.destroy(popup);
-            self.popup = null;
-            self.popup_root = null;
-            return false;
-        };
+        }) catch return false;
+        self.popup = popup.retain();
+        self.popup_root = root.retain();
         self.open = true;
         return true;
     }
 
     pub fn containsTarget(self: *const Select, target: *Node) bool {
-        if (self.liveElement()) |element| if (isInclusiveAncestor(element, target)) return true;
-        if (self.livePopup()) |popup| return isInclusiveAncestor(popup, target);
+        if (self.currentElement()) |element| if (isInclusiveAncestor(element, target)) return true;
+        if (self.currentPopup()) |popup| return isInclusiveAncestor(popup, target);
         return false;
+    }
+
+    fn popupListener(self: *Select) dom.Listener {
+        return .{
+            .context = self,
+            .mouse_down = onPopupMouseDown,
+            .mouse_move = onPopupMouseMove,
+            .wheel = onPopupWheel,
+        };
     }
 
     pub fn closePopup(self: *Select) void {
@@ -749,22 +745,27 @@ pub const Select = struct {
         self.visible_rows = 0;
         self.open = false;
 
-        if (self.livePopupRoot()) |root| {
-            _ = root.removeEventListener(.{
-                .context = self,
-                .capture = true,
-                .mouse_down = dismissOutside,
-                .wheel = dismissOutside,
-            });
+        if (self.currentPopup()) |popup| {
+            if (self.popup_root) |root| {
+                _ = root.removeEventListener(.{
+                    .context = self,
+                    .capture = true,
+                    .mouse_down = dismissOutside,
+                    .wheel = dismissOutside,
+                });
+                root.release();
+            }
+            _ = popup.removeEventListener(self.popupListener());
+            popup.remove();
+            popup.release();
         }
-        if (self.livePopup()) |popup| popup.document.destroy(popup);
         self.popup = null;
         self.popup_root = null;
-        self.popup_rows.clearRetainingCapacity();
+        self.releasePopupRows();
     }
 
     fn populateRows(self: *Select, doc: *Document, popup: *Node) !void {
-        self.popup_rows.clearRetainingCapacity();
+        self.releasePopupRows();
         const end = @min(self.first_visible + self.visible_rows, self.items.items.len);
         var index = self.first_visible;
         while (index < end) : (index += 1) {
@@ -778,6 +779,7 @@ pub const Select = struct {
             _ = try row.appendText(self.items.items[index].label);
             _ = try popup.appendChild(row);
             try self.popup_rows.append(self.allocator, row);
+            _ = row.retain();
         }
     }
 
@@ -810,7 +812,7 @@ pub const Select = struct {
     }
 
     fn styleRows(self: *Select) void {
-        if (self.livePopup() == null) return;
+        if (self.currentPopup() == null) return;
         for (self.popup_rows.items, 0..) |row, offset| {
             const index = self.first_visible + offset;
             if (index >= self.items.items.len) break;
@@ -831,15 +833,15 @@ pub const Select = struct {
         first = @min(first, max_first);
         if (first == self.first_visible) return;
         self.first_visible = first;
-        const popup = self.livePopup() orelse return;
+        const popup = self.currentPopup() orelse return;
         const doc = popup.document;
         // Replace the window contents; the popup frame itself keeps its size.
-        doc.destroyChildren(popup);
+        popup.clearChildren();
         self.populateRows(doc, popup) catch {};
     }
 
     fn popupOptionAt(self: *const Select, x: usize, y: usize) ?usize {
-        const popup = self.livePopup() orelse return null;
+        const popup = self.currentPopup() orelse return null;
         const rect = popup.asElement().rect;
         const left = cell.snap(rect.x);
         const top = cell.snap(rect.y);
@@ -871,7 +873,7 @@ fn onKey(context: ?*anyopaque, event: *KeyEvent) void {
 fn onMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
     if (event.button != .left or !self.enabled) return;
-    if (self.open) {
+    if (self.isOpen()) {
         self.closePopup();
     } else {
         _ = self.openPopup();
@@ -893,7 +895,7 @@ fn onBlur(context: ?*anyopaque, _: *event_mod.FocusEvent) void {
 
 fn onPopupMouseDown(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
-    if (!self.open or event.button != .left) return;
+    if (!self.isOpen() or event.button != .left) return;
     // Clicking the list must not move focus off the select, so the popup is
     // still driven by the control's key listener.
     event.preventDefault();
@@ -915,7 +917,7 @@ fn onPopupMouseMove(context: ?*anyopaque, event: *MouseEvent) void {
 
 fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
-    if (!self.open or event.delta_y == 0) return;
+    if (!self.isOpen() or event.delta_y == 0) return;
     const max_first = self.items.items.len -| self.visible_rows;
     const before = self.first_visible;
     if (event.delta_y > 0) {
@@ -924,9 +926,9 @@ fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
         self.first_visible -|= 1;
     }
     if (self.first_visible != before) {
-        if (self.livePopup()) |popup| {
+        if (self.currentPopup()) |popup| {
             const doc = popup.document;
-            doc.destroyChildren(popup);
+            popup.clearChildren();
             self.populateRows(doc, popup) catch {};
         }
     }
@@ -935,7 +937,7 @@ fn onPopupWheel(context: ?*anyopaque, event: *MouseEvent) void {
 
 fn dismissOutside(context: ?*anyopaque, event: *MouseEvent) void {
     const self: *Select = @ptrCast(@alignCast(context orelse return));
-    if (!self.open) return;
+    if (!self.isOpen()) return;
     const target = event.target orelse return;
     if (!self.containsTarget(target)) self.closePopup();
 }

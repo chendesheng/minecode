@@ -165,7 +165,7 @@ pub const TerminalScrollbar = struct {
         if (layout.horizontal_scrollbar_height == 0 or !state_x.isNeeded()) {
             if (self.horizontal_track) |track| {
                 if (host) |retained| retained.removeSubtree(track);
-                doc.destroy(track);
+                track.remove();
                 self.horizontal_track = null;
                 self.horizontal_thumb = null;
                 self.horizontal.drag = null;
@@ -320,7 +320,7 @@ pub const TerminalScrollbar = struct {
         host: ?*RetainedViewPartHost,
     ) !void {
         if (column_width < 1) {
-            if (self.column != null) self.destroyColumn(doc, host);
+            if (self.column != null) self.removeColumn(host);
             return;
         }
         const left = cols -| column_width;
@@ -373,7 +373,7 @@ pub const TerminalScrollbar = struct {
         while (self.cells.items.len > text_height) {
             const dropped = self.cells.pop().?;
             if (host) |retained| retained.removeSubtree(dropped.node);
-            doc.destroy(dropped.node);
+            dropped.node.remove();
         }
         if (geometry_changed) {
             for (self.cells.items) |cell| {
@@ -413,14 +413,14 @@ pub const TerminalScrollbar = struct {
         }
     }
 
-    fn destroyColumn(self: *TerminalScrollbar, doc: *ui.Document, host: ?*RetainedViewPartHost) void {
+    fn removeColumn(self: *TerminalScrollbar, host: ?*RetainedViewPartHost) void {
         if (self.column) |column| {
             if (host) |retained| retained.removeSubtree(column);
-            doc.destroy(column);
+            column.remove();
         } else {
             for (self.cells.items) |cell| {
                 if (host) |retained| retained.removeSubtree(cell.node);
-                doc.destroy(cell.node);
+                cell.node.remove();
             }
         }
         self.cells.clearRetainingCapacity();

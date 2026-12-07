@@ -458,9 +458,7 @@ pub const View = struct {
     overflowing_content_widgets_root: ?*ui.Node = null,
     overflowing_overlay_widgets_root: ?*ui.Node = null,
     status_root: ?*ui.Node = null,
-    /// Retained editor status row nodes; their text borrows the stable
-    /// `status_left`/`status_right` buffers and is only rewritten when the
-    /// status signature changes.
+    /// The retained status row updates its text when the signature changes.
     status_bar: ?*ui.Node = null,
     status_left_text: ?*ui.Node = null,
     status_right_box: ?*ui.Node = null,
@@ -557,8 +555,11 @@ pub const View = struct {
         if (self.aria_label) |label| self.allocator.free(label);
         _ = self.terminal_view_host.viewRef().removeContentWidget("glyph-tooltip");
         self.terminal_view_host.deinit();
-        if (self.mount) |mount| {
-            if (self.root_node) |root| mount.surface.document().destroy(root);
+        if (self.mount != null) {
+            if (self.root_node) |root| {
+                root.remove();
+                root.release();
+            }
         } else if (self.owns_surface) {
             self.surface.deinit();
         }
@@ -626,20 +627,23 @@ pub const View = struct {
     pub fn detach(self: *View) void {
         if (self.mount == null) return;
         const root = self.root_node orelse return;
-        if (root.parent) |parent| _ = parent.removeChild(root);
+        root.remove();
     }
 
     /// A containing ViewZone is being removed or its document replaced. An
     /// embedded control keeps its text model and viewport state, but releases
     /// every pointer into the old native document before that document dies.
     pub fn unmountSurface(self: *View) void {
-        const mounted = self.mount orelse return;
+        if (self.mount == null) return;
         self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
         self.terminal_view_host.viewRef().view_zones.releaseRetiredNodes(null);
         self.terminal_view_host.viewRef().getViewLines().flushWindow();
         self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
         self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
-        if (self.root_node) |root| mounted.surface.document().destroy(root);
+        if (self.root_node) |root| {
+            root.remove();
+            root.release();
+        }
         self.mount = null;
         self.root_node = null;
         self.block_root = null;
@@ -1854,7 +1858,7 @@ pub const View = struct {
         if (text_height == 0) {
             for (self.block_nodes.items) |node| {
                 if (host) |retained| retained.removeSubtree(node);
-                doc.destroy(node);
+                node.remove();
             }
             self.block_nodes.clearRetainingCapacity();
             return;
@@ -1915,7 +1919,7 @@ pub const View = struct {
             const node = blk: {
                 if (used < self.block_nodes.items.len) break :blk self.block_nodes.items[used];
                 const created = try doc.createElement(.div);
-                errdefer doc.destroy(created);
+                errdefer created.remove();
                 try created.addClass(editor_css.block_decorations.Class.block_decorations_block);
                 _ = try root.appendChild(created);
                 try self.block_nodes.append(created);
@@ -1943,7 +1947,7 @@ pub const View = struct {
         while (self.block_nodes.items.len > used) {
             const node = self.block_nodes.pop().?;
             if (host) |retained| retained.removeSubtree(node);
-            doc.destroy(node);
+            node.remove();
         }
     }
 
@@ -2275,14 +2279,13 @@ pub const View = struct {
             self.terminal_view_host.viewRef().getViewLines().flushWindow();
             const root = if (self.mount) |mount| root: {
                 if (self.root_node) |existing| {
-                    doc.destroyChildren(existing);
+                    existing.clearChildren();
                     break :root existing;
                 }
                 const created = try doc.createElement(.div);
-                errdefer doc.destroy(created);
                 try created.addEventListener(.{ .context = self, .wheel = onWheel });
                 _ = try mount.parent.appendChild(created);
-                break :root created;
+                break :root created.retain();
             } else root: {
                 doc.clear();
                 const created = try doc.createElement(.div);
@@ -2739,7 +2742,7 @@ fn viewLineDisposed(context: *anyopaque, line: *ViewLine) void {
     if (line.dom_node) |node| {
         const surface = self.renderSurface();
         surface.box_tree.removeSubtree(node);
-        surface.document().destroy(node);
+        node.remove();
         line.dom_node = null;
     }
 }
@@ -2790,8 +2793,8 @@ fn updateStatus(
         changed = true;
     }
     if (view.status_signature != signature) {
-        view.status_left_text.?.setTextBorrowed(view.status_left[0..view.status_left_len]);
-        view.status_right_text.?.setTextBorrowed(view.status_right[0..view.status_right_len]);
+        try view.status_left_text.?.setTextContent(view.status_left[0..view.status_left_len]);
+        try view.status_right_text.?.setTextContent(view.status_right[0..view.status_right_len]);
         view.status_signature = signature;
         changed = true;
     }
@@ -2822,7 +2825,7 @@ fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, 
         .reverse = true,
     });
 
-    const left = try doc.createTextBorrowed(view.status_left[0..view.status_left_len]);
+    const left = try doc.createText(view.status_left[0..view.status_left_len]);
     _ = try bar.appendChild(left);
     view.status_left_text = left;
 
@@ -2833,7 +2836,7 @@ fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, 
         .top = .{ .cells = 0 },
         .white_space = .pre,
     });
-    const right = try doc.createTextBorrowed(view.status_right[0..view.status_right_len]);
+    const right = try doc.createText(view.status_right[0..view.status_right_len]);
     _ = try right_box.appendChild(right);
     _ = try bar.appendChild(right_box);
     view.status_right_box = right_box;
@@ -7873,7 +7876,6 @@ test "View: embedded editor releases its mounted document before view-zone clipp
         fn build(context: ?*anyopaque, doc: *ui.Document, info: editorBrowser.IViewZone.RenderInfo) !*ui.Node {
             const self: *@This() = @ptrCast(@alignCast(context.?));
             const root = try doc.createElement(.div);
-            errdefer doc.destroy(root);
             root.setStyle(.{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
             const mount = self.parent.surfaceContext();
             self.child.editor.setViewport(info.width, info.height);

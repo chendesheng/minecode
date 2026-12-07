@@ -421,7 +421,7 @@ pub const BreadcrumbsControl = struct {
             .overflow = .hidden,
             .background = ui.cell.unpackColor(base.bg),
         });
-        doc.destroyChildren(row);
+        row.clearChildren();
         self.editor_type_hit = null;
         if (self.editor_type_label) |label| {
             const chevron = if (self.theme) |colors|
@@ -1018,7 +1018,7 @@ pub const BreadcrumbsControlCollection = struct {
                 .background = background,
             });
             _ = try dom.title.appendChild(row);
-            doc.destroyChildren(row);
+            row.clearChildren();
         }
     }
 };

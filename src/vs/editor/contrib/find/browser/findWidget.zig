@@ -673,10 +673,8 @@ pub const FindWidget = struct {
         self.bar_root = null;
         self.focus_node_value = null;
         self.control_nodes = @splat(null);
-        self.find_input.node = null;
-        self.find_input.node_document = null;
-        self.replace_input.node = null;
-        self.replace_input.node_document = null;
+        self.find_input.releaseNode();
+        self.replace_input.releaseNode();
         if (leaving_document) {
             if (self.document_root) |root| _ = root.removeEventListener(self.documentListener());
             self.document_root = null;
@@ -695,12 +693,11 @@ pub const FindWidget = struct {
     fn updateOverlay(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
         const self: *FindWidget = @ptrCast(@alignCast(context));
         const fresh = try self.buildBar(doc);
-        doc.destroyChildren(node);
+        defer fresh.remove();
+        node.clearChildren();
         while (fresh.first_child) |child| {
-            _ = fresh.removeChild(child);
             _ = try node.appendChild(child);
         }
-        doc.destroy(fresh);
         self.bar_root = node;
         return true;
     }
