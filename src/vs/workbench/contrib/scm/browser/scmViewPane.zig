@@ -20,7 +20,7 @@
 // - The host commits the index when it has staged changes. With an empty
 //   index it uses the terminal smart-commit behavior and stages the selected
 //   working/untracked changes before committing.
-// - File and folder icons use the shared workbench glyphs. Rows and the tree
+// - File and folder icons use the active workbench file icon theme. Rows and the tree
 //   scrollbar are one cell tall.
 // - Multiline messages, input validation/history, multi-selection, tree
 //   filtering and automatic reveal are unported.
@@ -268,6 +268,7 @@ pub const SCMViewPane = struct {
     header_rows: usize = 0,
 
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    file_icons: *const file_icon.FileIconThemeData = &.{},
     arena: std.heap.ArenaAllocator,
     /// The terminal projection of `SCMInputWidget` for the active repository.
     input_box: ui.InputBox,
@@ -2166,19 +2167,27 @@ pub const SCMViewPane = struct {
             .folder => {
                 const right = width -| 2;
                 if (label_col < right) {
-                    const file = file_icon.folder(!row.collapsed);
-                    var buffer: [4]u8 = undefined;
-                    const len = std.unicode.utf8Encode(file.glyph, &buffer) catch 0;
-                    if (len > 0) try template.icon.setTextContent(buffer[0..len]);
-                    try template.icon.setStyle(scmRowTextStyle(label_col, 1, file.color));
-                    const value = try ellipsize(self.allocator, row.label, right -| (label_col + 2));
+                    const name_col = try self.renderFileIcon(template, row, label_col);
+                    const value = try ellipsize(self.allocator, row.label, right -| name_col);
                     defer self.allocator.free(value.text);
                     try template.label.setTextContent(value.text);
-                    try template.label.setStyle(scmRowTextStyle(label_col + 2, right -| (label_col + 2), base_fg));
+                    try template.label.setStyle(scmRowTextStyle(name_col, right -| name_col, base_fg));
                 }
             },
             .resource => try self.renderScmResourceTemplate(template, index, width, background, dim_fg, palette, base_fg, selected and details.focused),
         }
+    }
+
+    fn renderFileIcon(self: *SCMViewPane, template: *ScmDomTemplate, row: Row, col: usize) !usize {
+        const icon = (if (row.kind == .folder)
+            self.file_icons.forFolder(std.fs.path.basename(row.label), !row.collapsed)
+        else
+            self.file_icons.forFile(row.label, null)) orelse return col;
+        var buffer: [4]u8 = undefined;
+        const len = try std.unicode.utf8Encode(icon.glyph, &buffer);
+        try template.icon.setTextContent(buffer[0..len]);
+        try template.icon.setStyle(scmRowTextStyle(col, 1, icon.color));
+        return col + 2;
     }
 
     fn setScmBadge(self: *SCMViewPane, template: *ScmDomTemplate, width: usize, count: usize, palette: Colors) !void {
@@ -2205,16 +2214,12 @@ pub const SCMViewPane = struct {
     ) !void {
         const row = self.rows.items[index];
         const icon_col = 1 + row.depth * 2;
-        const label_col = icon_col + 2;
         const badge_col: ?usize = if (self.resourceBadgeColumn(row, width)) |col| col else null;
         const actions = self.inlineActions(index, width);
         const right = if (actions.count != 0) actions.start else self.resourceLabelEnd(row, width);
+        if (icon_col >= right) return;
+        const label_col = try self.renderFileIcon(template, row, icon_col);
         if (label_col >= right) return;
-        const file = file_icon.file(row.label);
-        var icon_buf: [4]u8 = undefined;
-        const icon_len = std.unicode.utf8Encode(file.glyph, &icon_buf) catch 0;
-        if (icon_len > 0) try template.icon.setTextContent(icon_buf[0..icon_len]);
-        try template.icon.setStyle(scmRowTextStyle(icon_col, 1, file.color));
 
         var name_color = base_fg;
         if (self.config.decoration_colors and !active_selection) {
@@ -2811,6 +2816,34 @@ test "scmView: list rows, labels, badges and file decorations" {
     try testing.expectEqualStrings(expected_a, fixture.host.last_opened.?);
 }
 
+test "scmView: C# resource follows the active file icon theme" {
+    const allocator = testing.allocator;
+    const registry = @import("../../../services/extensions/common/extensionsRegistry.zig");
+    std.Io.Dir.cwd().access(testing.io, "vscode/extensions/theme-seti/package.json", .{}) catch return error.SkipZigTest;
+    var catalog = try registry.scan(allocator, testing.io, &.{ "vscode/extensions/theme-seti", "vscode/extensions/csharp" });
+    defer catalog.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{.{ .id = "working", .label = "Changes", .resources = &.{
+        .{ .relative = "src/Program.cs", .letter = 'M', .tooltip = "Modified" },
+    } }}, .{});
+    defer fixture.deinit();
+    var icons = file_icon.FileIconThemeData.load(arena.allocator(), testing.io, &catalog, "vs-seti", "", .{ .r = 0, .g = 0, .b = 0 });
+
+    fixture.view.file_icons = &icons;
+    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 4 };
+    var grid = try ui.CellGrid.init(allocator, 40, 4);
+    defer grid.deinit();
+    try fixture.view.render(&grid, rect, true, .{ .show_header = false });
+    try testing.expectEqual(@as(u32, 0xE648), grid.cluster[grid.index(3, 1)]);
+
+    icons = .{ .disabled = true };
+    try fixture.view.render(&grid, rect, true, .{ .show_header = false });
+    try testing.expectEqual(@as(u32, 'P'), grid.cluster[grid.index(3, 1)]);
+    try testing.expectEqual(@as(u32, 'M'), grid.cluster[grid.index(37, 1)]);
+}
+
 test "scmView: list sort keys follow scm.defaultViewSortKey" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
@@ -2886,7 +2919,7 @@ test "scmView: tree mode groups folders, compacts chains and sorts folders first
     const folder_row = try rowText(allocator, &grid, 1);
     defer allocator.free(folder_row);
     try testing.expect(std.mem.indexOf(u8, folder_row, "lib") != null);
-    try testing.expectEqual(@as(u32, file_icon.folder(true).glyph), grid.cluster[grid.index(5, 1)]);
+    try testing.expectEqual(@as(u32, 0xF07C), grid.cluster[grid.index(5, 1)]);
     const compressed_row = try rowText(allocator, &grid, 2);
     defer allocator.free(compressed_row);
     try testing.expect(std.mem.indexOf(u8, compressed_row, "core/deep") != null);

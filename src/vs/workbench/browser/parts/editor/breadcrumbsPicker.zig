@@ -183,7 +183,7 @@ pub const FileHost = struct {
     /// workbench resets when a new picker opens.
     arena: Allocator,
     open_file: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
-    file_icon: *const fn (context: *anyopaque, path: []const u8) file_icon_mod.Icon,
+    file_icon_theme: *const fn (context: *anyopaque) file_icon_mod.FileIconThemeData,
     request_render: *const fn (context: *anyopaque) void,
 };
 
@@ -528,12 +528,15 @@ pub const FilePicker = struct {
         // Match the Explorer row: an expanded folder uses the open-folder glyph,
         // a collapsed folder the closed one. File icons keep their per-file glyph.
         if (col < inner_width) {
-            const icon = if (item.is_dir) file_icon_mod.folder(!node.collapsed) else self.host.file_icon(self.host.context, item.path);
-            var buffer: [4]u8 = undefined;
-            const length = std.unicode.utf8Encode(icon.glyph, &buffer) catch 0;
-            if (length > 0) _ = try textSpan(doc, row, col, 0, buffer[0..length], .{ .color = icon.color });
-            col += 1;
-            if (col < inner_width) col += 1;
+            const icons = self.host.file_icon_theme(self.host.context);
+            const name = std.fs.path.basename(item.path);
+            if (if (item.is_dir) icons.forFolder(name, !node.collapsed) else icons.forFile(name, null)) |icon| {
+                var buffer: [4]u8 = undefined;
+                const length = std.unicode.utf8Encode(icon.glyph, &buffer) catch 0;
+                if (length > 0) _ = try textSpan(doc, row, col, 0, buffer[0..length], .{ .color = icon.color });
+                col += 1;
+                if (col < inner_width) col += 1;
+            }
         }
         const label_width = inner_width -| col;
         if (label_width > 0 and item.name.len > 0) {

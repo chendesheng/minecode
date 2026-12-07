@@ -57,7 +57,7 @@ pub fn Tests(comptime View: type) type {
                 if (root) |path| self.workspace = try Workspace.initWithFolders(testing.allocator, "workspace", &.{path});
                 errdefer if (self.workspace) |workspace| workspace.deinit();
                 try self.documents.setDocuments(.{ .items = items });
-                self.composite = try Composite.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, .noCardsNonCompact, self.store.interface(), self.workspace, null, enabled, mode, .right);
+                self.composite = try Composite.create(testing.allocator, testing.io, &self.queue, .{ .context = self, .install_contributions = editor_all.installContributions, .view_factory = View.createHandle }, .noCardsNonCompact, self.store.interface(), self.workspace, null, &.{}, enabled, mode, .right);
                 errdefer self.composite.destroy();
                 self.vm = try self.composite.widget.createViewModel(self.documents.interface(), null);
                 errdefer self.vm.destroy();

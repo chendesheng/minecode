@@ -5769,7 +5769,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try host.render();
 
     // The tab header and the breadcrumb file segment use the Explorer's icon.
-    const expected_icon = file_icon.file("http-proxy.js");
+    const expected_icon = workbench.theme_service.?.getFileIconTheme().forFile("http-proxy.js", "javascript").?;
     const tab_row = ui.cell.snap(pane.rect.y);
     const tab_icon_cell = pane.hits.items[0].start + 1;
     try std.testing.expectEqual(

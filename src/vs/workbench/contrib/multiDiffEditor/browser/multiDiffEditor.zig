@@ -20,6 +20,7 @@ const Workspace = @import("../../../services/workspaces/common/workspaceContextS
 const editor_common = @import("../../../common/editor.zig");
 const diff_common = @import("../../../../editor/common/multiDiffEditor.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
+const FileIconThemeData = @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
 const ListService = @import("../../../../platform/list/browser/listService.zig").ListService;
 const runOnChangeModule = @import("../../../../base/common/observableInternal/utils/runOnChange.zig");
 
@@ -34,6 +35,7 @@ pub const MultiDiffEditor = struct {
         storage_service: storage.IStorageService,
         workspace: ?*Workspace = null,
         lists: ?*ListService = null,
+        file_icons: *const FileIconThemeData = &.{},
     };
     allocator: std.mem.Allocator,
     input: *input_mod.MultiDiffEditorInput,
@@ -62,7 +64,7 @@ pub const MultiDiffEditor = struct {
         errdefer if (!transferred) if (preferences) |prefs| prefs.dispose();
         if (preferences) |prefs| if (prefs.available) try input.setResourceOrder(prefs.state().view_mode);
         const variant = if (preferences) |prefs| prefs.state().variant else common.defaultMultiDiffEditorExperimentalVariant;
-        const composite = if (preferences != null and preferences.?.available) try Composite.create(allocator, io, window, host, variant, settings.?.storage_service, settings.?.workspace, settings.?.lists, preferences.?.state().enabled, preferences.?.state().view_mode, preferences.?.state().position) else null;
+        const composite = if (preferences != null and preferences.?.available) try Composite.create(allocator, io, window, host, variant, settings.?.storage_service, settings.?.workspace, settings.?.lists, settings.?.file_icons, preferences.?.state().enabled, preferences.?.state().view_mode, preferences.?.state().position) else null;
         const widget = if (composite) |value| value.widget else try Widget.create(allocator, io, window, host, variant);
         errdefer if (!transferred) {
             if (composite) |value| value.destroy() else widget.destroy();

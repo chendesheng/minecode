@@ -100,7 +100,7 @@ pub const FileIcon = struct {
 
 pub const FileIconProvider = struct {
     context: *anyopaque,
-    resolve: *const fn (*anyopaque, name: []const u8) FileIcon,
+    resolve: *const fn (*anyopaque, name: []const u8) ?FileIcon,
 };
 
 pub const QuickPickWidget = struct {
@@ -567,9 +567,10 @@ pub const QuickPickWidget = struct {
 
         if (entry.file_icon) {
             if (self.file_icon_provider) |provider| {
-                const icon = provider.resolve(provider.context, entry.label);
-                if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
-                    try node.setAttribute("data-part", "file-icon");
+                if (provider.resolve(provider.context, entry.label)) |icon| {
+                    if (try appendFlexGlyphWithGap(doc, icon_label, icon.glyph, .{ .fg = icon.color })) |node|
+                        try node.setAttribute("data-part", "file-icon");
+                }
             }
         }
 
@@ -1770,7 +1771,7 @@ test "QuickPickWidget: multi-select and extension buttons are reachable by keybo
     const widget = try QuickPickWidget.init(a);
     defer widget.deinit();
     const Icons = struct {
-        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+        fn resolve(_: *anyopaque, _: []const u8) ?FileIcon {
             return .{ .glyph = 'F', .color = .{ .r = 200, .g = 200, .b = 200 } };
         }
     };
@@ -1827,7 +1828,7 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
     const widget = try QuickPickWidget.init(allocator);
     defer widget.deinit();
     const Icons = struct {
-        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+        fn resolve(_: *anyopaque, _: []const u8) ?FileIcon {
             return .{ .glyph = 'F', .color = .{ .r = 200, .g = 200, .b = 200 } };
         }
     };
@@ -1928,7 +1929,7 @@ test "QuickPickWidget: file rows use the supplied icon presentation and full lab
     try picker.setItems(&items);
 
     const Icons = struct {
-        fn resolve(_: *anyopaque, _: []const u8) FileIcon {
+        fn resolve(_: *anyopaque, _: []const u8) ?FileIcon {
             return .{ .glyph = 0xE648, .color = .{ .r = 0x68, .g = 0x21, .b = 0x7a } };
         }
     };

@@ -1053,11 +1053,11 @@ pub const Sidebar = struct {
         try template.twistie.setTextContent(glyph);
 
         const icons: file_icon.FileIconThemeData = if (self.theme_service) |service| service.getFileIconTheme() else .{};
-        if (!icons.disabled) {
-            const icon = if (item.is_directory)
-                icons.forFolder(item.name, !row_data.collapsed)
-            else
-                icons.forFile(item.name, null);
+        const resolved_icon = if (item.is_directory)
+            icons.forFolder(item.name, !row_data.collapsed)
+        else
+            icons.forFile(item.name, null);
+        if (resolved_icon) |icon| {
             var icon_buf: [4]u8 = undefined;
             const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
             if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
@@ -1391,7 +1391,7 @@ test "explorer tree sidebar: overflowing labels preserve indentation and show el
         try sidebar.render(&grid, .{ .x = 0, .y = 0, .w = @floatFromInt(viewport.width), .h = @floatFromInt(viewport.height) }, true, .{ .show_header = false });
         const content_width = ui.ScrollView.contentWidth(viewport.width, viewport.height, sidebar.count());
         for (1..@min(4, viewport.height)) |row| {
-            try std.testing.expectEqual(@as(u32, file_icon.file("main.zig").glyph), grid.cluster[grid.index(label_col - 2, row)]);
+            try std.testing.expectEqual(@as(u32, 0xF15B), grid.cluster[grid.index(label_col - 2, row)]);
             try std.testing.expectEqual(@as(u32, if (row == 3) 'm' else 'g'), grid.cluster[grid.index(label_col, row)]);
         }
         for (1..3) |row| {

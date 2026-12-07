@@ -72,6 +72,9 @@ const Strip = struct {
     }
 };
 
+const test_file_icon = file_icon.Icon{ .glyph = 0xF15B, .color = .{ .r = 180, .g = 180, .b = 180 } };
+const test_ts_icon = file_icon.Icon{ .glyph = 0xE628, .color = .{ .r = 49, .g = 120, .b = 198 } };
+
 test "tabBar draws labels, active state and hits" {
     const allocator = std.testing.allocator;
     var strip = try Strip.init(allocator, 32, false);
@@ -81,9 +84,9 @@ test "tabBar draws labels, active state and hits" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt" },
-        .{ .label = "b.ts", .file_name = "b.ts", .dirty = true },
-        .{ .label = "c.md", .file_name = "c.md" },
+        .{ .label = "a.txt", .icon = test_file_icon },
+        .{ .label = "b.ts", .icon = test_ts_icon, .dirty = true },
+        .{ .label = "c.md", .icon = test_file_icon },
     };
     _ = try strip.draw(&tabs, 1, &hits, .{});
 
@@ -113,8 +116,8 @@ test "tabBar close hits and hovered close" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt" },
-        .{ .label = "b.txt", .file_name = "b.txt" },
+        .{ .label = "a.txt", .icon = test_file_icon },
+        .{ .label = "b.txt", .icon = test_file_icon },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
     try std.testing.expectEqual(@as(usize, 2), hits.items.len);
@@ -133,7 +136,7 @@ test "tabBar can place the close cell on the left" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt" },
+        .{ .label = "a.txt", .icon = test_file_icon },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{ .close_button_left = true });
     try std.testing.expectEqual(@as(usize, 1), hits.items.len);
@@ -150,9 +153,9 @@ test "tabBar supports fit, shrink and fixed sizing" {
     var hits = std.array_list.Managed(Hit).init(allocator);
     defer hits.deinit();
     const tabs = [_]TabInfo{
-        .{ .label = "very-long-file-name-a.ts", .file_name = "a.ts" },
-        .{ .label = "very-long-file-name-b.ts", .file_name = "b.ts" },
-        .{ .label = "very-long-file-name-c.ts", .file_name = "c.ts" },
+        .{ .label = "very-long-file-name-a.ts", .icon = test_ts_icon },
+        .{ .label = "very-long-file-name-b.ts", .icon = test_ts_icon },
+        .{ .label = "very-long-file-name-c.ts", .icon = test_ts_icon },
     };
 
     _ = try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fixed });
@@ -173,9 +176,9 @@ test "tabBar scrolls to keep the active tab visible" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "first.txt", .file_name = "first.txt" },
-        .{ .label = "second.txt", .file_name = "second.txt" },
-        .{ .label = "third.txt", .file_name = "third.txt" },
+        .{ .label = "first.txt", .icon = test_file_icon },
+        .{ .label = "second.txt", .icon = test_file_icon },
+        .{ .label = "third.txt", .icon = test_file_icon },
     };
     _ = try strip.draw(&tabs, 2, &hits, .{});
 
@@ -193,7 +196,7 @@ test "tabBar italicizes preview tabs" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "p.ts", .file_name = "p.ts", .pinned = false },
+        .{ .label = "p.ts", .icon = test_ts_icon, .pinned = false },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{});
     var col = hits.items[0].start;
@@ -212,8 +215,8 @@ test "tabBar: title action reserves the right corner and reports its hit" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.md", .file_name = "a.md" },
-        .{ .label = "b.md", .file_name = "b.md" },
+        .{ .label = "a.md", .icon = test_file_icon },
+        .{ .label = "b.md", .icon = test_file_icon },
     };
     const action_hit = (try strip.draw(&tabs, 0, &hits, .{
         .title_action = .{ .active = true },
@@ -244,7 +247,7 @@ test "tabBar: narrow toolbar keeps both terminal dropdown buttons beside the act
     }
 }
 
-test "tabBar: file icons come from the shared Explorer table" {
+test "tabBar: strip paints the resolved file icons and leaves iconless tabs unpadded" {
     const allocator = std.testing.allocator;
     var strip = try Strip.init(allocator, 70, false);
     defer strip.deinit();
@@ -253,24 +256,24 @@ test "tabBar: file icons come from the shared Explorer table" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "app.js", .file_name = "app.js" },
-        .{ .label = "main.zig", .file_name = "main.zig" },
-        .{ .label = "notes.unknown", .file_name = "notes.unknown" },
-        .{ .label = "no-file", .file_name = "" },
+        .{ .label = "app.js", .icon = test_file_icon },
+        .{ .label = "app.ts", .icon = test_ts_icon },
+        .{ .label = "notes.unknown", .icon = test_file_icon },
+        .{ .label = "no-file", .icon = null },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{});
 
     const expected = [_]file_icon.Icon{
-        file_icon.file("app.js"),
-        file_icon.file("main.zig"),
-        file_icon.file("notes.unknown"),
+        test_file_icon,
+        test_ts_icon,
+        test_file_icon,
     };
     for (expected, 0..) |icon, index| {
         const icon_col = hits.items[index].start + 1;
         try std.testing.expectEqual(@as(u32, icon.glyph), strip.surface.grid().cluster[strip.surface.grid().index(icon_col, 0)]);
         try std.testing.expectEqual(ui.cell.packColor(icon.color), strip.surface.grid().fg[strip.surface.grid().index(icon_col, 0)]);
     }
-    // An empty file name suppresses the icon; the label starts in its place.
+    // The label starts in the first cell when the tab has no icon.
     try std.testing.expectEqual(@as(u32, 'n'), strip.surface.grid().cluster[strip.surface.grid().index(hits.items[3].start + 1, 0)]);
 }
 
@@ -299,8 +302,8 @@ test "tabBar: drop preview marks the insertion cell" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt" },
-        .{ .label = "b.txt", .file_name = "b.txt" },
+        .{ .label = "a.txt", .icon = test_file_icon },
+        .{ .label = "b.txt", .icon = test_file_icon },
     };
 
     _ = try strip.draw(&tabs, 0, &hits, .{ .drop_index = 1 });
@@ -320,8 +323,8 @@ test "tabBar: drop preview uses a cell-border stroke when available" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt" },
-        .{ .label = "b.txt", .file_name = "b.txt" },
+        .{ .label = "a.txt", .icon = test_file_icon },
+        .{ .label = "b.txt", .icon = test_file_icon },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{
         .drop_index = 1,
@@ -340,8 +343,8 @@ test "tabBar: hover background and last-pinned separator" {
     defer hits.deinit();
 
     const tabs = [_]TabInfo{
-        .{ .label = "a.txt", .file_name = "a.txt", .pinned = true },
-        .{ .label = "b.txt", .file_name = "b.txt", .pinned = false },
+        .{ .label = "a.txt", .icon = test_file_icon, .pinned = true },
+        .{ .label = "b.txt", .icon = test_file_icon, .pinned = false },
     };
     _ = try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
 
@@ -372,7 +375,7 @@ test "tabBar: drag image renders the dragged tab as an overlay DOM row" {
     });
     _ = try strip.root.appendChild(ghost);
     try tabs_control.drawDragImage(doc, ghost, .{
-        .tab = .{ .label = "b.ts", .file_name = "b.ts", .dirty = true },
+        .tab = .{ .label = "b.ts", .icon = test_ts_icon, .dirty = true },
         .width = 12,
     }, null, true);
     try strip.surface.paintFrame();

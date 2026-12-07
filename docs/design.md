@@ -1073,8 +1073,7 @@ in [terminal-ui.md](terminal-ui.md).
   the outline service under `src/vs/workbench/services/outline/`). Each tab keeps
   its own `Editor`, `View` and lazy editor contributions; only the active view is
   composited under the two chrome rows, so switching tabs preserves scroll
-  position and decorations. Tabs show the Explorer's Nerd Font file icon (the
-  terminal adaptation of the file icon theme), preview italics, a close glyph
+  position and decorations. Tabs show the active theme’s file icon, preview italics, a close glyph
   and a dirty dot; tab hover, borders, the last-pinned separator and the
   active-tab top border use their theme ids (the top border only when the
   terminal supports cell borders), right-click opens the terminal tab context
@@ -1168,8 +1167,8 @@ in [terminal-ui.md](terminal-ui.md).
   extension provider is registered. `Ctrl+Shift+.` focuses/selects the last
   segment and `Ctrl+Shift+;` focuses it; Left/Right navigate, Enter/Down opens
   the tree, Space reveals and Escape returns to the editor. Terminal
-  substitutions: the browser chevron/codicon is `>`, the file icon theme is the
-  Explorer's Nerd Font file icon, the context view is an anchored cell overlay
+  substitutions: the browser chevron/codicon is `>`, the file icon theme
+  supplies Nerd Font glyphs, the context view is an anchored cell overlay
   with a box-drawing frame, and overflow clips leading segments behind an
   ellipsis instead of a horizontal scrollbar. The right-aligned editor-type
   dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
@@ -1636,8 +1635,9 @@ in [terminal-ui.md](terminal-ui.md).
   view: with one repository the resource groups sit at the top level, while
   `scm.alwaysShowRepositories` adds the repository header (whose count follows
   `scm.providerCountBadge`). Each group has a twistie, its label and a count
-  badge. Change rows use the workbench's file icons, Git name and badge
-  colors, the dimmed repository-relative directory in list mode,
+  badge. Change rows follow the active `workbench.iconTheme` for file and
+  folder icons, including hiding them when the theme is disabled. They use
+  Git name and badge colors, the dimmed repository-relative directory in list mode,
   strike-through for deleted files and the faded row state. `scm.defaultViewMode`
   (list/tree), `scm.defaultViewSortKey` (path/name/status) and
   `scm.compactFolders` (tree mode) are honored. The Changes overflow and the

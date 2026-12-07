@@ -512,8 +512,9 @@ files are watched and reload automatically.
 Color themes are discovered from the enabled declarative extension catalog;
 `workbench.colorTheme` defaults to `Dark 2026`. Syntax colors, `workbench.colorCustomizations`,
 `editor.tokenColorCustomizations` and semantic token rules are applied live
-when the theme or settings change. Icon themes and the Color Theme picker are
-not ported. Workbench icons use the ported Codicon catalog and Nerd Font
+when the theme or settings change. Set `workbench.iconTheme` to a file icon theme
+ID such as `vs-seti`, or to `null` to hide file and folder icons across the
+workbench. Workbench controls use the ported Codicon catalog and Nerd Font
 glyphs by default; set `workbench.iconMode` to `plain` to render each
 control's fallback text when your terminal font lacks the glyphs.
 

@@ -121,6 +121,7 @@ pub const MultiDiffEditorFileList = struct {
     workspace_listener: ?event.SignalSubscription = null,
     mode: common.MultiDiffEditorFileListViewMode,
     theme: ?*const ThemeColors = null,
+    file_icons: *const file_icon.FileIconThemeData = &.{},
     last_error: ?anyerror = null,
     last_clicked_item: ?*model.DocumentDiffItemViewModel = null,
     last_click_time: i64 = 0,
@@ -412,9 +413,10 @@ pub const MultiDiffEditorFileList = struct {
         if (x >= right) return;
         switch (element.*) {
             .file => |file| {
-                const icon = file_icon.file(file.name);
-                try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
-                x += 2;
+                if (self.file_icons.forFile(file.name, null)) |icon| {
+                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    x += 2;
+                }
                 const status_x = right -| 1;
                 if (x < status_x -| css.status_gap) {
                     const available = status_x - css.status_gap - x;
@@ -435,10 +437,11 @@ pub const MultiDiffEditorFileList = struct {
                 };
                 if (status_x < width) try appendGlyph(doc, row, file.status.letter(), status_x, status_color, true);
             },
-            .folder => {
-                const icon = file_icon.folder(!node.collapsed);
-                try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
-                x += 2;
+            .folder => |folder| {
+                if (self.file_icons.forFolder(folder.name, !node.collapsed)) |icon| {
+                    try appendGlyph(doc, row, icon.glyph, x, icon.color, false);
+                    x += 2;
+                }
                 for (actual.elements, 0..) |part, part_index| {
                     if (x >= right) break;
                     if (part_index != 0) {

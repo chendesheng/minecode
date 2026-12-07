@@ -6259,7 +6259,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 var icon_arena = std.heap.ArenaAllocator.init(allocator);
                 defer icon_arena.deinit();
                 const icons = FileIconTheme.load(icon_arena.allocator(), io, workbench.theme_service.?.file_icon_registry, "fixture-live-icons", "", .{ .r = 0, .g = 0, .b = 0 });
-                const icon = icons.forFile("sample.livex", null);
+                const icon = icons.forFile("sample.livex", null).?;
                 try std.testing.expectEqual(@as(u8, 0x12), icon.color.r);
                 try std.testing.expectEqual(@as(u8, 0x34), icon.color.g);
                 try std.testing.expectEqual(@as(u8, 0x56), icon.color.b);

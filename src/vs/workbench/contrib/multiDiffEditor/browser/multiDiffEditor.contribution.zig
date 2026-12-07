@@ -18,6 +18,7 @@ const Tab = editor_pane.Tab;
 const GroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*Tab);
 const text_diff_editor_mod = @import("../../../browser/parts/editor/textDiffEditor.zig");
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
+const FileIconThemeData = @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 
 const multi_diff_input = @import("multiDiffEditorInput.zig");
@@ -33,6 +34,7 @@ pub const MultiDiffEditorOpening = struct {
     next_multi_diff_source: usize = 0,
     services: struct {
         configuration: ?*const IConfigurationService,
+        file_icons: *const FileIconThemeData = &.{},
         resolver: multi_source.IMultiDiffSourceResolverService,
         storage: ?*const @import("../../../../platform/storage/common/storage.zig").IStorageService = null,
         workspace: ?*@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService = null,
@@ -156,7 +158,7 @@ pub const MultiDiffEditorOpening = struct {
         }, .{ .worker = try self.opening.ensureDiffWorker(), .cache = &self.opening.diff_cache }, width, height, preserve_focus, blk: {
             const config = services.configuration orelse break :blk null;
             const store = services.storage orelse break :blk null;
-            break :blk .{ .configuration_service = config.*, .storage_service = store.*, .workspace = services.workspace, .lists = services.lists };
+            break :blk .{ .configuration_service = config.*, .storage_service = store.*, .workspace = services.workspace, .lists = services.lists, .file_icons = services.file_icons };
         });
         errdefer multi.destroy();
         return Tab.initMultiDiff(self.opening.view_factory, self.opening.allocator, self.opening.io, input.interface(), multi_editor.control(multi));

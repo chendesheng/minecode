@@ -18,6 +18,7 @@ const event = @import("../../../../base/common/event.zig");
 const split = @import("../../../../base/browser/ui/splitview/splitview.zig");
 const layout = @import("../../../services/layout/browser/layoutService.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
+const FileIconThemeData = @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData;
 const time = @import("../../../../base/common/timeCompat.zig");
 const observableModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
 
@@ -34,6 +35,7 @@ pub const MultiDiffEditorWithFileListWidget = struct {
     allocator: Allocator,
     widget: *Widget,
     file_list: ?*FileList = null,
+    file_icons: *const FileIconThemeData,
     storage_service: storage.IStorageService,
     workspace: ?*Workspace,
     lists: ?*list_service.ListService,
@@ -54,7 +56,7 @@ pub const MultiDiffEditorWithFileListWidget = struct {
     last_sash_click: ?i64 = null,
     changed: event.Emitter(void),
 
-    pub fn create(allocator: Allocator, io: std.Io, queue: *dispatch.Queue, host: Widget.Host, variant: common.MultiDiffEditorVariant, store: storage.IStorageService, workspace: ?*Workspace, lists: ?*list_service.ListService, enabled: bool, mode: common.MultiDiffEditorFileListViewMode, position: common.MultiDiffEditorFileListPosition) !*Self {
+    pub fn create(allocator: Allocator, io: std.Io, queue: *dispatch.Queue, host: Widget.Host, variant: common.MultiDiffEditorVariant, store: storage.IStorageService, workspace: ?*Workspace, lists: ?*list_service.ListService, file_icons: *const FileIconThemeData, enabled: bool, mode: common.MultiDiffEditorFileListViewMode, position: common.MultiDiffEditorFileListPosition) !*Self {
         const self = try allocator.create(Self);
         errdefer allocator.destroy(self);
         const widget = try Widget.create(allocator, io, queue, host, variant);
@@ -72,6 +74,7 @@ pub const MultiDiffEditorWithFileListWidget = struct {
             .storage_service = store,
             .workspace = workspace,
             .lists = lists,
+            .file_icons = file_icons,
             .mode = mode,
             .position = position,
             .enabled = enabled,
@@ -114,6 +117,7 @@ pub const MultiDiffEditorWithFileListWidget = struct {
         } else if (self.file_list == null) {
             self.file_list = try FileList.create(self.allocator, self.widget, self.workspace, self.lists, .{ .context = self, .focus_diff = focusDiffCallback }, self.mode);
             self.file_list.?.theme = self.theme;
+            self.file_list.?.file_icons = self.file_icons;
         }
     }
     pub fn setViewModel(self: *Self, value: ?*vm_mod.MultiDiffEditorViewModel, preserve_focus: bool) !void {

@@ -979,12 +979,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.markdown_preview_registration.dispose();
         try self.breadcrumbs.init(allocator, self.io, self.part, self.workspace, &self.outline_service, self.home_path, .{
             .context = self,
-            .file_icon_theme = struct {
-                fn run(context: *anyopaque) file_icon.FileIconThemeData {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.getFileIconTheme();
-                }
-            }.run,
+            .file_icon_theme = currentFileIconTheme,
             .open_file = struct {
                 fn run(context: *anyopaque, path: []const u8) anyerror!void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -1027,12 +1022,7 @@ pub const TerminalWorkbench = struct {
                     return host.overlayDocument();
                 }
             }.run,
-            .file_icon_theme = struct {
-                fn run(context: *anyopaque) file_icon.FileIconThemeData {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return host.getFileIconTheme();
-                }
-            }.run,
+            .file_icon_theme = currentFileIconTheme,
             .terminal_panel_rect = struct {
                 fn run(context: *anyopaque) ?ui.Rect {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2144,7 +2134,7 @@ pub const TerminalWorkbench = struct {
                 .cancel_popups = quickCancelPopups,
                 .get_excludes = quickGetExcludes,
                 .get_file_search_settings = quickGetFileSearchSettings,
-                .file_icon_theme = quickFileIconTheme,
+                .file_icon_theme = currentFileIconTheme,
             },
         );
         errdefer self.quick_access.deinit();
@@ -4595,6 +4585,7 @@ pub const TerminalWorkbench = struct {
             self.requestFrame();
             return;
         }
+        const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
         try self.scm.attachProvider(provider.interface(), &quick_providers, .{
             .text_model_service = self.text_model_api,
             .activity_service = &self.activity_service,
@@ -4635,9 +4626,13 @@ pub const TerminalWorkbench = struct {
         self.scm.attachHistoryProvider(provider.interface(), self.theme_palette);
         if (self.scm.changes) |view| {
             try view.registerList(&self.lists);
+            view.file_icons = file_icons;
             view.setThemeColors(self.theme_palette);
         }
-        if (self.scm.history) |view| try view.registerList(&self.lists);
+        if (self.scm.history) |view| {
+            view.file_icons = file_icons;
+            try view.registerList(&self.lists);
+        }
 
         try self.scm.attachContainer(&self.sidebar_part, &self.view_descriptor_service, self.explorer_panes.?, provider.historyProvider() != null);
 
@@ -5815,6 +5810,8 @@ pub const TerminalWorkbench = struct {
         _ = try service.onDidFileIconThemeChange.listenSignal(self, onFileIconThemeChanged);
         _ = try service.onDidProductIconThemeChange.listenSignal(self, onProductIconThemeChanged);
         self.theme_service = service;
+        self.search_window.file_icons = &service.current_file_icon_theme;
+        self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
         if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};
         self.syncIconPresentation();
         return service;
@@ -5831,8 +5828,10 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onFileIconThemeChanged(self: *TerminalWorkbench) !void {
-        self.quick_access.setFileIconTheme(self.getFileIconTheme());
-        self.requestFrame();
+        defer self.requestFrame();
+        self.quick_access.onFileIconThemeChanged();
+        if (self.scm.history) |view| view.onFileIconThemeChanged();
+        try self.breadcrumbs.onFileIconThemeChanged();
     }
 
     fn onProductIconThemeChanged(self: *TerminalWorkbench) !void {
@@ -6652,7 +6651,7 @@ fn quickGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.E
     );
 }
 
-fn quickFileIconTheme(context: *anyopaque) file_icon.FileIconThemeData {
+fn currentFileIconTheme(context: *anyopaque) file_icon.FileIconThemeData {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return host.getFileIconTheme();
 }

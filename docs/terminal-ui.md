@@ -792,8 +792,12 @@ The tab strip is `multiEditorTabsControl.drawDom`, a retained DOM root under
 the editor group's `title` node: per-tab background, icon, label/description
 and close/dirty glyph are absolutely positioned spans, and layout, hit
 rectangles, overflow/reveal and toolbar slots keep the ported
-`editorTabsControl.ts`/`multiEditorTabsControl.ts` math. The file icon theme is
-the Explorer's Nerd Font file glyph and color (one cell plus a gap), preview
+`editorTabsControl.ts`/`multiEditorTabsControl.ts` math. Explorer, tabs and drag previews, breadcrumbs and their file picker,
+Quick Open, Search, both SCM views and the multi-diff file list resolve icons
+through `workbench.iconTheme`. The theme supplies filename, extension, language
+and folder associations. The terminal maps each selected icon definition to a
+Nerd Font glyph and color. A missing glyph uses a generic file or folder.
+Disabling the file icon theme removes the glyph and its gap. Preview
 tabs are italic, the active tab uses the active background and bold text, and
 every tab reserves action space. The active-tab top border and the drag drop
 boundary use the cell-border protocol when the surface supports it and a

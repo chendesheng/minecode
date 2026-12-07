@@ -83,20 +83,25 @@ test "breadcrumbsPicker: file tree expands folders inline" {
         fn open(_: *anyopaque, _: []const u8) !void {
             opened += 1;
         }
-        fn icon(_: *anyopaque, path: []const u8) file_icon.Icon {
-            return file_icon.forPath(path);
+        fn iconTheme(context: *anyopaque) file_icon.FileIconThemeData {
+            const icons: *const file_icon.FileIconThemeData = @ptrCast(@alignCast(context));
+            return icons.*;
         }
         fn render(_: *anyopaque) void {}
     };
-    var context: u8 = 0;
+    const json = try std.json.parseFromSlice(std.json.Value, allocator,
+        \\{"iconDefinitions":{"_git":{}},"folderNamesExpanded":{"a-dir":"_git"}}
+    , .{});
+    defer json.deinit();
+    var icons = file_icon.FileIconThemeData{ .theme = json.value };
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const file_picker = try picker.FilePicker.init(allocator, .{
-        .context = @ptrCast(&context),
+        .context = &icons,
         .io = io,
         .arena = arena.allocator(),
         .open_file = State.open,
-        .file_icon = State.icon,
+        .file_icon_theme = State.iconTheme,
         .request_render = State.render,
     });
     defer file_picker.deinit();
@@ -125,7 +130,10 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     const layer = file_picker.rootNode() orelse return error.TestUnexpectedResult;
     const frame = layer.first_child orelse return error.TestUnexpectedResult;
     try std.testing.expect(frame.next == null);
-    try std.testing.expect(findText(frame, "a-dir") != null);
+    const icon_col = std.mem.indexOfScalar(u32, grid.cluster[grid.index(0, frame_y + 1)..][0..grid.cols], 0xE65D) orelse return error.TestUnexpectedResult;
+    const expanded_row = try grid.rowText(allocator, frame_y + 1);
+    defer allocator.free(expanded_row);
+    try std.testing.expect(std.mem.indexOf(u8, expanded_row, "\u{E65D} a-dir") != null);
     try std.testing.expect(findText(frame, "nested.txt") != null);
     try std.testing.expect(findText(frame, "b.txt") != null);
     try std.testing.expect(findText(frame, "▾") != null);
@@ -154,6 +162,10 @@ test "breadcrumbsPicker: file tree expands folders inline" {
 
     try std.testing.expect(file_picker.handleKey(&.{ .key = .left }));
     try std.testing.expectEqual(@as(usize, 2), file_picker.count());
+    icons.disabled = true;
+    try file_picker.renderDom(surface.document(), false);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(icon_col, frame_y + 1)]);
 }
 
 test "breadcrumbsPicker: cell borders round the DOM frame" {
@@ -174,8 +186,8 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
 
     const State = struct {
         fn open(_: *anyopaque, _: []const u8) !void {}
-        fn icon(_: *anyopaque, path: []const u8) file_icon.Icon {
-            return file_icon.forPath(path);
+        fn iconTheme(_: *anyopaque) file_icon.FileIconThemeData {
+            return .{};
         }
         fn render(_: *anyopaque) void {}
     };
@@ -187,7 +199,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
         .io = io,
         .arena = arena.allocator(),
         .open_file = State.open,
-        .file_icon = State.icon,
+        .file_icon_theme = State.iconTheme,
         .request_render = State.render,
     });
     defer file_picker.deinit();

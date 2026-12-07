@@ -80,14 +80,15 @@ fn resolveStyles(palette: ?*const theme_colors_mod.ThemeColors) widget_mod.Style
     return styles;
 }
 
-fn fileIconFor(theme: ?file_icon_mod.FileIconThemeData, name: []const u8) widget_mod.FileIcon {
-    const icon = if (theme) |active| active.forFile(name, null) else file_icon_mod.file(name);
+fn fileIconFor(theme: file_icon_mod.FileIconThemeData, name: []const u8) ?widget_mod.FileIcon {
+    const icon = theme.forFile(name, null) orelse return null;
     return .{ .glyph = icon.glyph, .color = icon.color };
 }
 
-fn resolveFileIcon(context: *anyopaque, name: []const u8) widget_mod.FileIcon {
+fn resolveFileIcon(context: *anyopaque, name: []const u8) ?widget_mod.FileIcon {
     const self: *QuickAccessService = @ptrCast(@alignCast(context));
-    return fileIconFor(self.file_icon_theme, name);
+    const theme: file_icon_mod.FileIconThemeData = if (self.host.file_icon_theme) |get| get(self.host.context) else .{};
+    return fileIconFor(theme, name);
 }
 
 test "quick access: resolves picker styles and themed/fallback file icons" {
@@ -120,12 +121,11 @@ test "quick access: resolves picker styles and themed/fallback file icons" {
     );
     defer icon_json.deinit();
     const themed = file_icon_mod.FileIconThemeData{ .theme = icon_json.value, .foreground = .{ .r = 200, .g = 200, .b = 200 } };
-    const themed_icon = fileIconFor(themed, "Program.cs");
+    const themed_icon = fileIconFor(themed, "Program.cs").?;
     try std.testing.expectEqual(@as(u21, 0xE648), themed_icon.glyph);
     try std.testing.expectEqual(ui.Color{ .r = 0x68, .g = 0x21, .b = 0x7a }, themed_icon.color);
-    const fallback_icon = fileIconFor(null, "Program.cs");
-    try std.testing.expectEqual(file_icon_mod.file("Program.cs").glyph, fallback_icon.glyph);
-    try std.testing.expectEqual(ui.Color{ .r = 0xB0, .g = 0xB8, .b = 0xC4 }, fileIconFor(null, "notes.unknown").color);
+    try std.testing.expectEqual(@as(u21, 0xF15B), fileIconFor(.{}, "Program.cs").?.glyph);
+    try std.testing.expect(fileIconFor(.{ .disabled = true }, "Program.cs") == null);
 }
 
 pub fn keycaps(arena: Allocator, binding: @import("../../../../base/common/keybindings.zig").ResolvedKeybinding) ![]const []const u8 {
@@ -186,7 +186,6 @@ pub const QuickAccessService = struct {
     commands_provider: *CommandsQuickAccessProvider,
     workspace_symbols: *@import("../../search/browser/symbolsQuickAccess.zig").SymbolsQuickAccessProvider,
     input: *QuickInputService,
-    file_icon_theme: ?file_icon_mod.FileIconThemeData = null,
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
 
@@ -235,7 +234,6 @@ pub const QuickAccessService = struct {
         self.widget.on_action = triggerAction;
         self.widget.action_context = self;
         self.widget.file_icon_provider = .{ .context = self, .resolve = resolveFileIcon };
-        if (host.file_icon_theme) |get| self.file_icon_theme = get(host.context);
 
         self.registry = Registry.init(allocator);
         errdefer self.registry.deinit();
@@ -320,8 +318,7 @@ pub const QuickAccessService = struct {
     }
 
     /// Refresh the file-icon presentation used by the open picker.
-    pub fn setFileIconTheme(self: *QuickAccessService, theme: file_icon_mod.FileIconThemeData) void {
-        self.file_icon_theme = theme;
+    pub fn onFileIconThemeChanged(self: *QuickAccessService) void {
         self.widget.dom_dirty = true;
     }
 

@@ -190,6 +190,7 @@ pub const SearchView = struct {
     replace_confirmation: ?controller_mod.ReplaceAllRequest = null,
     keybindings: ?*keybinding_service.KeybindingService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    file_icons: *const file_icon.FileIconThemeData = &.{},
     keybinding_removals: []const *const resolved_keybinding_item.ResolvedKeybindingItem = &.{},
     pending_action: ?Action = null,
     activity_service: ?*ActivityService = null,
@@ -1554,16 +1555,18 @@ pub const SearchView = struct {
                 }
                 col += 2;
                 const icon = switch (row) {
-                    .folder => file_icon.folder(expanded),
-                    .file => file_icon.file(data.label),
+                    .folder => |folder| self.file_icons.forFolder(std.fs.path.basename(folder.path), expanded),
+                    .file => |file| self.file_icons.forFile(file.name, null),
                     else => unreachable,
                 };
-                var icon_buf: [4]u8 = undefined;
-                const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
-                if (col < end and icon_len > 0) {
-                    _ = try appendCellText(doc, row_node, col, 0, 1, icon_buf[0..icon_len], .{ .fg = icon.color });
+                if (icon) |resolved| {
+                    var icon_buf: [4]u8 = undefined;
+                    const icon_len = std.unicode.utf8Encode(resolved.glyph, &icon_buf) catch 0;
+                    if (col < end and icon_len > 0) {
+                        _ = try appendCellText(doc, row_node, col, 0, 1, icon_buf[0..icon_len], .{ .fg = resolved.color });
+                    }
+                    col += 2;
                 }
-                col += 2;
 
                 var count_buf: [32]u8 = undefined;
                 const count = std.fmt.bufPrint(&count_buf, " {d} ", .{data.count}) catch "";
@@ -2210,6 +2213,7 @@ pub const SearchWindow = struct {
     service: ?*NativeSearchService = null,
     view: ?*SearchView = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    file_icons: *const file_icon.FileIconThemeData = &.{},
     factory: SearchEditorFactory = undefined,
 
     pub fn setThemeColors(self: *SearchWindow, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -2327,6 +2331,7 @@ pub const SearchWindow = struct {
         );
         errdefer view.deinit();
         view.setThemeColors(self.theme);
+        view.file_icons = self.file_icons;
         try view.registerList(self.lists);
         try view.attachActivity(self.activity_service);
         try view.attachTitleActions(self.title_pane);

@@ -807,6 +807,14 @@ pub const BreadcrumbsControlCollection = struct {
         };
     }
 
+    pub fn onFileIconThemeChanged(self: *BreadcrumbsControlCollection) !void {
+        if (self.picker) |picker| if (picker.file) |file| {
+            file.dom.dirty = true;
+        };
+        var it = self.factories.valueIterator();
+        while (it.next()) |entry| if (entry.*.control) |control| try control.rebuildItems();
+    }
+
     // Upstream focusAndSelectHandler: resolve the active group's registered
     // widget, focus the final item, and select it with Payload_Pick when asked.
     pub fn focusAndSelectHandler(self: *BreadcrumbsControlCollection, select: bool) !void {
@@ -866,7 +874,7 @@ pub const BreadcrumbsControlCollection = struct {
             .io = self.io,
             .arena = arena,
             .open_file = openFile,
-            .file_icon = pickerFileIcon,
+            .file_icon_theme = pickerFileIconTheme,
             .request_render = pickerRequestRender,
         }, .{
             .context = self,
@@ -905,9 +913,9 @@ pub const BreadcrumbsControlCollection = struct {
         self.host.focus_editor(self.host.context);
     }
 
-    fn pickerFileIcon(context: *anyopaque, path: []const u8) file_icon_mod.Icon {
+    fn pickerFileIconTheme(context: *anyopaque) file_icon_mod.FileIconThemeData {
         const self: *BreadcrumbsControlCollection = @ptrCast(@alignCast(context));
-        return self.host.file_icon_theme(self.host.context).forFile(std.fs.path.basename(path), null);
+        return self.host.file_icon_theme(self.host.context);
     }
 
     fn pickerRequestRender(context: *anyopaque) void {
@@ -1180,7 +1188,7 @@ pub const BreadcrumbsControlFactory = struct {
         const tab = self.currentTab() orelse return null;
         if (tab.editor.path.len == 0) return null;
         const icons = self.owner.host.file_icon_theme(self.owner.host.context);
-        return if (icons.disabled) null else icons.forFile(std.fs.path.basename(tab.editor.path), tab.editor.languageId());
+        return icons.forFile(std.fs.path.basename(tab.editor.path), tab.editor.languageId());
     }
     fn symbolIcon(_: *anyopaque, kind: ?u32) []const u8 {
         return switch (kind orelse return "◇") {

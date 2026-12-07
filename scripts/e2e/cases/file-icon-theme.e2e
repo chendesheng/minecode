@@ -1,0 +1,41 @@
+# Seti resolves .cs through the bundled C# language contribution.
+settings {"workbench.iconTheme":"vs-seti","multiDiffEditor.experimental.fileList":true}
+git-init
+file start.txt "Start here\n"
+file src/App.cs "class Program {}\n"
+git-add start.txt src/App.cs
+git-commit "Initial files"
+file src/App.cs "class Program { int saved; }\n"
+git-add src/App.cs
+git-commit "Edit C#"
+file src/App.cs "class Program { int searchNeedle; }\n"
+
+launch start.txt --cols 180 --rows 45
+expect screen(.editor) "Start here"
+type Ctrl+P "App.cs"
+expect screen(.picker) " App.cs"
+type Escape
+type Alt+F
+type "searchNeedle" Enter
+expect screen(.sidebar) " App.cs"
+
+type Ctrl+P ">Show Source Control"
+click .picker, text="Show Source Control"
+expect screen(.sidebar) " App.cs"
+click .sidebar, text="Edit C#"
+type Right
+expect screen(.sidebar) " App.cs" --count 2
+type Ctrl+P ">Git: View Changes"
+click .picker, text="Git: View Changes"
+expect screen(.editor) " App.cs"
+
+type Alt+Q
+expect app() stopped
+settings {"workbench.iconTheme":null}
+launch src/App.cs
+expect screen(.editor) "searchNeedle"
+expect screen(.editor) "App.cs"
+expect-not screen(.editor) ""
+type Ctrl+P "App.cs"
+expect screen(.picker) "App.cs"
+expect-not screen(.picker) ""

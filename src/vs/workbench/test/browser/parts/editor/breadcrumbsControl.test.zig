@@ -33,7 +33,7 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
             return null;
         }
         fn fileIcon(_: *anyopaque) ?file_icon.Icon {
-            return file_icon.file("file.ts");
+            return (file_icon.FileIconThemeData{}).forFile("file.ts", null);
         }
         fn symbol(_: *anyopaque, _: ?u32) []const u8 {
             return "ƒ";
@@ -67,7 +67,7 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
         .glyph => |glyph| glyph,
         else => return error.TestUnexpectedResult,
     };
-    const expected = file_icon.file("file.ts");
+    const expected = (file_icon.FileIconThemeData{}).forFile("file.ts", null).?;
     try std.testing.expectEqual(expected.glyph, file_icon_item.codepoint);
     try std.testing.expectEqual(expected.color, file_icon_item.color);
 
@@ -107,7 +107,7 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
             return null;
         }
         fn fileIcon(_: *anyopaque) ?file_icon.Icon {
-            return file_icon.file("file.ts");
+            return (file_icon.FileIconThemeData{}).forFile("file.ts", null);
         }
         fn symbol(_: *anyopaque, _: ?u32) []const u8 {
             return "ƒ";
@@ -204,7 +204,7 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
         }
         fn fileIcon(ctx: *anyopaque) ?file_icon.Icon {
             const self: *@This() = @ptrCast(@alignCast(ctx));
-            return file_icon.file(std.fs.path.basename(self.resource));
+            return (file_icon.FileIconThemeData{}).forFile(std.fs.path.basename(self.resource), null);
         }
         fn symbol(_: *anyopaque, _: ?u32) []const u8 {
             return "◇";

@@ -150,6 +150,7 @@ pub const SCMHistoryViewPane = struct {
     config: Config = .{},
     storage: ?*storage_mod.StorageService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
+    file_icons: *const file_icon.FileIconThemeData = &.{},
 
     arena: std.heap.ArenaAllocator,
     changes_arena: std.heap.ArenaAllocator,
@@ -344,6 +345,10 @@ pub const SCMHistoryViewPane = struct {
     pub fn setThemeColors(self: *SCMHistoryViewPane, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
         self.theme_ptr = if (palette) |value| @intFromPtr(value) else 0;
+        self.revision += 1;
+    }
+
+    pub fn onFileIconThemeChanged(self: *SCMHistoryViewPane) void {
         self.revision += 1;
     }
 
@@ -1594,7 +1599,7 @@ pub const SCMHistoryViewPane = struct {
                 _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + change.depth * 2));
                 _ = try line.appendChild(indent);
                 const name = std.fs.path.basename(change.change.path);
-                try appendFileIcon(doc, line, file_icon.file(name));
+                if (self.file_icons.forFile(name, null)) |icon| try appendFileIcon(doc, line, icon);
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
                 try label.setStyle(.{ .color = foreground });
@@ -1634,7 +1639,7 @@ pub const SCMHistoryViewPane = struct {
                 _ = try line.appendChild(indent);
                 const collapsed = self.collapsed_folders.contains(folder.key);
                 _ = try line.appendText(if (collapsed) "› " else "⌄ ");
-                try appendFileIcon(doc, line, file_icon.folder(!collapsed));
+                if (self.file_icons.forFolder(std.fs.path.basename(folder.name), !collapsed)) |icon| try appendFileIcon(doc, line, icon);
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);
                 try label.setStyle(.{ .color = foreground });

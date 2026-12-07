@@ -52,8 +52,6 @@ pub const TabInfo = struct {
     label: []const u8,
     /// Optional dimmed description after the label (upstream `labelFormat`).
     description: []const u8 = "",
-    /// Base file name used for the Explorer file icon; empty shows no icon.
-    file_name: []const u8 = "",
     icon: ?file_icon.Icon = null,
     /// Resolved terminal-icon text for non-file tabs (search editor,
     /// extension, terminal). Takes precedence over the file icon.
@@ -166,17 +164,10 @@ fn textWidth(text: []const u8) usize {
     return width;
 }
 
-fn iconFor(tab: TabInfo) ?file_icon.Icon {
-    if (tab.icon_text != null) return null;
-    if (tab.icon) |icon| return icon;
-    if (tab.file_name.len == 0) return null;
-    return file_icon.file(tab.file_name);
-}
-
 /// One glyph cell plus the gap after it.
 fn iconSpace(tab: TabInfo) usize {
     if (tab.icon_text) |text| return textWidth(text) + 1;
-    return if (iconFor(tab) != null) 2 else 0;
+    return if (tab.icon != null) 2 else 0;
 }
 
 fn resolvedIconText(palette: ?*const theme_colors_mod.ThemeColors, icon: icon_presentation.Icon) []const u8 {
@@ -260,29 +251,23 @@ pub fn closeButton(configuration: ?*ConfigurationService) CloseButton {
 pub fn baseTabInfo(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColors, icons: file_icon.FileIconThemeData, close_visible: bool) TabInfo {
     var info: TabInfo = .{
         .label = tab.input.getName(),
-        .file_name = std.fs.path.basename(tab.editor.path),
         .dirty = tab.input.isDirty(),
         .closeable = close_visible and !tab.input.hasCapability(editor.EditorInputCapabilities.CannotClose),
     };
     if (tab.input.getIcon()) |icon| {
-        info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon);
         info.icon_fg = if (tab.text_editor_header != null)
             if (palette) |colors| colors.color("tab.activeForeground", .{ 110, 164, 118 }) else .{ .r = 110, .g = 164, .b = 118 }
         else if (palette) |colors| colors.color("icon.foreground", .{ 197, 197, 197 }) else .{ .r = 197, .g = 197, .b = 197 };
     } else if (tab.markdown_panel != null) {
         // Upstream's webview tab uses the markdown preview icon asset.
-        info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.openPreview, "◫"));
         info.icon_fg = if (palette) |colors| colors.color("tab.activeForeground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
     } else if (tab.terminal_control != null) {
-        info.file_name = "";
         info.icon_text = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.terminal, "❯"));
         info.icon_fg = .{ .r = 204, .g = 204, .b = 204 };
-    } else if (icons.disabled) {
-        info.file_name = "";
-    } else if (info.file_name.len > 0) {
-        info.icon = icons.forFile(info.file_name, tab.editor.languageId());
+    } else if (tab.editor.path.len > 0) {
+        info.icon = icons.forFile(std.fs.path.basename(tab.editor.path), tab.editor.languageId());
     }
     return info;
 }
@@ -632,7 +617,7 @@ pub const TabDom = struct {
                     cursor += cells;
                     try self.glyph(cursor, ' ', paint);
                     cursor += 1;
-                } else if (iconFor(tab)) |icon| {
+                } else if (tab.icon) |icon| {
                     try self.glyph(cursor, icon.glyph, .{
                         .fg = ui.cell.packColor(icon.color),
                         .bg = paint.bg,
@@ -817,7 +802,7 @@ pub fn drawDragImage(
                 cursor += cells;
                 try dom.glyph(cursor, ' ', paint);
                 cursor += 1;
-            } else if (iconFor(tab)) |icon| {
+            } else if (tab.icon) |icon| {
                 try dom.glyph(cursor, icon.glyph, .{
                     .fg = ui.cell.packColor(icon.color),
                     .bg = paint.bg,
