@@ -998,7 +998,10 @@ integrated terminal are the same native app. If offline or if cloning fails,
 the page falls back to a locally initialized sample Git workspace. The native
 Node extension host is packaged beside the workbench. Installing the Zig
 extension from Open VSX uses the bundled Zig and ZLS executables without
-a second toolchain or language-server download.
+a second toolchain or language-server download. Live installs accept extension
+registry deltas after the host is RPC-ready, even while other extensions are
+still activating. Newly added extensions with `workspaceContains` activate
+if the current workspace matches, or remain lazy until a language event.
 
 The `web/` page uses unkernel's JavaScript SDK. unkernel provides a
 real Linux kernel and an aarch64 user-space emulator, so the workbench runs as

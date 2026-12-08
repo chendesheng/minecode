@@ -1071,17 +1071,35 @@ pub const Extensions = struct {
 
     fn activateAddedExtension(self: *Extensions, extension: *const manager.ExtensionDescription) !void {
         var reason: ?[]const u8 = null;
+        var has_workspace_contains = false;
         for (extension.activation_events) |event| {
             if (self.host.requested_activation_events.contains(event) or std.mem.eql(u8, event, "*") or std.mem.eql(u8, event, "onStartupFinished")) {
                 reason = event;
                 break;
             }
+            if (std.mem.startsWith(u8, event, "workspaceContains:")) has_workspace_contains = true;
         }
-        const event = reason orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const allocator = arena.allocator();
-        const identifier = try manager.extensionIdentifierJson(allocator, extension.identifier);
+        // Upstream checks workspaceContains for newly added extensions only
+        // when an already-requested or eager activation event did not match.
+        const identifier_value = try allocator.dupe(u8, extension.identifier);
+        const event = reason orelse blk: {
+            if (!has_workspace_contains) return;
+            const WorkspaceFolder = @import("../../../platform/workspace/common/workspace.zig").WorkspaceFolder;
+            const current = self.services.workspace.getWorkspace().folders.items;
+            const folders = try allocator.alloc(WorkspaceFolder, current.len);
+            for (current, folders) |folder, *copy| copy.* = try WorkspaceFolder.create(allocator, folder.resource, folder.name, folder.index);
+            const events = try allocator.alloc([]const u8, extension.activation_events.len);
+            for (extension.activation_events, events) |value, *copy| copy.* = try allocator.dupe(u8, value);
+            const dispatch = @import("../../../base/common/windowDispatch.zig");
+            const workspace_contains = @import("../../services/extensions/common/workspaceContains.zig");
+            const result = (try dispatch.workerCall(self.services.window.io, workspace_contains.checkActivateWorkspaceContainsExtension, .{ self.allocator, dispatch.backingIo(self.io), folders, events })) orelse return;
+            defer self.allocator.free(result);
+            break :blk try allocator.dupe(u8, result);
+        };
+        const identifier = try manager.extensionIdentifierJson(allocator, identifier_value);
         var activation_reason: std.json.ObjectMap = .empty;
         try activation_reason.put(allocator, "startup", .{ .bool = false });
         try activation_reason.put(allocator, "extensionId", identifier);

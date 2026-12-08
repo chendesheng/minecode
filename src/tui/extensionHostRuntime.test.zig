@@ -100,6 +100,18 @@ fn verifyRestart(from_extension: bool) !void {
 }
 
 test "Extensions: live language install during eager activation provides hover" {
+    try verifyLiveInstall(.missing);
+}
+
+test "Extensions: live workspaceContains install activates before a file is opened" {
+    try verifyLiveInstall(.literal);
+}
+
+test "Extensions: live workspaceContains glob install activates before a file is opened" {
+    try verifyLiveInstall(.glob);
+}
+
+fn verifyLiveInstall(workspace_marker: enum { missing, literal, glob }) !void {
     if (!@import("build_options").e2e) return error.SkipZigTest;
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -118,6 +130,14 @@ test "Extensions: live language install during eager activation provides hover" 
     }
     try tmp.dir.writeFile(io, .{ .sub_path = "editor.txt", .data = "startup\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "sample.live-startup", .data = "answer\n" });
+    switch (workspace_marker) {
+        .missing => {},
+        .literal => try tmp.dir.writeFile(io, .{ .sub_path = "build.zig", .data = "" }),
+        .glob => {
+            try tmp.dir.createDirPath(io, "project");
+            try tmp.dir.writeFile(io, .{ .sub_path = "project/config.marker", .data = "" });
+        },
+    }
     const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(root);
     const extension_dir = try std.fs.path.join(allocator, &.{ root, "extensions" });
@@ -131,7 +151,7 @@ test "Extensions: live language install during eager activation provides hover" 
     defer enablement.deinit();
     const service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{ .user_location = extension_dir, .enablement = enablement });
     defer service.deinit();
-    const window = try TestWindow.init(allocator, io, &.{editor_path}, 80, 24);
+    const window = try TestWindow.initWithOptions(allocator, io, &.{editor_path}, 80, 24, .{ .initial_workspace_folders = &.{root} }, null);
     defer window.deinit();
     const workbench = window.workbench;
     workbench.setExtensionsService(service);
@@ -164,9 +184,10 @@ test "Extensions: live language install during eager activation provides hover" 
         .sub_path = "extensions/fixture-live-startup/package.json",
         .data =
         \\{"name":"live-startup","publisher":"fixture","version":"1.0.0","engines":{"vscode":"*"},"main":"./main.js",
-        \\"activationEvents":["onLanguage:fixture-live-startup"],"contributes":{"languages":[{"id":"fixture-live-startup","extensions":[".live-startup"]}]}}
+        \\"activationEvents":["workspaceContains:build.zig","workspaceContains:**/*.marker"],"contributes":{"languages":[{"id":"fixture-live-startup","extensions":[".live-startup"],"configuration":"./language-configuration.json"}]}}
         ,
     });
+    try tmp.dir.writeFile(io, .{ .sub_path = "extensions/fixture-live-startup/language-configuration.json", .data = "{}" });
     try tmp.dir.writeFile(io, .{
         .sub_path = "extensions/fixture-live-startup/main.js",
         .data =
@@ -188,6 +209,18 @@ test "Extensions: live language install during eager activation provides hover" 
     if (service.runtimeState("fixture.live-startup") != null) return error.LiveExtensionDeltaNotAcknowledged;
     if (host.?.eager_start_request == null) return error.SlowActivationUnexpectedlyFinished;
 
+    if (workspace_marker != .missing) {
+        const deadline = time_compat.milliTimestamp(io) + 10_000;
+        while (!host.?.activation_times.contains("fixture.live-startup") and time_compat.milliTimestamp(io) < deadline) {
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            time_compat.sleepMillis(io, 10);
+        }
+        const activation = host.?.activation_times.get("fixture.live-startup") orelse return error.WorkspaceContainsNotActivated;
+        try std.testing.expectEqualStrings(if (workspace_marker == .literal) "workspaceContains:build.zig" else "workspaceContains:**/*.marker", activation.activation_event);
+        try std.testing.expect(!activation.startup);
+    } else {
+        try std.testing.expect(!host.?.activation_times.contains("fixture.live-startup"));
+    }
     try workbench.openPath(source_path);
     const editor = workbench.activeTab().?.editor;
     try std.testing.expectEqualStrings("fixture-live-startup", editor.languageId());

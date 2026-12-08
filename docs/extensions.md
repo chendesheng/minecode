@@ -112,9 +112,10 @@ feature renderers, full menu handling, product-icon theme loading, and
 unported extension-point schemas and validation remain portable gaps.
 Manifest-only JSON validation, breakpoint, problem matcher/pattern and
 code-action metadata do not block executable activation. The existing
-terminal-suggest native bridge and workspaceContains activation checks
-still require host restart for live changes; mixed deltas containing a
-blocked active removal remain all-or-nothing. Browser webview
+terminal-suggest native bridge still requires host restart for live changes;
+mixed deltas containing a blocked active removal remain all-or-nothing.
+Newly installed extensions declaring `workspaceContains` can be added while
+the extension host is running, including during unrelated eager activation. Browser webview
 rendering, image artwork and native browser multi-file selection are terminal
 adaptations/limitations, not evidence that the portable functionality is
 complete. See [usage](usage.md#extensions-side-panel) for user-facing commands
@@ -1147,13 +1148,17 @@ Activation triggers, split by who fires them:
 | `onStartupFinished` | host-side, after eager activation or its 10-second cap (§6.6); the workbench can trigger it earlier with `$activateByEvent('onStartupFinished')` once the host is running, but cannot delay it |
 | `onLanguage:<id>` | workbench, when a model with that language opens |
 | `onCommand:<id>` | workbench, when a contributed command is about to run |
-| `workspaceContains:<glob>` | host-side eager check during `_handleEagerExtensions`, using `$checkExists` / `$startFileSearch` |
+| `workspaceContains:<glob>` | host-side eager check during `_handleEagerExtensions`, using `$checkExists` / `$startFileSearch`; workbench-side check for each newly added extension after a live registry delta |
 | `onDebug`, `onView`, `onUri`, `onFileSystem` | never (unsupported, documented); `onUri` is rewritten to `onUri:<id>` but no URI handler event is fired |
 
-The `workspaceContains` check is not a workbench activation event. The host
-reads the glob from the manifest, asks `MainThreadWorkspace` whether it
-matches, and activates the extension itself. A workbench-side
-`activateByEvent("workspaceContains:...")` would be a duplicate path.
+During normal startup the host reads the glob from the manifest, asks
+`MainThreadWorkspace` whether it matches, and activates the extension itself.
+After a live registry delta, the workbench mirrors upstream
+`_activateAddedExtensionIfNeeded`: already requested activation events and
+eager events take precedence, then `workspaceContains.zig` checks literal
+paths and glob existence in the current workspace (with a seven-second glob
+search budget). A match activates only the newly added extension using
+`$activate`; otherwise it remains lazy.
 
 ### 8.3 Contribution point shapes
 

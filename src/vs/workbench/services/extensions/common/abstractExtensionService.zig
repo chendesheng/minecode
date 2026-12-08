@@ -341,11 +341,9 @@ pub const DescriptionDelta = struct {
 
     fn supportsDelta(description: manager.ExtensionDescription) bool {
         // Manifest contribution types no longer gate executable activation.
-        // The special native terminal-suggest startup binding and workspace
-        // activation checks still need their independent lifecycle ports.
-        if (std.ascii.eqlIgnoreCase(description.identifier, "vscode.terminal-suggest")) return false;
-        for (description.activation_events) |event| if (std.mem.startsWith(u8, event, "workspaceContains")) return false;
-        return true;
+        // The special native terminal-suggest startup binding still needs
+        // its independent lifecycle port.
+        return !std.ascii.eqlIgnoreCase(description.identifier, "vscode.terminal-suggest");
     }
 
     pub fn plan(allocator: Allocator, io: Io, current: []const manager.ExtensionDescription, paths: []const ExtensionPath, activation_started: *const std.StringHashMapUnmanaged(void)) !DescriptionDelta {
