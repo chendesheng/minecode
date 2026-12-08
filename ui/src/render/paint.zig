@@ -148,10 +148,10 @@ fn paintBoxContent(
             // the panel color instead of punching a hole with the root's.
             const keep_background = paint.background == null;
             if (!current.has_text_layout) {
-                drawText(doc, grid, current.text orelse "", current.rect.x, current.rect.y, own, keep_background, clip);
+                drawSelectableText(doc, current, grid, current.text orelse "", current.rect.x, current.rect.y, own, keep_background, clip);
             } else {
                 for (current.text_fragments) |fragment| {
-                    drawText(doc, grid, fragment.text, fragment.x, fragment.y, own, keep_background, clip);
+                    drawSelectableText(doc, current, grid, fragment.text, fragment.x, fragment.y, own, keep_background, clip);
                 }
             }
         },
@@ -691,6 +691,29 @@ fn drawTextUnicode(
             text_render.drawCluster(grid, @intCast(column), row, bytes, @intCast(width), cell_paint);
         }
         column += width;
+    }
+}
+
+// Selection replaces only text paint in the marked row; later overlays and
+// neighboring controls keep their normal paint order.
+fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, text: []const u8, x: f64, y: f64, paint: PaintStyle, keep_background: bool, clip: Rect) void {
+    drawText(doc, grid, text, x, y, paint, keep_background, clip);
+    if (doc.selected_text_rows == 0) return;
+    if (current.owner) |node| if (node.computedStyle().user_select == .none) return;
+    var owner = current.owner;
+    while (owner) |node| : (owner = node.parent) {
+        if (!node.isSelectableTextRow()) continue;
+        const selection = node.textSelection() orelse return;
+        const rect = node.asElement().rect;
+        const left = rect.x + @as(f64, @floatFromInt(selection.range.start));
+        const right = @min(rect.right(), rect.x + @as(f64, @floatFromInt(selection.range.end)));
+        if (right <= left) return;
+        const selected_clip = Rect.intersect(clip, .{ .x = left, .y = rect.y, .w = right - left, .h = rect.h });
+        var selected = paint;
+        selected.bg = cell.packColor(selection.background);
+        if (selection.foreground) |foreground| selected.fg = cell.packColor(foreground);
+        drawText(doc, grid, text, x, y, selected, false, selected_clip);
+        return;
     }
 }
 

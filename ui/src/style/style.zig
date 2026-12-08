@@ -322,6 +322,8 @@ pub const StyleMask = packed struct(u8) {
 
 /// An authored style declaration. Unset fields are not specified; class
 /// declarations merge in order, then the inline `Element` declaration wins.
+pub const UserSelect = enum { none, text };
+
 pub const Style = struct {
     position: ?Position = null,
     top: ?Dimension = null,
@@ -372,6 +374,7 @@ pub const Style = struct {
     dim: ?bool = null,
     reverse: ?bool = null,
     pointer: ?Pointer = null,
+    user_select: ?UserSelect = null,
 
     z_index: ?i32 = null,
     translate_x: ?f64 = null,
@@ -528,6 +531,7 @@ pub const Style = struct {
         }
         if (mask.other) {
             if (self.pointer) |v| result.pointer = v;
+            if (self.user_select) |v| result.user_select = v;
             if (self.z_index) |v| result.z_index = v;
             if (self.translate_x) |v| result.translate_x = v;
             if (self.translate_y) |v| result.translate_y = v;
@@ -542,7 +546,7 @@ pub const Style = struct {
         if (comptime inList(name, &.{ "white_space", "word_break", "overflow_wrap" })) return .text_flow;
         if (comptime inList(name, &.{ "flex_direction", "flex_wrap", "justify_content", "align_items", "align_self", "align_content", "flex_grow", "flex_shrink", "flex_basis", "order", "gap" })) return .flex;
         if (comptime inList(name, &.{ "color", "background", "bold", "italic", "underline", "underline_style", "strikethrough", "dim", "reverse" })) return .paint;
-        if (comptime inList(name, &.{ "pointer", "z_index", "translate_x", "translate_y" })) return .other;
+        if (comptime inList(name, &.{ "pointer", "user_select", "z_index", "translate_x", "translate_y" })) return .other;
         @compileError("unmapped Style field: " ++ name);
     }
 
@@ -616,6 +620,9 @@ pub const ComputedStyle = struct {
     reverse: ?bool = null,
 
     pointer: Pointer = .default,
+    /// Terminal default: selection is opt-in. Unset descendants follow
+    /// the parent used value; explicit none opts a subtree out.
+    user_select: UserSelect = .none,
 
     z_index: i32 = 0,
     translate_x: f64 = 0,
@@ -637,6 +644,7 @@ pub const ComputedStyle = struct {
         result.word_break = parent.word_break;
         result.overflow_wrap = parent.overflow_wrap;
         result.pointer = parent.pointer;
+        result.user_select = parent.user_select;
         return result;
     }
 };

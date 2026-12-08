@@ -22,6 +22,9 @@ not "inherit everything":
 
 - **Inherited (computed):** `text_align`, `visibility`, `white_space`,
   `word_break`, `overflow_wrap`, `pointer`.
+- **Terminal used value:** `user_select` defaults to `.none`; `.text` opts an
+  element and its unset descendants in to native read-only text selection.
+  Explicit `.none` opts a subtree out (buttons, toolbars, editor text).
 - **Inherited (paint pass):** `color`, `bold`, `italic`, `underline`,
   `underline_style`, `strikethrough`, `dim`, `reverse`.
 - **Not inherited:** `display`, position/offsets, sizes/bounds, margin, padding,
@@ -179,7 +182,7 @@ Rules:
   the TUI resolves theme IDs and re-registers the sheet range. The first ports
   are theme-free.
 - Unsupported browser-only rules are omitted with a header comment:
-  `box-sizing`, `box-shadow`, `border-radius`, `user-select`, transitions,
+  `box-sizing`, `box-shadow`, `border-radius`, transitions,
   animations, media queries, `!important`, descendant selectors and span rules.
   A widget chooses the class records it needs; there is no selector engine.
 - Keep inline geometry (position/size) where the terminal view already computes

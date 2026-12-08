@@ -39,6 +39,7 @@ pub const list_view_dom = @import("widgets/list_view_dom.zig");
 pub const style = @import("style/style.zig");
 pub const surface = @import("surface.zig");
 pub const text = @import("render/text.zig");
+pub const text_selection = @import("dom/selection.zig");
 pub const text_layout = @import("layout/text_layout.zig");
 
 pub const AlignContent = style.AlignContent;
@@ -48,6 +49,7 @@ pub const BoxTree = box.BoxTree;
 pub const BorderStyle = style.BorderStyle;
 pub const CellGrid = cell.CellGrid;
 pub const Color = style.Color;
+pub const UserSelect = style.UserSelect;
 pub const ColorDepth = cell.ColorDepth;
 pub const ComputedStyle = style.ComputedStyle;
 pub const ContextMenu = contextmenu.ContextMenu;

@@ -641,6 +641,9 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
     if (scope) |root| {
         if (!isWithinScope(target, root)) return false;
     }
+    if (document.selection_clipboard) |clipboard| {
+        if (document.text_selection.handleKey(document, event, clipboard)) return true;
+    }
     dispatchCapture(target, event);
     if (!lifetime.isCurrent()) return false;
     if (!event.propagation_stopped) dispatchAtTarget(target, event);
@@ -768,6 +771,8 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
     // paint state only and never invalidates layout.
     if (event.kind == .move) _ = document.setHoverTarget(target);
 
+    if (document.text_selection.beforeMouse(target, event)) return;
+
     // Checkbox click listeners see the tentative value. Canceling the click
     // restores it; a successful activation sends input followed by change.
     const checkbox = if (event.kind == .click and event.button == .left and target.isCheckbox()) target else null;
@@ -788,7 +793,12 @@ pub fn dispatchMouse(document: *dom.Document, target: *dom.Node, event: *MouseEv
         }
         return;
     }
-    if (!event.default_prevented) runMouseDefaultAction(document, event);
+    if (!event.default_prevented) {
+        // Complete the press focus action first: a non-focusable text
+        // element may use its enclosing focusable container.
+        runMouseDefaultAction(document, event);
+        if (lifetime.isCurrent() and isConnected(document, target)) document.text_selection.mouseDown(target, event);
+    }
 }
 
 fn dispatchMouseCapture(node: *dom.Node, event: *MouseEvent) void {
@@ -943,6 +953,7 @@ pub fn focus(document: *dom.Document, node: *dom.Node) bool {
 
     if (!canFocus(document, node)) return false;
     document.active_element = node;
+    document.text_selection.focusChanged(node);
     dispatchFocusEvent(node, .focus, .{ .related_target = previous });
     if (!lifetime.isCurrent()) return false;
     // focusin is delivered only while the node still owns focus. A focus

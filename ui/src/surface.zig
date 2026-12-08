@@ -413,5 +413,6 @@ pub const Surface = struct {
         if (self.box_tree.needs_layout) {
             try layout.layoutTree(self.box_tree, &self.doc);
         }
+        self.doc.text_selection.refreshPaint();
     }
 };

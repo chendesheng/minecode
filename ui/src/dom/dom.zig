@@ -115,6 +115,8 @@ pub const NodeRareData = struct {
     hover_style: ?HoverStyle = null,
     image: ?Image = null,
     tag_data: ?Element.TagData = null,
+    selectable_text_row: ?@import("selection.zig").RowInfo = null,
+    text_selection: ?@import("selection.zig").Paint = null,
 
     fn recycle(self: *NodeRareData, doc: *Document) void {
         const alloc = doc.allocator;
@@ -128,6 +130,9 @@ pub const NodeRareData = struct {
         self.hover_style = null;
         self.image = null;
         self.tag_data = null;
+        self.selectable_text_row = null;
+        if (self.text_selection != null) doc.selected_text_rows -= 1;
+        self.text_selection = null;
 
         const max_retain_cap = 16;
         if (self.listeners.capacity > max_retain_cap) {
@@ -276,6 +281,9 @@ pub const Document = struct {
     /// The element last hit by pointer motion. `Node.isHovered` derives the
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,
+    text_selection: @import("selection.zig").Controller = .{},
+    selection_clipboard: ?@import("selection.zig").Clipboard = null,
+    selected_text_rows: usize = 0,
     /// Sequential focus navigation starting point: the element a press last
     /// landed on. When nothing is focused, Tab continues in tree order from
     /// this position instead of restarting at the first tab stop. Cleared when
@@ -457,6 +465,8 @@ pub const Document = struct {
         self.active_element = null;
         self.text_cursor = null;
         self.hover_target = null;
+        self.text_selection = .{};
+        self.selected_text_rows = 0;
         self.focus_start = null;
         self.live_node_count = 0;
         self.heap_text_count = 0;
@@ -518,6 +528,9 @@ pub const Document = struct {
     /// Clears hover after the root changed, when the target is no longer
     /// connected to the new tree.
     fn clearDetachedHover(self: *Document) void {
+        if (self.text_selection.scope) |scope| {
+            if (self.root == null or !isAncestorOf(self.root.?, scope)) self.text_selection.clear();
+        }
         const target = self.hover_target orelse return;
         const root = self.root orelse {
             self.hover_target = null;
@@ -786,6 +799,7 @@ pub const Node = struct {
             }
 
             if (doc.hover_target == current) doc.hover_target = null;
+            if (doc.text_selection.scope == current) doc.text_selection = .{};
             if (doc.focus_start == current) doc.focus_start = null;
             if (doc.active_element == current) doc.active_element = null;
             doc.clearTextCursor(current);
@@ -901,6 +915,38 @@ pub const Node = struct {
         std.debug.assert(self.kind == .text);
         const wrapper: *const TextNode = @fieldParentPtr("node", self);
         return &wrapper.text;
+    }
+
+    pub fn clearTextSelection(self: *Node) void {
+        self.document.text_selection.detach(self);
+    }
+
+    pub fn hasTextSelection(self: *const Node) bool {
+        return self.document.text_selection.hasSelectionWithin(self);
+    }
+
+    pub fn setSelectableTextRow(self: *Node, info: @import("selection.zig").RowInfo) !void {
+        (try self.ensureRare()).selectable_text_row = info;
+    }
+
+    pub fn isSelectableTextRow(self: *const Node) bool {
+        return self.selectableTextRowInfo() != null;
+    }
+
+    pub fn selectableTextRowInfo(self: *const Node) ?@import("selection.zig").RowInfo {
+        return if (self.rare) |rare| rare.selectable_text_row else null;
+    }
+
+    pub fn setTextSelection(self: *Node, selection: ?@import("selection.zig").Paint) void {
+        if (self.rare) |rare| {
+            if (rare.text_selection == null and selection != null) self.document.selected_text_rows += 1;
+            if (rare.text_selection != null and selection == null) self.document.selected_text_rows -= 1;
+            rare.text_selection = selection;
+        }
+    }
+
+    pub fn textSelection(self: *const Node) ?@import("selection.zig").Paint {
+        return if (self.rare) |rare| rare.text_selection else null;
     }
 
     pub fn hoverStyle(self: *const Node) ?HoverStyle {
@@ -1582,7 +1628,10 @@ pub const Node = struct {
         std.debug.assert(child.parent == self);
         // Focus does not survive leaving the tree, and no blur fires for an
         // element that is already gone (Lightpanda and TermDOM both do this).
-        if (clear_focus) event.clearFocusWithin(self.document, child);
+        if (clear_focus) {
+            event.clearFocusWithin(self.document, child);
+            self.document.text_selection.detach(child);
+        }
         // Hover follows the pointer when a node leaves its parent.
         self.document.clearHoverWithin(child);
         const first = self.first_child.?;
@@ -1630,6 +1679,9 @@ pub const Node = struct {
             if (target != self and isAncestorOf(self, target)) doc.hover_target = null;
         }
         if (self.first_child == null) return;
+        if (doc.text_selection.scope) |scope| {
+            if (scope != self and isAncestorOf(self, scope)) doc.text_selection.clear();
+        }
         if (doc.active_element) |node| if (node != self and isAncestorOf(self, node)) {
             doc.clearTextCursor(node);
             doc.active_element = null;

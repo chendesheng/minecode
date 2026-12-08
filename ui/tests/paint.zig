@@ -1316,3 +1316,160 @@ test "paint: text overflow hides a non-fitting atomic inline item without changi
     try std.testing.expectEqual(@as(f64, 4), atomic.asElement().rect.w);
     try std.testing.expectEqual(@as(f64, 2), atomic.asElement().rect.x);
 }
+
+test "selectable text rows paint and copy a reverse multiline range" {
+    const a = std.testing.allocator;
+    var surface = try ui.Surface.init(a, .{ .cols = 12, .rows = 3 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .user_select = .text });
+    root.asElement().focusable = true;
+    doc.setRoot(root);
+    const first = try doc.createElement(.div);
+    const second = try doc.createElement(.div);
+    for ([_]*ui.Node{ first, second }) |row| {
+        try row.setStyle(.{ .display = .block, .height = .{ .cells = 1 }, .white_space = .pre });
+        try ui.text_selection.markRow(row);
+        _ = try root.appendChild(row);
+    }
+    _ = try first.appendChild(try doc.createText("a界b"));
+    _ = try second.appendChild(try doc.createText("é!x"));
+    try surface.paintFrame();
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 2, .y = 1 };
+    doc.dispatchMouse(second, &down);
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 1, .y = 0 };
+    doc.dispatchMouse(first, &up);
+    try std.testing.expect(!doc.text_selection.selection.dragging);
+    try surface.paintFrame();
+    const grid = surface.grid();
+    const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
+    try std.testing.expectEqual(selected, grid.bg[grid.index(1, 0)]);
+    try std.testing.expectEqual(selected, grid.bg[grid.index(2, 0)]);
+    try std.testing.expectEqual(selected, grid.bg[grid.index(1, 1)]);
+    try std.testing.expect(grid.bg[grid.index(0, 0)] != selected);
+    try std.testing.expect(grid.bg[grid.index(2, 1)] != selected);
+    const copied = try ui.text_selection.copy(root, doc.text_selection.selection, a);
+    defer a.free(copied);
+    try std.testing.expectEqualStrings("界b\né!", copied);
+    try std.testing.expectEqual(@as(usize, 1), try ui.text_selection.boundary("a界b", 2));
+    root.clearTextSelection();
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(usize, 0), doc.selected_text_rows);
+}
+
+test "user-select defaults to none and only an opted-in subtree copies text" {
+    const a = std.testing.allocator;
+    var surface = try ui.Surface.init(a, .{ .cols = 16, .rows = 5 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.asElement().focusable = true;
+    doc.setRoot(root);
+
+    const ordinary = try root.appendChild(try doc.createElement(.div));
+    try ordinary.setStyle(.{ .height = .{ .cells = 1 } });
+    _ = try ordinary.appendText("ordinary");
+    const selectable = try root.appendChild(try doc.createElement(.div));
+    try selectable.setStyle(.{ .user_select = .text });
+    selectable.asElement().focusable = true;
+    const line1 = try selectable.appendChild(try doc.createElement(.div));
+    _ = try line1.appendText("fi");
+    const inline_control = try line1.appendChild(try doc.createElement(.span));
+    try inline_control.setStyle(.{ .user_select = .none });
+    _ = try inline_control.appendText("[X]");
+    _ = try line1.appendText("rst");
+    const control = try selectable.appendChild(try doc.createElement(.div));
+    try control.setStyle(.{ .user_select = .none });
+    _ = try control.appendText("BUTTON");
+    const line2 = try selectable.appendChild(try doc.createElement(.div));
+    _ = try line2.appendText("second");
+    try surface.paintFrame();
+
+    try std.testing.expectEqual(ui.UserSelect.none, ordinary.computedStyle().user_select);
+    try std.testing.expectEqual(ui.UserSelect.text, line1.computedStyle().user_select);
+    try std.testing.expectEqual(ui.UserSelect.none, control.computedStyle().user_select);
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 0, .y = ui.cell.snap(ordinary.asElement().rect.y) };
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 4, .y = down.y };
+    doc.dispatchMouse(ordinary, &down);
+    doc.dispatchMouse(ordinary, &up);
+    try std.testing.expect(!doc.text_selection.selection.nonempty());
+
+    down.y = ui.cell.snap(line1.asElement().rect.y);
+    up.y = ui.cell.snap(line2.asElement().rect.y);
+    up.x = 6;
+    doc.dispatchMouse(line1, &down);
+    doc.dispatchMouse(line2, &up);
+    try std.testing.expect(selectable.hasTextSelection());
+    const Copy = struct {
+        called: bool = false,
+        fn write(context: *anyopaque, value: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            try std.testing.expectEqualStrings("first\nsecond", value);
+            self.called = true;
+        }
+    };
+    var clipboard: Copy = .{};
+    doc.selection_clipboard = .{ .context = &clipboard, .write = Copy.write };
+    const copy = doc.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+    try std.testing.expect(copy.default_prevented);
+    try std.testing.expect(clipboard.called);
+    try surface.paintFrame();
+    const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
+    const grid = surface.grid();
+    const control_x = ui.cell.snap(inline_control.asElement().rect.x);
+    const control_y = ui.cell.snap(inline_control.asElement().rect.y);
+    try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != selected);
+
+    // Reordering an attached scope is not a deletion of its selection.
+    _ = try root.appendChild(ordinary);
+    _ = try root.appendChild(selectable);
+    try std.testing.expect(selectable.hasTextSelection());
+
+    down.y = ui.cell.snap(control.asElement().rect.y);
+    up.y = down.y;
+    doc.dispatchMouse(control, &down);
+    doc.dispatchMouse(control, &up);
+    try std.testing.expect(!selectable.hasTextSelection());
+    // A focused control outside the selected scope must never copy it.
+    down.y = ui.cell.snap(line1.asElement().rect.y);
+    up.y = ui.cell.snap(line2.asElement().rect.y);
+    doc.dispatchMouse(line1, &down);
+    doc.dispatchMouse(line2, &up);
+    try std.testing.expect(selectable.hasTextSelection());
+    _ = doc.focus(root);
+    try std.testing.expect(!selectable.hasTextSelection());
+}
+
+test "non-focusable text may opt into selection under a focusable container" {
+    const a = std.testing.allocator;
+    var surface = try ui.Surface.init(a, .{ .cols = 12, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    root.asElement().focusable = true;
+    doc.setRoot(root);
+    const label = try root.appendChild(try doc.createElement(.div));
+    try label.setStyle(.{ .user_select = .text });
+    _ = try label.appendText("hello");
+    try surface.paintFrame();
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 0, .y = 0 };
+    var release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 5, .y = 0 };
+    doc.dispatchMouse(label, &press);
+    doc.dispatchMouse(label, &release);
+    try std.testing.expectEqual(root, doc.focusedElement().?);
+    try std.testing.expect(label.hasTextSelection());
+    const Copy = struct {
+        called: bool = false,
+        fn write(ctx: *anyopaque, value: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expectEqualStrings("hello", value);
+            self.called = true;
+        }
+    };
+    var clipboard: Copy = .{};
+    doc.selection_clipboard = .{ .context = &clipboard, .write = Copy.write };
+    const event = doc.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+    try std.testing.expect(event.default_prevented);
+    try std.testing.expect(clipboard.called);
+}
