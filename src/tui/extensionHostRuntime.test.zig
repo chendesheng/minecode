@@ -235,7 +235,33 @@ fn verifyLiveInstall(workspace_marker: enum { missing, literal, glob }) !void {
     const Position = @import("../vs/editor/common/core/position.zig").Position;
     const providers = try workbench.language_features.?.hover_provider.ordered(allocator, editor.model, false);
     defer allocator.free(providers);
-    const response = (try providers[0].provide_hover(providers[0].context, editor.model.interface(), Position.init(1, 3), .None, null)) orelse return error.LiveHoverResponseMissing;
+    // Upstream awaits the provider's promise. Exercise the asynchronous RPC
+    // with normal window dispatch, not the legacy synchronous test harness
+    // (which blocks window work and has a separate 750 ms timeout).
+    const Hover = @import("../vs/editor/common/languages.zig").Hover;
+    const Probe = struct {
+        done: bool = false,
+        result: anyerror!?Hover = null,
+
+        fn complete(context: *anyopaque, result: anyerror!?Hover) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.result = result;
+            self.done = true;
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var probe: Probe = .{};
+    const request = providers[0].request_hover orelse return error.LiveHoverAsyncProviderMissing;
+    const pending = try request(providers[0].context, arena.allocator(), editor.model.interface(), Position.init(1, 3), .None, null, .{ .context = &probe, .complete = Probe.complete });
+    defer if (!probe.done) if (pending) |handle| handle.dispose();
+    const response_deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (!probe.done and time_compat.milliTimestamp(io) < response_deadline) {
+        _ = try workbench.window_events.dispatchChecked(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 10);
+    }
+    if (!probe.done) return error.LiveHoverResponseTimeout;
+    const response = (try probe.result) orelse return error.LiveHoverResponseMissing;
     try std.testing.expectEqualStrings("Hover from live language extension", response.contents[0].value);
     // Give the newly opened editor its first layout before invoking the
     // widget action, as the native rendering loop does.
