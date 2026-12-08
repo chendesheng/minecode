@@ -5,6 +5,7 @@ import { BaseDisk, createKernel, checkSupport, wispBackend } from "./vendor/unke
 import { fetchDistroBase } from "./distro.mjs";
 import { parseRepoSpec, resolveInitialFile, resolveWispUrl } from "./repo.mjs";
 import { installWorkbench, MINECODE_PATH } from "./workbench.mjs";
+import { installMouseAdapter } from "./mouse.mjs";
 
 const statusElement = document.getElementById("status");
 const terminalElement = document.getElementById("terminal");
@@ -100,82 +101,6 @@ async function loadGhostty() {
   });
   memory = instance.exports.memory;
   return new Ghostty(instance);
-}
-
-function installMouseAdapter(term, terminalElement, write) {
-  const canvas = term.element?.querySelector("canvas") ?? terminalElement.querySelector("canvas");
-  if (!canvas) return;
-  let pressed = null;
-
-  const inside = (event) => {
-    const rect = canvas.getBoundingClientRect();
-    return event.clientX >= rect.left && event.clientX < rect.right &&
-      event.clientY >= rect.top && event.clientY < rect.bottom;
-  };
-  const cellAt = (event) => {
-    const rect = canvas.getBoundingClientRect();
-    const cw = term.renderer?.charWidth || rect.width / Math.max(term.cols, 1);
-    const ch = term.renderer?.charHeight || rect.height / Math.max(term.rows, 1);
-    const col = Math.floor((event.clientX - rect.left) / cw);
-    const row = Math.floor((event.clientY - rect.top) / ch);
-    return {
-      col: Math.min(Math.max(col, 0), Math.max(term.cols - 1, 0)) + 1,
-      row: Math.min(Math.max(row, 0), Math.max(term.rows - 1, 0)) + 1,
-    };
-  };
-  const modifiers = (event) => (event.shiftKey ? 4 : 0) + (event.altKey ? 8 : 0) + (event.ctrlKey ? 16 : 0);
-  const send = (code, x, y, release) => {
-    write(`\x1b[<${code};${x};${y}${release ? "m" : "M"}`);
-  };
-  const onDown = (event) => {
-    if (performance.now() - lastTouchAt < 800) return;
-    if (!inside(event) || event.button > 2) return;
-    event.preventDefault();
-    event.stopPropagation();
-    term.focus();
-    pressed = event.button;
-    const { col, row } = cellAt(event);
-    send(event.button + modifiers(event), col, row, false);
-  };
-  const onMove = (event) => {
-    if (performance.now() - lastTouchAt < 800) return;
-    if (pressed === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!inside(event)) return;
-    const { col, row } = cellAt(event);
-    send(32 + pressed + modifiers(event), col, row, false);
-  };
-  const onUp = (event) => {
-    if (performance.now() - lastTouchAt < 800) return;
-    if (pressed === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const button = pressed;
-    pressed = null;
-    const { col, row } = cellAt(event);
-    send(button + modifiers(event), col, row, true);
-  };
-  const onWheel = (event) => {
-    if (performance.now() - lastTouchAt < 800) return;
-    if (!inside(event) || event.deltaY === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const { col, row } = cellAt(event);
-    send((event.deltaY < 0 ? 64 : 65) + modifiers(event), col, row, false);
-  };
-  const onContextMenu = (event) => {
-    if (!inside(event)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
-  window.addEventListener("mousedown", onDown, { capture: true, passive: false });
-  window.addEventListener("mousemove", onMove, { capture: true, passive: false });
-  window.addEventListener("mouseup", onUp, { capture: true, passive: false });
-  window.addEventListener("wheel", onWheel, { capture: true, passive: false });
-  window.addEventListener("contextmenu", onContextMenu, { capture: true, passive: false });
-  window.addEventListener("blur", () => { pressed = null; });
 }
 
 function installTouchAdapter(term, terminalElement, write) {
@@ -472,7 +397,7 @@ async function start() {
     { cols: term.cols, rows: term.rows, cwd: "/home/user", user: "user" },
   );
 
-  installMouseAdapter(term, terminalElement, (data) => { pty.write(data).catch(() => {}); });
+  installMouseAdapter(term, terminalElement, (data) => { pty.write(data).catch(() => {}); }, () => performance.now() - lastTouchAt < 800);
   installTouchAdapter(term, terminalElement, (data) => { pty.write(data).catch(() => {}); });
 
   pty.output.pipeTo(new WritableStream({
