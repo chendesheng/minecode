@@ -276,8 +276,8 @@ const App = struct {
             for (items.items) |*item| {
                 switch (item.*) {
                     .focus => {},
-                    .key => |*key| {
-                        if (isCtrlQ(key.*)) return;
+                    .key => |key| {
+                        if (isCtrlQ(key.toKeyEvent())) return;
                         _ = surface.document().dispatchKey(key.key, key.mods);
                     },
                     .mouse => |*mouse| try router.dispatch(surface, mouse),

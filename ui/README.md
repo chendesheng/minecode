@@ -393,7 +393,7 @@ try save.addEventListener(.{
 });
 
 // Keys go to Document.activeElement(), or the root when nothing is focused.
-var events = try ui.input.decode(allocator, bytes);
+var events = try ui.input.decodeKeys(allocator, bytes);
 defer events.deinit(allocator);
 for (events.items) |event| {
     _ = doc.dispatchKey(event.key, event.mods);
@@ -431,7 +431,9 @@ reusing that buffer.
 
 `ui.input.decode` returns a mixed stream of keyboard and mouse items, in
 arrival order. SGR reports (mode 1006) become `ui.MouseEvent`s with zero-based
-cell coordinates; `decodeKeys` filters the stream for keyboard-only hosts.
+cell coordinates. A decoded key holds the key, modifiers and paste flag. Call
+`key.toKeyEvent()` when dispatch needs a full `ui.KeyEvent`. Keyboard-only
+hosts can use `decodeKeys` to get those events directly.
 
 ```zig
 var items = try ui.input.decode(allocator, bytes);

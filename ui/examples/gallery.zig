@@ -576,7 +576,10 @@ const Gallery = struct {
             for (items.items) |*item| {
                 switch (item.*) {
                     .focus => {},
-                    .key => |*key| _ = try self.handleKey(key),
+                    .key => |key| {
+                        var event = key.toKeyEvent();
+                        _ = try self.handleKey(&event);
+                    },
                     .mouse => |*event| _ = try self.handleMouse(event),
                 }
                 if (self.quit) return;
