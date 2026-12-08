@@ -65,10 +65,10 @@ pub const RoundedCellFrame = struct {
     backdrop: [4]u32,
 
     pub fn capture(grid: *const CellGrid, rect: style.Rect) ?RoundedCellFrame {
-        const left = snap(rect.x);
-        const top = snap(rect.y);
-        const right = snap(rect.right());
-        const bottom = snap(rect.bottom());
+        return captureBounds(grid, rect.x.snap(), rect.y.snap(), rect.right().snap(), rect.bottom().snap());
+    }
+
+    fn captureBounds(grid: *const CellGrid, left: usize, top: usize, right: usize, bottom: usize) ?RoundedCellFrame {
         if (left >= right or top >= bottom or right > grid.cols or bottom > grid.rows) return null;
         return .{
             .left = left,
@@ -393,10 +393,10 @@ pub const CellGrid = struct {
     }
 
     pub fn paintRoundedFrame(self: *CellGrid, rect: style.Rect, paint: PaintStyle) void {
-        const left = snap(rect.x);
-        const top = snap(rect.y);
-        const right = snap(rect.right());
-        const bottom = snap(rect.bottom());
+        const left = rect.x.snap();
+        const top = rect.y.snap();
+        const right = rect.right().snap();
+        const bottom = rect.bottom().snap();
         if (left >= right or top >= bottom) return;
         if (right - left == 1 and bottom - top == 1) {
             self.putCodepoint(left, top, '┼', 1, paint);
@@ -615,6 +615,15 @@ pub const CellGrid = struct {
         const top = snap(y);
         const right = @min(self.cols, snap(x + w));
         const bottom = @min(self.rows, snap(y + h));
+        self.fillBounds(left, top, right, bottom, paint);
+    }
+
+    pub fn fillLayoutRect(self: *CellGrid, rect: style.Rect, paint: PaintStyle) void {
+        if (rect.isEmpty()) return;
+        self.fillBounds(rect.x.snap(), rect.y.snap(), @min(self.cols, rect.right().snap()), @min(self.rows, rect.bottom().snap()), paint);
+    }
+
+    fn fillBounds(self: *CellGrid, left: usize, top: usize, right: usize, bottom: usize, paint: PaintStyle) void {
         // `left` is intentionally not clamped (snap never yields a negative
         // value); a rect that starts at or past the right edge has nothing to
         // fill and must not build an out-of-bounds slice.
@@ -639,11 +648,11 @@ pub const CellGrid = struct {
     /// Paints a color over the cells already on screen. Foreground and
     /// background blend independently, leaving glyphs and attributes intact.
     pub fn tintRect(self: *CellGrid, rect: style.Rect, color: style.Color, alpha: f32, defaults: PaintStyle) void {
-        if (alpha <= 0 or rect.w <= 0 or rect.h <= 0) return;
-        const left = @min(self.cols, snap(rect.x));
-        const right = @min(self.cols, snap(rect.right()));
-        var row = @min(self.rows, snap(rect.y));
-        const bottom = @min(self.rows, snap(rect.bottom()));
+        if (alpha <= 0 or rect.isEmpty()) return;
+        const left = @min(self.cols, rect.x.snap());
+        const right = @min(self.cols, rect.right().snap());
+        var row = @min(self.rows, rect.y.snap());
+        const bottom = @min(self.rows, rect.bottom().snap());
         if (left >= right) return;
         const opaque_blend = alpha >= 1;
         const packed_color = packColor(color);
@@ -752,6 +761,15 @@ pub const CellGrid = struct {
         const top = @min(self.rows, snap(y));
         const right = @min(self.cols, snap(x + w));
         const bottom = @min(self.rows, snap(y + h));
+        self.clearBorderBounds(left, top, right, bottom);
+    }
+
+    pub fn clearLayoutBordersRect(self: *CellGrid, rect: style.Rect) void {
+        if (rect.isEmpty()) return;
+        self.clearBorderBounds(@min(self.cols, rect.x.snap()), @min(self.rows, rect.y.snap()), @min(self.cols, rect.right().snap()), @min(self.rows, rect.bottom().snap()));
+    }
+
+    fn clearBorderBounds(self: *CellGrid, left: usize, top: usize, right: usize, bottom: usize) void {
         var row = top;
         while (row < bottom) : (row += 1) {
             @memset(self.border[row * self.cols + left .. row * self.cols + right], 0);
@@ -907,7 +925,9 @@ pub const CellGrid = struct {
     }
 };
 
-pub fn snap(value: f64) usize {
+pub fn snap(value_arg: anytype) usize {
+    if (@TypeOf(value_arg) == style.LayoutUnit) return value_arg.snap();
+    const value: f64 = value_arg;
     if (!(value > 0)) return 0;
     return @intFromFloat(@round(value));
 }

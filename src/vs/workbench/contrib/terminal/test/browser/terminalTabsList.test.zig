@@ -7,20 +7,20 @@ const ui = @import("ui");
 
 test "terminal tabs live beside the terminal and hide for a single instance by default" {
     const view: TerminalTabbedView = .{};
-    const rect: ui.Rect = .{ .x = 3, .y = 8, .w = 70, .h = 9 };
+    const rect: ui.Rect = ui.Rect.fromFloats(3, 8, 70, 9);
 
     const single = view.layout(rect, .{}, 1, 1);
     try std.testing.expectEqual(@as(?usize, null), single.sash_x);
-    try std.testing.expectEqual(ui.Rect{ .x = 3, .y = 9, .w = 70, .h = 8 }, single.terminal);
+    try std.testing.expectEqual(ui.Rect.fromFloats(3, 9, 70, 8), single.terminal);
 
     const right = view.layout(rect, .{}, 2, 1);
-    try std.testing.expectEqual(ui.Rect{ .x = 57, .y = 9, .w = 16, .h = 8 }, right.tabs);
-    try std.testing.expectEqual(ui.Rect{ .x = 3, .y = 9, .w = 53, .h = 8 }, right.terminal);
+    try std.testing.expectEqual(ui.Rect.fromFloats(57, 9, 16, 8), right.tabs);
+    try std.testing.expectEqual(ui.Rect.fromFloats(3, 9, 53, 8), right.terminal);
     try std.testing.expectEqual(@as(?usize, 56), right.sash_x);
 
     const left = view.layout(rect, .{ .tabs_location = .left }, 2, 2);
-    try std.testing.expectEqual(ui.Rect{ .x = 3, .y = 9, .w = 16, .h = 8 }, left.tabs);
-    try std.testing.expectEqual(ui.Rect{ .x = 20, .y = 9, .w = 53, .h = 8 }, left.terminal);
+    try std.testing.expectEqual(ui.Rect.fromFloats(3, 9, 16, 8), left.tabs);
+    try std.testing.expectEqual(ui.Rect.fromFloats(20, 9, 53, 8), left.terminal);
     try std.testing.expectEqual(@as(?usize, 19), left.sash_x);
 }
 
@@ -100,7 +100,7 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     defer view.deinit(allocator);
     var grid = try ui.CellGrid.init(allocator, 80, 20);
     defer grid.deinit();
-    const rect: ui.Rect = .{ .x = 3, .y = 8, .w = 70, .h = 9 };
+    const rect: ui.Rect = ui.Rect.fromFloats(3, 8, 70, 9);
     const title_end: usize = 10;
     const title_right: usize = 73;
 
@@ -141,13 +141,13 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     const narrow = view.layoutForService(rect, service);
     const content = narrow.terminal;
     const first_pane = service.group.paneRect(content, service.group.groupRange(service.group.active).first);
-    const divider = ui.cell.snap(first_pane.right());
+    const divider = first_pane.right().snap();
     const divider_text = grid.cluster[grid.index(divider, ui.cell.snap(content.y))];
     try std.testing.expectEqual(@as(u32, '│'), divider_text);
 
     // The right-side action strip is a DOM span set: picker/title, new
     // terminal, profiles, split and kill, with the hit boxes unchanged.
-    const title_row = try grid.rowText(allocator, ui.cell.snap(rect.y));
+    const title_row = try grid.rowText(allocator, rect.y.snap());
     defer allocator.free(title_row);
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.terminal_icon) != null);
     try std.testing.expect(std.mem.indexOf(u8, title_row, "+") != null);
@@ -155,8 +155,8 @@ test "terminal tabbed view paints the tab strip, toolbar and split dividers as r
     try std.testing.expect(std.mem.indexOf(u8, title_row, tabs_mod.kill_icon) != null);
     const end = title_right - 1;
     for ([_]usize{ end - 10, end - 7, end - 5, end - 2 }, [_]u32{ '+', try std.unicode.utf8Decode(tabs_mod.dropdownIcon(null)), try std.unicode.utf8Decode(tabs_mod.split_icon), try std.unicode.utf8Decode(tabs_mod.kill_icon) }, 0..) |x, glyph, index| {
-        try std.testing.expectEqual(glyph, grid.cluster[grid.index(x, ui.cell.snap(rect.y))]);
-        const hit = view.hitTest(service, rect, title_end, title_right, x, ui.cell.snap(rect.y));
+        try std.testing.expectEqual(glyph, grid.cluster[grid.index(x, rect.y.snap())]);
+        const hit = view.hitTest(service, rect, title_end, title_right, x, rect.y.snap());
         try std.testing.expect(switch (index) {
             0 => hit == .new_terminal,
             1 => hit == .profiles,
@@ -183,7 +183,7 @@ test "narrow toolbar reserves terminal actions before panel tab text" {
     defer grid.deinit();
 
     for ([_]usize{ 64, 35, 27, 64 }) |width| {
-        const rect: ui.Rect = .{ .x = 2, .w = @floatFromInt(width), .h = 8 };
+        const rect: ui.Rect = ui.Rect.fromFloats(2, 0, @floatFromInt(width), 8);
         try panel.renderTitle(&part, &grid, rect, true, null, &.{}, view.toolbarWidth(rect, service));
         const left = panel.titleContentEnd(&part, rect);
         const right = panel.titleActionsStart(&part, rect);

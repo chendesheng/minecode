@@ -123,7 +123,7 @@ fn visualStep(state: *State, index: usize) !void {
         try state.frame.blit(&state.base, 0, 0, cols, rows);
         const zone_x: f64 = @floatFromInt((x / 30) * 30);
         const zone_y: f64 = @floatFromInt((y / 18) * 18);
-        state.frame.tintRect(.{ .x = zone_x, .y = zone_y, .w = 30, .h = 18 }, drop_tint, 0.35, defaults);
+        state.frame.tintRect(ui.Rect.fromFloats(zone_x, zone_y, 30, 18), drop_tint, 0.35, defaults);
         try session.paintImage(&state.frame, true);
 
         const encoded = try ui.ansi.encode(state.allocator, &state.prev, &state.frame, .{});

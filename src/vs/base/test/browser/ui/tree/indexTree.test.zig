@@ -35,7 +35,7 @@ test "IndexTree: splice renders the node projection" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, '0'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(0, 2)]);

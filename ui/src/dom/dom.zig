@@ -74,7 +74,6 @@ pub const TextStorage = enum(u3) {
 };
 
 pub const Text = struct {
-    rect: Rect = .{},
     data: []const u8,
     /// Paint properties carried by the text run (the CSS-class analogue). The
     /// editor's class cache sets `paint_ref` to share one object across runs.
@@ -177,7 +176,6 @@ pub const Element = struct {
         image_key: []u8,
     };
 
-    rect: Rect = .{},
     /// Out-of-line pooled inline style declaration (null when unset/empty).
     inline_style: ?*Style = null,
     /// Inline small-vector for up to 4 class IDs (`0xff` spills to `NodeRareData.extra_classes`).
@@ -224,6 +222,13 @@ pub const MutationObserver = struct {
     pub fn notify(self: MutationObserver, node: *Node, kind: MutationKind) void {
         self.on_mutation(self.context, node, kind);
     }
+};
+
+/// Read-only geometry of the last completed layout. The provider owns the
+/// boxes; the document never stores or updates layout rectangles.
+pub const GeometryProvider = struct {
+    context: *anyopaque,
+    bounding_rect: *const fn (context: *anyopaque, node: *const Node) Rect,
 };
 
 const ElementPool = pool.IntrusiveSlabPool(ElementNode, 32, 2048, elementPoolNext, elementPoolSetNext);
@@ -300,6 +305,7 @@ pub const Document = struct {
     tab_size: usize,
     measure_width: *const fn (u21) u2,
     observer: ?MutationObserver = null,
+    geometry_provider: ?GeometryProvider = null,
     /// Array-backed class stylesheet. Class IDs are indices into this table;
     /// `clear()` keeps it (like a webpage's stylesheets), `deinit` frees it.
     class_styles: css.StyleTable = .{},
@@ -338,6 +344,10 @@ pub const Document = struct {
 
     pub fn setObserver(self: *Document, observer: ?MutationObserver) void {
         self.observer = observer;
+    }
+
+    pub fn setGeometryProvider(self: *Document, provider: ?GeometryProvider) void {
+        self.geometry_provider = provider;
     }
 
     pub fn notifyMutation(self: *Document, node: *Node, kind: MutationKind) void {
@@ -749,6 +759,17 @@ pub const Node = struct {
         in_use: bool = true,
     } = .{},
     kind: Kind,
+
+    /// Border box from the last completed layout. Callers requiring current
+    /// geometry must first ensure layout (e.g. Surface.ensureLayout).
+    /// Detached nodes and nodes without an attached box return an empty rect.
+    pub fn boundingRect(self: *const Node) Rect {
+        const provider = self.document.geometry_provider orelse return .{};
+        var ancestor = self;
+        while (ancestor.parent) |parent| ancestor = parent;
+        if (ancestor != self.document.root) return .{};
+        return provider.bounding_rect(provider.context, self);
+    }
 
     /// An independent strong reference, valid until the document resets.
     pub fn retain(self: *Node) *Node {

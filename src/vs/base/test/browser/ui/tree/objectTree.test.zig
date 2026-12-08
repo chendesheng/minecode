@@ -36,7 +36,7 @@ test "ObjectTree: setChildren renders through AbstractTree" {
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, '0'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, '1'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, '2'), grid.cluster[grid.index(0, 2)]);
@@ -92,12 +92,7 @@ fn expectCompressedRows(
 
     var grid = try ui.CellGrid.init(allocator, 24, expected.len);
     defer grid.deinit();
-    tree.render(&grid, .{
-        .x = 0,
-        .y = 0,
-        .w = 24,
-        .h = @floatFromInt(expected.len),
-    });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, @floatFromInt(expected.len)));
     for (expected, 0..) |want, y| {
         const text = try grid.rowText(allocator, y);
         defer allocator.free(text);
@@ -224,7 +219,7 @@ fn initStickyTree(
 }
 
 fn renderTreeRows(tree: *Tree, grid: *ui.CellGrid, height: usize) void {
-    tree.render(grid, .{ .x = 0, .y = 0, .w = 10, .h = @floatFromInt(height) });
+    tree.render(grid, ui.Rect.fromFloats(0, 0, 10, @floatFromInt(height)));
 }
 
 fn expectRowStartsWith(grid: *const ui.CellGrid, allocator: std.mem.Allocator, y: usize, want: []const u8) !void {
@@ -460,13 +455,13 @@ test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
     });
     var grid = try ui.CellGrid.init(allocator, 24, 5);
     defer grid.deinit();
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 24, .h = 5 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, 5));
     try expectRowStartsWith(&grid, allocator, 0, "1/2");
     try expectRowStartsWith(&grid, allocator, 1, "3/4");
     try expectRowStartsWith(&grid, allocator, 2, "5");
 
     tree.view.widget.view.setScrollTop(2);
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 24, .h = 5 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 24, 5));
     try testing.expectEqual(@as(usize, 2), tree.view.stickyScrollNodes().len);
     try expectRowStartsWith(&grid, allocator, 0, "1/2");
     try expectRowStartsWith(&grid, allocator, 1, "3/4");
@@ -501,9 +496,9 @@ test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
     });
     var compressed_grid = try ui.CellGrid.init(allocator, 24, 5);
     defer compressed_grid.deinit();
-    compressed.render(&compressed_grid, .{ .x = 0, .y = 0, .w = 24, .h = 5 });
+    compressed.render(&compressed_grid, ui.Rect.fromFloats(0, 0, 24, 5));
     compressed.view.widget.view.setScrollTop(2);
-    compressed.render(&compressed_grid, .{ .x = 0, .y = 0, .w = 24, .h = 5 });
+    compressed.render(&compressed_grid, ui.Rect.fromFloats(0, 0, 24, 5));
     try testing.expectEqual(@as(usize, 1), compressed.view.stickyScrollNodes().len);
     try expectRowStartsWith(&compressed_grid, allocator, 0, "1/2/3/4");
     try expectRowStartsWith(&compressed_grid, allocator, 1, "6");

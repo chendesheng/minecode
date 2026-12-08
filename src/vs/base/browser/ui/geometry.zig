@@ -7,7 +7,9 @@ const ui = @import("ui");
 
 /// Whether the cell at (`x`, `y`) lies inside `rect` after cell snapping.
 pub fn contains(rect: ui.Rect, x: usize, y: usize) bool {
-    const left = ui.cell.snap(rect.x);
-    const top = ui.cell.snap(rect.y);
-    return x >= left and x - left < ui.cell.snap(rect.w) and y >= top and y - top < ui.cell.snap(rect.h);
+    const left = rect.x.snap();
+    const top = rect.y.snap();
+    const right = rect.right().snap();
+    const bottom = rect.bottom().snap();
+    return x >= left and x < right and y >= top and y < bottom;
 }

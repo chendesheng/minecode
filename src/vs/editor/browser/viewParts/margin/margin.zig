@@ -449,7 +449,7 @@ pub const TerminalMargin = struct {
         try row_node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = row_cells },
+            .top = .{ .cells = @floatCast(row_cells) },
             .width = .{ .cells = @floatFromInt(gutter) },
             .height = .{ .cells = 1 },
             .background = self.theme.gutter_background,

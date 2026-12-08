@@ -738,7 +738,7 @@ pub const RetainedViewPartHost = struct {
 
     /// Shifts a retained subtree by a row delta without rebuilding its boxes.
     pub fn translateSubtree(self: *RetainedViewPartHost, node: *ui.Node, dy: f64) void {
-        if (self.tree.translateSubtree(node, 0, dy)) {
+        if (self.tree.translateSubtree(node, ui.LayoutUnit.zero, ui.LayoutUnit.fromFloat(dy))) {
             self.ops.translated += 1;
         } else {
             self.failed = true;

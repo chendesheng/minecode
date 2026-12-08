@@ -178,7 +178,7 @@ const TestHistoryProvider = struct {
 };
 
 fn testRect() ui.Rect {
-    return .{ .x = 0, .y = 0, .w = 40, .h = 12 };
+    return ui.Rect.fromFloats(0, 0, 40, 12);
 }
 
 fn createView(allocator: Allocator, host: *TestHost, provider: *TestHistoryProvider) !*scm_history.SCMHistoryViewPane {
@@ -214,13 +214,13 @@ test "SCM history view pane: hover exposes Open Changes without expanding the ro
     try testing.expectEqual(@as(u32, scm_history.open_changes_glyph), grid.cluster[grid.index(37, 0)]);
     var overlay = try ui.CellGrid.init(allocator, 100, 20);
     defer overlay.deinit();
-    try view.renderHover(&overlay, .{ .x = 0, .y = 0, .w = 80, .h = 20 }, .right, false, .{});
+    try view.renderHover(&overlay, ui.Rect.fromFloats(0, 0, 80, 20), .right, false, .{});
     const hover = &view.hover_surface.?;
     const root = hover.document().root.?;
     const text = root.first_child.?;
     try testing.expectEqualStrings(view.hoverContent().?, text.asText().data);
     try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(20, 0)]);
-    try view.renderHover(&overlay, .{ .x = 40, .y = 0, .w = 40, .h = 20 }, .left, false, .{});
+    try view.renderHover(&overlay, ui.Rect.fromFloats(40, 0, 40, 20), .left, false, .{});
     try testing.expectEqual(root, hover.document().root.?);
     try testing.expectEqual(text, root.first_child.?);
     try testing.expectEqual(@as(u32, '╭'), overlay.cluster[overlay.index(40, 0)]);
@@ -243,7 +243,7 @@ test "SCM history view pane: the scrollbar thumb follows wheel scrolling" {
         view.deinit();
         allocator.destroy(view);
     }
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 2);
     var grid = try ui.CellGrid.init(allocator, 40, 2);
     defer grid.deinit();
     const track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
@@ -303,7 +303,7 @@ test "SCM history view pane: pagination keeps the scrolled viewport independent 
     }
     try view.loadMore();
     view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 2);
     var grid = try ui.CellGrid.init(allocator, 40, 2);
     defer grid.deinit();
     try view.render(&grid, rect, false);
@@ -345,7 +345,7 @@ test "SCM history view pane: WorkerIo pagination publishes on completion and can
     }
     view.host.window = &window;
     view.setConfig(.{ .page_size = 2, .page_on_scroll = true });
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 2);
     var grid = try ui.CellGrid.init(allocator, 40, 2);
     defer grid.deinit();
     try view.render(&grid, rect, false);
@@ -409,7 +409,7 @@ test "SCM history view pane: one click on Load More loads the next page" {
     try testing.expectEqual(@as(u8, ' '), first_row[subject_at - 1]);
 
     // Shrink the viewport, then scroll past the selection to Load More.
-    const small_rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 2 };
+    const small_rect = ui.Rect.fromFloats(0, 0, 40, 2);
     try view.render(&grid, small_rect, true);
     try testing.expect(try view.handleMouse(&.{ .kind = .wheel, .x = 2, .y = 0, .delta_y = 1 }, small_rect));
     try testing.expectEqual(@as(usize, 1), view.scroll);
@@ -441,7 +441,7 @@ test "SCM history view pane: merge graph uses orthogonal connectors" {
 
     var grid = try ui.CellGrid.init(allocator, 80, 12);
     defer grid.deinit();
-    try view.render(&grid, .{ .x = 0, .y = 0, .w = 80, .h = 12 }, true);
+    try view.render(&grid, ui.Rect.fromFloats(0, 0, 80, 12), true);
 
     const first_row = try grid.rowText(allocator, 0);
     defer allocator.free(first_row);
@@ -475,7 +475,7 @@ test "SCM history view pane: native centerline connectors share the commit cell 
 
     var grid = try ui.CellGrid.init(allocator, 80, 12);
     defer grid.deinit();
-    const rect = ui.Rect{ .x = 3, .y = 2, .w = 70, .h = 3 };
+    const rect = ui.Rect.fromFloats(3, 2, 70, 3);
     const lane0 = 5;
     const lane1 = 6;
     const Segment = ui.cell_border.Segment;

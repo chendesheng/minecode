@@ -112,7 +112,7 @@ test "AsyncDataTree: setInput resolves loaded children and expand requests only 
 
     var grid = try ui.CellGrid.init(allocator, 10, 3);
     defer grid.deinit();
-    tree.render(&grid, .{ .x = 0, .y = 0, .w = 10, .h = 3 });
+    tree.render(&grid, ui.Rect.fromFloats(0, 0, 10, 3));
     try testing.expectEqual(@as(u32, 'a'), grid.cluster[grid.index(0, 0)]);
     try testing.expectEqual(@as(u32, 'c'), grid.cluster[grid.index(0, 1)]);
     try testing.expectEqual(@as(u32, 'b'), grid.cluster[grid.index(0, 2)]);

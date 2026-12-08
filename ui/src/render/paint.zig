@@ -29,6 +29,7 @@ const CellGrid = cell.CellGrid;
 const LayoutBox = box.LayoutBox;
 const PaintStyle = cell.PaintStyle;
 const Rect = style_mod.Rect;
+const Unit = style_mod.LayoutUnit;
 const Style = style_mod.ComputedStyle;
 
 /// One-shot convenience for tests: build the box tree, lay it out and paint.
@@ -46,10 +47,8 @@ pub fn paintTree(tree: *const box.BoxTree, doc: *const dom.Document, grid: *Cell
 
 pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
     const viewport = Rect{
-        .x = 0,
-        .y = 0,
-        .w = @floatFromInt(doc.cols),
-        .h = @floatFromInt(doc.rows),
+        .w = Unit.fromUsize(doc.cols),
+        .h = Unit.fromUsize(doc.rows),
     };
     try paintBox(doc, tree.root, grid, .{}, .visible, null, viewport, .{
         .cell_borders = tree.cell_borders,
@@ -89,30 +88,30 @@ fn paintBox(
     // clip also suppresses the non-fitting atomic items and their backgrounds.
     var y = clip.y;
     for (ellipses) |line| {
-        const bottom = line.y + line.height;
-        if (bottom <= clip.y) continue;
-        if (line.y >= clip.bottom()) break;
-        if (line.y > y) {
-            const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = line.y - y });
+        const bottom = line.y.add(line.height);
+        if (bottom.raw <= clip.y.raw) continue;
+        if (line.y.raw >= clip.bottom().raw) break;
+        if (line.y.raw > y.raw) {
+            const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = line.y.sub(y) });
             try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, ordinary, borders);
         }
         const band = Rect.intersect(clip, .{
             .x = clip.x,
             .y = line.y,
-            .w = @max(0, line.x - clip.x),
+            .w = line.x.sub(clip.x).max(Unit.zero),
             .h = line.height,
         });
         try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, band, borders);
         if (line.marker and (hover_visibility orelse inherited_visibility) == .visible) {
             // The ellipsis takes the containing block's paint style, not
             // that of whichever styled span happened to be truncated.
-            const marker_clip = Rect.intersect(clip, .{ .x = line.x, .y = line.text_y, .w = 1, .h = 1 });
-            if (!marker_clip.isEmpty()) drawText(doc, grid, "…", line.x, line.text_y, inherited, true, marker_clip);
+            const marker_clip = Rect.intersect(clip, .{ .x = line.x, .y = line.text_y, .w = Unit.one, .h = Unit.one });
+            if (!marker_clip.isEmpty()) drawLayoutText(doc, grid, "…", line.x, line.text_y, inherited, true, marker_clip);
         }
-        y = @max(y, bottom);
+        y = y.max(bottom);
     }
-    if (y < clip.bottom()) {
-        const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = clip.bottom() - y });
+    if (y.raw < clip.bottom().raw) {
+        const ordinary = Rect.intersect(clip, .{ .x = clip.x, .y = y, .w = clip.w, .h = clip.bottom().sub(y) });
         try paintBoxContent(doc, current, grid, inherited, inherited_visibility, hover_visibility, ordinary, borders);
     }
 }
@@ -195,7 +194,7 @@ fn paintBoxContent(
                         };
                         if (paints_background) {
                             const fill = Rect.intersect(fragment_rect, clip);
-                            grid.fillRect(fill.x, fill.y, fill.w, fill.h, own);
+                            grid.fillLayoutRect(fill, own);
                         }
                         if (borders.cell_borders) {
                             drawCellBorder(grid, fragment_rect, current.cell_border, style.border_style, border_color, own, clip);
@@ -210,18 +209,18 @@ fn paintBoxContent(
                     // a rounded box still uses the native rounded frame.
                     const frame_border = if (borders.cell_borders) current.cell_border else border;
                     const want_rounded_frame = round and borders.capabilities.has(.round) and
-                        frame_border.left > 0 and frame_border.right > 0 and
-                        frame_border.top > 0 and frame_border.bottom > 0;
+                        frame_border.left.raw > 0 and frame_border.right.raw > 0 and
+                        frame_border.top.raw > 0 and frame_border.bottom.raw > 0;
                     const fill = if (paints_background or want_rounded_frame) Rect.intersect(rect, clip) else Rect{};
                     const rounded_frame = if (want_rounded_frame and std.meta.eql(fill, rect))
                         cell.RoundedCellFrame.capture(grid, rect)
                     else
                         null;
                     if (paints_background) {
-                        grid.fillRect(fill.x, fill.y, fill.w, fill.h, own);
+                        grid.fillLayoutRect(fill, own);
                     }
                     if (rounded_frame) |frame| {
-                        if (paints_background) grid.clearBordersRect(rect.x, rect.y, rect.w, rect.h);
+                        if (paints_background) grid.clearLayoutBordersRect(rect);
                         const stroke = cellBorderStroke(frame_border.top, border_color, own);
                         frame.paint(grid, borders.capabilities, stroke.color);
                     } else if (borders.cell_borders) {
@@ -241,10 +240,10 @@ fn paintBoxContent(
                 if (doc.text_cursor) |cursor| {
                     if (current.owner == cursor.owner) {
                         const content = current.content_rect;
-                        const x = content.x + @as(f64, @floatFromInt(cursor.column));
+                        const x = content.x.add(Unit.fromUsize(cursor.column));
                         const bounds = ClipBounds.init(grid, Rect.intersect(content, child_clip));
-                        if (x >= 0 and content.y >= 0 and bounds.contains(cell.snap(x), cell.snap(content.y))) {
-                            grid.text_cursor = .{ .col = cell.snap(x), .row = cell.snap(content.y) };
+                        if (x.raw >= 0 and content.y.raw >= 0 and bounds.contains(x.snap(), content.y.snap())) {
+                            grid.text_cursor = .{ .col = x.snap(), .row = content.y.snap() };
                         }
                     }
                 }
@@ -261,8 +260,8 @@ fn paintBoxContent(
                         if (image_id != 0) {
                             try doc.images.ensurePlaced(
                                 entry,
-                                cell.snap(current.content_rect.w),
-                                cell.snap(current.content_rect.h),
+                                current.content_rect.w.snap(),
+                                current.content_rect.h.snap(),
                             );
                             try paintImage(grid, current.content_rect, .{
                                 .image_id = image_id,
@@ -299,18 +298,18 @@ fn paintImage(
 ) !void {
     if (rect.isEmpty()) return;
 
-    const origin_x: i64 = @intFromFloat(@floor(rect.x));
-    const origin_y: i64 = @intFromFloat(@floor(rect.y));
-    const width: i64 = @intFromFloat(@round(rect.w));
-    const height: i64 = @intFromFloat(@round(rect.h));
+    const origin_x: i64 = rect.x.floor();
+    const origin_y: i64 = rect.y.floor();
+    const width: i64 = rect.w.round();
+    const height: i64 = rect.h.round();
     // The diacritic table addresses this many rows/columns; cells past it
     // would repeat the last mark, so they are left empty instead.
     const max_cells: i64 = @intCast(image_mod.max_grid_index + 1);
 
-    const clip_left: i64 = @intCast(cell.snap(clip.x));
-    const clip_top: i64 = @intCast(cell.snap(clip.y));
-    const clip_right: i64 = @intCast(@min(grid.cols, cell.snap(clip.right())));
-    const clip_bottom: i64 = @intCast(@min(grid.rows, cell.snap(clip.bottom())));
+    const clip_left: i64 = @intCast(clip.x.snap());
+    const clip_top: i64 = @intCast(clip.y.snap());
+    const clip_right: i64 = @intCast(@min(grid.cols, clip.right().snap()));
+    const clip_bottom: i64 = @intCast(@min(grid.rows, clip.bottom().snap()));
 
     const first_col = @max(clip_left, @max(origin_x, 0));
     const last_col = @min(clip_right, origin_x + @min(width, max_cells));
@@ -434,13 +433,13 @@ const ClipBounds = struct {
 
     fn init(grid: *const CellGrid, clip: Rect) ClipBounds {
         return .{
-            .left = cell.snap(clip.x),
-            .top = cell.snap(clip.y),
+            .left = clip.x.snap(),
+            .top = clip.y.snap(),
             // Out-of-grid cells are dropped by the cell writers either way, so
             // clamping here is behavior preserving and keeps every span index
             // inside its planes.
-            .right = @min(grid.cols, cell.snap(clip.right())),
-            .bottom = @min(grid.rows, cell.snap(clip.bottom())),
+            .right = @min(grid.cols, clip.right().snap()),
+            .bottom = @min(grid.rows, clip.bottom().snap()),
         };
     }
 
@@ -459,18 +458,18 @@ fn drawBorder(
     clip: Rect,
     round: bool,
 ) void {
-    if (border.left <= 0 and border.right <= 0 and border.top <= 0 and border.bottom <= 0) return;
+    if (border.left.raw <= 0 and border.right.raw <= 0 and border.top.raw <= 0 and border.bottom.raw <= 0) return;
 
-    const x0 = cell.snap(rect.x);
-    const y0 = cell.snap(rect.y);
-    const x1 = cell.snap(rect.right());
-    const y1 = cell.snap(rect.bottom());
+    const x0 = rect.x.snap();
+    const y0 = rect.y.snap();
+    const x1 = rect.right().snap();
+    const y1 = rect.bottom().snap();
     if (x1 <= x0 or y1 <= y0) return;
 
-    const left = @min(cell.snap(border.left), x1 - x0);
-    const right = @min(cell.snap(border.right), x1 - x0 - left);
-    const top = @min(cell.snap(border.top), y1 - y0);
-    const bottom = @min(cell.snap(border.bottom), y1 - y0 - top);
+    const left = @min(border.left.snap(), x1 - x0);
+    const right = @min(border.right.snap(), x1 - x0 - left);
+    const top = @min(border.top.snap(), y1 - y0);
+    const bottom = @min(border.bottom.snap(), y1 - y0 - top);
 
     var paint = PaintStyle{ .fg = inherited.fg, .bg = inherited.bg, .attrs = 0 };
     if (border_color) |color| paint.fg = cell.packColor(color);
@@ -546,12 +545,12 @@ fn drawCellBorder(
     clip: Rect,
 ) void {
     if (border_style == .none) return;
-    if (border.left <= 0 and border.right <= 0 and border.top <= 0 and border.bottom <= 0) return;
+    if (border.left.raw <= 0 and border.right.raw <= 0 and border.top.raw <= 0 and border.bottom.raw <= 0) return;
 
-    const x0 = cell.snap(rect.x);
-    const y0 = cell.snap(rect.y);
-    const x1 = cell.snap(rect.right());
-    const y1 = cell.snap(rect.bottom());
+    const x0 = rect.x.snap();
+    const y0 = rect.y.snap();
+    const x1 = rect.right().snap();
+    const y1 = rect.bottom().snap();
     if (x1 <= x0 or y1 <= y0) return;
 
     const bounds = ClipBounds.init(grid, clip);
@@ -560,33 +559,33 @@ fn drawCellBorder(
     const first_row = @max(y0, bounds.top);
     const last_row = @min(y1, bounds.bottom);
 
-    if (border.top > 0 and y0 >= bounds.top and y0 < bounds.bottom) {
+    if (border.top.raw > 0 and y0 >= bounds.top and y0 < bounds.bottom) {
         const stroke = cellBorderStroke(border.top, border_color, inherited);
         grid.addBorderHorizontalSpan(y0, first_col, last_col, cell_border.Segment.top, stroke);
     }
-    if (border.bottom > 0 and y1 - 1 >= bounds.top and y1 - 1 < bounds.bottom) {
+    if (border.bottom.raw > 0 and y1 - 1 >= bounds.top and y1 - 1 < bounds.bottom) {
         const stroke = cellBorderStroke(border.bottom, border_color, inherited);
         grid.addBorderHorizontalSpan(y1 - 1, first_col, last_col, cell_border.Segment.bottom, stroke);
     }
-    if (border.left > 0 and x0 >= bounds.left and x0 < bounds.right) {
+    if (border.left.raw > 0 and x0 >= bounds.left and x0 < bounds.right) {
         const stroke = cellBorderStroke(border.left, border_color, inherited);
         grid.addBorderVerticalSpan(x0, first_row, last_row, cell_border.Segment.left, stroke);
     }
-    if (border.right > 0 and x1 - 1 >= bounds.left and x1 - 1 < bounds.right) {
+    if (border.right.raw > 0 and x1 - 1 >= bounds.left and x1 - 1 < bounds.right) {
         const stroke = cellBorderStroke(border.right, border_color, inherited);
         grid.addBorderVerticalSpan(x1 - 1, first_row, last_row, cell_border.Segment.right, stroke);
     }
 }
 
 fn cellBorderStroke(
-    width_cells: f64,
+    width_cells: Unit,
     border_color: ?style_mod.Color,
     inherited: PaintStyle,
 ) cell_border.Stroke {
     // One cell of CSS border maps to the protocol demo's 16/256-cell stroke;
     // a 4-cell border reaches the protocol's 1/4-cell width cap.
-    const units = @round(width_cells * 16);
-    const width: u8 = @intFromFloat(std.math.clamp(units, 1, 64));
+    const units = (@as(i64, width_cells.raw) + 2) >> 2;
+    const width: u8 = @intCast(std.math.clamp(units, 1, 64));
     const color: cell_border.ColorValue = if (border_color) |value|
         .{ .rgb = value }
     else if (inherited.fg != 0)
@@ -694,25 +693,33 @@ fn drawTextUnicode(
     }
 }
 
+fn layoutRectForOwner(current: *const LayoutBox, node: *const dom.Node) Rect {
+    var ancestor = current.parent;
+    while (ancestor) |layout_box| : (ancestor = layout_box.parent) {
+        if (layout_box.owner == node) return layout_box.rect;
+    }
+    return node.boundingRect();
+}
+
 // Selection replaces only text paint in the marked row; later overlays and
 // neighboring controls keep their normal paint order.
-fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, text: []const u8, x: f64, y: f64, paint: PaintStyle, keep_background: bool, clip: Rect) void {
-    drawText(doc, grid, text, x, y, paint, keep_background, clip);
+fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, text: []const u8, x: Unit, y: Unit, paint: PaintStyle, keep_background: bool, clip: Rect) void {
+    drawLayoutText(doc, grid, text, x, y, paint, keep_background, clip);
     if (doc.selected_text_rows == 0) return;
     if (current.owner) |node| if (node.computedStyle().user_select == .none) return;
     var owner = current.owner;
     while (owner) |node| : (owner = node.parent) {
         if (!node.isSelectableTextRow()) continue;
         const selection = node.textSelection() orelse return;
-        const rect = node.asElement().rect;
-        const left = rect.x + @as(f64, @floatFromInt(selection.range.start));
-        const right = @min(rect.right(), rect.x + @as(f64, @floatFromInt(selection.range.end)));
-        if (right <= left) return;
-        const selected_clip = Rect.intersect(clip, .{ .x = left, .y = rect.y, .w = right - left, .h = rect.h });
+        const rect = layoutRectForOwner(current, node);
+        const left = rect.x.add(Unit.fromUsize(selection.range.start));
+        const right = rect.right().min(rect.x.add(Unit.fromUsize(selection.range.end)));
+        if (right.raw <= left.raw) return;
+        const selected_clip = Rect.intersect(clip, .{ .x = left, .y = rect.y, .w = right.sub(left), .h = rect.h });
         var selected = paint;
         selected.bg = cell.packColor(selection.background);
         if (selection.foreground) |foreground| selected.fg = cell.packColor(foreground);
-        drawText(doc, grid, text, x, y, selected, false, selected_clip);
+        drawLayoutText(doc, grid, text, x, y, selected, false, selected_clip);
         return;
     }
 }
@@ -725,24 +732,37 @@ pub fn drawText(
     y: f64,
     paint: PaintStyle,
     keep_background: bool,
+    clip: style_mod.Rect,
+) void {
+    drawLayoutText(doc, grid, text, Unit.fromFloat(x), Unit.fromFloat(y), paint, keep_background, clip);
+}
+
+fn drawLayoutText(
+    doc: *const dom.Document,
+    grid: *CellGrid,
+    text: []const u8,
+    x: Unit,
+    y: Unit,
+    paint: PaintStyle,
+    keep_background: bool,
     clip: Rect,
 ) void {
     if (text.len == 0) return;
-    const row = cell.snap(y);
+    const row = y.snap();
     if (row >= grid.rows) return;
-    const clip_top = cell.snap(clip.y);
-    const clip_bottom = @min(grid.rows, cell.snap(clip.bottom()));
+    const clip_top = clip.y.snap();
+    const clip_bottom = @min(grid.rows, clip.bottom().snap());
     if (row < clip_top or row >= clip_bottom) return;
 
-    const clip_left = cell.snap(clip.x);
-    const clip_right = @min(grid.cols, cell.snap(clip.right()));
+    const clip_left = clip.x.snap();
+    const clip_right = @min(grid.cols, clip.right().snap());
     if (clip_left >= clip_right) return;
 
     // Scrolled content can sit at negative x (the scroll viewport clips it).
     // Keep column signed until the clip test so the skipped glyphs keep their
     // measured width instead of collapsing to column zero.
     const row_base = row * grid.cols;
-    var column: i64 = @intFromFloat(@round(x));
+    var column: i64 = x.round();
     if (doc.measure_width == dom.defaultMeasureWidth and terminal_width.hasNonAscii(text)) {
         drawTextUnicode(doc, grid, text, column, row, row_base, paint, keep_background, clip_left, clip_right);
         return;

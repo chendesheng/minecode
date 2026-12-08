@@ -110,10 +110,10 @@ pub const Header = struct {
         palette: ?*const theme_colors_mod.ThemeColors,
         focused: bool,
     ) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         const colors = colorsFor(palette);
@@ -220,8 +220,8 @@ pub const Header = struct {
             for (self.nodes.items) |entry| {
                 if (!std.mem.eql(u8, entry.id, action.id)) continue;
                 const box = surface.box_tree.find(entry.node) orelse break;
-                const left = @min(ui.cell.snap(box.rect.x), width);
-                const right = @min(ui.cell.snap(box.rect.right()), width);
+                const left = @min(box.rect.x.snap(), width);
+                const right = @min(box.rect.right().snap(), width);
                 paintFocusOutline(grid, x + left, y, right -| left, colors.focus_border);
                 break;
             }
@@ -239,15 +239,15 @@ pub const Header = struct {
     }
 
     pub fn hitTest(self: *const Header, rect: ui.Rect, x: usize, y: usize) ?Hit {
-        const rect_x = ui.cell.snap(rect.x);
-        const rect_y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
+        const rect_x = rect.x.snap();
+        const rect_y = rect.y.snap();
+        const width = rect.w.snap();
         if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
         const surface = self.surface orelse return null;
         const local_x = @as(f64, @floatFromInt(x - rect_x)) + 0.5;
         for (self.nodes.items) |entry| {
             const box = surface.box_tree.find(entry.node) orelse continue;
-            if (local_x < box.rect.x or local_x >= box.rect.x + box.rect.w) continue;
+            if (local_x < box.rect.floatX() or local_x >= box.rect.floatX() + box.rect.floatW()) continue;
             if (entry.toggle) return .toggle;
             return .{ .action = entry.id };
         }
@@ -337,7 +337,7 @@ test "view pane header paints title/actions and hit-tests them" {
     };
     header.setActions(&actions);
     header.outdated = true;
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 1 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 1);
     try header.render(&grid, rect, null, false);
 
     const text = try grid.rowText(allocator, 0);
@@ -376,7 +376,7 @@ test "narrow toolbar keeps action padding and ellipsizes the pane title" {
         .{ .id = "push", .label = "Push", .glyph = '^' },
     });
     for ([_]usize{ 48, 25, 19, 48 }) |width| {
-        const rect: ui.Rect = .{ .w = @floatFromInt(width), .h = 1 };
+        const rect: ui.Rect = ui.Rect.fromFloats(0, 0, @floatFromInt(width), 1);
         try header.render(&grid, rect, null, false);
         const text = try grid.rowText(a, 0);
         defer a.free(text);

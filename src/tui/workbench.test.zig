@@ -271,9 +271,9 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     const commands_row = watermark.shortcuts.?.first_child.?;
     const terminal_row = commands_row.next.?;
     const search_row = terminal_row.next.?;
-    const label_x = commands_row.first_child.?.next.?.asElement().rect.x;
-    try std.testing.expectEqual(label_x, terminal_row.first_child.?.next.?.asElement().rect.x);
-    try std.testing.expectEqual(label_x, search_row.first_child.?.next.?.asElement().rect.x);
+    const label_x = commands_row.first_child.?.next.?.boundingRect().floatX();
+    try std.testing.expectEqual(label_x, terminal_row.first_child.?.next.?.boundingRect().floatX());
+    try std.testing.expectEqual(label_x, search_row.first_child.?.next.?.boundingRect().floatX());
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .tab }));
     try std.testing.expectEqual(commands_row, watermark.root.document.focusedElement().?);
     try std.testing.expect(terminal_workbench.handleWatermarkKey(workbench, &.{ .key = .down }));
@@ -285,8 +285,8 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     var escape = ui.KeyEvent{ .key = .escape };
     _ = try terminal_workbench.handleQuickAccessKey(workbench, &escape);
 
-    const hit = search_row.first_child.?.prev.?.asElement().rect;
-    var mouse = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(hit.x), .y = ui.cell.snap(hit.y) };
+    const hit = search_row.first_child.?.prev.?.boundingRect();
+    var mouse = ui.MouseEvent{ .kind = .move, .x = hit.x.snap(), .y = hit.y.snap() };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &mouse));
     try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointer);
     mouse.kind = .down;
@@ -832,7 +832,7 @@ test "Workbench: markdown preview toggle changes the current editor in place" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const hit = pane.title_action_hit orelse return error.TestUnexpectedResult;
-    const row = ui.cell.snap(pane.rect.y);
+    const row = pane.rect.y.snap();
     const grid = &workbench.frame.prev;
     try std.testing.expectEqual(@as(u32, 0x25EB), grid.cluster[grid.index(hit.start, row)]);
     try std.testing.expectEqual(@as(u32, 0x2315), grid.cluster[grid.index(hit.start + 1, row)]);
@@ -1031,8 +1031,8 @@ test "Workbench: split copy shares rendered edits after changing focus" {
 
     const grid = &workbench.frame.prev;
     for ([_]*GroupPane{ left, right }) |pane| {
-        const x = ui.cell.snap(pane.rect.x) + pane.activeTab().?.editor.gutterWidth();
-        const y = ui.cell.snap(pane.rect.y) + pane.chromeHeight();
+        const x = pane.rect.x.snap() + pane.activeTab().?.editor.gutterWidth();
+        const y = pane.rect.y.snap() + pane.chromeHeight();
         for ("lpha", 0..) |ch, col| {
             try std.testing.expectEqual(@as(u32, ch), grid.cluster[grid.index(x + col, y)]);
         }
@@ -1079,8 +1079,8 @@ test "Workbench: editor group focus stays put when wheeling over another pane" {
     try std.testing.expect(left.dom.?.split_view.hasClass(workbench_css.splitview.Class.split_view_view));
     try std.testing.expect(@import("./editorView.zig").View.nativeView(left_tab.view).root_node.?.hasClass(editor_css.code_editor.Class.monaco_editor));
 
-    const x = ui.cell.snap(left.rect.x) + left_tab.editor.gutterWidth();
-    const y = ui.cell.snap(left.rect.y) + left.chromeHeight();
+    const x = left.rect.x.snap() + left_tab.editor.gutterWidth();
+    const y = left.rect.y.snap() + left.chromeHeight();
     var wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 3 };
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &wheel));
     const target = terminal_workbench.editorMouseEvent(workbench, wheel) orelse return error.TestExpectedWheelTarget;
@@ -1196,7 +1196,7 @@ test "Workbench: new group below and above focus commands" {
     _ = try workbench.commands.execute("workbench.action.newGroupBelow");
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
     const below = workbench.activePane().?;
-    try std.testing.expect(ui.cell.snap(below.rect.y) > ui.cell.snap(first.rect.y));
+    try std.testing.expect(below.rect.y.snap() > first.rect.y.snap());
     _ = try workbench.commands.execute("workbench.action.focusAboveGroup");
     try std.testing.expect(workbench.activePane().? == first);
     _ = try workbench.commands.execute("workbench.action.focusBelowGroup");
@@ -1307,7 +1307,7 @@ test "Workbench: splitEditorToRightGroup creates a group without a neighbour" {
     const target = workbench.activePane().?;
     try std.testing.expect(target != source);
     try std.testing.expect(target.activeTab().?.editor.model == source.activeTab().?.editor.model);
-    try std.testing.expect(ui.cell.snap(target.rect.x) > ui.cell.snap(source.rect.x));
+    try std.testing.expect(target.rect.x.snap() > source.rect.x.snap());
 }
 
 test "Workbench: directional split commands place the copy on each side" {
@@ -1339,10 +1339,10 @@ test "Workbench: directional split commands place the copy on each side" {
         try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
         const copy = workbench.part.group_views.items[1];
         switch (case.expected) {
-            .LEFT => try std.testing.expect(ui.cell.snap(copy.rect.x) < ui.cell.snap(source.rect.x)),
-            .RIGHT => try std.testing.expect(ui.cell.snap(copy.rect.x) > ui.cell.snap(source.rect.x)),
-            .UP => try std.testing.expect(ui.cell.snap(copy.rect.y) < ui.cell.snap(source.rect.y)),
-            .DOWN => try std.testing.expect(ui.cell.snap(copy.rect.y) > ui.cell.snap(source.rect.y)),
+            .LEFT => try std.testing.expect(copy.rect.x.snap() < source.rect.x.snap()),
+            .RIGHT => try std.testing.expect(copy.rect.x.snap() > source.rect.x.snap()),
+            .UP => try std.testing.expect(copy.rect.y.snap() < source.rect.y.snap()),
+            .DOWN => try std.testing.expect(copy.rect.y.snap() > source.rect.y.snap()),
         }
         try std.testing.expect(copy.activeTab() != null);
         try std.testing.expect(copy.activeTab().?.editor.model == source.activeTab().?.editor.model);
@@ -1374,7 +1374,7 @@ test "Workbench: splitEditor follows openSideBySideDirection" {
     const source = workbench.part.group_views.items[0];
     _ = try workbench.commands.execute("workbench.action.splitEditor");
     const copy = workbench.part.group_views.items[1];
-    try std.testing.expect(ui.cell.snap(copy.rect.y) > ui.cell.snap(source.rect.y));
+    try std.testing.expect(copy.rect.y.snap() > source.rect.y.snap());
 }
 
 test "Workbench: directional group navigation and join all groups" {
@@ -1429,8 +1429,8 @@ test "Workbench: sash drag resizes the split" {
     try workbench.splitActive(.horizontal);
     workbench.setCellBorders(true);
 
-    try std.testing.expectEqual(@as(usize, 25), ui.cell.snap(workbench.part.root.kind.split.first.rect.w));
-    const boundary = ui.cell.snap(workbench.part.root.kind.split.first.rect.right());
+    try std.testing.expectEqual(@as(usize, 25), workbench.part.root.kind.split.first.rect.w.snap());
+    const boundary = workbench.part.root.kind.split.first.rect.right().snap();
 
     var down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &down));
@@ -1439,7 +1439,7 @@ test "Workbench: sash drag resizes the split" {
     var move = ui.MouseEvent{ .kind = .move, .x = 30, .y = 2, .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &move));
     try std.testing.expectEqual(@as(f64, 0.6), workbench.part.root.kind.split.ratio);
-    try std.testing.expectEqual(@as(usize, 30), ui.cell.snap(workbench.part.root.kind.split.first.rect.w));
+    try std.testing.expectEqual(@as(usize, 30), workbench.part.root.kind.split.first.rect.w.snap());
 
     var up = ui.MouseEvent{ .kind = .up, .x = 30, .y = 2, .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &up));
@@ -1466,7 +1466,7 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
     const pane = workbench.activePane().?;
     const tab = pane.activeTab().?;
     const tab_x = pane.hits.items[0].start;
-    const title_y = ui.cell.snap(pane.rect.y);
+    const title_y = pane.rect.y.snap();
 
     terminal_workbench.beginMousePointer(workbench);
     var over_tab = ui.MouseEvent{ .kind = .move, .x = tab_x, .y = title_y };
@@ -1475,14 +1475,14 @@ test "Workbench: tabs and editor content resolve pointer shapes" {
 
     terminal_workbench.beginMousePointer(workbench);
     var empty_strip = over_tab;
-    empty_strip.x = ui.cell.snap(pane.rect.right()) - 1;
+    empty_strip.x = pane.rect.right().snap() - 1;
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &empty_strip));
     try std.testing.expectEqual(ui.Pointer.default, workbench.pointerShape());
 
     terminal_workbench.beginMousePointer(workbench);
     const content = ui.MouseEvent{
         .kind = .move,
-        .x = ui.cell.snap(pane.rect.x) + tab.editor.gutterWidth() + 1,
+        .x = pane.rect.x.snap() + tab.editor.gutterWidth() + 1,
         .y = title_y + pane.chromeHeight(),
     };
     terminal_workbench.updateMousePointer(workbench, content);
@@ -1545,7 +1545,7 @@ test "Workbench: closing the last tab collapses the empty group" {
     try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
     try std.testing.expectEqual(@as(usize, 1), workbench.part.group_views.items.len);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
-    try std.testing.expectEqual(@as(usize, 50), ui.cell.snap(workbench.part.root.rect.w));
+    try std.testing.expectEqual(@as(usize, 50), workbench.part.root.rect.w.snap());
 }
 
 test "Workbench: dragging a tab into a pane moves it there" {
@@ -1573,14 +1573,14 @@ test "Workbench: dragging a tab into a pane moves it there" {
     const source = workbench.part.group_views.items[1];
     const target = workbench.part.group_views.items[0];
     const tab_x = source.hits.items[0].start;
-    const tab_y = ui.cell.snap(source.rect.y);
+    const tab_y = source.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
 
     var move = ui.MouseEvent{
         .kind = .move,
-        .x = ui.cell.snap(target.rect.x) + ui.cell.snap(target.rect.w) / 2,
-        .y = ui.cell.snap(target.rect.y) + ui.cell.snap(target.rect.h) / 2,
+        .x = target.rect.x.snap() + target.rect.w.snap() / 2,
+        .y = target.rect.y.snap() + target.rect.h.snap() / 2,
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
@@ -1616,7 +1616,7 @@ test "Workbench: dragging over a tab strip previews the insertion and reorders o
     try renderFrame(workbench, &out.writer);
 
     const pane = workbench.part.group_views.items[0];
-    const tab_y = ui.cell.snap(pane.rect.y);
+    const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = pane.hits.items[0].start, .y = tab_y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
 
@@ -1685,12 +1685,12 @@ test "Workbench: dropping a tab on another strip inserts at the previewed index"
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    const source_y = ui.cell.snap(source.rect.y);
+    const source_y = source.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = source.hits.items[0].start, .y = source_y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
 
     // The right half of the target's only tab inserts after it.
-    const target_y = ui.cell.snap(target.rect.y);
+    const target_y = target.rect.y.snap();
     const target_hit = target.hits.items[0];
     var move = ui.MouseEvent{
         .kind = .move,
@@ -1738,27 +1738,27 @@ test "Workbench: editor drag moves, copies, and merges a whole group" {
     try renderFrame(workbench, &out.writer);
 
     const original = workbench.activePane().?;
-    const y = ui.cell.snap(original.rect.y);
-    const center_y = ui.cell.snap(original.rect.y + original.rect.h / 2);
-    const far_right = ui.cell.snap(original.rect.right()) - 1;
+    const y = original.rect.y.snap();
+    const center_y = ui.cell.snap(original.rect.floatY() + original.rect.floatH() / 2);
+    const far_right = original.rect.right().snap() - 1;
     try sendDragMouse(workbench, 0, original.hits.items[0].start, y, false);
     try sendDragMouse(workbench, 32, far_right, center_y, false);
     try sendDragMouse(workbench, 0, far_right, center_y, true);
     const group = workbench.activePane().?;
     const id = group.group.id;
-    const original_left = ui.cell.snap(original.rect.x);
+    const original_left = original.rect.x.snap();
     try renderFrame(workbench, &out.writer);
 
-    try sendDragMouse(workbench, 0, ui.cell.snap(group.rect.right()) - 2, ui.cell.snap(group.rect.y), false);
+    try sendDragMouse(workbench, 0, group.rect.right().snap() - 2, group.rect.y.snap(), false);
     try sendDragMouse(workbench, 32, original_left, center_y, false);
     try std.testing.expect(workbench.editor_drop_target.editor_drag.source.?.tab == null);
     try sendDragMouse(workbench, 0, original_left, center_y, true);
     try std.testing.expectEqual(id, workbench.activePane().?.group.id);
-    try std.testing.expect(group.rect.x < original.rect.x);
+    try std.testing.expect(group.rect.floatX() < original.rect.floatX());
     try renderFrame(workbench, &out.writer);
 
     const copy_mod: usize = if (builtin.os.tag == .macos) 8 else 16;
-    try sendDragMouse(workbench, 0, ui.cell.snap(group.rect.right()) - 2, ui.cell.snap(group.rect.y), false);
+    try sendDragMouse(workbench, 0, group.rect.right().snap() - 2, group.rect.y.snap(), false);
     try sendDragMouse(workbench, 32 + copy_mod, far_right, center_y, false);
     try sendDragMouse(workbench, copy_mod, far_right, center_y, true);
     const copied = workbench.activePane().?;
@@ -1767,8 +1767,8 @@ test "Workbench: editor drag moves, copies, and merges a whole group" {
     try std.testing.expect(copied.activeTab().?.editor.model == group.activeTab().?.editor.model);
     try renderFrame(workbench, &out.writer);
 
-    const center_x = ui.cell.snap(original.rect.x + original.rect.w / 2);
-    try sendDragMouse(workbench, 0, ui.cell.snap(copied.rect.right()) - 2, ui.cell.snap(copied.rect.y), false);
+    const center_x = ui.cell.snap(original.rect.floatX() + original.rect.floatW() / 2);
+    try sendDragMouse(workbench, 0, copied.rect.right().snap() - 2, copied.rect.y.snap(), false);
     try sendDragMouse(workbench, 32, center_x, center_y, false);
     try sendDragMouse(workbench, 0, center_x, center_y, true);
     try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
@@ -1791,7 +1791,7 @@ test "Workbench: editor drag opens the hovered tab only after its deadline" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const pane = workbench.activePane().?;
-    const y = ui.cell.snap(pane.rect.y);
+    const y = pane.rect.y.snap();
 
     try sendDragMouse(workbench, 0, pane.hits.items[0].start, y, false);
     try sendDragMouse(workbench, 32, pane.hits.items[1].start, y, false);
@@ -1933,7 +1933,7 @@ test "Workbench: serialize and restore multiple groups" {
 
     try std.testing.expectEqual(@as(usize, 2), restored.groupCount());
     try std.testing.expectEqual(.vertical, restored.part.root.kind.split.direction);
-    try std.testing.expectEqual(workbench.part.root.kind.split.first.rect.h, restored.part.root.kind.split.first.rect.h);
+    try std.testing.expectEqual(workbench.part.root.kind.split.first.rect.floatH(), restored.part.root.kind.split.first.rect.floatH());
     // Group one restores A + B and group two restores the split copy of B.
     try std.testing.expectEqual(@as(usize, 3), restored.tabCount());
     try std.testing.expectEqualStrings("part_b.txt", restored.activeTab().?.input.getName());
@@ -2053,7 +2053,7 @@ test "Workbench: sidebar renders and opens a file" {
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
-    try std.testing.expect(workbench.part.group_views.items[0].rect.x > 0);
+    try std.testing.expect(workbench.part.group_views.items[0].rect.floatX() > 0);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -2062,7 +2062,7 @@ test "Workbench: sidebar renders and opens a file" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "side_open.txt") != null);
 
     const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
-    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = ui.cell.snap(explorer_body.y) + 1 };
+    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() + 1 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
@@ -2374,14 +2374,14 @@ test "Workbench: search chevron and replace all confirmation update an open edit
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const x = ui.cell.snap(view.last_rect.x);
-    const y = ui.cell.snap(view.last_rect.y) + view.header_rows;
+    const x = view.last_rect.x.snap();
+    const y = view.last_rect.y.snap() + view.header_rows;
     const control = view.widget.controlRect(.toggle_replace).?;
     const down = ui.MouseEvent{
         .kind = .down,
         .button = .left,
-        .x = x + ui.cell.snap(control.x),
-        .y = y + ui.cell.snap(control.y),
+        .x = x + control.x.snap(),
+        .y = y + control.y.snap(),
     };
     try std.testing.expect(!view.widget.replace_visible);
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &down));
@@ -2397,8 +2397,8 @@ test "Workbench: search chevron and replace all confirmation update an open edit
     const click = ui.MouseEvent{
         .kind = .down,
         .button = .left,
-        .x = x + ui.cell.snap(replace_all.x),
-        .y = y + ui.cell.snap(replace_all.y),
+        .x = x + replace_all.x.snap(),
+        .y = y + replace_all.y.snap(),
     };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     try std.testing.expect(view.replace_confirmation != null);
@@ -2487,7 +2487,7 @@ test "Workbench: activity bar switches view containers" {
 
     // The overflowing rail resolves its selection through the pane-composite
     // service, without invoking a native window menu-action dispatcher.
-    try workbench.activity_bar_part.showOverflowMenu(.{ .x = 0, .y = 0, .w = 3, .h = 2 }, workbench.pane_composite_api, workbench.context_menu_api, .{ .x = 1, .y = 1 });
+    try workbench.activity_bar_part.showOverflowMenu(ui.Rect.fromFloats(0, 0, 3, 2), workbench.pane_composite_api, workbench.context_menu_api, .{ .x = 1, .y = 1 });
     try chooseContextMenuItem(workbench, "Search");
     try std.testing.expectEqualStrings("search", workbench.pane_composite_api.getActivePaneComposite(.sidebar).?.id);
 
@@ -2785,7 +2785,7 @@ test "Workbench: opens a folder workspace with no initial tabs" {
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "folder_file.txt") != null);
 
     const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
-    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = ui.cell.snap(explorer_body.y) };
+    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = explorer_body.y.snap() };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     pumpOpenForTests(workbench);
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
@@ -2820,7 +2820,7 @@ test "Workbench: Explorer click keeps list focus and j/k navigation" {
     try renderFrame(wb, &out.writer);
 
     const body = wb.explorer_container.?.bodyRect("explorer").?;
-    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = ui.cell.snap(body.y) };
+    const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = body.y.snap() };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &click));
     pumpOpenForTests(wb);
     try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
@@ -3073,14 +3073,14 @@ fn clickQuickPart(workbench: *Workbench, out: *std.Io.Writer.Allocating, quick: 
     const layout = quick.widget.layout;
     const root = quick.widget.dom_surface.?.document().root.?;
     const node = findQuickPart(root, part, index_value) orelse return error.MissingQuickPart;
-    const rect = node.asElement().rect;
+    const rect = node.boundingRect();
     // Mouse coordinates are cells: a one-cell-high box's top row is its cell,
     // and a 3-cell action's middle cell is x + 1.
     return .{
         .kind = .down,
         .button = .left,
-        .x = layout.x + ui.cell.snap(rect.x + (rect.w - 1) / 2),
-        .y = layout.y + ui.cell.snap(rect.y),
+        .x = layout.x + ui.cell.snap(rect.floatX() + (rect.floatW() - 1) / 2),
+        .y = layout.y + rect.y.snap(),
     };
 }
 
@@ -3926,11 +3926,11 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try pane.paint(&wb.frame, 0, 0, 46, 36);
     try std.testing.expect(select.isOpen());
     // Moving to another option transfers the highlight without saving it.
-    const last = select.popup_rows.items[4].asElement().rect;
-    const hovered = select.popup_rows.items[2].asElement().rect;
-    const x = ui.cell.snap(hovered.x) + 1;
-    const y = ui.cell.snap(hovered.y);
-    const last_cell = wb.frame.next.index(x, ui.cell.snap(last.y));
+    const last = select.popup_rows.items[4].boundingRect();
+    const hovered = select.popup_rows.items[2].boundingRect();
+    const x = hovered.x.snap() + 1;
+    const y = hovered.y.snap();
+    const last_cell = wb.frame.next.index(x, last.y.snap());
     const hovered_cell = wb.frame.next.index(x, y);
     const highlight = wb.frame.next.bg[last_cell];
     const background = wb.frame.next.bg[hovered_cell];
@@ -3958,10 +3958,10 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const reopened = pane.enum_controls.get(pane.selected_row).?;
     try std.testing.expect(reopened.isOpen());
     try pane.paint(&wb.frame, 0, 0, 46, 36);
-    const option = reopened.popup_rows.items[2].asElement().rect;
+    const option = reopened.popup_rows.items[2].boundingRect();
     const choice = try allocator.dupe(u8, reopened.items.items[2].value.?);
     defer allocator.free(choice);
-    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = ui.cell.snap(option.x) + 1, .y = ui.cell.snap(option.y) }));
+    try std.testing.expect(try registered.mouse(registered.context, &.{ .kind = .down, .button = .left, .x = option.x.snap() + 1, .y = option.y.snap() }));
     try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
 
@@ -4081,9 +4081,9 @@ test "Workbench: Settings Boolean checkbox toggles from description and keyboard
     try std.testing.expectEqualStrings("checkbox", checkbox.getAttribute("type").?);
     try std.testing.expect(checkbox.isChecked());
     try std.testing.expectEqualStrings("☑", checkbox.first_child.?.asText().data);
-    const rect = checkbox.asElement().rect;
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
+    const rect = checkbox.boundingRect();
+    const x = rect.x.snap();
+    const y = rect.y.snap();
     const grid = &wb.frame.next;
     try std.testing.expectEqual(@as(u32, '☑'), grid.cluster[grid.index(x, y)]);
     try std.testing.expect(grid.cluster[grid.index(x + 1, y)] <= ' ');
@@ -4545,7 +4545,7 @@ test "Workbench: activity bar gear opens the manage menu" {
     pumpSidebarForTests(workbench);
 
     const rect = workbench.geometry().activityRect();
-    const gear_y = ui.cell.snap(rect.y) + ui.cell.snap(rect.h) - 1;
+    const gear_y = rect.y.snap() + rect.h.snap() - 1;
     const click = ui.MouseEvent{ .kind = .down, .x = 1, .y = gear_y };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     try std.testing.expect(workbench.context_menu_service.current != null);
@@ -4749,11 +4749,11 @@ test "Workbench: search shows no-results and honors showLineNumbers" {
     defer rendered.deinit();
     try renderFrame(workbench, &rendered.writer);
     const grid = workbench.frame.present();
-    const y = ui.cell.snap(view.last_rect.y) + view.results_y + 1;
+    const y = view.last_rect.y.snap() + view.results_y + 1;
     const row = try grid.rowText(allocator, y);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "1: prefix alpha beta") != null);
-    const col = ui.cell.snap(view.last_rect.x) + @import("../vs/workbench/contrib/search/browser/searchResultsView.zig").matchIndentCells(1) + 3;
+    const col = view.last_rect.x.snap() + @import("../vs/workbench/contrib/search/browser/searchResultsView.zig").matchIndentCells(1) + 3;
     const before = y * grid.cols + col;
     const match = before + "prefix ".len;
     const after = match + "alpha ".len;
@@ -4815,8 +4815,8 @@ test "Workbench: search editor shows query controls and reruns with independent 
     const fold_click = ui.MouseEvent{
         .kind = .down,
         .button = .left,
-        .x = ui.cell.snap(pane.rect.x) + tab.editor.foldCellColumn(),
-        .y = ui.cell.snap(pane.rect.y) + pane.chromeHeight() + query.headerRows() + 2,
+        .x = pane.rect.x.snap() + tab.editor.foldCellColumn(),
+        .y = pane.rect.y.snap() + pane.chromeHeight() + query.headerRows() + 2,
     };
     for ([_]bool{ false, true }) |visible| {
         try std.testing.expect(!terminal_workbench.handleSearchEditorMouse(workbench, &fold_click));
@@ -4851,8 +4851,8 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try std.testing.expect(terminal_workbench.handleSearchEditorMouse(workbench, &.{
         .kind = .down,
         .button = .left,
-        .x = ui.cell.snap(pane.rect.x + toggle.x),
-        .y = ui.cell.snap(pane.rect.y + toggle.y) + pane.chromeHeight(),
+        .x = ui.cell.snap(pane.rect.floatX() + toggle.floatX()),
+        .y = ui.cell.snap(pane.rect.floatY() + toggle.floatY()) + pane.chromeHeight(),
     }));
     try waitForSearch(workbench);
     var no_context = try tab.editor.model.getValue(null, false);
@@ -4869,7 +4869,7 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try renderFrame(workbench, &rendered.writer);
     tab.view.invalidate();
     try renderFrame(workbench, &rendered.writer);
-    const results_y = ui.cell.snap(pane.rect.y) + pane.chromeHeight() + query.headerRows();
+    const results_y = pane.rect.y.snap() + pane.chromeHeight() + query.headerRows();
     const no_results_row = try workbench.frame.present().rowText(allocator, results_y);
     defer allocator.free(no_results_row);
     try std.testing.expect(std.mem.indexOf(u8, no_results_row, "No Results") != null);
@@ -4986,8 +4986,8 @@ test "Workbench: wheel scrolls search results without moving the selection" {
 
     const selected_before = view.selected;
     const scroll_before = view.scroll;
-    const x = ui.cell.snap(view.last_rect.x) + 2;
-    const y = ui.cell.snap(view.last_rect.y) + view.results_y + 1;
+    const x = view.last_rect.x.snap() + 2;
+    const y = view.last_rect.y.snap() + view.results_y + 1;
     const wheel = ui.MouseEvent{ .kind = .wheel, .x = x, .y = y, .delta_y = 1 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &wheel));
     try std.testing.expect(view.scroll > scroll_before);
@@ -5029,8 +5029,8 @@ test "Workbench: search input focus follows presses, not hover" {
 
     // Idle mode-1003 motion over the search row is hover only: the replace
     // field keeps the caret and panel focus does not change.
-    const x = ui.cell.snap(view.last_rect.x) + 2;
-    const y = ui.cell.snap(view.last_rect.y) + view.header_rows + view.widget.layout.search_y;
+    const x = view.last_rect.x.snap() + 2;
+    const y = view.last_rect.y.snap() + view.header_rows + view.widget.layout.search_y;
     var hover = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
     try std.testing.expect(view.panel_focused);
@@ -5108,7 +5108,7 @@ test "Workbench: duplicate tab labels show their directories" {
     try renderFrame(workbench, &out.writer);
 
     const pane = workbench.part.group_views.items[0];
-    const row = try workbench.frame.prev.rowText(allocator, ui.cell.snap(pane.rect.y));
+    const row = try workbench.frame.prev.rowText(allocator, pane.rect.y.snap());
     defer allocator.free(row);
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, row, "same.txt"));
     try std.testing.expect(std.mem.indexOf(u8, row, "a") != null);
@@ -5132,7 +5132,7 @@ test "Workbench: status bar spans the window and shows editor state" {
     try std.testing.expectEqual(@as(usize, 9), ui.cell.snap(workbench.geometry().statusBarRect().y));
 
     const pane = workbench.part.group_views.items[0];
-    try std.testing.expectEqual(@as(usize, 9), ui.cell.snap(pane.rect.h));
+    try std.testing.expectEqual(@as(usize, 9), pane.rect.h.snap());
     try std.testing.expectEqual(@as(usize, 7), workbench.activeTab().?.editor.screen_height);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
@@ -5650,7 +5650,7 @@ test "Workbench: decoded divider drag resizes the split" {
 
     const first = workbench.part.root.kind.split.first;
     try std.testing.expect(!workbench.part.cell_borders);
-    const boundary = ui.cell.snap(first.rect.right());
+    const boundary = first.rect.right().snap();
     try std.testing.expectEqual(@as(usize, 24), boundary);
 
     // Press on the gutter divider, drag it six cells right and release.
@@ -5675,7 +5675,7 @@ test "Workbench: decoded divider drag resizes the split" {
     }
 
     try std.testing.expectEqual(@as(f64, 30.0 / 49.0), workbench.part.root.kind.split.ratio);
-    try std.testing.expectEqual(@as(usize, 30), ui.cell.snap(first.rect.w));
+    try std.testing.expectEqual(@as(usize, 30), first.rect.w.snap());
     try std.testing.expect(workbench.part.active_sash == null);
 }
 
@@ -5701,7 +5701,7 @@ test "Workbench: sash follows drag motion without button bits" {
     try renderFrame(workbench, &out.writer);
 
     const first = workbench.part.root.kind.split.first;
-    const boundary = ui.cell.snap(first.rect.right());
+    const boundary = first.rect.right().snap();
 
     var down = ui.MouseEvent{ .kind = .down, .x = boundary, .y = 2, .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &down));
@@ -5741,7 +5741,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
     try renderFrame(workbench, &out.writer);
 
     const first = workbench.part.root.kind.split.first;
-    try std.testing.expectEqual(@as(usize, 6), ui.cell.snap(first.rect.bottom()));
+    try std.testing.expectEqual(@as(usize, 6), first.rect.bottom().snap());
 
     var buf: [160]u8 = undefined;
     const seq = try std.fmt.bufPrint(&buf, "\x1b[<0;3;7M\x1b[<32;3;10M\x1b[<0;3;10m", .{});
@@ -5760,7 +5760,7 @@ test "Workbench: decoded divider drag resizes a vertical split" {
     }
 
     try std.testing.expectEqual(@as(f64, 9.0 / 12.0), workbench.part.root.kind.split.ratio);
-    try std.testing.expectEqual(@as(usize, 9), ui.cell.snap(first.rect.h));
+    try std.testing.expectEqual(@as(usize, 9), first.rect.h.snap());
 }
 
 test "Workbench: tab context menu closes the tab" {
@@ -5787,7 +5787,7 @@ test "Workbench: tab context menu closes the tab" {
     var down = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].start + 1,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .right,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -5846,7 +5846,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
 
     // The tab header and the breadcrumb file segment use the Explorer's icon.
     const expected_icon = workbench.theme_service.?.getFileIconTheme().forFile("http-proxy.js", "javascript").?;
-    const tab_row = ui.cell.snap(pane.rect.y);
+    const tab_row = pane.rect.y.snap();
     const tab_icon_cell = pane.hits.items[0].start + 1;
     try std.testing.expectEqual(
         @as(u32, expected_icon.glyph),
@@ -5876,10 +5876,10 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     for ([_]?ui.cell_border.Capabilities{ null, rounded }) |caps| {
         workbench.setCellBorderCapabilities(caps);
         try renderFrame(workbench, &out.writer);
-        const left = ui.cell.snap(picker.rect.x);
-        const right = ui.cell.snap(picker.rect.right()) - 1;
-        const top = ui.cell.snap(picker.rect.y);
-        const bottom = ui.cell.snap(picker.rect.bottom()) - 1;
+        const left = picker.rect.x.snap();
+        const right = picker.rect.right().snap() - 1;
+        const top = picker.rect.y.snap();
+        const bottom = picker.rect.bottom().snap() - 1;
         const cells = &workbench.frame.prev;
         const top_edge = cells.cluster[cells.index(left + 1, top)..cells.index(right, top)];
         try std.testing.expect(std.mem.indexOfScalar(u32, top_edge, '▲') == null);
@@ -6035,7 +6035,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
     var click = ui.MouseEvent{
         .kind = .down,
         .x = hit.close_start.?,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
@@ -6050,7 +6050,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
     var click2 = ui.MouseEvent{
         .kind = .down,
         .x = pane2.hits.items[0].close_start.?,
-        .y = ui.cell.snap(pane2.rect.y),
+        .y = pane2.rect.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click2));
@@ -6078,7 +6078,7 @@ test "Workbench: closing a dirty tab asks, cancel keeps it and save closes it" {
     var click3 = ui.MouseEvent{
         .kind = .down,
         .x = pane3.hits.items[0].close_start.?,
-        .y = ui.cell.snap(pane3.rect.y),
+        .y = pane3.rect.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click3));
@@ -6116,7 +6116,7 @@ test "Workbench: don't save closes a dirty tab without writing" {
     var click = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].close_start.?,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &click));
@@ -6443,7 +6443,7 @@ test "Workbench: double click pins a preview tab and toggles a pinned group" {
     const pane = workbench.activePane().?;
     const hit = pane.hits.items[0];
     const x = hit.start + 1;
-    const y = ui.cell.snap(pane.rect.y);
+    const y = pane.rect.y.snap();
     var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &first));
     try std.testing.expect(!pane.group.model.isPinned(.{ .editor = workbench.activeTab().?.input }));
@@ -6503,7 +6503,7 @@ test "Workbench: double click still pins after a jittery drag starts" {
     const pane = workbench.activePane().?;
     const hit = pane.hits.items[0];
     const x = hit.start + 1;
-    const y = ui.cell.snap(pane.rect.y);
+    const y = pane.rect.y.snap();
     var first = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &first));
 
@@ -6811,10 +6811,10 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     try std.testing.expectEqual(expected_cols, first.cols);
     try std.testing.expectEqual(expected_rows, first.rows);
 
-    const title_y = ui.cell.snap(panel.y);
-    var plus_x = ui.cell.snap(panel.x);
+    const title_y = panel.y.snap();
+    var plus_x = panel.x.snap();
     while (view.hitTest(service, panel, panel_part_mod.titleContentEnd(&workbench.panel_part, panel), panel_part_mod.titleActionsStart(&workbench.panel_part, panel), plus_x, title_y) != .new_terminal) : (plus_x += 1) {
-        if (plus_x >= ui.cell.snap(panel.right())) return error.TestUnexpectedResult;
+        if (plus_x >= panel.right().snap()) return error.TestUnexpectedResult;
     }
     var move = ui.MouseEvent{ .kind = .move, .x = plus_x, .y = title_y };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &move));
@@ -6830,7 +6830,7 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     // Both terminals resize when the second instance reveals the side list.
     const with_tabs = view.layoutForService(panel, service);
     try std.testing.expect(with_tabs.sash_x != null);
-    try std.testing.expectEqual(with_tabs.terminal.x + with_tabs.terminal.w + 1, with_tabs.tabs.x);
+    try std.testing.expectEqual(with_tabs.terminal.right().add(ui.LayoutUnit.one), with_tabs.tabs.x);
     const resized_cols: u16 = @intCast(ui.cell.snap(with_tabs.terminal.w));
     try std.testing.expectEqual(resized_cols, first.cols);
     const second = service.at(1).?;
@@ -6870,7 +6870,7 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     const instance = service.at(0).?;
     try std.testing.expect(instance.view_focused);
     const content = workbench.terminal_tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
-    const local_rect = ui.Rect{ .x = 0, .y = 0, .w = content.w, .h = content.h };
+    const local_rect = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
 
     var line_buffer: [64]u8 = undefined;
     var index: usize = 0;
@@ -6879,7 +6879,7 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
         instance.emulator.feed(line);
     }
 
-    var grid = try ui.CellGrid.init(allocator, ui.cell.snap(content.w), ui.cell.snap(content.h));
+    var grid = try ui.CellGrid.init(allocator, content.w.snap(), content.h.snap());
     defer grid.deinit();
     try terminal_view.paint(&instance.emulator, &grid, local_rect);
     const active_top = try grid.rowText(allocator, 0);
@@ -6891,8 +6891,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     try std.testing.expect(!instance.view_focused);
     var wheel_up = ui.MouseEvent{
         .kind = .wheel,
-        .x = ui.cell.snap(content.x) + 1,
-        .y = ui.cell.snap(content.y) + 1,
+        .x = content.x.snap() + 1,
+        .y = content.y.snap() + 1,
         .delta_y = -3,
     };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_up));
@@ -6905,8 +6905,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     // Wheel-down returns to the active viewport.
     var wheel_down = ui.MouseEvent{
         .kind = .wheel,
-        .x = ui.cell.snap(content.x) + 1,
-        .y = ui.cell.snap(content.y) + 1,
+        .x = content.x.snap() + 1,
+        .y = content.y.snap() + 1,
         .delta_y = 3,
     };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &wheel_down));
@@ -6919,8 +6919,8 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     var click = ui.MouseEvent{
         .kind = .down,
         .button = .left,
-        .x = ui.cell.snap(content.x) + 1,
-        .y = ui.cell.snap(content.y) + 1,
+        .x = content.x.snap() + 1,
+        .y = content.y.snap() + 1,
     };
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &click));
     try std.testing.expect(workbench.focus == .terminal);
@@ -7182,10 +7182,10 @@ test "Workbench: markdown preview shows displayable images" {
     while (child) |node| : (child = node.next) {
         if (!node.isElement() or node.asElement().tag != .img) continue;
         image_nodes += 1;
-        const rect = node.asElement().rect;
-        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), rect.x);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), rect.w);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), rect.h);
+        const rect = node.boundingRect();
+        try std.testing.expectEqual(@as(f64, @floatFromInt(1 + placement.col)), rect.floatX());
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), rect.floatW());
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), rect.floatH());
     }
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
 }
@@ -7299,8 +7299,8 @@ test "Workbench: Explorer expands a directory symlink and opens a file inside" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     const rect = sidebar.last_rect;
-    const left = ui.cell.snap(rect.x);
-    const top = ui.cell.snap(rect.y) + sidebar.header_rows;
+    const left = rect.x.snap();
+    const top = rect.y.snap() + sidebar.header_rows;
 
     const RowPosition = struct {
         fn find(sidebar_: *Sidebar, item: *ExplorerItem) ?usize {
@@ -7396,7 +7396,7 @@ test "Workbench: explorer sticky headers pin the folder ancestors" {
 
     try std.testing.expectEqual(@as(usize, 3), sidebar.tree.stickyScrollNodes().len);
     const explorer_body = workbench.explorer_container.?.bodyRect("explorer").?;
-    const sticky_top = ui.cell.snap(explorer_body.y);
+    const sticky_top = explorer_body.y.snap();
     const sticky_a = try workbench.frame.present().rowText(allocator, sticky_top);
     defer allocator.free(sticky_a);
     const sticky_b = try workbench.frame.present().rowText(allocator, sticky_top + 1);
@@ -7444,7 +7444,7 @@ test "Workbench: right click on a tab neither closes nor activates it" {
 
     const pane = workbench.part.group_views.items[0];
     const tab_x = pane.hits.items[0].start + 1;
-    const tab_y = ui.cell.snap(pane.rect.y);
+    const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .right };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
     try std.testing.expect(!workbench.isQuickAccessOpen());
@@ -7613,8 +7613,8 @@ test "Workbench: tab overflow lists clipped tabs" {
 
     var down = ui.MouseEvent{
         .kind = .down,
-        .x = ui.cell.snap(pane.rect.x),
-        .y = ui.cell.snap(pane.rect.y),
+        .x = pane.rect.x.snap(),
+        .y = pane.rect.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -7653,7 +7653,7 @@ test "Workbench: tab context menu closes to the right" {
     var down = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].start + 1,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .right,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -7687,7 +7687,7 @@ test "Workbench: tab context menu splits the captured tab" {
     var down = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].start + 1,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .right,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -7722,7 +7722,7 @@ test "Workbench: tab context menu closes saved tabs" {
     var down = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].start + 1,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .right,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -7759,7 +7759,7 @@ test "Workbench: close saved keeps dirty tabs" {
     var down = ui.MouseEvent{
         .kind = .down,
         .x = pane.hits.items[0].start + 1,
-        .y = ui.cell.snap(pane.rect.y),
+        .y = pane.rect.y.snap(),
         .button = .right,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
@@ -7794,7 +7794,7 @@ test "Workbench: hiding the tab row reclaims it for content" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
-    const row = try workbench.frame.prev.rowText(allocator, ui.cell.snap(pane.rect.y));
+    const row = try workbench.frame.prev.rowText(allocator, pane.rect.y.snap());
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
     try std.testing.expect(std.mem.indexOf(u8, row, "hidden_tabs.txt") == null);
@@ -7835,7 +7835,7 @@ test "Workbench: the find bar reserves a view-zone row" {
     try renderFrame(workbench, &out.writer);
 
     const pane = workbench.part.group_views.items[0];
-    const top = ui.cell.snap(pane.rect.y) + pane.chromeHeight();
+    const top = pane.rect.y.snap() + pane.chromeHeight();
     const row = try workbench.frame.prev.rowText(allocator, top + 1);
     defer allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
@@ -7980,7 +7980,7 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         defer out.deinit();
         try renderFrame(wb, &out.writer);
         const action = source_group.title_action_hit.?;
-        var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.start, .y = ui.cell.snap(source_group.rect.y) };
+        var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.start, .y = source_group.rect.y.snap() };
         try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
         try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
         const target = wb.activePane().?;
@@ -7990,15 +7990,15 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try std.testing.expectEqualStrings("markdown.preview", preview.input.editor_id.?);
         try std.testing.expect(source.markdown_preview == null);
         try std.testing.expectEqual(source.editor, terminal_markdown_preview.fromTab(preview).?.editor);
-        const boundary = ui.cell.snap(source_group.rect.right());
-        const y = ui.cell.snap(source_group.rect.y) + source_group.chromeHeight() + 1;
+        const boundary = source_group.rect.right().snap();
+        const y = source_group.rect.y.snap() + source_group.chromeHeight() + 1;
         try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .down, .button = .left, .x = boundary, .y = y }));
         try std.testing.expect(wb.part.active_sash == wb.part.root);
         try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .move, .x = boundary + 6, .y = y }));
         try std.testing.expect(terminal_workbench.handleSashMouse(wb, &.{ .kind = .up, .x = boundary + 6, .y = y }));
-        try std.testing.expectEqual(boundary + 6, ui.cell.snap(source_group.rect.right()));
+        try std.testing.expectEqual(boundary + 6, source_group.rect.right().snap());
         try renderFrame(wb, &out.writer);
-        try std.testing.expectEqual(ui.cell.snap(target.rect.w), terminal_markdown_preview.fromTab(preview).?.width);
+        try std.testing.expectEqual(target.rect.w.snap(), terminal_markdown_preview.fromTab(preview).?.width);
 
         try wb.commands.execute("markdown.showSource");
         try std.testing.expectEqual(source_group, wb.activePane().?);
@@ -8220,8 +8220,8 @@ test "Workbench: clicking a pane body focuses its group" {
     // the group and is translated for the group's active editor.
     var click = ui.MouseEvent{
         .kind = .down,
-        .x = ui.cell.snap(first.rect.x) + 2,
-        .y = ui.cell.snap(first.rect.y) + first.chromeHeight() + 1,
+        .x = first.rect.x.snap() + 2,
+        .y = first.rect.y.snap() + first.chromeHeight() + 1,
         .button = .left,
     };
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
@@ -8240,8 +8240,8 @@ test "Workbench: clicking a pane body focuses its group" {
 
     click = .{
         .kind = .down,
-        .x = ui.cell.snap(second.rect.x) + 2,
-        .y = ui.cell.snap(second.rect.y) + second.chromeHeight() + 1,
+        .x = second.rect.x.snap() + 2,
+        .y = second.rect.y.snap() + second.chromeHeight() + 1,
         .button = .left,
     };
     try std.testing.expect(!terminal_workbench.handleTabMouse(workbench, &click));
@@ -8273,18 +8273,18 @@ test "Workbench: cell borders remove the split gutter" {
     const first = workbench.part.group_views.items[0];
     const second = workbench.part.group_views.items[1];
     // The fallback reserves one gutter column between the panes.
-    try std.testing.expectEqual(ui.cell.snap(first.rect.right()) + 1, ui.cell.snap(second.rect.x));
+    try std.testing.expectEqual(first.rect.right().snap() + 1, second.rect.x.snap());
 
     workbench.setCellBorders(true);
-    try std.testing.expectEqual(ui.cell.snap(first.rect.right()), ui.cell.snap(second.rect.x));
+    try std.testing.expectEqual(first.rect.right().snap(), second.rect.x.snap());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
 
     const grid = &workbench.frame.prev;
-    const left_edge = ui.cell.snap(first.rect.right()) - 1;
-    const right_edge = ui.cell.snap(second.rect.x);
+    const left_edge = first.rect.right().snap() - 1;
+    const right_edge = second.rect.x.snap();
     const row: usize = 2;
     const edge = ui.cell_border.Segment;
     const left_stroke = grid.borderSetAt(left_edge, row).strokeAt(edge.right) orelse return error.MissingSashStroke;
@@ -8318,19 +8318,19 @@ test "Workbench: mixed editor splits join inside a single rounded frame" {
         workbench.setCellBorderCapabilities(caps);
         try renderFrame(workbench, &out.writer);
         const outer = workbench.part.base.bounds.?;
-        const x = ui.cell.snap(outer.x);
-        const right = ui.cell.snap(outer.right()) - 1;
-        const top = ui.cell.snap(outer.y);
-        const bottom = ui.cell.snap(outer.bottom()) - 1;
+        const x = outer.x.snap();
+        const right = outer.right().snap() - 1;
+        const top = outer.y.snap();
+        const bottom = outer.bottom().snap() - 1;
         const sides = workbench.part.root.kind.split;
         const stack = sides.first.kind.split;
-        const column = ui.cell.snap(sides.first.rect.right());
-        const row = ui.cell.snap(stack.first.rect.bottom());
+        const column = sides.first.rect.right().snap();
+        const row = stack.first.rect.bottom().snap();
         const cells = &workbench.frame.prev;
         if (caps) |native| {
             try std.testing.expectEqual(outer, workbench.part.root.rect);
-            try std.testing.expectEqual(column, ui.cell.snap(sides.second.rect.x));
-            try std.testing.expectEqual(row, ui.cell.snap(stack.second.rect.y));
+            try std.testing.expectEqual(column, sides.second.rect.x.snap());
+            try std.testing.expectEqual(row, stack.second.rect.y.snap());
             const joint = ui.cell_border.Joint;
             const has_round = native.has(.round);
             try std.testing.expectEqual(if (has_round) joint.top_left else 0, cells.borderSetAt(x, top).joints);
@@ -8348,9 +8348,9 @@ test "Workbench: mixed editor splits join inside a single rounded frame" {
             try std.testing.expect(split_join.strokeAt(edge.right) != null);
             try std.testing.expect(cells.borderSetAt(column, row).strokeAt(edge.top) == null);
         } else {
-            try std.testing.expectEqual(x + 1, ui.cell.snap(first.rect.x));
-            try std.testing.expectEqual(column + 1, ui.cell.snap(sides.second.rect.x));
-            try std.testing.expectEqual(row + 1, ui.cell.snap(stack.second.rect.y));
+            try std.testing.expectEqual(x + 1, first.rect.x.snap());
+            try std.testing.expectEqual(column + 1, sides.second.rect.x.snap());
+            try std.testing.expectEqual(row + 1, stack.second.rect.y.snap());
             try std.testing.expectEqual(@as(u32, '╭'), cells.cluster[cells.index(x, top)]);
             try std.testing.expectEqual(@as(u32, '╮'), cells.cluster[cells.index(right, top)]);
             try std.testing.expectEqual(@as(u32, '╰'), cells.cluster[cells.index(x, bottom)]);
@@ -8396,8 +8396,8 @@ test "Workbench: stacked editor dividers use the editor background and sash colo
     const split = workbench.part.root.kind.split;
     for ([_]bool{ false, true }) |borders| {
         workbench.setCellBorders(borders);
-        const x = ui.cell.snap(split.first.rect.x) + 10;
-        const y = ui.cell.snap(split.first.rect.bottom());
+        const x = split.first.rect.x.snap() + 10;
+        const y = split.first.rect.bottom().snap();
         try renderFrame(workbench, &out.writer);
         const cells = &workbench.frame.prev;
         const at = cells.index(x, y);
@@ -8473,14 +8473,14 @@ test "Workbench: dropping a tab on a pane edge tiles a new pane" {
 
     const pane = workbench.part.group_views.items[0];
     const tab_x = pane.hits.items[0].start;
-    const tab_y = ui.cell.snap(pane.rect.y);
+    const tab_y = pane.rect.y.snap();
     var down = ui.MouseEvent{ .kind = .down, .x = tab_x, .y = tab_y, .button = .left };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &down));
 
     var move = ui.MouseEvent{
         .kind = .move,
-        .x = ui.cell.snap(pane.rect.right()) - 1,
-        .y = ui.cell.snap(pane.rect.y) + ui.cell.snap(pane.rect.h) / 2,
+        .x = pane.rect.right().snap() - 1,
+        .y = pane.rect.y.snap() + pane.rect.h.snap() / 2,
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleTabMouse(workbench, &move));
@@ -8496,7 +8496,7 @@ test "Workbench: dropping a tab on a pane edge tiles a new pane" {
     try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
     const first = workbench.part.group_views.items[0];
     const second = workbench.part.group_views.items[1];
-    try std.testing.expectEqual(ui.cell.snap(first.rect.right()), ui.cell.snap(second.rect.x));
+    try std.testing.expectEqual(first.rect.right().snap(), second.rect.x.snap());
 }
 
 test "Workbench: editor drag paints all four destinations and uses the release coordinates" {
@@ -8521,10 +8521,10 @@ test "Workbench: editor drag paints all four destinations and uses the release c
         try renderFrame(workbench, &out.writer);
 
         const pane = workbench.activePane().?;
-        const left = ui.cell.snap(pane.rect.x);
-        const top = ui.cell.snap(pane.rect.y);
-        const right = ui.cell.snap(pane.rect.right());
-        const bottom = ui.cell.snap(pane.rect.bottom());
+        const left = pane.rect.x.snap();
+        const top = pane.rect.y.snap();
+        const right = pane.rect.right().snap();
+        const bottom = pane.rect.bottom().snap();
         const center_x = (left + right) / 2;
         const center_y = (top + bottom) / 2;
         const tab_x = pane.hits.items[0].start;
@@ -8561,15 +8561,15 @@ test "Workbench: editor drag paints all four destinations and uses the release c
         const preview = workbench.editor_drop_target.drop_preview orelse return error.MissingDropPreview;
         try std.testing.expect(preview.parent == overlays.root);
         try std.testing.expect(preview.nextSibling() == ghost);
-        try std.testing.expectEqual(overlay.rect.w, preview.style().width.?.cells);
+        try std.testing.expectEqual(overlay.rect.floatW(), preview.style().width.?.cells);
 
         // DOM geometry follows the drag pointer and viewport clamp.
         const ghost_width: usize = @intFromFloat(ghost.style().width.?.cells);
         try std.testing.expectEqual(@as(f64, @floatFromInt(@min(edge_x, workbench.cols - ghost_width))), ghost.style().left.?.cells);
         try std.testing.expectEqual(@as(f64, @floatFromInt(edge_y)), ghost.style().top.?.cells);
 
-        const sample_x = ui.cell.snap(overlay.rect.x + overlay.rect.w / 3);
-        const sample_y = ui.cell.snap(overlay.rect.y + overlay.rect.h / 3);
+        const sample_x = ui.cell.snap(overlay.rect.floatX() + overlay.rect.floatW() / 3);
+        const sample_y = ui.cell.snap(overlay.rect.floatY() + overlay.rect.floatH() / 3);
         const highlighted = workbench.frame.prev.bg[workbench.frame.prev.index(sample_x, sample_y)];
         try std.testing.expect(highlighted != before);
 
@@ -8578,14 +8578,14 @@ test "Workbench: editor drag paints all four destinations and uses the release c
             try sendDragMouse(workbench, 0, left, center_y, true);
             const destination = workbench.activePane().?;
             try std.testing.expect(destination.activeTab() == dragged);
-            try std.testing.expect(destination.rect.x < pane.rect.x);
+            try std.testing.expect(destination.rect.floatX() < pane.rect.floatX());
         } else {
             try sendDragMouse(workbench, 0, edge_x, edge_y, true);
             const destination = workbench.activePane().?;
             try std.testing.expect(destination.activeTab() == dragged);
-            try std.testing.expectEqual(overlay.rect.x, destination.rect.x);
-            try std.testing.expectEqual(overlay.rect.w, destination.rect.w);
-            try std.testing.expectEqual(overlay.rect.bottom(), destination.rect.bottom());
+            try std.testing.expectEqual(overlay.rect.floatX(), destination.rect.floatX());
+            try std.testing.expectEqual(overlay.rect.floatW(), destination.rect.floatW());
+            try std.testing.expectEqual(overlay.rect.floatBottom(), destination.rect.floatBottom());
         }
         try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
         try std.testing.expect(workbench.editor_drop_target.drag_target == null and workbench.editor_drop_target.editor_drag.source == null);
@@ -8612,14 +8612,14 @@ test "Workbench: editor drag keeps range selection and cancels on source removal
     try renderFrame(workbench, &out.writer);
 
     const pane = workbench.activePane().?;
-    const y = ui.cell.snap(pane.rect.y);
+    const y = pane.rect.y.snap();
     try sendDragMouse(workbench, 0, pane.hits.items[0].start, y, false);
     try sendDragMouse(workbench, 0, pane.hits.items[0].start, y, true);
     try sendDragMouse(workbench, 4, pane.hits.items[1].start, y, false);
     try sendDragMouse(workbench, 4, pane.hits.items[1].start, y, true);
 
-    const edge_x = ui.cell.snap(pane.rect.right()) - 1;
-    const center_y = ui.cell.snap(pane.rect.y + pane.rect.h / 2);
+    const edge_x = pane.rect.right().snap() - 1;
+    const center_y = ui.cell.snap(pane.rect.floatY() + pane.rect.floatH() / 2);
     try sendDragMouse(workbench, 0, pane.hits.items[1].start, y, false);
     try sendDragMouse(workbench, 32, edge_x, center_y, false);
     const dragged = workbench.editor_drop_target.editor_drag.data_transfer.payload.?;
@@ -8636,7 +8636,7 @@ test "Workbench: editor drag keeps range selection and cancels on source removal
     try renderFrame(workbench, &out.writer);
     const source_tab = destination.tabAtIndex(allocator, 0).?;
     const hit = destination.hits.items[0];
-    try sendDragMouse(workbench, 0, hit.start, ui.cell.snap(destination.rect.y), false);
+    try sendDragMouse(workbench, 0, hit.start, destination.rect.y.snap(), false);
     try sendDragMouse(workbench, 32, edge_x, center_y, false);
     try std.testing.expect(workbench.editor_drop_target.editor_drag.active);
     _ = try workbench.closePath(source_tab.editor.path);
@@ -8661,9 +8661,9 @@ test "Workbench: bottom panel has a rounded outline with and without cell border
         try renderFrame(workbench, &out.writer);
 
         const cells = &workbench.frame.prev;
-        const left = ui.cell.snap(workbench.part.base.bounds.?.x);
+        const left = workbench.part.base.bounds.?.x.snap();
         const right = workbench.cols - 1;
-        const top = ui.cell.snap(workbench.part.base.bounds.?.h);
+        const top = workbench.part.base.bounds.?.h.snap();
         const bottom = ui.cell.snap(workbench.geometry().statusBarRect().y) - 1;
         const joint = ui.cell_border.Joint;
         const corners = [_]struct { x: usize, y: usize, glyph: u32, round_joint: u8 }{
@@ -8685,18 +8685,18 @@ test "Workbench: bottom panel has a rounded outline with and without cell border
         defer allocator.free(title);
         try std.testing.expect(std.mem.indexOf(u8, title, "PROBLEMS") != null);
         const content = workbench.geometry().panelContentRect();
-        try std.testing.expectEqual(left + inset, ui.cell.snap(content.x));
-        try std.testing.expectEqual(top + inset + 1, ui.cell.snap(content.y));
-        try std.testing.expectEqual(bottom + 1 - inset, ui.cell.snap(content.bottom()));
+        try std.testing.expectEqual(left + inset, content.x.snap());
+        try std.testing.expectEqual(top + inset + 1, content.y.snap());
+        try std.testing.expectEqual(bottom + 1 - inset, content.bottom().snap());
     }
 
     workbench.setCellBorderCapabilities(null);
     try workbench.resize(90, 7);
     try renderFrame(workbench, &out.writer);
-    const title = try workbench.frame.prev.rowText(allocator, ui.cell.snap(workbench.part.base.bounds.?.h));
+    const title = try workbench.frame.prev.rowText(allocator, workbench.part.base.bounds.?.h.snap());
     defer allocator.free(title);
     try std.testing.expect(std.mem.indexOf(u8, title, "PROBLEMS") != null);
-    try std.testing.expect(workbench.geometry().panelContentRect().h >= 1);
+    try std.testing.expect(workbench.geometry().panelContentRect().h.raw >= ui.LayoutUnit.scale);
 }
 
 test "Workbench: zen mode applies configuration changes while active" {
@@ -8786,14 +8786,14 @@ test "Workbench: centered layout narrows and centers the editor part" {
     try std.testing.expect(workbench.layout.isMainEditorCentered());
     try std.testing.expect(workbench.layout.isMainEditorCenteredEffective());
     const centered = workbench.part.viewport;
-    try std.testing.expect(centered.w < area.w);
-    try std.testing.expect(centered.x > area.x);
+    try std.testing.expect(centered.floatW() < area.floatW());
+    try std.testing.expect(centered.floatX() > area.floatX());
     var rendered: std.Io.Writer.Allocating = .init(allocator);
     defer rendered.deinit();
     try renderFrame(workbench, &rendered.writer);
     const pane_rect = workbench.activePane().?.rect;
-    try std.testing.expect(pane_rect.x >= centered.x);
-    try std.testing.expect(pane_rect.x + pane_rect.w <= centered.x + centered.w);
+    try std.testing.expect(pane_rect.floatX() >= centered.floatX());
+    try std.testing.expect(pane_rect.floatX() + pane_rect.floatW() <= centered.floatX() + centered.floatW());
 
     _ = try workbench.group_actions.newEmptyGroup(.DOWN);
     try std.testing.expect(workbench.layout.isMainEditorCenteredEffective());
@@ -8807,7 +8807,7 @@ test "Workbench: centered layout narrows and centers the editor part" {
 
     try workbench.commands.execute("workbench.action.toggleCenteredLayout");
     try std.testing.expect(!workbench.layout.isMainEditorCentered());
-    try std.testing.expectEqual(area.w, workbench.part.viewport.w);
+    try std.testing.expectEqual(area.floatW(), workbench.part.viewport.floatW());
 }
 
 test "Workbench: Settings Manage gear moves to the title bar with the horizontal activity bar" {
@@ -8834,7 +8834,7 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
     // The rail is gone and the side bar takes the left column.
     try std.testing.expectEqual(@as(usize, 0), ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w));
     try std.testing.expect(workbench.sidebar_part.shouldShowCompositeBar());
-    try std.testing.expectEqual(@as(usize, 29), ui.cell.snap(workbench.part.base.bounds.?.x));
+    try std.testing.expectEqual(@as(usize, 29), workbench.part.base.bounds.?.x.snap());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
@@ -8874,7 +8874,7 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
         try workbench.setSidebarVisible(false);
         try renderFrame(workbench, &out.writer);
         const action = workbench.titlebar_part.manageRect();
-        try std.testing.expectEqual(@as(f64, 70), action.right());
+        try std.testing.expectEqual(@as(f64, 70), action.floatRight());
         const gear_row = try workbench.frame.present().rowText(allocator, 0);
         defer allocator.free(gear_row);
         try std.testing.expect(std.mem.indexOf(u8, gear_row, "⚙") != null);
@@ -8932,40 +8932,40 @@ test "Workbench: panel positions, alignment and orthogonal sash sizes follow Lay
     try wb.layout_api.setSize(.panel, .{ .height = 6 });
     try wb.commands.execute("workbench.action.positionPanelTop");
     var rects = wb.geometry().workbenchGridLayout();
-    try std.testing.expectEqual(@as(f64, 6), rects.panel.h);
-    try std.testing.expectEqual(rects.panel.bottom(), rects.editor.y);
-    try std.testing.expectEqual(rects.panel.w, rects.editor.w);
+    try std.testing.expectEqual(@as(f64, 6), rects.panel.floatH());
+    try std.testing.expectEqual(rects.panel.floatBottom(), rects.editor.floatY());
+    try std.testing.expectEqual(rects.panel.floatW(), rects.editor.floatW());
     try std.testing.expectEqual(.top, wb.panel_part.getPosition());
     wb.focusEditor();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(wb, &out.writer);
     const cursor = terminal_workbench.cursorCell(wb) orelse return error.TestExpectedCursor;
-    try std.testing.expect(cursor.row >= ui.cell.snap(rects.editor.y));
+    try std.testing.expect(cursor.row >= rects.editor.y.snap());
     try wb.commands.execute("workbench.action.positionPanelRight");
     try wb.layout_api.setSize(.panel, .{ .width = 24 });
     rects = wb.geometry().workbenchGridLayout();
     try std.testing.expectEqual(rects.editor.right(), rects.panel.x);
-    try std.testing.expectEqual(@as(f64, 24), rects.panel.w);
-    try std.testing.expectEqual(rects.editor.h, rects.panel.h);
-    const x = ui.cell.snap(rects.panel.x);
-    const y = ui.cell.snap(rects.panel.y) + 4;
+    try std.testing.expectEqual(@as(f64, 24), rects.panel.floatW());
+    try std.testing.expectEqual(rects.editor.floatH(), rects.panel.floatH());
+    const x = rects.panel.x.snap();
+    const y = rects.panel.y.snap() + 4;
     try std.testing.expectEqual(@import("../vs/workbench/browser/layout.zig").WorkbenchGrid.Sash.panel, terminal_workbench.workbenchSashAt(wb, x, y).?);
     try std.testing.expectEqual(ui.Pointer.ew_resize, terminal_workbench.workbenchSashPointer(wb, .panel));
     try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .down, .button = .left, .x = x, .y = y }));
     try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .move, .button = .left, .x = x - 3, .y = y }));
     try std.testing.expect(terminal_workbench.handleWorkbenchSashMouse(wb, &.{ .kind = .up, .button = .left, .x = x - 3, .y = y }));
-    try std.testing.expectEqual(@as(f64, 27), wb.geometry().workbenchGridLayout().panel.w);
+    try std.testing.expectEqual(@as(f64, 27), wb.geometry().workbenchGridLayout().panel.floatW());
     try wb.commands.execute("workbench.action.positionPanelLeft");
     rects = wb.geometry().workbenchGridLayout();
-    try std.testing.expectEqual(rects.panel.right(), rects.editor.x);
-    try std.testing.expectEqual(@as(f64, 27), rects.panel.w);
+    try std.testing.expectEqual(rects.panel.floatRight(), rects.editor.floatX());
+    try std.testing.expectEqual(@as(f64, 27), rects.panel.floatW());
     try wb.commands.execute("workbench.action.positionPanelBottom");
     rects = wb.geometry().workbenchGridLayout();
-    try std.testing.expectEqual(@as(f64, 6), rects.panel.h);
+    try std.testing.expectEqual(@as(f64, 6), rects.panel.floatH());
     try wb.commands.execute("workbench.action.alignPanelJustify");
     rects = wb.geometry().workbenchGridLayout();
-    try std.testing.expectEqual(rects.sidebar.x, rects.panel.x);
+    try std.testing.expectEqual(rects.sidebar.floatX(), rects.panel.floatX());
     try std.testing.expectEqual(rects.editor.right(), rects.panel.right());
     try std.testing.expectEqual(rects.editor.bottom(), rects.sidebar.bottom());
     const keys = (try wb.ensureContextKeys()).interface();
@@ -8985,7 +8985,7 @@ test "Workbench: panel positions, alignment and orthogonal sash sizes follow Lay
     try std.testing.expect(wb.layout_api.isPanelMaximized());
     try wb.commands.execute("workbench.action.positionPanelTop");
     try std.testing.expect(!wb.layout_api.isPanelMaximized());
-    try std.testing.expectEqual(@as(f64, 6), wb.geometry().workbenchGridLayout().panel.h);
+    try std.testing.expectEqual(@as(f64, 6), wb.geometry().workbenchGridLayout().panel.floatH());
 }
 
 test "Workbench: maximize panel hides editor and restores remembered height and visibility" {
@@ -9062,7 +9062,7 @@ test "Workbench: closing the side bar keeps the activity bar" {
     try std.testing.expect(!workbench.sidebar_part.isVisible());
     try std.testing.expect(workbench.sidebar_part.activePaneComposite() == null);
     try std.testing.expectEqualStrings("explorer", workbench.sidebar_part.pane.last_active_id.?);
-    try std.testing.expectEqual(@as(usize, 3), ui.cell.snap(workbench.part.base.bounds.?.x));
+    try std.testing.expectEqual(@as(usize, 3), workbench.part.base.bounds.?.x.snap());
 
     // The activity bar stays visible and clickable while the side bar is
     // closed; an entry click reveals the side bar again.
@@ -9189,17 +9189,17 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     const layout = view.layoutForService(workbench.geometry().panelRect(), service);
     const first = service.group.paneRect(layout.terminal, 0);
     const second = service.group.paneRect(layout.terminal, 1);
-    try std.testing.expectEqual(first.right() + 1, second.x);
-    try std.testing.expectEqual(layout.terminal.right(), second.right());
-    try std.testing.expectEqual(ui.cell.snap(first.w), service.at(0).?.cols);
+    try std.testing.expectEqual(first.floatRight() + 1, second.floatX());
+    try std.testing.expectEqual(layout.terminal.floatRight(), second.floatRight());
+    try std.testing.expectEqual(first.w.snap(), service.at(0).?.cols);
 
-    const divider = ui.cell.snap(first.right());
-    const y = ui.cell.snap(first.y);
+    const divider = first.right().snap();
+    const y = first.y.snap();
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .down, .button = .left, .x = divider, .y = y }));
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .move, .button = .left, .x = divider + 5, .y = y }));
     try std.testing.expect(terminal_workbench.handleTerminalMouse(workbench, &.{ .kind = .up, .button = .left, .x = divider + 5, .y = y }));
-    try std.testing.expect(service.at(0).?.cols > ui.cell.snap(first.w));
-    try std.testing.expect(service.at(1).?.cols < ui.cell.snap(second.w));
+    try std.testing.expect(service.at(0).?.cols > first.w.snap());
+    try std.testing.expect(service.at(1).?.cols < second.w.snap());
 
     const first_instance = service.at(0).?;
     const second_instance = service.at(1).?;
@@ -9279,7 +9279,7 @@ test "duplicate tab names with identical parent names show their distinguishing 
     var writer: std.Io.Writer.Allocating = .init(allocator);
     defer writer.deinit();
     try renderFrame(workbench, &writer.writer);
-    const title_y = ui.cell.snap(workbench.part.activeView().?.rect.y);
+    const title_y = ui.cell.snap(workbench.part.activeView().?.rect.floatY());
     const titles = try workbench.frame.prev.rowText(allocator, title_y);
     defer allocator.free(titles);
     try std.testing.expect(std.mem.indexOf(u8, titles, "left") != null);
@@ -9322,7 +9322,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const line = try workbench.frame.prev.rowText(allocator, ui.cell.snap(pane.rect.y) + pane.chromeHeight());
+    const line = try workbench.frame.prev.rowText(allocator, pane.rect.y.snap() + pane.chromeHeight());
     defer allocator.free(line);
     try std.testing.expect(std.mem.indexOf(u8, line, "session state") != null);
 
@@ -9359,9 +9359,9 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
 
         try renderFrame(workbench, &out.writer);
         const side = workbench.sidebar_part.base.bounds.?;
-        const side_x = ui.cell.snap(side.x);
-        const side_right = ui.cell.snap(side.right()) - 1;
-        try std.testing.expectEqual(side_right + 1, ui.cell.snap(workbench.part.base.bounds.?.x));
+        const side_x = side.x.snap();
+        const side_right = side.right().snap() - 1;
+        try std.testing.expectEqual(side_right + 1, workbench.part.base.bounds.?.x.snap());
         try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
         if (native) {
             try std.testing.expectEqual(ui.cell_border.Joint.top_left, grid_cells.borderSetAt(side_x, 0).joints);
@@ -9410,12 +9410,12 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
 
         try workbench.splitActive(.horizontal);
         const editor_split = workbench.part.root.kind.split;
-        const editor_sash_x = ui.cell.snap(editor_split.first.rect.right());
+        const editor_sash_x = editor_split.first.rect.right().snap();
         const sidebar_sash_x = ui.cell.snap(workbench.sidebar_part.base.bounds.?.right()) - 1;
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .down, .x = editor_sash_x, .y = 3, .button = .left }));
         terminal_workbench.beginMousePointer(workbench);
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .move, .x = sidebar_sash_x, .y = 3 }));
-        try std.testing.expect(ui.cell.snap(editor_split.first.rect.right()) < editor_sash_x);
+        try std.testing.expect(editor_split.first.rect.right().snap() < editor_sash_x);
         try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &.{ .kind = .up, .x = sidebar_sash_x, .y = 3, .button = .left }));
         try workbench.group_actions.joinAllGroups();
 
@@ -9425,14 +9425,14 @@ test "Workbench: sidebar and single editor have outlines with and without cell b
         const editor_x = ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w);
         const editor_right = workbench.cols - 1;
         const editor = workbench.activePane().?;
-        try std.testing.expectEqual(editor_x, ui.cell.snap(workbench.part.base.bounds.?.x));
+        try std.testing.expectEqual(editor_x, workbench.part.base.bounds.?.x.snap());
         if (native) {
             try std.testing.expectEqual(ui.cell_border.Joint.top_left, grid_cells.borderSetAt(editor_x, 0).joints);
             try std.testing.expectEqual(ui.cell_border.Joint.top_right, grid_cells.borderSetAt(editor_right, 0).joints);
         } else {
             try std.testing.expectEqual(@as(u32, '╭'), grid_cells.cluster[grid_cells.index(editor_x, 0)]);
             try std.testing.expectEqual(@as(u32, '╮'), grid_cells.cluster[grid_cells.index(editor_right, 0)]);
-            try std.testing.expectEqual(editor_x + 1, ui.cell.snap(editor.rect.x));
+            try std.testing.expectEqual(editor_x + 1, editor.rect.x.snap());
         }
     }
 }
@@ -9454,15 +9454,15 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
 
             try renderFrame(workbench, &output.writer);
             const panel = workbench.panel_part.base.bounds.?;
-            const x = ui.cell.snap(panel.x + panel.w / 2);
-            const y = ui.cell.snap(panel.y) - inset;
+            const x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
+            const y = panel.y.snap() - inset;
             var event = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
             terminal_workbench.beginMousePointer(workbench);
             try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &event));
             try std.testing.expectEqual(ui.Pointer.ns_resize, workbench.pointer);
             try renderFrame(workbench, &output.writer);
             const grid = &workbench.frame.prev;
-            try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, ui.cell.snap(panel.y))]);
+            try std.testing.expectEqual(ui.cell.packColor(sash_css.hoverStyle(if (workbench.theme_palette) |theme| theme.sashHoverBorder() else null).background.?), grid.bg[grid.index(x, panel.y.snap())]);
 
             event.kind = .down;
             event.button = .left;
@@ -9490,15 +9490,15 @@ test "Workbench: dragging the sash above the bottom panel resizes it" {
     try std.testing.expect(terminal_workbench.handlePanelMouse(workbench, &title_press));
 
     const panel = workbench.panel_part.base.bounds.?;
-    const divider_x = ui.cell.snap(panel.x + panel.w / 2);
-    var drag = ui.MouseEvent{ .kind = .down, .x = divider_x, .y = ui.cell.snap(panel.y), .button = .left };
+    const divider_x = ui.cell.snap(panel.floatX() + panel.floatW() / 2);
+    var drag = ui.MouseEvent{ .kind = .down, .x = divider_x, .y = panel.y.snap(), .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
     const wheel = ui.MouseEvent{ .kind = .wheel, .x = drag.x, .y = drag.y, .delta_y = 3 };
     try std.testing.expect(!terminal_workbench.handleSashMouse(workbench, &wheel));
     drag.kind = .move;
     drag.y = 0;
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
-    try std.testing.expectEqual(editor_part.min_pane_height, ui.cell.snap(workbench.part.base.bounds.?.h));
+    try std.testing.expectEqual(editor_part.min_pane_height, workbench.part.base.bounds.?.h.snap());
     try std.testing.expectEqual(workbench.layout.workbenchRows(workbench.rows) - editor_part.min_pane_height, ui.cell.snap(workbench.panel_part.base.bounds.?.h));
     drag.y = workbench.layout.workbenchRows(workbench.rows);
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag));
@@ -9525,24 +9525,24 @@ test "Workbench: right sidebar moves its rail, hit targets and snapping sash tog
     try wb.setUserConfigurationValue("workbench.sideBar.location", .{ .string = "right" });
     const rects = wb.geometry().workbenchGridLayout();
     try std.testing.expectEqual(workbench_layout.Position.right, wb.layout_api.getSideBarPosition());
-    try std.testing.expectEqual(@as(f64, 0), rects.editor.x);
-    try std.testing.expectEqual(rects.editor.right(), rects.sidebar.x);
+    try std.testing.expectEqual(@as(f64, 0), rects.editor.floatX());
+    try std.testing.expectEqual(rects.editor.floatRight(), rects.sidebar.floatX());
     try std.testing.expectEqual(rects.sidebar.right(), rects.activity_bar.x);
-    try std.testing.expectEqual(@as(f64, 90), rects.activity_bar.right());
+    try std.testing.expectEqual(@as(f64, 90), rects.activity_bar.floatRight());
     try std.testing.expectEqual(rects.sidebar, wb.sidebar_part.base.bounds.?);
     try std.testing.expect(!terminal_workbench.handleSidebarMouse(wb, &.{ .x = 1, .y = 2, .kind = .move }));
     try std.testing.expect(terminal_workbench.handleSidebarMouse(wb, &.{ .x = 89, .y = 1, .kind = .move }));
     var frame = std.Io.Writer.Allocating.init(allocator);
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
-    const edge = ui.cell.snap(rects.sidebar.x);
+    const edge = rects.sidebar.x.snap();
     const initial = wb.layout.size(.sidebar);
     try sidebarMouseForTest(wb, .down, edge);
     try sidebarMouseForTest(wb, .move, edge - 4);
     try std.testing.expectEqual(initial + 4, wb.layout.size(.sidebar));
     try sidebarMouseForTest(wb, .up, edge - 4);
     const minimum = wb.sidebar_part.minimum_width + 1;
-    const collapse = edge + ui.cell.snap(rects.sidebar.w) - minimum + minimum / 2;
+    const collapse = edge + rects.sidebar.w.snap() - minimum + minimum / 2;
     try sidebarMouseForTest(wb, .down, edge - 4);
     try sidebarMouseForTest(wb, .move, collapse - 1);
     try std.testing.expect(wb.layout.isVisible(.sidebar));
@@ -9550,7 +9550,7 @@ test "Workbench: right sidebar moves its rail, hit targets and snapping sash tog
     try std.testing.expect(!wb.layout.isVisible(.sidebar));
     try std.testing.expectEqual(ui.Pointer.w_resize, wb.pointerShape());
     try sidebarMouseForTest(wb, .up, collapse);
-    const hidden_edge = ui.cell.snap(wb.geometry().workbenchGridLayout().activity_bar.x) - 1;
+    const hidden_edge = ui.cell.snap(wb.geometry().workbenchGridLayout().activity_bar.floatX()) - 1;
     try sidebarMouseForTest(wb, .down, hidden_edge);
     try sidebarMouseForTest(wb, .move, hidden_edge - minimum);
     try std.testing.expect(wb.layout.isVisible(.sidebar));
@@ -9561,7 +9561,7 @@ test "Workbench: right sidebar moves its rail, hit targets and snapping sash tog
     try std.testing.expect(wb.layout.isVisible(.sidebar));
     try sidebarMouseForTest(wb, .up, 89);
     try wb.setUserConfigurationValue("workbench.sideBar.location", .{ .string = "left" });
-    try std.testing.expectEqual(@as(f64, 0), wb.geometry().workbenchGridLayout().activity_bar.x);
+    try std.testing.expectEqual(@as(f64, 0), wb.geometry().workbenchGridLayout().activity_bar.floatX());
 }
 
 test "Workbench: dragging the sidebar divider resizes the side bar" {
@@ -9604,7 +9604,7 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     const drag_far = ui.MouseEvent{ .kind = .move, .x = 10_000, .y = 2, .button = .left };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_far));
     try std.testing.expect(workbench.layout.size(.sidebar) > workbench.cols / 2);
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(workbench.part.base.bounds.?.w));
+    try std.testing.expectEqual(editor_part.min_pane_width, workbench.part.base.bounds.?.w.snap());
 
     try std.testing.expectEqual(ui.Pointer.w_resize, workbench.pointerShape());
     try sidebarMouseForTest(workbench, .up, drag_far.x);
@@ -9622,7 +9622,7 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     try sidebarMouseForTest(workbench, .move, threshold - 1);
     try std.testing.expect(!workbench.layout.isVisible(.sidebar));
     try std.testing.expectEqual(Focus.editor, workbench.focus);
-    try std.testing.expectEqual(rail, ui.cell.snap(workbench.part.base.bounds.?.x));
+    try std.testing.expectEqual(rail, workbench.part.base.bounds.?.x.snap());
 
     // The same captured press can cross the threshold in either direction.
     try sidebarMouseForTest(workbench, .move, threshold);
@@ -9679,14 +9679,14 @@ test "Workbench: dragging the sidebar divider resizes the side bar" {
     workbench.part.root.kind.split.ratio = 0.8;
     try workbench.layout.resizeEditorPart(-100, 0);
     const split = workbench.part.root.kind.split;
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(split.first.rect.w));
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(split.second.rect.w));
+    try std.testing.expectEqual(editor_part.min_pane_width, split.first.rect.w.snap());
+    try std.testing.expectEqual(editor_part.min_pane_width, split.second.rect.w.snap());
     try workbench.resize(50, 12);
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(split.first.rect.w));
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(split.second.rect.w));
+    try std.testing.expectEqual(editor_part.min_pane_width, split.first.rect.w.snap());
+    try std.testing.expectEqual(editor_part.min_pane_width, split.second.rect.w.snap());
     workbench.part.arrangeGroups(.MAXIMIZE);
     try workbench.layout.resizeEditorPart(-100, 0);
-    try std.testing.expectEqual(editor_part.min_pane_width, ui.cell.snap(workbench.part.base.bounds.?.w));
+    try std.testing.expectEqual(editor_part.min_pane_width, workbench.part.base.bounds.?.w.snap());
 }
 
 fn finishConfigurationUpdates(workbench: *Workbench) !void {
@@ -9756,7 +9756,7 @@ test "Workbench: zen mode hides chrome, line numbers and tabs and restores them"
     // The default `zenMode.centerLayout` centers the single editor group.
     try std.testing.expect(workbench.layout.isMainEditorCentered());
     try std.testing.expect(workbench.layout.isMainEditorCenteredEffective());
-    try std.testing.expect(workbench.part.viewport.w < workbench.part.base.bounds.?.w);
+    try std.testing.expect(workbench.part.viewport.floatW() < workbench.part.base.bounds.?.floatW());
     try std.testing.expectEqual(Focus.editor, workbench.focus);
     var rendered: std.Io.Writer.Allocating = .init(allocator);
     defer rendered.deinit();
@@ -9849,9 +9849,9 @@ test "Workbench: side bar part paints the title and runs its actions" {
 
     // Find the title action through the same hit testing as a mouse press.
     const sidebar_rect = sidebar_part_mod.SidebarPart.innerRect(workbench.sidebar_part.base.bounds.?, workbench.part.cell_borders, workbench.layout.getSideBarPosition());
-    const title_y = ui.cell.snap(sidebar_rect.y);
+    const title_y = sidebar_rect.y.snap();
     var clear_x: ?usize = null;
-    for (ui.cell.snap(sidebar_rect.x)..ui.cell.snap(sidebar_rect.right())) |x| {
+    for (sidebar_rect.x.snap()..sidebar_rect.right().snap()) |x| {
         if (sidebar_part_mod.hitTest(&workbench.sidebar_part, sidebar_rect, x, title_y)) |hit| {
             if (hit == .action and std.mem.eql(u8, hit.action, search_command_ids.clear_search_results)) {
                 clear_x = x;
@@ -9867,8 +9867,8 @@ test "Workbench: side bar part paints the title and runs its actions" {
     const details_click = ui.MouseEvent{
         .kind = .down,
         .button = .left,
-        .x = ui.cell.snap(view.last_rect.x + details.x),
-        .y = ui.cell.snap(view.last_rect.y + details.y),
+        .x = ui.cell.snap(view.last_rect.floatX() + details.floatX()),
+        .y = ui.cell.snap(view.last_rect.floatY() + details.floatY()),
     };
     try std.testing.expect(details_click.y > title_y);
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &details_click));
@@ -9903,9 +9903,9 @@ test "Workbench: search guides, preview ellipses and the Open in editor link" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const x = ui.cell.snap(view.last_rect.x);
-    const y = ui.cell.snap(view.last_rect.y) + view.results_y + 1;
-    const end = ui.cell.snap(view.last_rect.right());
+    const x = view.last_rect.x.snap();
+    const y = view.last_rect.y.snap() + view.results_y + 1;
+    const end = view.last_rect.right().snap();
     const grid = workbench.frame.present();
     try std.testing.expectEqual(@as(u32, ' '), grid.cluster[grid.index(x, y)]);
     const snippet = try grid.rowText(allocator, y);
@@ -9921,9 +9921,9 @@ test "Workbench: search guides, preview ellipses and the Open in editor link" {
     try std.testing.expect(hovered.cluster[hovered.index(end - 2, y)] != '│');
 
     const link = view.open_in_editor_rect;
-    try std.testing.expectEqual(@as(f64, "Open in editor".len), link.w);
-    const link_x = ui.cell.snap(link.x);
-    const link_y = ui.cell.snap(link.y);
+    try std.testing.expectEqual(@as(f64, "Open in editor".len), link.floatW());
+    const link_x = link.x.snap();
+    const link_y = link.y.snap();
     const status = try hovered.rowText(allocator, link_y);
     defer allocator.free(status);
     try std.testing.expect(std.mem.indexOf(u8, status, "2 results in 1 file - Open in editor") != null);
@@ -9994,8 +9994,8 @@ test "Workbench: search aligns nested guides and keeps the link inline at the re
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    const x = ui.cell.snap(view.last_rect.x);
-    const y = ui.cell.snap(view.last_rect.y) + view.results_y;
+    const x = view.last_rect.x.snap();
+    const y = view.last_rect.y.snap() + view.results_y;
     const grid = workbench.frame.present();
     const status = try grid.rowText(allocator, y - 1);
     defer allocator.free(status);
@@ -10665,8 +10665,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
         const header = changes_header orelse return error.TestExpectedChangesHeader;
         var hover = ui.MouseEvent{
             .kind = .move,
-            .x = ui.cell.snap(header.x) + 2,
-            .y = ui.cell.snap(header.y),
+            .x = header.x.snap() + 2,
+            .y = header.y.snap(),
         };
         try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &hover));
         try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("changes"));
@@ -10685,8 +10685,8 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     const before = scm_container.bodyRect("changes").?.h;
     var drag_sash = ui.MouseEvent{
         .kind = .down,
-        .x = ui.cell.snap(sash.x) + 3,
-        .y = ui.cell.snap(sash.y),
+        .x = sash.x.snap() + 3,
+        .y = sash.y.snap(),
         .button = .left,
     };
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_sash));
@@ -10696,7 +10696,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     drag_sash.kind = .up;
     try std.testing.expect(terminal_workbench.handleSashMouse(workbench, &drag_sash));
     try renderFrame(workbench, &scm_frame.writer);
-    try std.testing.expectEqual(before + 2, scm_container.bodyRect("changes").?.h);
+    try std.testing.expectEqual(before.add(ui.LayoutUnit.fromInt(2)), scm_container.bodyRect("changes").?.h);
     try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("graph"));
 
     // Pointer motion over the Graph body still drives the row hover: body
@@ -10706,7 +10706,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     defer hover_frame.deinit();
     try renderFrame(workbench, &hover_frame.writer);
     const graph_body = workbench.scm.container.?.bodyRect("graph") orelse return error.TestExpectedGraphBody;
-    var body_move = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(graph_body.x) + 2, .y = ui.cell.snap(graph_body.y) };
+    var body_move = ui.MouseEvent{ .kind = .move, .x = graph_body.x.snap() + 2, .y = graph_body.y.snap() };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &body_move));
     try std.testing.expect(history_view.hoveredRow() != null);
     try std.testing.expect(history_view.hoverContent() != null);
@@ -11051,9 +11051,9 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     // action marks it in the ui surface's hover chain, which paints its
     // declared hover style.
     const header = container.sections.items[1].header_rect;
-    const graph_header_y = ui.cell.snap(header.y);
-    const header_start = ui.cell.snap(header.x);
-    const header_end = header_start + ui.cell.snap(header.w);
+    const graph_header_y = header.y.snap();
+    const header_start = header.x.snap();
+    const header_end = header_start + header.w.snap();
     const header_surface = &(container.headers.items[3].surface orelse return error.TestExpectedScmContainer);
     var over_title = ui.MouseEvent{ .kind = .move, .x = header_start + 1, .y = graph_header_y };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &over_title));
@@ -11130,16 +11130,16 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &header_click));
     try std.testing.expect(container.model.isCollapsed("graph"));
     try renderFrame(workbench, &out.writer);
-    const collapsed_y = ui.cell.snap(container.sections.items[1].header_rect.y);
+    const collapsed_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
     var expand_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = collapsed_y, .button = .left };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &expand_click));
     try std.testing.expect(!container.model.isCollapsed("graph"));
     try renderFrame(workbench, &out.writer);
 
     const body = container.bodyRect("graph") orelse return error.TestExpectedGraphBody;
-    try std.testing.expect(ui.cell.snap(body.h) >= 3);
-    const x = ui.cell.snap(body.x) + 2;
-    const y = ui.cell.snap(body.y) + 2;
+    try std.testing.expect(body.h.snap() >= 3);
+    const x = body.x.snap() + 2;
+    const y = body.y.snap() + 2;
     var click = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &click));
     try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
@@ -11634,8 +11634,8 @@ test "workbench startup creates the live editor part and applies extraClasses be
     try std.testing.expectEqual(wb.activePane().?.rect, tree.find(wb.activePane().?.dom.?.split_view).?.rect);
     try wb.resize(95, 30);
     try renderFrame(wb, &out.writer);
-    try std.testing.expectEqual(@as(f64, 95), tree.find(main).?.rect.w);
-    try std.testing.expectEqual(@as(f64, 30), tree.find(main).?.rect.h);
+    try std.testing.expectEqual(@as(f64, 95), tree.find(main).?.rect.floatW());
+    try std.testing.expectEqual(@as(f64, 30), tree.find(main).?.rect.floatH());
     try std.testing.expectEqual(part.bounds.?, tree.find(editor).?.rect);
     try std.testing.expectEqual(main, wb.layout.main_container.?);
 }
@@ -11709,7 +11709,7 @@ test "Workbench: notification center commands render an actionable notification 
         break;
     };
     const action = hit orelse return error.MissingNotificationAction;
-    try std.testing.expect(controller.handleMouse(&.{ .kind = .down, .button = .left, .x = ui.cell.snap(action.rect.x), .y = ui.cell.snap(action.rect.y) }));
+    try std.testing.expect(controller.handleMouse(&.{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() }));
     try std.testing.expectEqual(@as(usize, 1), count);
     try std.testing.expectEqual(@as(usize, 0), wb.notification_service.model.notifications.items.len);
     try std.testing.expect(!controller.center.is_visible);
@@ -12640,9 +12640,9 @@ test "Diff editor commands: refactor preview restores per-grouping tree state an
             defer frame.deinit();
             try renderFrame(wb, &frame.writer);
             const rect = wb.geometry().panelRect();
-            const x = ui.cell.snap(rect.x);
-            const y = ui.cell.snap(rect.y);
-            for (x..x + ui.cell.snap(rect.w)) |column| {
+            const x = rect.x.snap();
+            const y = rect.y.snap();
+            for (x..x + rect.w.snap()) |column| {
                 const hit = panel_part_mod.hitTitleAction(&wb.panel_part, rect, column, y) orelse continue;
                 if (std.mem.eql(u8, hit, id)) {
                     try std.testing.expect(terminal_workbench.handlePanelMouse(wb, &.{ .kind = .down, .button = .left, .x = column, .y = y }));
@@ -13327,7 +13327,7 @@ test "Diff editor commands: retained title menu exposes navigation, toggles and 
     try std.testing.expectEqualStrings("workbench.action.compareEditor.nextChange", pane.toolbar_hits.items[1].id);
     try std.testing.expect(pane.toolbar_hits.items[1].enabled);
     const before = widget.current_change.?;
-    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = pane.toolbar_hits.items[1].start + 1, .y = ui.cell.snap(pane.rect.y) };
+    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = pane.toolbar_hits.items[1].start + 1, .y = pane.rect.y.snap() };
     try std.testing.expect(terminal_workbench.handleTabMouse(wb, &click));
     try std.testing.expect(widget.current_change.? != before);
     try std.testing.expectEqualStrings("toggle.diff.ignoreTrimWhitespace", pane.toolbar_hits.items[3].id);
@@ -13596,8 +13596,8 @@ test "Workbench: status bar navigation uses upstream context-key command registr
 
 fn findPanelTitleActionCell(wb: *Workbench, id: []const u8) ?usize {
     const rect = wb.geometry().panelRect();
-    for (panel_part_mod.titleActionsStart(&wb.panel_part, rect)..ui.cell.snap(rect.right())) |x| {
-        if (panel_part_mod.hitTitleAction(&wb.panel_part, rect, x, ui.cell.snap(rect.y))) |hit| {
+    for (panel_part_mod.titleActionsStart(&wb.panel_part, rect)..rect.right().snap()) |x| {
+        if (panel_part_mod.hitTitleAction(&wb.panel_part, rect, x, rect.y.snap())) |hit| {
             if (std.mem.eql(u8, hit, id)) return x;
         }
     }
@@ -13694,9 +13694,9 @@ test "Workbench: git scm integration peek actions stage and revert only the sele
             const node = while (child) |item| : (child = item.next) {
                 if (std.mem.eql(u8, item.getAttribute("data-peek-action") orelse "", id)) break item;
             } else return error.TestExpectedPeekAction;
-            const rect = node.asElement().rect;
+            const rect = node.boundingRect();
             const surface = pane.view.surfaceContext();
-            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(rect.x) + 1 - surface.x, .y = ui.cell.snap(rect.y) - surface.y };
+            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = rect.x.snap() + 1 - surface.x, .y = rect.y.snap() - surface.y };
             _ = try pane.view.dispatchMouse(&click);
             try std.testing.expect(click.default_prevented);
         }
@@ -13886,7 +13886,7 @@ test "Workbench: git scm integration opens Graph Open Changes as a real virtuali
     var graph_frame = try ui.Frame.init(allocator, 80, 10);
     defer graph_frame.deinit();
     graph_frame.begin();
-    const rect: ui.Rect = .{ .x = 0, .y = 0, .w = 80, .h = 10 };
+    const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 80, 10);
     try graph.render(&graph_frame.next, rect, true);
     const action = for (graph_frame.next.cluster, 0..) |cp, index| {
         if (cp == scm_history_view_mod.open_changes_glyph) break index;
@@ -14013,7 +14013,7 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     var frame = try ui.Frame.init(allocator, 60, 20);
     defer frame.deinit();
     frame.begin();
-    const rect: ui.Rect = .{ .x = 0, .y = 0, .w = 60, .h = 20 };
+    const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 60, 20);
     try changes.render(&frame.next, rect, true, .{});
     const glyph = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig").SCMViewPane.open_group_changes_glyph;
     const action = for (frame.next.cluster, 0..) |cp, index| {
@@ -14119,9 +14119,9 @@ test "Workbench: git scm integration opens live Changes group and retains surviv
     const node = while (button) |child| : (button = child.next) {
         if (std.mem.eql(u8, child.getAttribute("aria-label") orelse "", "Scoped File Action")) break child;
     } else return error.TestExpectedScopedFileAction;
-    const button_rect = node.asElement().rect;
+    const button_rect = node.boundingRect();
     const active_header = binding.headerRange();
-    mouse = .{ .kind = .down, .button = .left, .x = ui.cell.snap(button_rect.x) + 1, .y = active_header.start - multi.widget.impl.scroll_view.layout.renderedViewport.start };
+    mouse = .{ .kind = .down, .button = .left, .x = button_rect.x.snap() + 1, .y = active_header.start - multi.widget.impl.scroll_view.layout.renderedViewport.start };
     try std.testing.expect(try multi.widget.dispatchMouse(&mouse));
     try std.testing.expectEqual(@as(usize, 1), probe.runs);
     try std.testing.expect(probe.correct_resource);
@@ -15550,8 +15550,8 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
         }
     };
     const row = FindRow.find(original_widget.root.?) orelse return error.ExpectedSelectableGlyphRow;
-    const x = ui.cell.snap(row.asElement().rect.x);
-    const y = ui.cell.snap(row.asElement().rect.y);
+    const x = row.boundingRect().x.snap();
+    const y = row.boundingRect().y.snap();
     var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 9, .y = y };
     var release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 14, .y = y };
     row.document.dispatchMouse(row, &press);
@@ -18369,8 +18369,8 @@ test "Remaining commands: terminal scroll extremes and persisted default profile
         instance.emulator.feed(line);
     }
     const content = wb.terminal_tabbed_view.layoutForService(wb.geometry().panelRect(), service).terminal;
-    const local = ui.Rect{ .x = 0, .y = 0, .w = content.w, .h = content.h };
-    var grid = try ui.CellGrid.init(allocator, ui.cell.snap(content.w), ui.cell.snap(content.h));
+    const local = ui.Rect.fromFloats(0, 0, content.floatW(), content.floatH());
+    var grid = try ui.CellGrid.init(allocator, content.w.snap(), content.h.snap());
     defer grid.deinit();
     try terminal_view.paint(&instance.emulator, &grid, local);
     const bottom = try grid.rowText(allocator, 0);
@@ -18939,7 +18939,7 @@ test "Workbench: breadcrumbs editor-type dropdown switches between Text Editor a
     const control = wb.breadcrumbs.getControl(pane).?;
     try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
     const hit = control.editor_type_hit.?;
-    const breadcrumb_y = ui.cell.snap(pane.rect.y) + pane.titleHeight();
+    const breadcrumb_y = pane.rect.y.snap() + pane.titleHeight();
     const row_text = try wb.frame.prev.rowText(allocator, breadcrumb_y);
     defer allocator.free(row_text);
     try std.testing.expect(std.mem.indexOf(u8, row_text, "Text Editor") != null);
@@ -19032,7 +19032,7 @@ test "Workbench: editor-type picker Set Default for '*.md', hiddenEditorTypes, s
 
     const pane = wb.activePane().?;
     const control = wb.breadcrumbs.getControl(pane).?;
-    const breadcrumb_y = ui.cell.snap(pane.rect.y) + pane.titleHeight();
+    const breadcrumb_y = pane.rect.y.snap() + pane.titleHeight();
 
     // Open picker and choose Set Default for '*.md' -> Markdown Preview.
     const hit1 = control.editor_type_hit.?;
@@ -19493,8 +19493,8 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     const controller = editor.getContribution(HoverController).?;
     const widget = controller.widget().widget;
     const row = Find.row(widget.root.?) orelse return error.MissingSelectableMarkdownRow;
-    const x = ui.cell.snap(row.asElement().rect.x);
-    const y = ui.cell.snap(row.asElement().rect.y);
+    const x = row.boundingRect().x.snap();
+    const y = row.boundingRect().y.snap();
     var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 6, .y = y };
     row.document.dispatchMouse(row, &down);
     var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = x + 11, .y = y };

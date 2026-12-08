@@ -310,7 +310,7 @@ pub const NotificationsController = struct {
         try self.list.endFrame(grid);
     }
     fn rectangle(x: usize, y: usize, width: usize, height: usize) ui.Rect {
-        return .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) };
+        return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
     }
     fn toggleDoNotDisturb(self: *NotificationsController) !void {
         try self.service.setFilter(if (self.service.getFilter(null) == .ERROR) .OFF else .ERROR);

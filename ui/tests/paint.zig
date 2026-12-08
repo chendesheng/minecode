@@ -134,7 +134,7 @@ test "paint: drawText clips ASCII runs at negative x and the clip edges" {
 
     const red = cell.packColor(.{ .r = 200, .g = 10, .b = 10 });
     const blue = cell.packColor(.{ .r = 10, .g = 10, .b = 200 });
-    const full = Rect{ .x = 0, .y = 0, .w = 8, .h = 1 };
+    const full = ui.Rect.fromFloats(0, 0, 8, 1);
 
     // Negative x keeps the measured width: the first two glyphs are clipped,
     // not collapsed into column zero.
@@ -146,7 +146,7 @@ test "paint: drawText clips ASCII runs at negative x and the clip edges" {
 
     // The run is clipped once at both edges of a narrower clip rectangle.
     grid.clear();
-    drawText(&doc, &grid, "abcdef", 0, 0, .{}, false, .{ .x = 2, .y = 0, .w = 3, .h = 1 });
+    drawText(&doc, &grid, "abcdef", 0, 0, .{}, false, ui.Rect.fromFloats(2, 0, 3, 1));
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[0]);
     try std.testing.expectEqual(@as(u32, 'c'), grid.cluster[2]);
     try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[3]);
@@ -155,7 +155,7 @@ test "paint: drawText clips ASCII runs at negative x and the clip edges" {
 
     // Negative x combined with a clip that starts mid-run.
     grid.clear();
-    drawText(&doc, &grid, "abcdef", -3, 0, .{}, false, .{ .x = 1, .y = 0, .w = 3, .h = 1 });
+    drawText(&doc, &grid, "abcdef", -3, 0, .{}, false, ui.Rect.fromFloats(1, 0, 3, 1));
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[0]);
     try std.testing.expectEqual(@as(u32, 'e'), grid.cluster[1]);
     try std.testing.expectEqual(@as(u32, 'f'), grid.cluster[2]);
@@ -171,7 +171,7 @@ test "paint: drawText clips ASCII runs at negative x and the clip edges" {
     try std.testing.expectEqual(@as(usize, 0), grid.widthAt(1, 0));
     try std.testing.expectEqual(@as(u32, 'x'), grid.cluster[2]);
     grid.clear();
-    drawText(&doc, &grid, "中x", 0, 0, .{}, false, .{ .x = 0, .y = 0, .w = 1, .h = 1 });
+    drawText(&doc, &grid, "中x", 0, 0, .{}, false, ui.Rect.fromFloats(0, 0, 1, 1));
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[0]);
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[2]);
 
@@ -192,7 +192,7 @@ test "paint: drawText clips ASCII runs at negative x and the clip edges" {
     grid.clear();
     grid.bg[grid.index(0, 1)] = blue;
     grid.bg[grid.index(1, 1)] = blue;
-    const row1_clip = Rect{ .x = 0, .y = 1, .w = 8, .h = 1 };
+    const row1_clip = ui.Rect.fromFloats(0, 1, 8, 1);
     drawText(&doc, &grid, "ab", 0, 1, .{ .fg = red, .bg = red }, true, row1_clip);
     try std.testing.expectEqual(blue, grid.bg[grid.index(0, 1)]);
     try std.testing.expectEqual(blue, grid.bg[grid.index(1, 1)]);
@@ -1313,8 +1313,10 @@ test "paint: text overflow hides a non-fitting atomic inline item without changi
     try std.testing.expectEqual(@as(u32, '…'), grid.cluster[grid.index(2, 0)]);
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[grid.index(3, 0)]);
     try std.testing.expectEqual(@as(u32, 0), grid.bg[grid.index(3, 0)]);
-    try std.testing.expectEqual(@as(f64, 4), atomic.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 2), atomic.asElement().rect.x);
+    var tree = try ui.layout.layoutDocument(&doc);
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(f64, 4), tree.find(atomic).?.rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), tree.find(atomic).?.rect.x.toFloat());
 }
 
 test "selectable text rows paint and copy a reverse multiline range" {
@@ -1389,14 +1391,14 @@ test "user-select defaults to none and only an opted-in subtree copies text" {
     try std.testing.expectEqual(ui.UserSelect.none, ordinary.computedStyle().user_select);
     try std.testing.expectEqual(ui.UserSelect.text, line1.computedStyle().user_select);
     try std.testing.expectEqual(ui.UserSelect.none, control.computedStyle().user_select);
-    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 0, .y = ui.cell.snap(ordinary.asElement().rect.y) };
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 0, .y = ordinary.boundingRect().y.snap() };
     var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 4, .y = down.y };
     doc.dispatchMouse(ordinary, &down);
     doc.dispatchMouse(ordinary, &up);
     try std.testing.expect(!doc.text_selection.selection.nonempty());
 
-    down.y = ui.cell.snap(line1.asElement().rect.y);
-    up.y = ui.cell.snap(line2.asElement().rect.y);
+    down.y = line1.boundingRect().y.snap();
+    up.y = line2.boundingRect().y.snap();
     up.x = 6;
     doc.dispatchMouse(line1, &down);
     doc.dispatchMouse(line2, &up);
@@ -1417,8 +1419,8 @@ test "user-select defaults to none and only an opted-in subtree copies text" {
     try surface.paintFrame();
     const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
     const grid = surface.grid();
-    const control_x = ui.cell.snap(inline_control.asElement().rect.x);
-    const control_y = ui.cell.snap(inline_control.asElement().rect.y);
+    const control_x = inline_control.boundingRect().x.snap();
+    const control_y = inline_control.boundingRect().y.snap();
     try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != selected);
 
     // Reordering an attached scope is not a deletion of its selection.
@@ -1426,14 +1428,14 @@ test "user-select defaults to none and only an opted-in subtree copies text" {
     _ = try root.appendChild(selectable);
     try std.testing.expect(selectable.hasTextSelection());
 
-    down.y = ui.cell.snap(control.asElement().rect.y);
+    down.y = control.boundingRect().y.snap();
     up.y = down.y;
     doc.dispatchMouse(control, &down);
     doc.dispatchMouse(control, &up);
     try std.testing.expect(!selectable.hasTextSelection());
     // A focused control outside the selected scope must never copy it.
-    down.y = ui.cell.snap(line1.asElement().rect.y);
-    up.y = ui.cell.snap(line2.asElement().rect.y);
+    down.y = line1.boundingRect().y.snap();
+    up.y = line2.boundingRect().y.snap();
     doc.dispatchMouse(line1, &down);
     doc.dispatchMouse(line2, &up);
     try std.testing.expect(selectable.hasTextSelection());

@@ -210,18 +210,18 @@ pub fn EditorGroupView(comptime View: type) type {
             }
             const chrome: f64 = @floatFromInt(self.chromeHeight());
             setStyleIfChanged(dom.split_view, .{
-                .left = .{ .cells = self.rect.x - part_bounds.x },
-                .top = .{ .cells = self.rect.y - part_bounds.y },
-                .width = .{ .cells = self.rect.w },
-                .height = .{ .cells = self.rect.h },
+                .left = .{ .cells = @floatCast(self.rect.floatX() - part_bounds.floatX()) },
+                .top = .{ .cells = @floatCast(self.rect.floatY() - part_bounds.floatY()) },
+                .width = .{ .cells = @floatCast(self.rect.floatW()) },
+                .height = .{ .cells = @floatCast(self.rect.floatH()) },
             });
-            setStyleIfChanged(dom.title, .{ .height = .{ .cells = chrome } });
+            setStyleIfChanged(dom.title, .{ .height = .{ .cells = @floatCast(chrome) } });
             setStyleIfChanged(dom.editor_container, .{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
-                .top = .{ .cells = chrome },
+                .top = .{ .cells = @floatCast(chrome) },
                 .width = .{ .percent = 100 },
-                .height = .{ .cells = @max(0, self.rect.h - chrome) },
+                .height = .{ .cells = @floatCast(@max(0, self.rect.floatH() - chrome)) },
             });
             if (self.activeTab() == null) {
                 try dom.editor_container.addClass(css.editor_group.Class.empty_editor_container);
@@ -246,8 +246,8 @@ pub fn EditorGroupView(comptime View: type) type {
             try self.layoutDom(grid, part_bounds, visible);
             if (!visible) return;
             const container = self.dom.?.editor_container;
-            const width = ui.cell.snap(self.rect.w);
-            const group_height = ui.cell.snap(self.rect.h);
+            const width = self.rect.w.snap();
+            const group_height = self.rect.h.snap();
             const height = group_height -| self.chromeHeight();
             if (self.isEmpty() and self.watermark == null) {
                 self.watermark = try EditorGroupWatermark.init(self.dom.?.group);
@@ -261,8 +261,8 @@ pub fn EditorGroupView(comptime View: type) type {
                 try tab.mount(
                     surface,
                     container,
-                    ui.cell.snap(self.rect.x),
-                    ui.cell.snap(self.rect.y) + self.chromeHeight(),
+                    self.rect.x.snap(),
+                    self.rect.y.snap() + self.chromeHeight(),
                     width,
                     height,
                 );
@@ -970,8 +970,8 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn layout(self: *Self) void {
-            const width = @max(ui.cell.snap(self.rect.w), 1);
-            const height = @max(ui.cell.snap(self.rect.h) -| self.chromeHeight(), 1);
+            const width = @max(self.rect.w.snap(), 1);
+            const height = @max(self.rect.h.snap() -| self.chromeHeight(), 1);
             self.panes.layout(.{ .width = width, .height = height });
         }
 
@@ -981,7 +981,7 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub fn contentDimensions(self: *const Self) struct { width: usize, height: usize } {
-            return .{ .width = @max(ui.cell.snap(self.rect.w), 1), .height = @max(ui.cell.snap(self.rect.h) -| self.chromeHeight(), 1) };
+            return .{ .width = @max(self.rect.w.snap(), 1), .height = @max(self.rect.h.snap() -| self.chromeHeight(), 1) };
         }
         pub fn chromeHeight(self: *const Self) usize {
             return self.titleHeight() + if (self.breadcrumbsVisible()) breadcrumbs_height else 0;
@@ -1139,7 +1139,7 @@ test "EditorGroupView: activation switches the visible pane and lays it out" {
     defer view.deinit();
 
     _ = try group.model.openEditor(&input.base, .{ .pinned = true, .active = true });
-    view.rect = .{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    view.rect = ui.Rect.fromFloats(0, 0, 40, 10);
     view.layout();
     try view.addTab(&tab);
 

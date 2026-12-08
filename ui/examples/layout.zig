@@ -75,18 +75,18 @@ fn build(
     for (panels) |panel| {
         _ = try common.addBox(doc, root, .{
             .position = .absolute,
-            .left = .{ .cells = panel.left },
+            .left = .{ .cells = @floatCast(panel.left) },
             .top = .{ .cells = 2 },
-            .width = .{ .cells = panel.width },
+            .width = .{ .cells = @floatCast(panel.width) },
             .height = .{ .cells = 6 },
             .background = panel.fill,
         });
 
         _ = try common.addLabel(doc, root, panel.title, .{
             .position = .absolute,
-            .left = .{ .cells = panel.left },
+            .left = .{ .cells = @floatCast(panel.left) },
             .top = .{ .cells = 3 },
-            .width = .{ .cells = panel.width },
+            .width = .{ .cells = @floatCast(panel.width) },
             .height = .{ .cells = 1 },
             .text_align = panel.alignment,
             .overflow = .hidden,
@@ -97,9 +97,9 @@ fn build(
 
         _ = try common.addLabel(doc, root, panel.body, .{
             .position = .absolute,
-            .left = .{ .cells = panel.left },
+            .left = .{ .cells = @floatCast(panel.left) },
             .top = .{ .cells = 5 },
-            .width = .{ .cells = panel.width },
+            .width = .{ .cells = @floatCast(panel.width) },
             .height = .{ .cells = 1 },
             .text_align = panel.alignment,
             .overflow = .hidden,

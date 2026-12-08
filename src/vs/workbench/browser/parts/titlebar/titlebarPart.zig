@@ -30,14 +30,14 @@ pub const TitlebarPart = struct {
 
     pub fn manageRect(self: *const TitlebarPart) ui.Rect {
         const rect = self.base.bounds orelse return .{};
-        if (!self.visible or rect.h == 0) return .{};
-        const width = @min(3, rect.w);
-        return .{ .x = rect.right() - width, .y = rect.y, .w = width, .h = 1 };
+        if (!self.visible or rect.floatH() == 0) return .{};
+        const width = @min(3, rect.floatW());
+        return ui.Rect.fromFloats(rect.floatRight() - width, rect.floatY(), width, 1);
     }
 
     pub fn paint(self: *const TitlebarPart, grid: *ui.CellGrid, palette: ?*const ThemeColors) void {
         const action = self.manageRect();
-        if (action.w == 0) return;
+        if (action.floatW() == 0) return;
         const icon = icons.codicon(Codicon.gear, "⚙");
         const glyph = if (palette) |p| p.icon(icon) else icon.fallback;
         const cp = ui.dom.decodeAt(glyph, 0).cp;
@@ -47,7 +47,7 @@ pub const TitlebarPart = struct {
             .fg = ui.cell.packColor(p.colorOr("titleBar.activeForeground", p.foreground)),
             .bg = ui.cell.packColor(p.colorOr("titleBar.activeBackground", p.background)),
         } else .{};
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, style);
-        if (width <= ui.cell.snap(action.w)) grid.putCodepoint(ui.cell.snap(action.x) + (ui.cell.snap(action.w) - width) / 2, ui.cell.snap(action.y), cp, width, style);
+        grid.fillLayoutRect(rect, style);
+        if (width <= action.w.snap()) grid.putCodepoint(action.x.snap() + (action.w.snap() - width) / 2, action.y.snap(), cp, width, style);
     }
 };

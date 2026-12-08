@@ -398,8 +398,8 @@ pub const TerminalService = struct {
     pub fn layout(self: *TerminalService, content: ui.Rect) void {
         for (self.group.instances.items, 0..) |instance, index| {
             const rect = self.group.paneRect(content, index);
-            const cols: u16 = @intCast(@min(ui.cell.snap(rect.w), std.math.maxInt(u16)));
-            const rows: u16 = @intCast(@min(ui.cell.snap(rect.h), std.math.maxInt(u16)));
+            const cols: u16 = @intCast(@min(rect.w.snap(), std.math.maxInt(u16)));
+            const rows: u16 = @intCast(@min(rect.h.snap(), std.math.maxInt(u16)));
             if (cols > 0 and rows > 0) instance.layout(cols, rows);
         }
     }

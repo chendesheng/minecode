@@ -63,10 +63,10 @@ const App = struct {
     fn openMenu(self: *App) void {
         self.destroyMenu();
         const button = self.button orelse return;
-        const rect = button.asElement().rect;
-        var x = ui.cell.snap(rect.x);
-        var y = ui.cell.snap(rect.y + rect.h);
-        if (rect.w <= 0 or rect.h <= 0) {
+        const rect = button.boundingRect();
+        var x = ui.cell.snap(rect.floatX());
+        var y = ui.cell.snap(rect.floatY() + rect.floatH());
+        if (rect.floatW() <= 0 or rect.floatH() <= 0) {
             x = 2;
             y = 5;
         }

@@ -104,7 +104,7 @@ pub const TerminalGroup = struct {
     pub fn paneRect(self: *const TerminalGroup, content: ui.Rect, index: usize) ui.Rect {
         const group = self.groupRange(index);
         const count_panes = group.end - group.first;
-        const width = ui.cell.snap(content.w);
+        const width = content.w.snap();
         if (count_panes == 1) return content;
         const separators = @min(count_panes - 1, width / 2);
         const available = width - separators;
@@ -118,12 +118,7 @@ pub const TerminalGroup = struct {
         const width_float: f64 = @floatFromInt(available);
         const start: usize = @intFromFloat(width_float * before / total);
         const end: usize = if (index + 1 == group.end) available else @intFromFloat(width_float * (before + self.instances.items[index].split_weight) / total);
-        return .{
-            .x = content.x + @as(f64, @floatFromInt(start + @min(pane, separators))),
-            .y = content.y,
-            .w = @floatFromInt(end - start),
-            .h = content.h,
-        };
+        return ui.Rect.fromFloats(content.floatX() + @as(f64, @floatFromInt(start + @min(pane, separators))), content.floatY(), @floatFromInt(end - start), content.floatH());
     }
 
     pub fn resetPaneSizes(self: *TerminalGroup, index: usize) void {
@@ -136,8 +131,8 @@ pub const TerminalGroup = struct {
         if (self.groupRange(right_index).first == right_index) return;
         const left = self.paneRect(content, right_index - 1);
         const right = self.paneRect(content, right_index);
-        const start = ui.cell.snap(left.x);
-        const end = ui.cell.snap(right.right());
+        const start = left.x.snap();
+        const end = right.right().snap();
         if (end - start < 5) return;
         const boundary = std.math.clamp(x, start + 2, end - 3);
         const instances = self.instances.items;

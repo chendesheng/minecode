@@ -135,7 +135,7 @@ test "problemsView: empty state and list rendering" {
 
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
-    try view.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 10 }, true, .{});
+    try view.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
     const empty = try grid.rowText(allocator, 2);
     defer allocator.free(empty);
     try testing.expect(std.mem.indexOf(u8, empty, "No problems") != null);
@@ -144,7 +144,7 @@ test "problemsView: empty state and list rendering" {
     try service.changeOne("owner", resource, &.{
         .{ .severity = markers.MarkerSeverity.Error, .message = "broken", .start_line_number = 3, .start_column = 1 },
     }, null);
-    try view.render(&grid, .{ .x = 0, .y = 0, .w = 40, .h = 10 }, true, .{});
+    try view.render(&grid, ui.Rect.fromFloats(0, 0, 40, 10), true, .{});
     const header = try grid.rowText(allocator, 0);
     defer allocator.free(header);
     try testing.expect(std.mem.indexOf(u8, header, "PROBLEMS") != null);
@@ -191,7 +191,7 @@ test "problemsView: selection previews, enter opens and escape focuses editor" {
     try testing.expect(try view.handleKey(&escape));
     try testing.expectEqual(@as(usize, 1), host.focused);
 
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     const click = ui.MouseEvent{ .kind = .down, .x = 4, .y = 3, .button = .left };
     try testing.expect(try view.handleMouse(&click, rect, .{}));
     try testing.expectEqual(@as(usize, 2), host.previews);
@@ -217,7 +217,7 @@ test "embedded Problems list clicks the displayed marker without a standalone he
     }, null);
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
-    const rect = ui.Rect{ .x = 3, .y = 4, .w = 32, .h = 4 };
+    const rect = ui.Rect.fromFloats(3, 4, 32, 4);
     try view.render(&grid, rect, true, .{ .show_header = false });
     const row = try grid.rowText(allocator, 6);
     defer allocator.free(row);
@@ -247,7 +247,7 @@ test "problemsView: DOM body structure, focused header and pointer shape" {
 
     var grid = try ui.CellGrid.init(allocator, 40, 10);
     defer grid.deinit();
-    const rect = ui.Rect{ .x = 0, .y = 0, .w = 40, .h = 10 };
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
     try view.render(&grid, rect, true, .{});
 
     // The body is a `ui` document: header, counts, divider and rows are DOM

@@ -163,7 +163,7 @@ pub fn renderLines(
     const content = try doc.createElement(.div);
     try content.setStyle(.{
         .position = .absolute,
-        .left = .{ .cells = -@as(f64, @floatFromInt(info.scroll_left)) },
+        .left = .{ .cells = @floatCast(-@as(f64, @floatFromInt(info.scroll_left))) },
         .top = .{ .cells = 0 },
         .width = .{ .cells = @floatFromInt(info.width +| info.scroll_left) },
         .height = .{ .percent = 100 },

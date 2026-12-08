@@ -10282,7 +10282,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
             var grid = try ui.CellGrid.init(a, 90, 12);
             defer grid.deinit();
-            try content.render(&grid, .{ .x = 0, .y = 0, .w = 90, .h = 12 });
+            try content.render(&grid, ui.Rect.fromFloats(0, 0, 90, 12));
             const row = try grid.rowText(a, 1);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "fixture assertion failed") != null);
@@ -10562,7 +10562,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
             var grid = try ui.CellGrid.init(a, 28, 8);
             defer grid.deinit();
-            try pane.render_body(pane.context, &grid, .{ .x = 0, .y = 0, .w = 28, .h = 8 }, true);
+            try pane.render_body(pane.context, &grid, ui.Rect.fromFloats(0, 0, 28, 8), true);
             const row = try grid.rowText(a, 2);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Child") != null);
@@ -10651,7 +10651,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
             var grid = try ui.CellGrid.init(a, 32, 8);
             defer grid.deinit();
-            try container.render(&grid, .{ .x = 0, .y = 0, .w = 32, .h = 8 }, true, null);
+            try container.render(&grid, ui.Rect.fromFloats(0, 0, 32, 8), true, null);
             const row = try grid.rowText(a, 0);
             defer a.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "Panel row") != null);

@@ -243,10 +243,10 @@ pub const ListView = struct {
     /// a row's template/node while its index and element stay visible.
     pub fn renderDom(self: *ListView, doc: *ui.Document, parent: *ui.Node, rect: ui.Rect, background: ?ui.Color) !void {
         const renderer = self.dom_renderer orelse return;
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         self.setViewportHeight(@floatFromInt(height));
 
@@ -305,10 +305,10 @@ pub const ListView = struct {
     }
 
     pub fn render(self: *ListView, grid: *ui.CellGrid, rect: ui.Rect) void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         self.setViewportHeight(@floatFromInt(height));

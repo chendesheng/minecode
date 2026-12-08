@@ -104,7 +104,7 @@ fn build(
             _ = try common.addBox(doc, table, .{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
-                .top = .{ .cells = top },
+                .top = .{ .cells = @floatCast(top) },
                 .width = .{ .cells = 58 },
                 .height = .{ .cells = 1 },
                 .background = common.rgb(32, 34, 46),
@@ -114,7 +114,7 @@ fn build(
         _ = try common.addLabel(doc, table, commit.hash, .{
             .position = .absolute,
             .left = .{ .cells = 1 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 8 },
             .height = .{ .cells = 1 },
         }, .{ .color = common.rgb(200, 200, 210) });
@@ -122,7 +122,7 @@ fn build(
         _ = try common.addLabel(doc, table, commit.subject, .{
             .position = .absolute,
             .left = .{ .cells = 10 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 28 },
             .height = .{ .cells = 1 },
             .overflow = .hidden,
@@ -133,7 +133,7 @@ fn build(
         _ = try common.addLabel(doc, table, number, .{
             .position = .absolute,
             .left = .{ .cells = 44 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = 12 },
             .height = .{ .cells = 1 },
             .text_align = .right,

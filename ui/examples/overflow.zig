@@ -70,9 +70,9 @@ fn build(
         const left: f64 = @floatFromInt(1 + index * 21);
         _ = try common.addLabel(doc, root, mode.name, .{
             .position = .absolute,
-            .left = .{ .cells = left },
+            .left = .{ .cells = @floatCast(left) },
             .top = .{ .cells = 2 },
-            .width = .{ .cells = box_width },
+            .width = .{ .cells = @floatCast(box_width) },
             .height = .{ .cells = 1 },
         }, .{
             .color = common.rgb(220, 220, 235),
@@ -81,10 +81,10 @@ fn build(
 
         const container = try common.addBox(doc, root, .{
             .position = .absolute,
-            .left = .{ .cells = left },
+            .left = .{ .cells = @floatCast(left) },
             .top = .{ .cells = 3 },
-            .width = .{ .cells = box_width },
-            .height = .{ .cells = box_height },
+            .width = .{ .cells = @floatCast(box_width) },
+            .height = .{ .cells = @floatCast(box_height) },
             .padding = ui.EdgeDecl.all(1),
             .border = ui.EdgeDecl.all(1),
             .border_color = common.rgb(90, 90, 120),

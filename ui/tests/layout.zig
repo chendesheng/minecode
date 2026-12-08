@@ -7,6 +7,10 @@ const layoutDocument = ui.layout.layoutDocument;
 const layoutTree = ui.layout.layoutTree;
 const layoutSubtree = ui.layout.layoutSubtree;
 
+fn boxRect(tree: *const BoxTree, node: *dom.Node) ui.Rect {
+    return if (tree.find(node)) |layout_box| layout_box.rect else .{};
+}
+
 test "layout: absolute boxes and percentages" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 10, .rows = 4 });
@@ -30,13 +34,14 @@ test "layout: absolute boxes and percentages" {
     });
     _ = try root.appendChild(child);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), root.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 10), root.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 2), child.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 1), child.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 4), child.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, root).floatX());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, root).floatW());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, child).floatX());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, child).floatY());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, child).floatW());
 }
 
 test "layout: right-aligned inline text" {
@@ -56,9 +61,10 @@ test "layout: right-aligned inline text" {
 
     const text = try doc.createText("abc");
     _ = try line.appendChild(text);
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 7), text.asText().rect.x);
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, text).floatX());
 }
 
 test "layout: inline text runs advance by measured width" {
@@ -78,11 +84,12 @@ test "layout: inline text runs advance by measured width" {
     const b = try doc.createText("c");
     _ = try line.appendChild(a);
     _ = try line.appendChild(b);
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), a.asText().rect.x);
-    try std.testing.expectEqual(@as(f64, 2), b.asText().rect.x);
-    try std.testing.expectEqual(@as(f64, 1), b.asText().rect.w);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, b).floatW());
 }
 
 test "layout: margin, border and padding produce content and border boxes" {
@@ -120,20 +127,20 @@ test "layout: margin, border and padding produce content and border boxes" {
 
     const layout_box = tree.find(child).?;
     // margin box origin = left/top; border box starts after the margin.
-    try std.testing.expectEqual(@as(f64, 3), layout_box.rect.x);
-    try std.testing.expectEqual(@as(f64, 2), layout_box.rect.y);
-    try std.testing.expectEqual(@as(f64, 9), layout_box.rect.w);
-    try std.testing.expectEqual(@as(f64, 6), layout_box.rect.h);
+    try std.testing.expectEqual(@as(f64, 3), layout_box.rect.x.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), layout_box.rect.y.toFloat());
+    try std.testing.expectEqual(@as(f64, 9), layout_box.rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 6), layout_box.rect.h.toFloat());
 
-    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.x);
-    try std.testing.expectEqual(@as(f64, 3), layout_box.padding_rect.y);
-    try std.testing.expectEqual(@as(f64, 7), layout_box.padding_rect.w);
-    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.h);
+    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.x.toFloat());
+    try std.testing.expectEqual(@as(f64, 3), layout_box.padding_rect.y.toFloat());
+    try std.testing.expectEqual(@as(f64, 7), layout_box.padding_rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), layout_box.padding_rect.h.toFloat());
 
-    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.x);
-    try std.testing.expectEqual(@as(f64, 4), layout_box.content_rect.y);
-    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.w);
-    try std.testing.expectEqual(@as(f64, 2), layout_box.content_rect.h);
+    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.x.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), layout_box.content_rect.y.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), layout_box.content_rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), layout_box.content_rect.h.toFloat());
 }
 
 test "layout: percent width uses the parent content box" {
@@ -160,12 +167,13 @@ test "layout: percent width uses the parent content box" {
     });
     _ = try root.appendChild(child);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    const parent_box = root.asElement();
-    try std.testing.expectEqual(@as(f64, 14), parent_box.rect.w);
-    try std.testing.expectEqual(@as(f64, 2), child.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 5), child.asElement().rect.w);
+    const parent_box = tree.find(root).?;
+    try std.testing.expectEqual(@as(f64, 14), parent_box.rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, child).floatX());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, child).floatW());
 }
 
 test "layout: min-width and max-width clamp block content boxes" {
@@ -210,11 +218,11 @@ test "layout: min-width and max-width clamp block content boxes" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    try std.testing.expectEqual(@as(f64, 3), maxed.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 5), minned.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 5), conflict.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 7), padded.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), tree.find(padded).?.content_rect.w);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, maxed).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, minned).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, conflict).floatW());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, padded).floatW());
+    try std.testing.expectEqual(@as(f64, 3), tree.find(padded).?.content_rect.w.toFloat());
 }
 
 test "layout: max-width shrinks an auto block and auto margins center it" {
@@ -235,10 +243,11 @@ test "layout: max-width shrinks an auto block and auto margins center it" {
         .max_width = .{ .cells = 6 },
         .margin = .{ .left = .auto, .right = .auto },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 6), centered.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 7), centered.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, centered).floatW());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, centered).floatX());
 }
 
 test "layout: min-width and max-width resolve percentages" {
@@ -264,10 +273,11 @@ test "layout: min-width and max-width resolve percentages" {
         .height = .{ .cells = 1 },
         .min_width = .{ .percent = 50 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 5), maxed.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 10), minned.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, maxed).floatW());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, minned).floatW());
 }
 
 test "layout: max-width wraps text and grows auto height" {
@@ -296,11 +306,11 @@ test "layout: max-width wraps text and grows auto height" {
 
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 0), text_box.text_fragments[0].y);
-    try std.testing.expectEqual(@as(f64, 1), text_box.text_fragments[1].y);
-    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y);
-    try std.testing.expectEqual(@as(f64, 5), paragraph.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), paragraph.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 0), text_box.text_fragments[0].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), text_box.text_fragments[1].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, paragraph).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, paragraph).floatH());
 }
 
 test "layout: inline text starts at the content box" {
@@ -322,10 +332,11 @@ test "layout: inline text starts at the content box" {
 
     const text = try doc.createText("xy");
     _ = try line.appendChild(text);
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 3), text.asText().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), text.asText().rect.y);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, text).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, text).floatY());
 }
 
 fn measureCodepoint(cp: u21) u2 {
@@ -351,9 +362,10 @@ test "layout: wide text uses the width callback" {
 
     const text = try doc.createText("中x");
     _ = try line.appendChild(text);
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 3), text.asText().rect.w);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, text).floatW());
 }
 
 test "layout: normal text wraps and grows auto height" {
@@ -388,11 +400,11 @@ test "layout: normal text wraps and grows auto height" {
     try std.testing.expectEqualStrings("one", text_box.text_fragments[0].text);
     try std.testing.expectEqualStrings("two", text_box.text_fragments[1].text);
     try std.testing.expectEqualStrings("three", text_box.text_fragments[2].text);
-    try std.testing.expectEqual(@as(f64, 0), text_box.text_fragments[0].y);
-    try std.testing.expectEqual(@as(f64, 1), text_box.text_fragments[1].y);
-    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y);
-    try std.testing.expectEqual(@as(f64, 5), line.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), line.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 0), text_box.text_fragments[0].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), text_box.text_fragments[1].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, line).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, line).floatH());
 }
 
 fn testBox(doc: *dom.Document, parent: *dom.Node, style: style_mod.Style) !*dom.Node {
@@ -427,11 +439,12 @@ test "layout: flex row justify-content and align-items" {
 
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 6), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 2), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 10), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, b).floatX());
 }
 
 test "layout: flex-grow distributes free space" {
@@ -458,12 +471,13 @@ test "layout: flex-grow distributes free space" {
         .height = .{ .cells = 1 },
         .flex_grow = 1,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 6), b.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, b).floatW());
 }
 
 test "layout: max-width caps flex-grow" {
@@ -491,12 +505,13 @@ test "layout: max-width caps flex-grow" {
         .height = .{ .cells = 1 },
         .flex_grow = 1,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 6), b.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, b).floatW());
 }
 
 test "layout: flex-shrink is weighted by the base size" {
@@ -523,11 +538,12 @@ test "layout: flex-shrink is weighted by the base size" {
         .height = .{ .cells = 1 },
         .flex_shrink = 3,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 6.5), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 6.5), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3.5), b.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 6.5), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 6.5), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 3.5), boxRect(&tree, b).floatW());
 }
 
 test "layout: min-width prevents flex-shrink" {
@@ -555,11 +571,12 @@ test "layout: min-width prevents flex-shrink" {
         .height = .{ .cells = 1 },
         .flex_shrink = 1,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 7), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 1), b.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 7), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, b).floatW());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, b).floatX());
 }
 
 test "layout: flex column stacks and stretches" {
@@ -579,11 +596,12 @@ test "layout: flex column stacks and stretches" {
 
     const a = try testBox(&doc, root, .{ .height = .{ .cells = 2 } });
     const b = try testBox(&doc, root, .{ .height = .{ .cells = 3 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 10), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 2), b.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, b).floatY());
 }
 
 test "layout: max-width clamps a stretched flex column item" {
@@ -610,11 +628,12 @@ test "layout: max-width clamps a stretched flex column item" {
         .width = .{ .cells = 4 },
         .height = .{ .cells = 1 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 6), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 1), b.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatW());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, b).floatY());
 }
 
 test "layout: row-reverse mirrors margin boxes" {
@@ -634,10 +653,11 @@ test "layout: row-reverse mirrors margin boxes" {
 
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 5), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 8), a.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 8), boxRect(&tree, a).floatX());
 }
 
 test "layout: flex gap and space-between" {
@@ -659,11 +679,12 @@ test "layout: flex gap and space-between" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 8), c.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 8), boxRect(&tree, c).floatX());
 }
 
 test "layout: flex wrap and align-content" {
@@ -685,12 +706,13 @@ test "layout: flex wrap and align-content" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 4 }, .height = .{ .cells = 2 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 3), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 5), b.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 0), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 6), c.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, b).floatY());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, c).floatX());
 }
 
 test "layout: align-self overrides align-items and stretches" {
@@ -718,11 +740,12 @@ test "layout: align-self overrides align-items and stretches" {
         .width = .{ .cells = 2 },
         .align_self = .stretch,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 2), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 5), c.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatY());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, c).floatH());
 }
 
 test "layout: flex auto margins center an item" {
@@ -745,10 +768,11 @@ test "layout: flex auto margins center an item" {
         .height = .{ .cells = 1 },
         .margin = .{ .left = .auto, .right = .auto },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 4), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 1), a.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, a).floatY());
 }
 
 test "layout: flex order is stable for equal values" {
@@ -780,11 +804,12 @@ test "layout: flex order is stable for equal values" {
         .height = .{ .cells = 1 },
         .order = 0,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), c.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), a.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, c).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, a).floatX());
 }
 
 test "layout: flex auto sizes come from content" {
@@ -806,12 +831,13 @@ test "layout: flex auto sizes come from content" {
     const second = try testBox(&doc, root, .{});
     _ = try testText(&doc, second, "de", .{});
     _ = try testText(&doc, second, "fg", .{});
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 1), root.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 3), first.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), second.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), second.asElement().rect.w);
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, root).floatH());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, first).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, second).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, second).floatW());
 }
 
 test "layout: flex column auto height stacks content" {
@@ -831,11 +857,12 @@ test "layout: flex column auto height stacks content" {
     const a = try testBox(&doc, root, .{});
     _ = try testText(&doc, a, "x", .{});
     _ = try testBox(&doc, root, .{ .height = .{ .cells = 2 }, .width = .{ .cells = 4 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 1), a.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, root).floatH());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, a).floatH());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatY());
 }
 
 test "layout: nested flex items grow inside their parent" {
@@ -859,11 +886,12 @@ test "layout: nested flex items grow inside their parent" {
     });
     const a = try testBox(&doc, inner, .{ .height = .{ .cells = 1 }, .flex_grow = 1 });
     const b = try testBox(&doc, inner, .{ .height = .{ .cells = 1 }, .flex_grow = 1 });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 10), inner.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 5), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 5), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, inner).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, b).floatX());
 }
 
 test "layout: absolute child of a flex container is out of flow" {
@@ -888,11 +916,12 @@ test "layout: absolute child of a flex container is out of flow" {
         .width = .{ .cells = 3 },
         .height = .{ .cells = 1 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), item.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 2), floating.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 1), floating.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, item).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, floating).floatX());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, floating).floatY());
 }
 
 test "layout: inline-flex shrink-wraps on an inline line" {
@@ -913,12 +942,13 @@ test "layout: inline-flex shrink-wraps on an inline line" {
     });
     const a = try testBox(&doc, inline_box, .{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
     const b = try testBox(&doc, inline_box, .{ .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 6), inline_box.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 1), inline_box.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, inline_box).floatW());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, inline_box).floatH());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, b).floatX());
 }
 
 test "layout: block text does not expand flex item ancestor rects" {
@@ -951,14 +981,15 @@ test "layout: block text does not expand flex item ancestor rects" {
     });
     const text = try testText(&doc, label, "B", .{});
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), spacer.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 5), item.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), item.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 5), label.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), label.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 6), text.asText().rect.x);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, spacer).floatX());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, item).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, item).floatW());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, label).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, label).floatW());
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, text).floatX());
 }
 
 test "layout: max-width shrink-wraps an inline-block" {
@@ -979,10 +1010,11 @@ test "layout: max-width shrink-wraps an inline-block" {
         .max_width = .{ .cells = 4 },
     });
     const text = try testText(&doc, inline_box, "abcdefghij", .{});
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 4), inline_box.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 10), text.asText().rect.w);
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, inline_box).floatW());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, text).floatW());
 }
 
 test "layout: baseline aligns first text lines" {
@@ -1007,9 +1039,10 @@ test "layout: baseline aligns first text lines" {
     const padded_text = try testText(&doc, padded, "a", .{});
     const plain = try testBox(&doc, root, .{ .width = .{ .cells = 2 } });
     const plain_text = try testText(&doc, plain, "b", .{});
-    try layoutDocument(&doc);
-    try std.testing.expectEqual(@as(f64, 1), padded_text.asText().rect.y);
-    try std.testing.expectEqual(@as(f64, 1), plain_text.asText().rect.y);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, padded_text).floatY());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, plain_text).floatY());
 }
 
 test "layout: flex percentages resolve against the content box" {
@@ -1030,10 +1063,11 @@ test "layout: flex percentages resolve against the content box" {
         .width = .{ .percent = 50 },
         .height = .{ .percent = 50 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 10), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 2.5), a.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 2.5), boxRect(&tree, a).floatH());
 }
 
 test "layout: column-reverse mirrors the main axis" {
@@ -1053,10 +1087,11 @@ test "layout: column-reverse mirrors the main axis" {
 
     const a = try testBox(&doc, root, .{ .height = .{ .cells = 2 } });
     const b = try testBox(&doc, root, .{ .height = .{ .cells = 3 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 8), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 5), b.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 8), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, b).floatY());
 }
 
 test "layout: wrap-reverse mirrors flex lines" {
@@ -1077,11 +1112,12 @@ test "layout: wrap-reverse mirrors flex lines" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 4), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 2), b.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 0), c.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, b).floatY());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, c).floatY());
 }
 
 test "layout: justify-content space-evenly" {
@@ -1102,11 +1138,12 @@ test "layout: justify-content space-evenly" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 1), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 7), c.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatX());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, c).floatX());
 }
 
 test "layout: flex-basis overrides the main size" {
@@ -1132,10 +1169,11 @@ test "layout: flex-basis overrides the main size" {
         .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 2), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 2), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, b).floatX());
 }
 
 test "layout: max-width clamps the flex base size" {
@@ -1161,10 +1199,11 @@ test "layout: max-width clamps the flex base size" {
         .width = .{ .cells = 2 },
         .height = .{ .cells = 1 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 3), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, b).floatX());
 }
 
 test "layout: cross auto margins center an item" {
@@ -1187,9 +1226,10 @@ test "layout: cross auto margins center an item" {
         .height = .{ .cells = 1 },
         .margin = .{ .top = .auto, .bottom = .auto },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 2), a.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, a).floatY());
 }
 
 test "layout: block auto height and auto margins" {
@@ -1212,11 +1252,12 @@ test "layout: block auto height and auto margins" {
         .height = .{ .cells = 1 },
         .margin = .{ .left = .auto, .right = .auto },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 2), root.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 0), title.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 3), centered.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, root).floatH());
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, title).floatX());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, centered).floatX());
 }
 
 test "layout: bare text in a flex container becomes an item" {
@@ -1235,10 +1276,11 @@ test "layout: bare text in a flex container becomes an item" {
 
     const text = try testText(&doc, root, "ab", .{});
     const item_box = try testBox(&doc, root, .{ .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try std.testing.expectEqual(@as(f64, 0), text.asText().rect.x);
-    try std.testing.expectEqual(@as(f64, 2), item_box.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, text).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, item_box).floatX());
 }
 
 test "layout: flex item padding and border join the flex base size" {
@@ -1266,13 +1308,14 @@ test "layout: flex item padding and border join the flex base size" {
         .height = .{ .cells = 1 },
         .flex_grow = 1,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // The first item's base includes 2 padding + 2 border cells, so the two
     // growing items split the remaining space from 4 + 2 = 6.
-    try std.testing.expectEqual(@as(f64, 0), a.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 7), a.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 7), b.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 0), boxRect(&tree, a).floatX());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, a).floatW());
+    try std.testing.expectEqual(@as(f64, 7), boxRect(&tree, b).floatX());
 }
 
 test "layout: row-reverse keeps physical auto margins" {
@@ -1295,11 +1338,12 @@ test "layout: row-reverse keeps physical auto margins" {
         .height = .{ .cells = 1 },
         .margin = .{ .left = .auto },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // A physical left auto margin is on the main-end side of a row-reverse
     // line, so it absorbs the free space and leaves the item flush right.
-    try std.testing.expectEqual(@as(f64, 8), a.asElement().rect.x);
+    try std.testing.expectEqual(@as(f64, 8), boxRect(&tree, a).floatX());
 }
 
 test "layout: wrap-reverse aligns items from the cross-start edge" {
@@ -1320,12 +1364,13 @@ test "layout: wrap-reverse aligns items from the cross-start edge" {
 
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 6 }, .height = .{ .cells = 2 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // The single line sits at the bottom; flex-start packs b against the
     // bottom (cross-start) of that line.
-    try std.testing.expectEqual(@as(f64, 3), a.asElement().rect.y);
-    try std.testing.expectEqual(@as(f64, 4), b.asElement().rect.y);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, a).floatY());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, b).floatY());
 }
 
 // The following cases are ported from Taffy's flexbox test fixtures
@@ -1334,7 +1379,7 @@ test "layout: wrap-reverse aligns items from the cross-start edge" {
 // cell geometry and use expectClose where the fixture rounds.
 
 fn expectClose(expected: f64, actual: f64) !void {
-    try std.testing.expectApproxEqAbs(expected, actual, 0.001);
+    try std.testing.expectApproxEqAbs(expected, actual, 1.0 / 64.0);
 }
 
 test "layout: flex item shrinks and wraps its text" {
@@ -1360,10 +1405,10 @@ test "layout: flex item shrinks and wraps its text" {
     try layoutTree(&tree, &doc);
 
     const text_box = tree.find(text).?;
-    try std.testing.expectEqual(@as(f64, 5), item.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), item.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, item).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, item).floatH());
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y);
+    try std.testing.expectEqual(@as(f64, 2), text_box.text_fragments[2].y.toFloat());
 }
 
 test "layout: nowrap flex item keeps one line and overflows" {
@@ -1390,8 +1435,8 @@ test "layout: nowrap flex item keeps one line and overflows" {
 
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(usize, 1), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 13), text_box.rect.w);
-    try std.testing.expectEqual(@as(f64, 1), item.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 13), text_box.rect.w.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, item).floatH());
 }
 
 test "layout: an unbreakable word overflows instead of splitting" {
@@ -1415,7 +1460,7 @@ test "layout: an unbreakable word overflows instead of splitting" {
 
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(usize, 1), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 10), text_box.rect.w);
+    try std.testing.expectEqual(@as(f64, 10), text_box.rect.w.toFloat());
 }
 
 test "taffy flex: basis and grow, row" {
@@ -1434,11 +1479,12 @@ test "taffy flex: basis and grow, row" {
 
     const a = try testBox(&doc, root, .{ .flex_basis = .{ .cells = 50 }, .flex_grow = 1 });
     const b = try testBox(&doc, root, .{ .flex_grow = 1 });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(75, a.asElement().rect.w);
-    try expectClose(75, b.asElement().rect.x);
-    try expectClose(25, b.asElement().rect.w);
+    try expectClose(75, boxRect(&tree, a).floatW());
+    try expectClose(75, boxRect(&tree, b).floatX());
+    try expectClose(25, boxRect(&tree, b).floatW());
 }
 
 test "taffy flex: basis and grow, column" {
@@ -1458,11 +1504,12 @@ test "taffy flex: basis and grow, column" {
 
     const a = try testBox(&doc, root, .{ .flex_basis = .{ .cells = 50 }, .flex_grow = 1 });
     const b = try testBox(&doc, root, .{ .flex_grow = 1 });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(75, a.asElement().rect.h);
-    try expectClose(75, b.asElement().rect.y);
-    try expectClose(25, b.asElement().rect.h);
+    try expectClose(75, boxRect(&tree, a).floatH());
+    try expectClose(75, boxRect(&tree, b).floatY());
+    try expectClose(25, boxRect(&tree, b).floatH());
 }
 
 test "taffy flex: basis shrink, row" {
@@ -1481,12 +1528,13 @@ test "taffy flex: basis shrink, row" {
 
     const a = try testBox(&doc, root, .{ .flex_basis = .{ .cells = 100 } });
     const b = try testBox(&doc, root, .{ .flex_basis = .{ .cells = 50 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // Taffy's border-box snapshot rounds these to 67 and 33.
-    try expectClose(200.0 / 3.0, a.asElement().rect.w);
-    try expectClose(200.0 / 3.0, b.asElement().rect.x);
-    try expectClose(100.0 / 3.0, b.asElement().rect.w);
+    try expectClose(200.0 / 3.0, boxRect(&tree, a).floatW());
+    try expectClose(200.0 / 3.0, boxRect(&tree, b).floatX());
+    try expectClose(100.0 / 3.0, boxRect(&tree, b).floatW());
 }
 
 test "taffy flex: row-reverse and column-reverse" {
@@ -1506,11 +1554,12 @@ test "taffy flex: row-reverse and column-reverse" {
     const r0 = try testBox(&doc, row, .{ .width = .{ .cells = 10 } });
     const r1 = try testBox(&doc, row, .{ .width = .{ .cells = 10 } });
     const r2 = try testBox(&doc, row, .{ .width = .{ .cells = 10 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(90, r0.asElement().rect.x);
-    try expectClose(80, r1.asElement().rect.x);
-    try expectClose(70, r2.asElement().rect.x);
+    try expectClose(90, boxRect(&tree, r0).floatX());
+    try expectClose(80, boxRect(&tree, r1).floatX());
+    try expectClose(70, boxRect(&tree, r2).floatX());
 
     doc.clear();
     const column = try doc.createElement(.div);
@@ -1525,11 +1574,12 @@ test "taffy flex: row-reverse and column-reverse" {
     const c0 = try testBox(&doc, column, .{ .height = .{ .cells = 10 } });
     const c1 = try testBox(&doc, column, .{ .height = .{ .cells = 10 } });
     const c2 = try testBox(&doc, column, .{ .height = .{ .cells = 10 } });
-    try layoutDocument(&doc);
+    try tree.rebuild(&doc);
+    try layoutTree(&tree, &doc);
 
-    try expectClose(90, c0.asElement().rect.y);
-    try expectClose(80, c1.asElement().rect.y);
-    try expectClose(70, c2.asElement().rect.y);
+    try expectClose(90, boxRect(&tree, c0).floatY());
+    try expectClose(80, boxRect(&tree, c1).floatY());
+    try expectClose(70, boxRect(&tree, c2).floatY());
 }
 
 test "taffy flex: justify-content space-around" {
@@ -1550,12 +1600,13 @@ test "taffy flex: justify-content space-around" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 10 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 10 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 10 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // Taffy rounds these border-box positions to 12 and 78.
-    try expectClose(35.0 / 3.0, a.asElement().rect.x);
-    try expectClose(45, b.asElement().rect.x);
-    try expectClose(235.0 / 3.0, c.asElement().rect.x);
+    try expectClose(35.0 / 3.0, boxRect(&tree, a).floatX());
+    try expectClose(45, boxRect(&tree, b).floatX());
+    try expectClose(235.0 / 3.0, boxRect(&tree, c).floatX());
 }
 
 test "taffy flex: justify-content space-evenly with zero-width items" {
@@ -1576,12 +1627,13 @@ test "taffy flex: justify-content space-evenly with zero-width items" {
     const a = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
     const b = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
     const c = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(25, a.asElement().rect.x);
-    try expectClose(50, b.asElement().rect.x);
-    try expectClose(75, c.asElement().rect.x);
-    try expectClose(0, a.asElement().rect.w);
+    try expectClose(25, boxRect(&tree, a).floatX());
+    try expectClose(50, boxRect(&tree, b).floatX());
+    try expectClose(75, boxRect(&tree, c).floatX());
+    try expectClose(0, boxRect(&tree, a).floatW());
 }
 
 test "taffy flex: align-items center with a child margin" {
@@ -1604,9 +1656,10 @@ test "taffy flex: align-items center with a child margin" {
         .height = .{ .cells = 10 },
         .margin = .{ .top = .{ .cells = 10 } },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(50, a.asElement().rect.y);
+    try expectClose(50, boxRect(&tree, a).floatY());
 }
 
 test "taffy flex: column gap inflexible" {
@@ -1627,11 +1680,12 @@ test "taffy flex: column gap inflexible" {
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 20 } });
     const b = try testBox(&doc, root, .{ .width = .{ .cells = 20 } });
     const c = try testBox(&doc, root, .{ .width = .{ .cells = 20 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(0, a.asElement().rect.x);
-    try expectClose(30, b.asElement().rect.x);
-    try expectClose(60, c.asElement().rect.x);
+    try expectClose(0, boxRect(&tree, a).floatX());
+    try expectClose(30, boxRect(&tree, b).floatX());
+    try expectClose(60, boxRect(&tree, c).floatX());
 }
 
 test "taffy flex: wrapped gap with align-content center" {
@@ -1661,11 +1715,12 @@ test "taffy flex: wrapped gap with align-content center" {
         }
         break :blk list;
     };
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     for (nodes, 0..) |node, index| {
         const expected_y: f64 = if (index < 3) 20 else 60;
-        try expectClose(expected_y, node.asElement().rect.y);
+        try expectClose(expected_y, boxRect(&tree, node).floatY());
     }
 }
 
@@ -1692,11 +1747,12 @@ test "taffy flex: align-content center spans three wrapped lines" {
             .height = .{ .cells = 10 },
         });
     }
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     for (nodes, 0..) |node, index| {
         const expected_y: f64 = 35 + @as(f64, @floatFromInt(index / 2)) * 10;
-        try expectClose(expected_y, node.asElement().rect.y);
+        try expectClose(expected_y, boxRect(&tree, node).floatY());
     }
 }
 
@@ -1720,11 +1776,12 @@ test "taffy flex: align-content stretch grows wrapped rows" {
     for (&nodes) |*slot| {
         slot.* = try testBox(&doc, root, .{ .width = .{ .cells = 50 } });
     }
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(0, nodes[0].asElement().rect.y);
-    try expectClose(50, nodes[0].asElement().rect.h);
-    try expectClose(50, nodes[3].asElement().rect.y);
+    try expectClose(0, boxRect(&tree, nodes[0]).floatY());
+    try expectClose(50, boxRect(&tree, nodes[0]).floatH());
+    try expectClose(50, boxRect(&tree, nodes[3]).floatY());
 }
 
 test "taffy flex: row gap aligns items at flex-end" {
@@ -1748,11 +1805,12 @@ test "taffy flex: row gap aligns items at flex-end" {
     for (&nodes) |*slot| {
         slot.* = try testBox(&doc, root, .{ .width = .{ .cells = 20 } });
     }
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     for (nodes, 0..) |node, index| {
         const expected_y: f64 = if (index < 3) 90 else 200;
-        try expectClose(expected_y, node.asElement().rect.y);
+        try expectClose(expected_y, boxRect(&tree, node).floatY());
     }
 }
 
@@ -1780,10 +1838,11 @@ test "taffy flex: auto bottom margin with align-items center" {
         .width = .{ .cells = 50 },
         .height = .{ .cells = 50 },
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(0, a.asElement().rect.y);
-    try expectClose(75, b.asElement().rect.y);
+    try expectClose(0, boxRect(&tree, a).floatY());
+    try expectClose(75, boxRect(&tree, b).floatY());
 }
 
 test "taffy flex: grow factors below one leave free space" {
@@ -1813,12 +1872,13 @@ test "taffy flex: grow factors below one leave free space" {
         .flex_grow = 0.4,
         .flex_shrink = 0,
     });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(132, a.asElement().rect.w);
-    try expectClose(92, b.asElement().rect.w);
-    try expectClose(184, c.asElement().rect.w);
-    try expectClose(408, c.asElement().rect.x + c.asElement().rect.w);
+    try expectClose(132, boxRect(&tree, a).floatW());
+    try expectClose(92, boxRect(&tree, b).floatW());
+    try expectClose(184, boxRect(&tree, c).floatW());
+    try expectClose(408, boxRect(&tree, c).floatX() + boxRect(&tree, c).floatW());
 }
 
 test "taffy flex: border on the container insets content" {
@@ -1837,12 +1897,13 @@ test "taffy flex: border on the container insets content" {
     doc.setRoot(root);
 
     const a = try testBox(&doc, root, .{ .width = .{ .cells = 10 }, .flex_grow = 1 });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(10, a.asElement().rect.x);
-    try expectClose(10, a.asElement().rect.y);
-    try expectClose(80, a.asElement().rect.w);
-    try expectClose(80, a.asElement().rect.h);
+    try expectClose(10, boxRect(&tree, a).floatX());
+    try expectClose(10, boxRect(&tree, a).floatY());
+    try expectClose(80, boxRect(&tree, a).floatW());
+    try expectClose(80, boxRect(&tree, a).floatH());
 }
 
 test "taffy flex: column with auto height sizes to its content" {
@@ -1862,12 +1923,13 @@ test "taffy flex: column with auto height sizes to its content" {
     const a = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
     const b = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
     const c = try testBox(&doc, root, .{ .height = .{ .cells = 10 } });
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    try expectClose(30, root.asElement().rect.h);
-    try expectClose(0, a.asElement().rect.y);
-    try expectClose(10, b.asElement().rect.y);
-    try expectClose(20, c.asElement().rect.y);
+    try expectClose(30, boxRect(&tree, root).floatH());
+    try expectClose(0, boxRect(&tree, a).floatY());
+    try expectClose(10, boxRect(&tree, b).floatY());
+    try expectClose(20, boxRect(&tree, c).floatY());
 }
 
 test "layout: elementFromPoint hits later wrapped lines" {
@@ -1893,10 +1955,10 @@ test "layout: elementFromPoint hits later wrapped lines" {
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
 
-    try std.testing.expectEqual(line, tree.elementFromPoint(0, 0).?);
-    try std.testing.expectEqual(line, tree.elementFromPoint(0, 1).?);
-    try std.testing.expectEqual(line, tree.elementFromPoint(0, 2).?);
-    try std.testing.expectEqual(root, tree.elementFromPoint(0, 3).?);
+    try std.testing.expectEqual(line, tree.elementFromPoint(ui.LayoutUnit.fromInt(0), ui.LayoutUnit.fromInt(0)).?);
+    try std.testing.expectEqual(line, tree.elementFromPoint(ui.LayoutUnit.fromInt(0), ui.LayoutUnit.fromInt(1)).?);
+    try std.testing.expectEqual(line, tree.elementFromPoint(ui.LayoutUnit.fromInt(0), ui.LayoutUnit.fromInt(2)).?);
+    try std.testing.expectEqual(root, tree.elementFromPoint(ui.LayoutUnit.fromInt(0), ui.LayoutUnit.fromInt(3)).?);
 }
 
 test "layout: non-atomic inline elements fragment across wrapped lines" {
@@ -1930,7 +1992,7 @@ test "layout: non-atomic inline elements fragment across wrapped lines" {
     try std.testing.expectEqual(@as(usize, 2), inner_box.text_fragments.len);
     try std.testing.expectEqualStrings("bar", inner_box.text_fragments[0].text);
     try std.testing.expectEqualStrings("baz", inner_box.text_fragments[1].text);
-    try std.testing.expectEqual(@as(f64, 2), span_box.rect.h);
+    try std.testing.expectEqual(@as(f64, 2), span_box.rect.h.toFloat());
 }
 
 test "layout: bare text in a flex container wraps as its anonymous item" {
@@ -1955,7 +2017,7 @@ test "layout: bare text in a flex container wraps as its anonymous item" {
 
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, root).floatH());
 }
 
 test "layout: text-align aligns each wrapped line independently" {
@@ -1980,8 +2042,8 @@ test "layout: text-align aligns each wrapped line independently" {
 
     const fragments = tree.find(text).?.text_fragments;
     try std.testing.expectEqual(@as(usize, 2), fragments.len);
-    try std.testing.expectEqual(@as(f64, 1), fragments[0].x);
-    try std.testing.expectEqual(@as(f64, 0.5), fragments[1].x);
+    try std.testing.expectEqual(@as(f64, 1), fragments[0].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 0.5), fragments[1].x.toFloat());
 }
 
 test "layout: flex column item auto height follows wrapped text" {
@@ -2008,9 +2070,9 @@ test "layout: flex column item auto height follows wrapped text" {
 
     const text_box = tree.find(text).?;
     try std.testing.expectEqual(@as(usize, 3), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 5), item.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 3), item.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 3), root.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, item).floatW());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, item).floatH());
+    try std.testing.expectEqual(@as(f64, 3), boxRect(&tree, root).floatH());
 }
 
 test "layout: inline element padding joins the line and fragment box" {
@@ -2041,8 +2103,8 @@ test "layout: inline element padding joins the line and fragment box" {
 
     const span_box = tree.find(span).?;
     try std.testing.expectEqual(@as(usize, 1), span_box.inline_fragments.len);
-    try std.testing.expectEqual(@as(f64, 6), span_box.inline_fragments[0].w);
-    try std.testing.expectEqual(@as(f64, 1), span_box.inline_fragments[0].y);
+    try std.testing.expectEqual(@as(f64, 6), span_box.inline_fragments[0].w.toFloat());
+    try std.testing.expectEqual(@as(f64, 1), span_box.inline_fragments[0].y.toFloat());
 }
 
 test "layout: text-align inherits into a nested block" {
@@ -2072,7 +2134,7 @@ test "layout: text-align inherits into a nested block" {
     try layoutTree(&tree, &doc);
 
     // 10-cell line, 3-cell text, centred by the inherited text-align.
-    try std.testing.expectEqual(@as(f64, 3.5), text.asText().rect.x);
+    try std.testing.expectEqual(@as(f64, 3.5), boxRect(&tree, text).floatX());
 }
 
 test "layout: intrinsic cache invalidates after a retained subtree rebuild" {
@@ -2099,7 +2161,7 @@ test "layout: intrinsic cache invalidates after a retained subtree rebuild" {
     defer tree.deinit();
     try tree.rebuild(&doc);
     try layoutTree(&tree, &doc);
-    try std.testing.expectEqual(@as(f64, 4), tree.find(second).?.rect.w);
+    try std.testing.expectEqual(@as(f64, 4), tree.find(second).?.rect.w.toFloat());
 
     // A retained row rebuild keeps the DOM nodes but replaces the boxes'
     // children and style. The ancestor flex container's cached max-content
@@ -2108,7 +2170,7 @@ test "layout: intrinsic cache invalidates after a retained subtree rebuild" {
     _ = try tree.rebuildSubtree(root);
     const root_box = tree.find(root).?;
     try layoutSubtree(&tree, &doc, root_box);
-    try std.testing.expectEqual(@as(f64, 8), tree.find(second).?.rect.w);
+    try std.testing.expectEqual(@as(f64, 8), tree.find(second).?.rect.w.toFloat());
 }
 
 test "layout: layoutSubtree marks a full rebuild when scratch crosses its budget" {
@@ -2175,13 +2237,14 @@ test "layout: a replaced image uses its intrinsic cell size" {
     try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 1), rect.x);
-    try std.testing.expectEqual(@as(f64, 2), rect.y);
-    try std.testing.expectEqual(@as(f64, 4), rect.w);
-    try std.testing.expectEqual(@as(f64, 2), rect.h);
+    const rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 1), rect.floatX());
+    try std.testing.expectEqual(@as(f64, 2), rect.floatY());
+    try std.testing.expectEqual(@as(f64, 4), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 2), rect.floatH());
 }
 
 test "layout: an explicit width scales a replaced image's height" {
@@ -2205,12 +2268,13 @@ test "layout: an explicit width scales a replaced image's height" {
     try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // The intrinsic 2:1 ratio gives an auto height of one cell.
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 2), rect.w);
-    try std.testing.expectEqual(@as(f64, 1), rect.h);
+    const rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 2), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 1), rect.floatH());
 }
 
 test "layout: an explicit height scales a replaced image's width" {
@@ -2234,11 +2298,12 @@ test "layout: an explicit height scales a replaced image's width" {
     try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try root.appendChild(img);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 2), rect.w);
-    try std.testing.expectEqual(@as(f64, 1), rect.h);
+    const rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 2), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 1), rect.floatH());
 }
 
 test "layout: an inline image is atomic and raises the line box" {
@@ -2266,19 +2331,20 @@ test "layout: an inline image is atomic and raises the line box" {
     const after = try doc.createText("bb");
     _ = try line.appendChild(after);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // The image is one atomic inline item on its own rows; the text on the
     // same line sits on the image's baseline row (its bottom edge).
-    const image_rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 2), image_rect.x);
-    try std.testing.expectEqual(@as(f64, 0), image_rect.y);
-    try std.testing.expectEqual(@as(f64, 4), image_rect.w);
-    try std.testing.expectEqual(@as(f64, 2), image_rect.h);
-    try std.testing.expectEqual(@as(f64, 1), before.asText().rect.y);
-    try std.testing.expectEqual(@as(f64, 1), after.asText().rect.y);
-    try std.testing.expectEqual(@as(f64, 6), after.asText().rect.x);
-    try std.testing.expectEqual(@as(f64, 2), line.asElement().rect.h);
+    const image_rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 2), image_rect.floatX());
+    try std.testing.expectEqual(@as(f64, 0), image_rect.floatY());
+    try std.testing.expectEqual(@as(f64, 4), image_rect.floatW());
+    try std.testing.expectEqual(@as(f64, 2), image_rect.floatH());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, before).floatY());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, after).floatY());
+    try std.testing.expectEqual(@as(f64, 6), boxRect(&tree, after).floatX());
+    try std.testing.expectEqual(@as(f64, 2), boxRect(&tree, line).floatH());
 }
 
 test "layout: a narrow line scales an inline image to fit" {
@@ -2302,13 +2368,14 @@ test "layout: a narrow line scales an inline image to fit" {
     try img.setImage(.{ .image_id = 5, .width = 4, .height = 2 });
     _ = try line.appendChild(img);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // Shrink-to-fit caps the used width at the line width; the auto height
     // follows the intrinsic ratio.
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 3), rect.w);
-    try std.testing.expectEqual(@as(f64, 2), rect.h);
+    const rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 3), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 2), rect.floatH());
 }
 
 test "layout: a replaced image is capped to the placeholder grid" {
@@ -2328,13 +2395,14 @@ test "layout: a replaced image is capped to the placeholder grid" {
     try img.setImage(.{ .image_id = 5, .width = 400, .height = 5 });
     _ = try root.appendChild(img);
 
-    try layoutDocument(&doc);
+    var tree = try layoutDocument(&doc);
+    defer tree.deinit();
 
     // The diacritic table addresses 297 cells; a larger placement cannot
     // address the image.
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 297), rect.w);
-    try std.testing.expectEqual(@as(f64, 5), rect.h);
+    const rect = boxRect(&tree, img);
+    try std.testing.expectEqual(@as(f64, 297), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 5), rect.floatH());
 }
 
 test "layout: an image without content lays out its alt text" {
@@ -2372,8 +2440,8 @@ test "layout: an image without content lays out its alt text" {
     try std.testing.expectEqual(ui.box.Kind.text, alt_box.kind);
     try std.testing.expectEqualStrings("logo", alt_box.text.?);
     try std.testing.expect(alt_box.owner == null);
-    try std.testing.expectEqual(@as(f64, 4), img.asElement().rect.w);
-    try std.testing.expectEqual(@as(f64, 1), img.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, img).floatW());
+    try std.testing.expectEqual(@as(f64, 1), boxRect(&tree, img).floatH());
 }
 
 test "layout: flex item translation preserves nested text fragments and percent-height child" {
@@ -2415,19 +2483,19 @@ test "layout: flex item translation preserves nested text fragments and percent-
     try layoutTree(&tree, &doc);
 
     // Total main = 10 + 2 + 10 = 22 -> flex_end starts at x = 40 - 22 = 18.
-    try std.testing.expectEqual(@as(f64, 18), item1.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 4), item1.asElement().rect.y); // (10 - 2) / 2
+    try std.testing.expectEqual(@as(f64, 18), boxRect(&tree, item1).floatX());
+    try std.testing.expectEqual(@as(f64, 4), boxRect(&tree, item1).floatY()); // (10 - 2) / 2
     const text_box = tree.find(text_node).?;
     try std.testing.expectEqual(@as(usize, 2), text_box.text_fragments.len);
-    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[0].x);
-    try std.testing.expectEqual(@as(f64, 4), text_box.text_fragments[0].y);
-    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[1].x);
-    try std.testing.expectEqual(@as(f64, 5), text_box.text_fragments[1].y);
+    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[0].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 4), text_box.text_fragments[0].y.toFloat());
+    try std.testing.expectEqual(@as(f64, 18), text_box.text_fragments[1].x.toFloat());
+    try std.testing.expectEqual(@as(f64, 5), text_box.text_fragments[1].y.toFloat());
 
     // Item 2 stretches to height 10, so its 50% child must resolve to height 5.
-    try std.testing.expectEqual(@as(f64, 30), item2.asElement().rect.x);
-    try std.testing.expectEqual(@as(f64, 10), item2.asElement().rect.h);
-    try std.testing.expectEqual(@as(f64, 5), pct.asElement().rect.h);
+    try std.testing.expectEqual(@as(f64, 30), boxRect(&tree, item2).floatX());
+    try std.testing.expectEqual(@as(f64, 10), boxRect(&tree, item2).floatH());
+    try std.testing.expectEqual(@as(f64, 5), boxRect(&tree, pct).floatH());
 }
 
 test "layout: absolute inline boxes keep multiple styled text runs on one line" {
@@ -2466,4 +2534,36 @@ test "layout: absolute inline boxes keep multiple styled text runs on one line" 
     try testing.expectEqualStrings("AudioDiagnostics.cs", std.mem.trimEnd(u8, row, " "));
     // Out-of-flow boxes are blockified, as CSS Display requires.
     try testing.expectEqual(ui.Display.block, surface.box_tree.find(span).?.style.display);
+}
+
+test "layout: fractional flex columns paint shared snapped edges without gaps" {
+    var surface = try ui.Surface.init(std.testing.allocator, .{ .cols = 100, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{
+        .display = .flex,
+        .width = .{ .percent = 100 },
+        .height = .{ .cells = 1 },
+    });
+    doc.setRoot(row);
+    const colors = [_]ui.Color{
+        .{ .r = 255, .g = 0, .b = 0 },
+        .{ .r = 0, .g = 255, .b = 0 },
+        .{ .r = 0, .g = 0, .b = 255 },
+    };
+    var children: [3]*dom.Node = undefined;
+    for (colors, &children) |color, *child| {
+        child.* = try testBox(doc, row, .{ .flex_grow = 1, .flex_basis = .{ .cells = 0 }, .background = color });
+    }
+    try surface.paintFrame();
+    try std.testing.expectEqual(children[0].boundingRect().right(), children[1].boundingRect().x);
+    try std.testing.expectEqual(children[1].boundingRect().right(), children[2].boundingRect().x);
+    try std.testing.expectEqual(ui.LayoutUnit.fromInt(100), children[2].boundingRect().right());
+    const grid = surface.grid();
+    for (0..100) |col| {
+        const index: usize = if (col < 33) 0 else if (col < 67) 1 else 2;
+        try std.testing.expectEqual(ui.cell.packColor(colors[index]), grid.bg[grid.index(col, 0)]);
+        try std.testing.expectEqual(children[index], (try surface.elementFromPoint(col, 0)).?);
+    }
 }

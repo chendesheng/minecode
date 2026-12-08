@@ -404,7 +404,7 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
     tree.setFocus(true);
     var frame = try ui.Frame.init(a, 80, 12);
     defer frame.deinit();
-    try tree.render(&frame.next, .{ .x = 0, .y = 0, .w = 80, .h = 10 }, true, null);
+    try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
 
     const file_row = try frame.next.rowText(a, 0);
     defer a.free(file_row);
@@ -428,7 +428,7 @@ test "BulkEditPreview: DOM tree paints checked rows, token context, focus and ho
     // Hover stays in the list model and repaints the token row background.
     try std.testing.expect(tree.handleMouse(&.{ .kind = .move, .x = 5, .y = 1 }));
     frame.begin();
-    try tree.render(&frame.next, .{ .x = 0, .y = 0, .w = 80, .h = 10 }, true, null);
+    try tree.render(&frame.next, ui.Rect.fromFloats(0, 0, 80, 10), true, null);
     try std.testing.expectEqual(ui.cell.packColor(.{ .r = 42, .g = 45, .b = 46 }), frame.next.bg[frame.next.index(0, 1)]);
 }
 
@@ -453,7 +453,7 @@ test "BulkEditPreview: pane renders its empty message as DOM" {
     defer pane.deinit();
     var frame = try ui.Frame.init(a, 48, 6);
     defer frame.deinit();
-    pane.render(&frame.next, .{ .x = 0, .y = 0, .w = 48, .h = 6 }, false, null);
+    pane.render(&frame.next, ui.Rect.fromFloats(0, 0, 48, 6), false, null);
     const row = try frame.next.rowText(a, 0);
     defer a.free(row);
     try std.testing.expectEqualStrings("Invoke a refactoring to preview changes.", std.mem.trim(u8, row, " "));

@@ -24,7 +24,7 @@ test "scrollbar: paints a track and thumb in the reserved column" {
 
     const track = ui.Color{ .r = 10, .g = 11, .b = 12 };
     const thumb = ui.Color{ .r = 40, .g = 41, .b = 42 };
-    ScrollView.paintBar(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 8 }, 30, 0, .{ .track = track, .thumb = thumb });
+    ScrollView.paintBar(&grid, ui.Rect.fromFloats(0, 0, 20, 8), 30, 0, .{ .track = track, .thumb = thumb });
 
     try testing.expectEqual(ui.cell.packColor(thumb), grid.bg[grid.index(19, 0)]);
     try testing.expectEqual(ui.cell.packColor(track), grid.bg[grid.index(19, 7)]);

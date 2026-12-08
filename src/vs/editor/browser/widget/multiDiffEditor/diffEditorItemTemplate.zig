@@ -658,8 +658,8 @@ pub const DiffEditorItemTemplate = struct {
         }
         pub fn keyboardToolbarAnchor(self: *Binding, x: usize, y: usize) context_menu.Anchor {
             const node = self.template.header.doc.focusedElement() orelse self.template.actions;
-            const rect = node.asElement().rect;
-            return .{ .x = x + ui.cell.snap(rect.x), .y = y + (self.headerRange().start -| self.rendered_viewport.start) + ui.cell.snap(rect.y) };
+            const rect = node.boundingRect();
+            return .{ .x = x + rect.x.snap(), .y = y + (self.headerRange().start -| self.rendered_viewport.start) + rect.y.snap() };
         }
         pub fn dispatchHeaderMouse(self: *Binding, event: *ui.MouseEvent, row: usize) !?ItemAction {
             const template = self.template;

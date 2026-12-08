@@ -204,8 +204,8 @@ pub const RowHost = struct {
         const root = try self.doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = options.left },
-            .top = .{ .cells = options.top },
+            .left = .{ .cells = @floatCast(options.left) },
+            .top = .{ .cells = @floatCast(options.top) },
             .width = .{ .cells = @floatFromInt(options.width) },
             .height = .{ .cells = @floatFromInt(options.height) },
             .background = options.background,
@@ -448,9 +448,9 @@ fn rowStyle(top: f64, height: f64, width: usize) style.Style {
     return .{
         .position = .absolute,
         .left = .{ .cells = 0 },
-        .top = .{ .cells = top },
+        .top = .{ .cells = @floatCast(top) },
         .width = .{ .cells = @floatFromInt(width) },
-        .height = .{ .cells = height },
+        .height = .{ .cells = @floatCast(height) },
         .overflow = .hidden,
     };
 }

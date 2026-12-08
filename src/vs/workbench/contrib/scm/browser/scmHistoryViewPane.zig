@@ -195,7 +195,7 @@ pub const SCMHistoryViewPane = struct {
     list_focus: list_service.ListFocus,
     hover_content: ?[]u8 = null,
     hover_surface: ?ui.Surface = null,
-    last_rect: ui.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
 
     pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
         const self = try allocator.create(SCMHistoryViewPane);
@@ -1068,10 +1068,10 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn handleMouse(self: *SCMHistoryViewPane, event: *const ui.MouseEvent, rect: ui.Rect) !bool {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
         const row_index = event.y - y + self.scroll;
@@ -1244,12 +1244,7 @@ pub const SCMHistoryViewPane = struct {
         const row = self.hovered_row orelse return null;
         if (row < self.scroll or row >= self.scroll + self.visible_rows) return null;
         const body = self.last_rect;
-        return .{
-            .x = body.x,
-            .y = body.y + @as(f64, @floatFromInt(row - self.scroll)),
-            .w = body.w,
-            .h = 1,
-        };
+        return ui.Rect.fromFloats(body.floatX(), body.floatY() + @as(f64, @floatFromInt(row - self.scroll)), body.floatW(), 1);
     }
 
     pub fn renderHover(
@@ -1262,18 +1257,18 @@ pub const SCMHistoryViewPane = struct {
     ) !void {
         const content = self.hoverContent() orelse return;
         const rect = self.hoverRect() orelse return;
-        const y = ui.cell.snap(rect.y);
+        const y = rect.y.snap();
         const gap = @intFromBool(cell_borders);
-        const max_width = ui.cell.snap(column.w) -| gap -| 1;
+        const max_width = column.w.snap() -| gap -| 1;
         if (max_width < 12) return;
         var lines: usize = 1;
         for (content) |ch| {
             if (ch == '\n') lines += 1;
         }
-        const max_height = ui.cell.snap(column.bottom()) -| y -| 2;
+        const max_height = column.bottom().snap() -| y -| 2;
         if (max_height < scm_history_hover_chrome + 1) return;
         const size = scmHistoryHoverSize(max_width, max_height, lines);
-        const x = if (sidebar_position == .left) ui.cell.snap(column.x) + gap else ui.cell.snap(column.right()) - gap - size.width;
+        const x = if (sidebar_position == .left) column.x.snap() + gap else column.right().snap() - gap - size.width;
 
         if (self.hover_surface == null) self.hover_surface = try ui.Surface.init(self.allocator, .{ .cols = size.width, .rows = size.height });
         const surface = &self.hover_surface.?;
@@ -1286,12 +1281,7 @@ pub const SCMHistoryViewPane = struct {
             foreground = palette.color("editorHoverWidget.foreground", .{ 204, 204, 204 });
             border = palette.color("editorHoverWidget.border", .{ 69, 69, 69 });
         }
-        const frame = if (caps.has(.round)) ui.cell.RoundedCellFrame.capture(cells, .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y),
-            .w = @floatFromInt(size.width),
-            .h = @floatFromInt(size.height),
-        }) else null;
+        const frame = if (caps.has(.round)) ui.cell.RoundedCellFrame.capture(cells, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(size.width), @floatFromInt(size.height))) else null;
         try paintScmHistoryHover(surface, content, size, background, foreground, if (frame == null) border else null);
         try cells.blit(surface.grid(), x, y, size.width, size.height);
         if (frame) |rounded| rounded.paint(cells, caps, .{ .rgb = border });
@@ -1315,10 +1305,10 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn renderWithBorderCapabilities(self: *SCMHistoryViewPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, caps: ui.cell_border.Capabilities) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         self.visible_rows = height;
         self.list_focused = focused;

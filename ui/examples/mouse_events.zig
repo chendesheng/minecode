@@ -107,7 +107,7 @@ fn build(
         const left: f64 = @floatFromInt(2 + index * 20);
         const zone = try common.addBox(doc, root, .{
             .position = .absolute,
-            .left = .{ .cells = left },
+            .left = .{ .cells = @floatCast(left) },
             .top = .{ .cells = 3 },
             .width = .{ .cells = 18 },
             .height = .{ .cells = 3 },
@@ -150,7 +150,7 @@ fn build(
         const row = try common.addBox(doc, root, .{
             .position = .absolute,
             .left = .{ .cells = 2 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = cols - 4 },
             .height = .{ .cells = 1 },
         });

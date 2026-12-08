@@ -62,20 +62,28 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   array-backed stylesheet. See “Styles, classes and cascade” below.
 - A **derived layout box tree** separate from the DOM: a viewport root,
   principal boxes, anonymous inline/flex boxes and text boxes. Layout and paint
-  operate on that tree; geometry is copied back to DOM rects only for
-  measurement.
+  operate on that tree. `Node.boundingRect()` reads the last solved box through
+  the attached provider; `Surface.ensureLayout()` refreshes geometry before a
+  current measurement. DOM nodes do not store layout rects.
 - Mutation-driven invalidation. The DOM reports tree/style/text changes to the
   attached box tree; boxes carry `needs_layout`, and the tree carries
   `needs_rebuild` / `needs_layout`. There is no document-level revision or
   dirty flag.
-- A whole-cell layout pass with the CSS box model: content `width`/`height`,
+- A fixed-point CSS layout pass with the box model: content `width`/`height`,
   margin, padding and border widths, box-drawing borders with an optional
   cell-border protocol path (the host probes the terminal; unsupported
   terminals keep the glyph fallback and its reserved cells), kitty image
   placeholders (see below), and
   absolute `left`/`top` anchoring the margin box. Block flow, inline text flow
   and flex formatting contexts share the derived tree. Backgrounds paint the
-  border box and `overflow: hidden` clips to the padding box.
+  border box and `overflow: hidden` clips to the padding box. The solver, text
+  segments, box geometry and hit testing use signed Q25.6 `LayoutUnit` (one
+  cell = 64 units). Only paint snaps edges to the whole-cell grid.
+  Authored CSS lengths/percentages are `f32`; computed lengths resolve into
+  fixed-point units. `ui.Rect` (`ui.style.Rect`) is the single rectangle
+  type throughout UI, editor and workbench. Use `Rect.fromFloats(x, y, w, h)`
+  for floating inputs and `floatX()/floatY()/floatW()/floatH()` when a scalar
+  floating-point API needs a coordinate.
 - CSS-style text flow: UAX #14 line breaking (Unicode 17 data), the
   `white-space` family, `word-break`/`overflow-wrap`, per-line `text-align`,
   `text-overflow: clip | ellipsis`, hanging spaces, tabs, and display-cell-aware

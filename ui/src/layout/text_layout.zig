@@ -25,6 +25,8 @@ const linebreak = @import("linebreak.zig");
 const style = @import("../style/style.zig");
 const terminal_width = @import("../text_width.zig");
 
+const Unit = style.LayoutUnit;
+
 pub const Error = std.mem.Allocator.Error;
 
 pub const EdgeSide = enum { start, end };
@@ -46,11 +48,11 @@ pub const TextLeaf = struct {
 /// border box inset by the margins.
 pub const AtomicLeaf = struct {
     box: *box.LayoutBox,
-    width: f64,
-    height: f64,
-    baseline: f64,
-    margin_left: f64,
-    margin_right: f64,
+    width: Unit,
+    height: Unit,
+    baseline: Unit,
+    margin_left: Unit,
+    margin_right: Unit,
 };
 
 /// A start/end edge of a non-atomic inline element. It contributes its
@@ -58,13 +60,13 @@ pub const AtomicLeaf = struct {
 /// element's per-line fragments.
 pub const EdgeLeaf = struct {
     box: *box.LayoutBox,
-    margin: f64 = 0,
-    border: f64 = 0,
-    padding: f64 = 0,
+    margin: Unit = Unit.zero,
+    border: Unit = Unit.zero,
+    padding: Unit = Unit.zero,
     side: EdgeSide,
 
-    pub fn width(self: EdgeLeaf) f64 {
-        return @max(0, self.margin + self.border + self.padding);
+    pub fn width(self: EdgeLeaf) Unit {
+        return self.margin.add(self.border).add(self.padding).max(Unit.zero);
     }
 };
 
@@ -76,33 +78,33 @@ pub const Segment = struct {
     /// Painted bytes for a text segment, a slice of the processed run.
     text: []const u8 = "",
     /// Absolute cell position.
-    x: f64 = 0,
-    y: f64 = 0,
-    width: f64 = 0,
-    height: f64 = 1,
-    dy: f64 = 0,
+    x: Unit = Unit.zero,
+    y: Unit = Unit.zero,
+    width: Unit = Unit.zero,
+    height: Unit = Unit.one,
+    dy: Unit = Unit.zero,
     edge_side: EdgeSide = .start,
     /// Margin-box advance for atomic/edge segments.
-    advance: f64 = 0,
-    margin_left: f64 = 0,
+    advance: Unit = Unit.zero,
+    margin_left: Unit = Unit.zero,
 };
 
 pub const Line = struct {
     segments: []Segment,
     /// Top of the line box (absolute).
-    y: f64,
+    y: Unit,
     /// Width of the line's content, excluding hanging spaces.
-    width: f64,
+    width: Unit,
     /// Rows this line occupies.
-    height: f64,
+    height: Unit,
     /// Row of the line's text from its top.
-    text_top: f64 = 0,
+    text_top: Unit = Unit.zero,
 };
 
 pub const Wrapped = struct {
     lines: []Line,
-    max_line_width: f64,
-    height: f64,
+    max_line_width: Unit,
+    height: Unit,
     wrapped: bool,
 };
 
@@ -115,49 +117,49 @@ pub fn lineEllipses(
     allocator: std.mem.Allocator,
     doc: *const dom.Document,
     wrapped: Wrapped,
-    x: f64,
-    width: f64,
+    x: Unit,
+    width: Unit,
 ) Error![]box.LineEllipsis {
     var records: std.ArrayList(box.LineEllipsis) = .empty;
     for (wrapped.lines) |line| {
-        if (line.width <= width) continue;
-        const right = x + width;
-        const limit = right - 1; // U+2026 takes one terminal cell.
+        if (line.width.raw <= width.raw) continue;
+        const right = x.add(width);
+        const limit = right.sub(Unit.one); // U+2026 takes one terminal cell.
         var marker_x = x;
         var has_content = false;
-        if (width >= 1) for (line.segments) |segment| {
-            const start = if (segment.kind == .atomic) segment.x - segment.margin_left else segment.x;
+        if (width.raw >= Unit.scale) for (line.segments) |segment| {
+            const start = if (segment.kind == .atomic) segment.x.sub(segment.margin_left) else segment.x;
             const advance = if (segment.kind == .atomic) segment.advance else segment.width;
-            const end = start + advance;
-            if (end <= limit) {
+            const end = start.add(advance);
+            if (end.raw <= limit.raw) {
                 marker_x = end;
-                if (segment.kind != .edge and advance > 0) has_content = true;
+                if (segment.kind != .edge and advance.raw > 0) has_content = true;
                 continue;
             }
-            if (segment.kind == .text and start < limit) {
+            if (segment.kind == .text and start.raw < limit.raw) {
                 // Layout has already processed whitespace, including expanding
                 // tabs. Preserve complete Unicode graphemes at the cut.
                 var clusters = terminal_width.iterator(segment.text);
                 defer clusters.deinit();
-                var fitted: f64 = 0;
+                var fitted: Unit = Unit.zero;
                 while (try clusters.next()) |cluster| {
-                    const columns: f64 = @floatFromInt(if (doc.measure_width == dom.defaultMeasureWidth)
+                    const columns = Unit.fromUsize(if (doc.measure_width == dom.defaultMeasureWidth)
                         @as(usize, cluster.columns)
                     else
                         doc.measureText(cluster.bytes));
-                    if (start + fitted + columns > limit) break;
-                    fitted += columns;
+                    if (start.add(fitted).add(columns).raw > limit.raw) break;
+                    fitted = fitted.add(columns);
                 }
-                marker_x = start + fitted;
-                has_content = has_content or fitted > 0;
+                marker_x = start.add(fitted);
+                has_content = has_content or fitted.raw > 0;
             }
             break;
         };
         try records.append(allocator, .{
-            .x = if (has_content) @max(x, marker_x) else right,
+            .x = if (has_content) x.max(marker_x) else right,
             .y = line.y,
             .height = line.height,
-            .text_y = line.y + line.text_top,
+            .text_y = line.y.add(line.text_top),
             .marker = has_content,
         });
     }
@@ -170,10 +172,10 @@ pub const Options = struct {
     tables: *const linebreak.LineBreakTables,
     text_style: style.TextStyle,
     text_align: style.TextAlign,
-    max_width: f64,
+    max_width: Unit,
     tab_size: usize,
-    origin_x: f64,
-    origin_y: f64,
+    origin_x: Unit,
+    origin_y: Unit,
 };
 
 const ItemKind = enum { text, atomic, edge, newline };
@@ -183,7 +185,7 @@ const Item = struct {
     leaf_index: usize,
     start: usize = 0,
     end: usize = 0,
-    width: f64 = 0,
+    width: Unit = Unit.zero,
 };
 
 const Processed = struct {
@@ -196,41 +198,12 @@ const Processed = struct {
     /// is not freed by `layoutRun`: segments borrow both.
     widths: []u8,
     items: []Item,
-    prefix: Prefix,
+    prefix: []style.LayoutUnit,
     keeps_end_spaces: bool,
 
-    fn measure(self: *const Processed, start: usize, end: usize) f64 {
+    fn measure(self: *const Processed, start: usize, end: usize) Unit {
         std.debug.assert(start <= end and end <= self.text.len);
-        return self.prefix.measure(start, end);
-    }
-};
-
-/// Cell widths of a prepared run, accumulated once. Integral runs keep the
-/// prefix in `u32` (half the memory of `f64`); an atomic/edge item with a
-/// fractional width forces the `f64` form so measured geometry is unchanged.
-const Prefix = union(enum) {
-    /// The single-line fast path measures from the captured widths directly
-    /// and never builds a prefix.
-    none,
-    integral: []u32,
-    fractional: []f64,
-
-    fn deinit(self: Prefix, allocator: std.mem.Allocator) void {
-        switch (self) {
-            .none => {},
-            .integral => |prefix| allocator.free(prefix),
-            .fractional => |prefix| allocator.free(prefix),
-        }
-    }
-
-    fn measure(self: Prefix, start: usize, end: usize) f64 {
-        return switch (self) {
-            // Only `Processed.measure` calls this, and the fast path (which
-            // leaves the prefix unset) never measures through it.
-            .none => unreachable,
-            .integral => |prefix| @floatFromInt(prefix[end] - prefix[start]),
-            .fractional => |prefix| prefix[end] - prefix[start],
-        };
+        return self.prefix[end].sub(self.prefix[start]);
     }
 };
 
@@ -241,7 +214,7 @@ const Processing = struct {
     /// is never decoded or measured a second time.
     widths: std.ArrayList(u8) = .empty,
     items: std.ArrayList(Item) = .empty,
-    column: f64 = 0,
+    column: Unit = Unit.zero,
 };
 
 pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
@@ -266,7 +239,7 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
     if (single_line) return buildSingleLine(options, &processed, leaves);
 
     processed.prefix = try buildPrefix(allocator, processed.text.len, processed.widths, processed.items);
-    defer processed.prefix.deinit(allocator);
+    defer allocator.free(processed.prefix);
 
     var breaks: std.ArrayList(linebreak.Break) = .empty;
     defer breaks.deinit(allocator);
@@ -288,14 +261,14 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
 fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped {
     const data = text_leaf.data;
     if (data.len == 0) {
-        return .{ .lines = &.{}, .max_line_width = 0, .height = 0, .wrapped = false };
+        return .{ .lines = &.{}, .max_line_width = Unit.zero, .height = Unit.zero, .wrapped = false };
     }
     if (options.doc.measure_width != dom.defaultMeasureWidth) return null;
     if (data[0] == ' ' or data[data.len - 1] == ' ') return null;
 
-    const width: f64 = @floatFromInt(data.len);
+    const width = Unit.fromUsize(data.len);
     const wraps = text_leaf.text_style.white_space != .nowrap and text_leaf.text_style.white_space != .pre;
-    if (wraps and width > options.max_width) return null;
+    if (wraps and width.raw > options.max_width.raw) return null;
 
     const preserves_spaces = text_leaf.text_style.preservesSpaces();
     var prev_space = false;
@@ -319,7 +292,7 @@ fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped 
         .kind = .text,
         .box = text_leaf.box,
         .text = text_copy,
-        .x = options.origin_x + offset,
+        .x = options.origin_x.add(offset),
         .y = options.origin_y,
         .width = width,
     };
@@ -328,13 +301,13 @@ fn tryFastSingleAsciiLeaf(options: Options, text_leaf: TextLeaf) Error!?Wrapped 
         .segments = segments,
         .y = options.origin_y,
         .width = width,
-        .height = 1,
-        .text_top = 0,
+        .height = Unit.one,
+        .text_top = Unit.zero,
     };
     return .{
         .lines = lines,
         .max_line_width = width,
-        .height = 1,
+        .height = Unit.one,
         .wrapped = false,
     };
 }
@@ -408,9 +381,9 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
                     .leaf_index = leaf_index,
                     .start = start,
                     .end = processing.text.items.len,
-                    .width = @max(0, atomic.width),
+                    .width = atomic.width.max(Unit.zero),
                 });
-                processing.column += atomic.width;
+                processing.column = processing.column.add(atomic.width);
             },
             .edge => |edge| {
                 const start = processing.text.items.len;
@@ -423,7 +396,7 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
                     .end = processing.text.items.len,
                     .width = edge.width(),
                 });
-                processing.column += edge.width();
+                processing.column = processing.column.add(edge.width());
             },
         }
     }
@@ -444,7 +417,7 @@ fn processWhitespace(options: Options, leaves: []const Leaf) Error!Processed {
         .text = text,
         .widths = widths,
         .items = items,
-        .prefix = .none,
+        .prefix = &.{},
         .keeps_end_spaces = keeps_end_spaces,
     };
 }
@@ -493,13 +466,13 @@ fn renderLeafUnicode(
             if (preserving or ((!collapsed or run[0] != ' ') and std.mem.indexOf(u8, run, "  ") == null)) {
                 try processing.text.appendSlice(allocator, run);
                 try processing.widths.appendNTimes(allocator, 1, run.len);
-                processing.column += @floatFromInt(run.len);
+                processing.column = processing.column.add(Unit.fromUsize(run.len));
                 collapsed = !preserving and run[run.len - 1] == ' ';
             } else {
                 for (run) |byte| {
                     if (byte == ' ' and collapsed) continue;
                     try appendByte(processing, allocator, byte, 1);
-                    processing.column += 1;
+                    processing.column = processing.column.add(Unit.one);
                     collapsed = byte == ' ';
                 }
             }
@@ -512,12 +485,12 @@ fn renderLeafUnicode(
             if (byte == '\n') {
                 if (preserving or pre_line) {
                     try appendByte(processing, allocator, '\n', 0);
-                    processing.column = 0;
+                    processing.column = Unit.zero;
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -525,16 +498,16 @@ fn renderLeafUnicode(
             }
             if (byte == '\t') {
                 if (preserving) {
-                    const column: usize = @intFromFloat(@max(0, processing.column));
+                    const column: usize = @intCast(@max(0, processing.column.floor()));
                     const next = dom.nextTabStop(column, tab_size);
                     const cells = @max(1, next - column);
                     try appendSpaces(processing, allocator, cells, space_width);
-                    processing.column += @floatFromInt(cells);
+                    processing.column = processing.column.add(Unit.fromUsize(cells));
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -543,12 +516,12 @@ fn renderLeafUnicode(
             if (byte == ' ' or byte == '\r' or byte == 0x0c) {
                 if (preserving) {
                     try appendByte(processing, allocator, byte, if (byte == ' ') space_width else 0);
-                    processing.column += 1;
+                    processing.column = processing.column.add(Unit.one);
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -556,12 +529,12 @@ fn renderLeafUnicode(
             }
             if (byte < 0x20 or byte == 0x7f) {
                 try appendByte(processing, allocator, byte, 0);
-                processing.column += 1;
+                processing.column = processing.column.add(Unit.one);
                 collapsed = false;
                 continue;
             }
             try appendByte(processing, allocator, byte, 1);
-            processing.column += 1;
+            processing.column = processing.column.add(Unit.one);
             collapsed = false;
             continue;
         }
@@ -569,7 +542,7 @@ fn renderLeafUnicode(
         try processing.text.appendSlice(allocator, bytes);
         try processing.widths.append(allocator, cluster.columns);
         if (bytes.len > 1) try processing.widths.appendNTimes(allocator, 0, bytes.len - 1);
-        processing.column += @floatFromInt(cluster.columns);
+        processing.column = processing.column.add(Unit.fromUsize(cluster.columns));
         collapsed = false;
     }
 }
@@ -607,7 +580,7 @@ fn renderLeaf(
         for (data, 0..) |byte, index| {
             processing.widths.items[base + index] = if (byte < 0x20 or byte == 0x7f) 0 else 1;
         }
-        processing.column += @floatFromInt(data.len);
+        processing.column = processing.column.add(Unit.fromUsize(data.len));
         return;
     }
 
@@ -629,7 +602,7 @@ fn renderLeaf(
                 try processing.widths.resize(allocator, base + run.len);
                 if (default_width) {
                     @memset(processing.widths.items[base .. base + run.len], 1);
-                    processing.column += @floatFromInt(run.len);
+                    processing.column = processing.column.add(Unit.fromUsize(run.len));
                 } else {
                     var total_w: usize = 0;
                     for (run, 0..) |ch, idx| {
@@ -637,7 +610,7 @@ fn renderLeaf(
                         processing.widths.items[base + idx] = @intCast(w);
                         total_w += w;
                     }
-                    processing.column += @floatFromInt(total_w);
+                    processing.column = processing.column.add(Unit.fromUsize(total_w));
                 }
                 collapsed = false;
                 continue;
@@ -646,12 +619,12 @@ fn renderLeaf(
             if (byte == '\n') {
                 if (preserving or pre_line) {
                     try appendByte(processing, allocator, '\n', 0);
-                    processing.column = 0;
+                    processing.column = Unit.zero;
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -659,16 +632,16 @@ fn renderLeaf(
             }
             if (byte == '\t') {
                 if (preserving) {
-                    const column: usize = @intFromFloat(@max(0, processing.column));
+                    const column: usize = @intCast(@max(0, processing.column.floor()));
                     const next = dom.nextTabStop(column, tab_size);
                     const cells = @max(1, next - column);
                     try appendSpaces(processing, allocator, cells, space_width);
-                    processing.column += @floatFromInt(cells);
+                    processing.column = processing.column.add(Unit.fromUsize(cells));
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -677,12 +650,12 @@ fn renderLeaf(
             if (byte == ' ' or byte == '\r' or byte == 0x0c) {
                 if (preserving) {
                     try appendByte(processing, allocator, byte, if (byte == ' ') space_width else 0);
-                    processing.column += @floatFromInt(if (default_width) @as(u2, 1) else doc.measure_width(byte));
+                    processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else doc.measure_width(byte)));
                     collapsed = false;
                 } else {
                     if (!collapsed) {
                         try appendByte(processing, allocator, ' ', space_width);
-                        processing.column += 1;
+                        processing.column = processing.column.add(Unit.one);
                     }
                     collapsed = true;
                 }
@@ -690,7 +663,7 @@ fn renderLeaf(
             }
             // Control ASCII byte (< 0x20 or 0x7f).
             try appendByte(processing, allocator, byte, 0);
-            processing.column += @floatFromInt(if (default_width) @as(u2, 1) else doc.measure_width(byte));
+            processing.column = processing.column.add(Unit.fromUsize(if (default_width) @as(u2, 1) else doc.measure_width(byte)));
             collapsed = false;
             continue;
         }
@@ -710,7 +683,7 @@ fn renderLeaf(
         } else {
             try appendCodepoint(processing, allocator, doc, cp, width);
         }
-        processing.column += @floatFromInt(width);
+        processing.column = processing.column.add(Unit.fromUsize(width));
         collapsed = false;
     }
 }
@@ -836,52 +809,24 @@ fn buildPrefix(
     text_len: usize,
     widths: []const u8,
     items: []const Item,
-) Error!Prefix {
+) Error![]style.LayoutUnit {
     std.debug.assert(widths.len == text_len);
-    if (integralPrefixFits(text_len, items)) {
-        const prefix = try allocator.alloc(u32, text_len + 1);
-        fillPrefix(u32, prefix, widths, items);
-        return .{ .integral = prefix };
-    }
-    const prefix = try allocator.alloc(f64, text_len + 1);
-    fillPrefix(f64, prefix, widths, items);
-    return .{ .fractional = prefix };
-}
-
-/// The `u32` prefix is used only when every contribution is an integral cell
-/// count that fits in 32 bits (`measure_width` returns `u2`, so 3 is an upper
-/// bound per byte). Fractional margins keep exact `f64` sums.
-fn integralPrefixFits(text_len: usize, items: []const Item) bool {
-    var total: u64 = @as(u64, @intCast(text_len)) * 3;
-    for (items) |item| {
-        switch (item.kind) {
-            .atomic, .edge => {
-                const width = item.width;
-                if (!(width >= 0) or width != @floor(width)) return false;
-                if (width > @as(f64, @floatFromInt(std.math.maxInt(u32)))) return false;
-                total += @as(u64, @intFromFloat(width));
-            },
-            else => {},
-        }
-    }
-    return total <= std.math.maxInt(u32);
-}
-
-fn fillPrefix(comptime T: type, prefix: []T, widths: []const u8, items: []const Item) void {
-    prefix[0] = 0;
+    const prefix = try allocator.alloc(style.LayoutUnit, text_len + 1);
+    prefix[0] = style.LayoutUnit.zero;
     var item_index: usize = 0;
     for (widths, 0..) |width, index| {
-        var step: T = if (T == f64) @floatFromInt(width) else @intCast(width);
-        if (takeItemWidth(items, &item_index, index)) |item_width| {
-            step = if (T == f64) item_width else @intFromFloat(item_width);
-        }
-        prefix[index + 1] = prefix[index] + step;
+        const step = if (takeItemWidth(items, &item_index, index)) |item_width|
+            item_width
+        else
+            Unit.fromUsize(width);
+        prefix[index + 1] = prefix[index].add(step);
     }
+    return prefix;
 }
 
 /// Returns the width an atomic/edge item contributes at `position` and
 /// consumes it; `null` for text items and positions without an item boundary.
-fn takeItemWidth(items: []const Item, index: *usize, position: usize) ?f64 {
+fn takeItemWidth(items: []const Item, index: *usize, position: usize) ?Unit {
     while (index.* < items.len and items[index.*].end <= position) index.* += 1;
     if (index.* >= items.len or items[index.*].start != position) return null;
     const item = items[index.*];
@@ -1109,8 +1054,8 @@ fn dedupeBreaksInPlace(breaks: *std.ArrayList(linebreak.Break)) void {
 }
 
 const RunMetrics = struct {
-    max_line_width: f64,
-    height: f64,
+    max_line_width: Unit,
+    height: Unit,
     wrapped: bool,
 };
 
@@ -1123,8 +1068,8 @@ fn buildLines(
     lines: *std.ArrayList(Line),
 ) Error!RunMetrics {
     const allocator = options.allocator;
-    var max_line_width: f64 = 0;
-    var current_y: f64 = 0;
+    var max_line_width: Unit = Unit.zero;
+    var current_y: Unit = Unit.zero;
     var wrapped = false;
     var line_start: usize = 0;
     var cursor: usize = 0;
@@ -1153,7 +1098,7 @@ fn buildLines(
             const mid = (low + high) >> 1;
             const end = breaks[mid].position;
             const hang = hangingSpaces(processed, leaves, line_start, end, item_cursor);
-            if (processed.measure(line_start, end - hang) <= options.max_width) {
+            if (processed.measure(line_start, end - hang).raw <= options.max_width.raw) {
                 low = mid + 1;
             } else {
                 high = mid;
@@ -1181,7 +1126,7 @@ fn buildLines(
             while (low < high) {
                 const mid = (low + high) >> 1;
                 const end = emergency_breaks[mid];
-                if (end < next_break and processed.measure(line_start, end) <= options.max_width) {
+                if (end < next_break and processed.measure(line_start, end).raw <= options.max_width.raw) {
                     low = mid + 1;
                 } else {
                     high = mid;
@@ -1209,8 +1154,8 @@ fn buildLines(
 
         if (try placeLine(options, hang, line_width, current_y, &segments)) |line| {
             try lines.append(allocator, line);
-            max_line_width = @max(max_line_width, line.width);
-            current_y += line.height;
+            max_line_width = max_line_width.max(line.width);
+            current_y = current_y.add(line.height);
         } else {
             segments.deinit(allocator);
         }
@@ -1235,8 +1180,8 @@ fn buildLines(
 fn placeLine(
     options: Options,
     hang: usize,
-    line_width: f64,
-    current_y: f64,
+    line_width: Unit,
+    current_y: Unit,
     segments: *std.ArrayList(Segment),
 ) Error!?Line {
     if (hang > 0) {
@@ -1246,7 +1191,7 @@ fn placeLine(
             if (segments.items[segment_index].kind != .text) continue;
             const segment = &segments.items[segment_index];
             segment.width =
-                @max(0, segment.width - @as(f64, @floatFromInt(hang)));
+                segment.width.sub(Unit.fromUsize(hang)).max(Unit.zero);
             var trim = hang;
             while (trim > 0 and segment.text.len > 0 and
                 segment.text[segment.text.len - 1] == ' ')
@@ -1259,36 +1204,36 @@ fn placeLine(
     }
     if (segments.items.len == 0) return null;
 
-    var above: f64 = 1;
-    var below: f64 = 0;
-    var tallest: f64 = 1;
+    var above: Unit = Unit.one;
+    var below: Unit = Unit.zero;
+    var tallest: Unit = Unit.one;
     for (segments.items) |*segment| {
         if (segment.kind != .atomic) continue;
-        above = @max(above, segment.dy);
-        below = @max(below, segment.height - segment.dy);
-        tallest = @max(tallest, segment.height);
+        above = above.max(segment.dy);
+        below = below.max(segment.height.sub(segment.dy));
+        tallest = tallest.max(segment.height);
     }
-    const line_height = @max(above + below, tallest);
-    const text_top = above - 1;
+    const line_height = above.add(below).max(tallest);
+    const text_top = above.sub(Unit.one);
     const offset = alignOffset(options.text_align, options.max_width, line_width);
 
-    var x = options.origin_x + offset;
+    var x = options.origin_x.add(offset);
     for (segments.items) |*segment| {
         switch (segment.kind) {
             .text => {
                 segment.x = x;
-                segment.y = options.origin_y + current_y + text_top;
-                x += segment.width;
+                segment.y = options.origin_y.add(current_y).add(text_top);
+                x = x.add(segment.width);
             },
             .edge => {
                 segment.x = x;
-                segment.y = options.origin_y + current_y;
-                x += segment.width;
+                segment.y = options.origin_y.add(current_y);
+                x = x.add(segment.width);
             },
             .atomic => {
-                segment.x = x + segment.margin_left;
-                segment.y = options.origin_y + current_y + (above - segment.dy);
-                x += segment.advance;
+                segment.x = x.add(segment.margin_left);
+                segment.y = options.origin_y.add(current_y).add(above.sub(segment.dy));
+                x = x.add(segment.advance);
             },
         }
     }
@@ -1297,7 +1242,7 @@ fn placeLine(
         // `segments` lives on the scratch arena with exact per-line capacity;
         // returning its slice avoids an arena `toOwnedSlice` copy.
         .segments = segments.items,
-        .y = options.origin_y + current_y,
+        .y = options.origin_y.add(current_y),
         .width = line_width,
         .height = line_height,
         .text_top = text_top,
@@ -1326,22 +1271,22 @@ fn buildSingleLine(
     const allocator = options.allocator;
     const text_len = processed.text.len;
     if (text_len == 0) {
-        return .{ .lines = &.{}, .max_line_width = 0, .height = 0, .wrapped = false };
+        return .{ .lines = &.{}, .max_line_width = Unit.zero, .height = Unit.zero, .wrapped = false };
     }
 
     const hang = hangingSpaces(processed, leaves, 0, text_len, 0);
     var segments: std.ArrayList(Segment) = .empty;
     errdefer segments.deinit(allocator);
     try segments.ensureTotalCapacityPrecise(allocator, leaves.len);
-    var line_width: f64 = 0;
+    var line_width: Unit = Unit.zero;
     try collectWholeRunSegments(allocator, processed, leaves, &segments, &line_width);
     // Hanging spaces are the run's trailing bytes; removing their widths is
     // exactly what `Processed.measure(0, len - hang)` subtracts.
-    line_width -= sumWidths(processed.widths[text_len - hang ..]);
+    line_width = line_width.sub(sumWidths(processed.widths[text_len - hang ..]));
 
-    const line = (try placeLine(options, hang, line_width, 0, &segments)) orelse {
+    const line = (try placeLine(options, hang, line_width, Unit.zero, &segments)) orelse {
         segments.deinit(allocator);
-        return .{ .lines = &.{}, .max_line_width = 0, .height = 0, .wrapped = false };
+        return .{ .lines = &.{}, .max_line_width = Unit.zero, .height = Unit.zero, .wrapped = false };
     };
     const lines = try allocator.alloc(Line, 1);
     lines[0] = line;
@@ -1358,24 +1303,24 @@ fn collectWholeRunSegments(
     processed: *const Processed,
     leaves: []const Leaf,
     out: *std.ArrayList(Segment),
-    line_width: *f64,
+    line_width: *Unit,
 ) Error!void {
     for (processed.items) |item| {
         if (item.start >= item.end) continue;
-        const width: f64 = switch (item.kind) {
+        const width: Unit = switch (item.kind) {
             .text => sumWidths(processed.widths[item.start..item.end]),
             .atomic, .edge => item.width,
-            .newline => 0,
+            .newline => Unit.zero,
         };
-        line_width.* += width;
+        line_width.* = line_width.*.add(width);
         try appendItemSegment(allocator, out, processed, leaves, item, item.start, item.end, width);
     }
 }
 
-fn sumWidths(widths: []const u8) f64 {
-    var total: u32 = 0;
-    for (widths) |width| total += width;
-    return @floatFromInt(total);
+fn sumWidths(widths: []const u8) Unit {
+    var total: usize = 0;
+    for (widths) |width| total +|= width;
+    return Unit.fromUsize(total);
 }
 
 fn appendItemSegment(
@@ -1386,7 +1331,7 @@ fn appendItemSegment(
     item: Item,
     start: usize,
     end: usize,
-    text_width: f64,
+    text_width: Unit,
 ) Error!void {
     switch (leaves[item.leaf_index]) {
         .text => |text_leaf| {
@@ -1405,11 +1350,11 @@ fn appendItemSegment(
             try out.append(allocator, .{
                 .kind = .atomic,
                 .box = atomic.box,
-                .width = @max(0, atomic.width - atomic.margin_left - atomic.margin_right),
-                .height = @max(1, atomic.height),
-                .dy = @max(1, atomic.baseline),
-                .advance = @max(0, atomic.width),
-                .margin_left = @max(0, atomic.margin_left),
+                .width = atomic.width.sub(atomic.margin_left).sub(atomic.margin_right).max(Unit.zero),
+                .height = atomic.height.max(Unit.one),
+                .dy = atomic.baseline.max(Unit.one),
+                .advance = atomic.width.max(Unit.zero),
+                .margin_left = atomic.margin_left.max(Unit.zero),
             });
         },
         .edge => |edge| {
@@ -1491,24 +1436,24 @@ fn hangingSpaces(
     return count;
 }
 
-fn leafAllowsBreakAnywhere(text_style: style.TextStyle, max_width: f64) bool {
+fn leafAllowsBreakAnywhere(text_style: style.TextStyle, max_width: Unit) bool {
     if (text_style.suppressesWrap()) return false;
     return switch (text_style.word_break) {
         .break_all, .break_word => true,
         .keep_all, .normal => switch (text_style.overflow_wrap) {
             .anywhere => true,
-            .break_word => max_width > 0,
+            .break_word => max_width.raw > 0,
             .normal => false,
         },
     };
 }
 
-fn alignOffset(alignment: style.TextAlign, container_width: f64, content_width: f64) f64 {
-    if (content_width > container_width) return 0;
+fn alignOffset(alignment: style.TextAlign, container_width: Unit, content_width: Unit) Unit {
+    if (content_width.raw > container_width.raw) return Unit.zero;
     return switch (alignment) {
-        .left => 0,
-        .center => @max(0, (container_width - content_width) / 2),
-        .right => @max(0, container_width - content_width),
+        .left => Unit.zero,
+        .center => container_width.sub(content_width).divInt(2).max(Unit.zero),
+        .right => container_width.sub(content_width).max(Unit.zero),
     };
 }
 
@@ -1520,11 +1465,11 @@ pub fn maxContentWidth(
     data: []const u8,
     text_style: style.TextStyle,
     tab_size: usize,
-) f64 {
+) Unit {
     const preserving = text_style.preservesSpaces();
-    var width: f64 = 0;
-    var widest: f64 = 0;
-    var column: f64 = 0;
+    var width: Unit = Unit.zero;
+    var widest: Unit = Unit.zero;
+    var column: Unit = Unit.zero;
     var collapsed = false;
     var offset: usize = 0;
     while (offset < data.len) {
@@ -1534,47 +1479,47 @@ pub fn maxContentWidth(
         const cp = decoded.cp;
         if (cp == '\n') {
             if (preserving or text_style.white_space == .pre_line) {
-                widest = @max(widest, width);
-                width = 0;
-                column = 0;
+                widest = widest.max(width);
+                width = Unit.zero;
+                column = Unit.zero;
                 collapsed = true;
             } else if (!collapsed) {
-                width += 1;
-                column += 1;
+                width = width.add(Unit.one);
+                column = column.add(Unit.one);
                 collapsed = true;
             }
             continue;
         }
         if (cp == '\t') {
             if (preserving) {
-                const next = dom.nextTabStop(@intFromFloat(@max(0, column)), tab_size);
-                const cells = @max(1, next - @as(usize, @intFromFloat(@max(0, column))));
-                width += @floatFromInt(cells);
-                column += @floatFromInt(cells);
+                const next = dom.nextTabStop(@intCast(@max(0, column.floor())), tab_size);
+                const cells = @max(1, next - @as(usize, @intCast(@max(0, column.floor()))));
+                width = width.add(Unit.fromUsize(cells));
+                column = column.add(Unit.fromUsize(cells));
                 collapsed = false;
             } else if (!collapsed) {
-                width += 1;
-                column += 1;
+                width = width.add(Unit.one);
+                column = column.add(Unit.one);
             }
             collapsed = true;
             continue;
         }
         if (cp == ' ' or cp == '\r' or cp == 0x0c) {
             if (preserving) {
-                width += 1;
-                column += 1;
+                width = width.add(Unit.one);
+                column = column.add(Unit.one);
                 collapsed = false;
             } else if (!collapsed) {
-                width += 1;
-                column += 1;
+                width = width.add(Unit.one);
+                column = column.add(Unit.one);
             }
             collapsed = true;
             continue;
         }
         const cells = if (cp < 0x20 or cp == 0x7f) 0 else doc.measure_width(cp);
-        width += @floatFromInt(cells);
-        column += @floatFromInt(cells);
+        width = width.add(Unit.fromUsize(cells));
+        column = column.add(Unit.fromUsize(cells));
         collapsed = false;
     }
-    return @max(widest, width);
+    return widest.max(width);
 }

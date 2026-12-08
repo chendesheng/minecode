@@ -328,10 +328,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// Row of the sticky widget under viewport cell `(x, y)`, if any.
         pub fn stickyRowAt(self: *const AbstractTreeForModel(T, Model), x: usize, y: usize) ?usize {
             if (self.sticky_nodes.items.len == 0) return null;
-            const left = ui.cell.snap(self.sticky_rect.x);
-            const top = ui.cell.snap(self.sticky_rect.y);
-            const width = ui.cell.snap(self.sticky_rect.w);
-            const height = ui.cell.snap(self.sticky_rect.h);
+            const left = self.sticky_rect.x.snap();
+            const top = self.sticky_rect.y.snap();
+            const width = self.sticky_rect.w.snap();
+            const height = self.sticky_rect.h.snap();
             if (x < left or x >= left + width or y < top or y >= top + height) return null;
             const row: f64 = @floatFromInt(y - top);
             for (self.sticky_nodes.items, 0..) |sticky, index| {
@@ -969,10 +969,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// (upstream clips in pixels).
         fn renderStickyScroll(self: *AbstractTreeForModel(T, Model), grid: *ui.CellGrid, rect: ui.Rect) void {
             if (self.sticky_nodes.items.len == 0) return;
-            const x = ui.cell.snap(rect.x);
-            const y = ui.cell.snap(rect.y);
-            const width = ui.cell.snap(rect.w);
-            const height = ui.cell.snap(rect.h);
+            const x = rect.x.snap();
+            const y = rect.y.snap();
+            const width = rect.w.snap();
+            const height = rect.h.snap();
             if (width == 0 or height == 0) return;
             self.sticky_rect = rect;
 
@@ -1109,11 +1109,11 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.setSelectionNode(node);
             const index = self.widget.selection() orelse return null;
             const rect = self.widget.last_rect;
-            if (rect.w <= 0 or rect.h <= 0) return null;
+            if (rect.floatW() <= 0 or rect.floatH() <= 0) return null;
             const top = self.widget.view.range_map.positionAt(@intCast(index)) - self.widget.view.scroll_top;
             return .{
-                .x = ui.cell.snap(rect.x),
-                .y = ui.cell.snap(rect.y) + @min(ui.cell.snap(rect.h) -| 1, ui.cell.snap(@max(0, top))),
+                .x = rect.x.snap(),
+                .y = rect.y.snap() + @min(rect.h.snap() -| 1, ui.cell.snap(@max(0, top))),
             };
         }
 

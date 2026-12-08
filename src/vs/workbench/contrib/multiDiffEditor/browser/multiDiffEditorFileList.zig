@@ -329,7 +329,7 @@ pub const MultiDiffEditorFileList = struct {
     /// The tree keeps selection, focus, hover, hit testing and scrolling.
     pub fn render(self: *Self, grid: *ui.CellGrid, rect: ui.Rect) !void {
         const background = self.color(css.background, .{ .r = 30, .g = 30, .b = 30 });
-        grid.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .bg = ui.cell.packColor(background) });
+        grid.fillLayoutRect(rect, .{ .bg = ui.cell.packColor(background) });
         try self.renderDomBody(grid, rect, background);
     }
 
@@ -339,17 +339,12 @@ pub const MultiDiffEditorFileList = struct {
     }
 
     fn renderDomBody(self: *Self, grid: *ui.CellGrid, rect: ui.Rect, background: ui.Color) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
-        self.tree.view.prepareRender(.{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y),
-            .w = @floatFromInt(width),
-            .h = @floatFromInt(height),
-        });
+        self.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
         const doc = (try self.bodySurface().begin(width, height, background)) orelse return;
         const view = &self.tree.view.widget.view;
         const total = self.tree.count();

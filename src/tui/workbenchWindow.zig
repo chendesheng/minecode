@@ -2637,10 +2637,10 @@ pub const TerminalWorkbench = struct {
     fn sidebarMenuAnchor(self: *TerminalWorkbench, id: []const u8) MenuAnchor {
         if (self.sidebar_action_anchor) |anchor| return anchor;
         if (self.activeSidebarViewContainer()) |container| {
-            if (container.titleActionRect(id)) |rect| return .{ .x = ui.cell.snap(rect.x), .y = ui.cell.snap(rect.bottom()) };
+            if (container.titleActionRect(id)) |rect| return .{ .x = rect.x.snap(), .y = rect.bottom().snap() };
         }
         const rect = self.geometry().sidebarRect();
-        return .{ .x = ui.cell.snap(rect.right()) -| 1, .y = ui.cell.snap(rect.y) + 1 };
+        return .{ .x = rect.right().snap() -| 1, .y = rect.y.snap() + 1 };
     }
 
     pub fn runSidebarTitleAction(self: *TerminalWorkbench, id: []const u8, event: ?*const ui.MouseEvent) void {

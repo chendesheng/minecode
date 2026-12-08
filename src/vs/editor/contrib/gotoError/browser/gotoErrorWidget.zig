@@ -292,7 +292,7 @@ pub const MessageWidget = struct {
     fn createRow(self: *MessageWidget, parent: *ui.Node, index: usize) !?*ui.Node {
         if (index < self.scroll_top or index >= self.scroll_top + self.height) return null;
         const child = try parent.document.createElement(.div);
-        try child.setStyle(.{ .position = .absolute, .left = .{ .cells = -@as(f64, @floatFromInt(self.scroll_left)) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
+        try child.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatCast(-@as(f64, @floatFromInt(self.scroll_left))) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
         _ = try parent.appendChild(child);
         return child;
     }

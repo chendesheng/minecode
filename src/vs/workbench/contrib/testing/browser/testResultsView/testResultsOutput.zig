@@ -12,10 +12,10 @@ const ui = @import("ui");
 /// in the caller's body coordinates; the caller prepared the root and its
 /// background with `domViewSurface.BodySurface.begin`.
 pub fn renderDom(doc: *ui.Document, rect: ui.Rect, title: []const u8, text: []const u8, scroll: *usize, focused: bool) !void {
-    const x = ui.cell.snap(rect.x);
-    const y = ui.cell.snap(rect.y);
-    const width = ui.cell.snap(rect.w);
-    const height = ui.cell.snap(rect.h);
+    const x = rect.x.snap();
+    const y = rect.y.snap();
+    const width = rect.w.snap();
+    const height = rect.h.snap();
     if (width == 0 or height == 0) return;
     const parent = doc.root orelse return;
     const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };

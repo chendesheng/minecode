@@ -364,7 +364,7 @@ fn inlineIconPresentation(id: []const u8) icon_presentation.Icon {
 /// surface (even for compact neighbors) and only collapses the outer margin
 /// at the far-left (`.left.first-visible-item`) and far-right
 /// (`.right.last-visible-item`) corners of the bar.
-fn labelPadding(options: ItemOptions) ui.Edges {
+fn labelPadding(options: ItemOptions) struct { left: f32, right: f32 } {
     return .{
         .left = if (options.first_visible) 0 else 1,
         .right = if (options.last_visible) 0 else 1,

@@ -408,16 +408,16 @@ pub const MarkersView = struct {
     /// selects its first marker, matching the tree's resource-row behavior.
     pub fn handleMouse(self: *MarkersView, event: *const ui.MouseEvent, rect: ui.Rect, options: RenderOptions) !bool {
         if (event.kind == .wheel) {
-            const height = ui.cell.snap(rect.h) -| options.headerRows();
+            const height = rect.h.snap() -| options.headerRows();
             const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
             self.scrollBy(delta, height);
             return true;
         }
         if (event.kind != .down and event.kind != .click) return false;
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (event.x < x or event.x >= x + width) return false;
         if (event.y < y or event.y >= y + height) return false;
         const list_top = y + options.headerRows();
@@ -464,10 +464,10 @@ pub const MarkersView = struct {
     };
 
     pub fn render(self: *MarkersView, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, options: RenderOptions) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         try self.renderDomBody(grid, x, y, width, height, focused, options);
     }

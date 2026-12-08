@@ -420,9 +420,9 @@ pub const StatusbarPart = struct {
     }
 
     pub fn hitAt(self: *StatusbarPart, x: usize, y: usize) !?Hit {
-        const rect_x = ui.cell.snap(self.rect.x);
-        const rect_y = ui.cell.snap(self.rect.y);
-        const width = ui.cell.snap(self.rect.w);
+        const rect_x = self.rect.x.snap();
+        const rect_y = self.rect.y.snap();
+        const width = self.rect.w.snap();
         if (width == 0 or y != rect_y or x < rect_x or x >= rect_x + width) return null;
 
         var index = self.nodes.items.len;
@@ -456,16 +456,11 @@ pub const StatusbarPart = struct {
     //#region Rendering
 
     pub fn render(self: *StatusbarPart, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        if (width == 0 or ui.cell.snap(rect.h) == 0) return;
-        self.rect = .{
-            .x = @floatFromInt(x),
-            .y = @floatFromInt(y),
-            .w = @floatFromInt(width),
-            .h = 1,
-        };
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        if (width == 0 or rect.h.snap() == 0) return;
+        self.rect = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), 1);
 
         if (self.surface.doc.cols != width or self.surface.doc.rows != 1) {
             try self.surface.resize(width, 1);
@@ -576,14 +571,14 @@ pub const StatusbarPart = struct {
             const container_box = self.surface.box_tree.find(node_entry.container_node) orelse continue;
             // Both item groups clip their children; hit only the visible cells.
             const parent_box = container_box.parent orelse continue;
-            const hit_rect = ui.Rect.intersect(container_box.rect, parent_box.padding_rect);
-            const hit_x = ui.cell.snap(hit_rect.x);
-            const hit_width = ui.cell.snap(hit_rect.w);
+            const hit_rect = ui.style.Rect.intersect(container_box.rect, parent_box.padding_rect);
+            const hit_x = hit_rect.x.snap();
+            const hit_width = hit_rect.w.snap();
             if (hit_width == 0) continue;
             node_entry.hit_x = hit_x;
             node_entry.hit_width = @min(width -| hit_x, hit_width);
             if (self.surface.box_tree.find(node_entry.text_node)) |text_box| {
-                node_entry.text_x = ui.cell.snap(text_box.rect.x);
+                node_entry.text_x = text_box.rect.x.snap();
             } else {
                 node_entry.text_x = hit_x;
             }
@@ -729,13 +724,13 @@ pub const StatusbarPart = struct {
         const entry = self.model.findByHandle(handle) orelse return;
         const text = entry.item.tooltip() orelse return;
         const node_entry = self.nodeFor(handle) orelse return;
-        const global_x = ui.cell.snap(self.rect.x) + node_entry.text_x;
+        const global_x = self.rect.x.snap() + node_entry.text_x;
         const tooltip_width = @min(
             grid.cols,
             self.surface.doc.measureText(text) + 2,
         );
         if (tooltip_width <= 2 or grid.rows == 0) return;
-        const row = ui.cell.snap(self.rect.y);
+        const row = self.rect.y.snap();
         if (row == 0) return;
         const x = @min(global_x, grid.cols - tooltip_width);
         if (self.tooltip_surface) |*surface| {
@@ -952,7 +947,7 @@ test "StatusbarPart: flex layout, hit testing and focus" {
 
     var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
     defer grid.deinit();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
     const row = try grid.rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(row);
     try std.testing.expect(std.mem.indexOf(u8, row, "L") != null);
@@ -970,14 +965,14 @@ test "StatusbarPart: hidden entries are omitted and overrides update text" {
     var grid = try ui.CellGrid.init(std.testing.allocator, 12, 1);
     defer grid.deinit();
 
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 12, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 12, 1), .{});
     const text = try grid.rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "A") != null);
 
     accessor.update(.{ .name = "a", .text = "B" });
     part.updateEntryVisibility("a", false);
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 12, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 12, 1), .{});
     const hidden = try grid.rowText(std.testing.allocator, 0);
     defer std.testing.allocator.free(hidden);
     try std.testing.expect(std.mem.indexOf(u8, hidden, "B") == null);
@@ -995,7 +990,7 @@ test "StatusbarPart: command entries request the pointer shape" {
 
     var grid = try ui.CellGrid.init(std.testing.allocator, 20, 1);
     defer grid.deinit();
-    try part.render(&grid, .{ .x = 0, .y = 0, .w = 20, .h = 1 }, .{});
+    try part.render(&grid, ui.Rect.fromFloats(0, 0, 20, 1), .{});
 
     const entry = part.nodes.items[0];
     try std.testing.expect(entry.hit_width > 0);

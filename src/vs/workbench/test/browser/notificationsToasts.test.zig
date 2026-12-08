@@ -128,9 +128,9 @@ test "Notifications: DOM list wraps message text, actions and header" {
 
     const width: usize = 30;
     try list.beginFrame(1, 0, width, 10);
-    try list.renderHeader(&model, .{ .x = 1, .y = 0, .w = @floatFromInt(width), .h = 1 }, null);
+    try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, @floatFromInt(width), 1), null);
     const height = List.rowHeight(item, width, 2);
-    try list.renderItem(item, .{ .x = 1, .y = 1, .w = @floatFromInt(width), .h = @floatFromInt(height) }, null, false);
+    try list.renderItem(item, ui.Rect.fromFloats(1, 1, @floatFromInt(width), @floatFromInt(height)), null, false);
     try list.endFrame(&grid);
 
     const header = try grid.rowText(a, 0);
@@ -210,7 +210,7 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     const width: usize = 24;
     const height = List.rowHeight(item, width, 2);
     try list.beginFrame(1, 0, width, 10);
-    try list.renderItem(item, .{ .x = 1, .y = 1, .w = width, .h = @floatFromInt(height) }, null, false);
+    try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(height)), null, false);
     try list.endFrame(&grid);
 
     // Link fragments are clickable on both rows, but the preceding text
@@ -233,7 +233,7 @@ test "Notifications: uses inline layout for wrapped links and wide words" {
     try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
     list.clear();
     try list.beginFrame(1, 0, 20, 10);
-    try list.renderItem(item, .{ .x = 1, .y = 1, .w = 20, .h = @floatFromInt(List.rowHeight(item, 20, 2)) }, null, true);
+    try list.renderItem(item, ui.Rect.fromFloats(1, 1, 20, @floatFromInt(List.rowHeight(item, 20, 2))), null, true);
     try list.endFrame(&grid);
     try t.expectEqual(@as(usize, 0), list.focusedAction(item).?.action.primary);
 }
@@ -278,8 +278,8 @@ test "Notifications: Git prompt keeps codicon toolbar inset and words intact" {
     defer grid.deinit();
     const width = 56;
     try list.beginFrame(1, 0, width, 10);
-    try list.renderHeader(&model, .{ .x = 1, .y = 0, .w = width, .h = 1 }, &palette);
-    try list.renderItem(item, .{ .x = 1, .y = 1, .w = width, .h = @floatFromInt(List.rowHeight(item, width, 2)) }, &palette, false);
+    try list.renderHeader(&model, ui.Rect.fromFloats(1, 0, width, 1), &palette);
+    try list.renderItem(item, ui.Rect.fromFloats(1, 1, width, @floatFromInt(List.rowHeight(item, width, 2))), &palette, false);
     try list.endFrame(&grid);
 
     try t.expectEqual(@as(usize, 3), List.textRows(item, width));

@@ -12,7 +12,7 @@ pub fn layout(instance: *TerminalInstance, width: usize, height: usize) void {
 }
 
 pub fn paint(instance: *TerminalInstance, grid: *ui.CellGrid, rect: ui.Rect) !void {
-    layout(instance, ui.cell.snap(rect.w), ui.cell.snap(rect.h));
+    layout(instance, rect.w.snap(), rect.h.snap());
     try renderer.paint(&instance.emulator, grid, rect);
 }
 
@@ -47,10 +47,10 @@ fn layoutControl(context: *anyopaque, width: usize, height: usize) void {
 }
 
 fn paintControl(context: *anyopaque, frame: *ui.Frame, x: usize, y: usize, width: usize, height: usize) !void {
-    try paint(@ptrCast(@alignCast(context)), &frame.next, .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .w = @floatFromInt(width), .h = @floatFromInt(height) });
+    try paint(@ptrCast(@alignCast(context)), &frame.next, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)));
 }
 
 fn cursorControl(context: *anyopaque, width: usize, height: usize) ?Cell {
-    const cursor = cursorCell(@ptrCast(@alignCast(context)), .{ .w = @floatFromInt(width), .h = @floatFromInt(height) }) orelse return null;
+    const cursor = cursorCell(@ptrCast(@alignCast(context)), ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height))) orelse return null;
     return .{ .row = cursor.row, .col = cursor.col };
 }

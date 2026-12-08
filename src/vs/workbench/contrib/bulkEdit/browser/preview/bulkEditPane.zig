@@ -250,10 +250,10 @@ pub const BulkEditPane = struct {
     /// paint its own body into the rows above the footer.
     pub fn render(self: *BulkEditPane, grid: *ui.CellGrid, rect: ui.Rect, focused: bool, palette: ?*const ThemeColors) void {
         self.last_rect = rect;
-        const height = ui.cell.snap(rect.h);
-        const width = ui.cell.snap(rect.w);
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
+        const height = rect.h.snap();
+        const width = rect.w.snap();
+        const x = rect.x.snap();
+        const y = rect.y.snap();
         if (height == 0 or width == 0) return;
         const bg: ui.Color = if (palette) |colors| colors.color("editor.background", .{ 30, 30, 33 }) else .{ .r = 30, .g = 30, .b = 33 };
         const fg: ui.Color = if (palette) |colors| colors.color("editor.foreground", .{ 204, 204, 204 }) else .{ .r = 204, .g = 204, .b = 204 };
@@ -262,7 +262,7 @@ pub const BulkEditPane = struct {
         };
         const session = self.session orelse return;
         if (session.tree_view) |view| {
-            view.render(grid, .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(0, rect.h - 1) }, focused, palette) catch |err| {
+            view.render(grid, ui.Rect.fromFloats(rect.floatX(), rect.floatY(), rect.floatW(), @max(0, rect.floatH() - 1)), focused, palette) catch |err| {
                 std.log.scoped(.bulk_edit).err("bulk edit tree render failed: {s}", .{@errorName(err)});
             };
         }
@@ -328,9 +328,9 @@ pub const BulkEditPane = struct {
             }
             return true;
         }
-        const footer = ui.cell.snap(self.last_rect.y + self.last_rect.h) -| 1;
+        const footer = ui.cell.snap(self.last_rect.floatY() + self.last_rect.floatH()) -| 1;
         if (event.y == footer and event.kind == .down and event.button == .left) {
-            const relative = event.x -| ui.cell.snap(self.last_rect.x);
+            const relative = event.x -| self.last_rect.x.snap();
             if (relative >= 1 and relative < 8) self.accept() catch {} else if (relative >= 10 and relative < 19) self.discard();
             return true;
         }

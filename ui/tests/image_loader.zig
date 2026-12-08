@@ -121,9 +121,9 @@ test "image loader: reads a file, uploads it and paints placeholders" {
     const entry = doc.images.entryForSrc("pic.png") orelse return error.TestExpectedImageEntry;
     try std.testing.expect(entry.uploaded);
     try std.testing.expect(entry.image_id != 0);
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 2), rect.w);
-    try std.testing.expectEqual(@as(f64, 2), rect.h);
+    const rect = img.boundingRect();
+    try std.testing.expectEqual(@as(f64, 2), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 2), rect.floatH());
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
     try std.testing.expectEqual(@as(u32, entry.image_id), grid.fg[grid.index(0, 0)] & 0xFFFFFF);
@@ -260,9 +260,9 @@ test "image loader: a window Io loads asynchronously and invalidates layout" {
     try surface.paintFrame();
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 2), rect.w);
-    try std.testing.expectEqual(@as(f64, 2), rect.h);
+    const rect = img.boundingRect();
+    try std.testing.expectEqual(@as(f64, 2), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 2), rect.floatH());
 }
 
 test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
@@ -305,9 +305,9 @@ test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
     try std.testing.expectEqual(@as(usize, 2), entry.width_px);
     try std.testing.expectEqual(@as(usize, 2), entry.height_px);
     try std.testing.expect(entry.uploaded);
-    const rect = img.asElement().rect;
-    try std.testing.expectEqual(@as(f64, 1), rect.w);
-    try std.testing.expectEqual(@as(f64, 1), rect.h);
+    const rect = img.boundingRect();
+    try std.testing.expectEqual(@as(f64, 1), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 1), rect.floatH());
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
 }

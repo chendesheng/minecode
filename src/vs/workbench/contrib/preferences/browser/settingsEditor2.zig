@@ -1518,7 +1518,7 @@ pub const SettingsEditor2 = struct {
     fn dragScroll(self: *SettingsEditor2, y: usize) void {
         const drag = self.drag orelse return;
         const view = self.scrollView(drag.toc) orelse return;
-        view.scrollThumbTo(y -| ui.cell.snap(view.root.asElement().rect.y), drag.grab);
+        view.scrollThumbTo(y -| ui.cell.snap(view.root.boundingRect().floatY()), drag.grab);
         self.saveScroll(drag.toc, view);
     }
 
@@ -1545,16 +1545,16 @@ pub const SettingsEditor2 = struct {
         }
         const toc = !self.show_defaults and event.x < self.tocWidth();
         const view = self.scrollView(toc) orelse return false;
-        const rect = view.root.asElement().rect;
-        if (event.x < ui.cell.snap(rect.x) or event.x >= ui.cell.snap(rect.right()) or event.y < ui.cell.snap(rect.y) or event.y >= ui.cell.snap(rect.bottom())) return false;
+        const rect = view.root.boundingRect();
+        if (event.x < rect.x.snap() or event.x >= rect.right().snap() or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return false;
         if (event.kind == .wheel) {
             _ = view.scrollBy(event.delta_y);
             self.saveScroll(toc, view);
             return true;
         }
-        if (!view.hasVerticalScrollbar() or event.x < ui.cell.snap(rect.x) + view.viewportWidth()) return false;
+        if (!view.hasVerticalScrollbar() or event.x < rect.x.snap() + view.viewportWidth()) return false;
         if (event.kind == .down and event.button == .left) {
-            const row = event.y - ui.cell.snap(rect.y);
+            const row = event.y - rect.y.snap();
             const thumb = view.verticalThumbTop();
             const grab = if (row >= thumb and row < thumb + view.thumb_height) row - thumb else view.thumb_height / 2;
             self.drag = .{ .toc = toc, .grab = grab };

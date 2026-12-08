@@ -43,30 +43,32 @@ pub const Kind = enum {
 
 /// One painted line of a text box. `text` points into the layout pass's
 /// processed-text arena, which lives until the next solve.
+const Unit = style_mod.LayoutUnit;
+
 pub const TextFragment = struct {
     text: []const u8 = "",
-    x: f64 = 0,
-    y: f64 = 0,
-    width: f64 = 0,
+    x: Unit = Unit.zero,
+    y: Unit = Unit.zero,
+    width: Unit = Unit.zero,
 };
 
 /// One laid-out fragment of a non-atomic inline element. A fragmented inline
 /// element can span several lines, so its background and border paint per
 /// fragment instead of from one union rect.
 pub const InlineFragment = struct {
-    x: f64 = 0,
-    y: f64 = 0,
-    w: f64 = 0,
-    h: f64 = 1,
+    x: Unit = Unit.zero,
+    y: Unit = Unit.zero,
+    w: Unit = Unit.zero,
+    h: Unit = Unit.one,
 };
 
 /// Display-only truncation of an overflowing inline line. Geometry, text
 /// fragments and hit testing keep their untruncated values.
 pub const LineEllipsis = struct {
-    x: f64,
-    y: f64,
-    height: f64,
-    text_y: f64,
+    x: Unit,
+    y: Unit,
+    height: Unit,
+    text_y: Unit,
     /// False when even the first grapheme/atomic item leaves no room for
     /// the ellipsis: CSS clips that first item instead.
     marker: bool,
@@ -133,12 +135,12 @@ pub const LayoutBox = struct {
     /// pass solves the whole tree but clears the bits at the end, so the flag
     /// is ready for the incremental pass.
     needs_layout: bool = true,
-    /// Cached max-content width of the box's flow content. `-1` means "not
-    /// computed for the current intrinsic epoch". The value is independent of
+    /// Cached max-content width of the box's flow content. The epoch records
+    /// whether the value has been computed. The value is independent of
     /// the containing block (percentages resolve as auto), so it survives
     /// solves and resizes and only changes when this box or an ancestor's
     /// style/text/structure changes.
-    max_content_width: f64 = -1,
+    max_content_width: Unit = Unit.zero,
     max_content_epoch: u32 = 0,
 
     pub fn displayInline(self: *const LayoutBox) bool {
@@ -244,6 +246,20 @@ pub const BoxTree = struct {
         return .{ .context = self, .on_mutation = onMutation, .on_reset = onReset };
     }
 
+    /// Returns a geometry provider backed by this tree's mapped boxes. Callers
+    /// that install it on a `Document` must clear it (`doc.setGeometryProvider(null)`)
+    /// before destroying this tree, as `Surface.deinit` does.
+    pub fn geometryProvider(self: *BoxTree) dom.GeometryProvider {
+        return .{ .context = self, .bounding_rect = boundingRect };
+    }
+
+    fn boundingRect(context: *anyopaque, node: *const dom.Node) style_mod.Rect {
+        const self: *const BoxTree = @ptrCast(@alignCast(context));
+        if (!self.node_generation.isCurrent()) return .{};
+        const layout_box = self.node_boxes.get(@constCast(node)) orelse return .{};
+        return layout_box.rect;
+    }
+
     pub fn find(self: *const BoxTree, node: *dom.Node) ?*LayoutBox {
         return self.node_boxes.get(node);
     }
@@ -255,7 +271,7 @@ pub const BoxTree = struct {
     ///
     /// The tree must have been laid out; `Surface.elementFromPoint` does that
     /// before calling here.
-    pub fn elementFromPoint(self: *const BoxTree, x: f64, y: f64) ?*dom.Node {
+    pub fn elementFromPoint(self: *const BoxTree, x: Unit, y: Unit) ?*dom.Node {
         const hit = hitTestBox(self.root, x, y, self.root.rect) orelse return null;
         return elementForNode(hit);
     }
@@ -266,7 +282,7 @@ pub const BoxTree = struct {
     ///
     /// The tree must have been laid out; `Surface.pointerAt` does that before
     /// calling here.
-    pub fn pointerAt(self: *const BoxTree, x: f64, y: f64) ?style_mod.Pointer {
+    pub fn pointerAt(self: *const BoxTree, x: Unit, y: Unit) ?style_mod.Pointer {
         const hit = hitTestBox(self.root, x, y, self.root.rect) orelse return null;
         var node: ?*dom.Node = hit;
         while (node) |current| : (node = current.parent) {
@@ -299,7 +315,7 @@ pub const BoxTree = struct {
     }
 
     pub fn clearNeedsLayout(self: *BoxTree) void {
-        // Per-box bits are cleared by the layout pass's `copyRects` walk. The
+        // Per-box bits are cleared by the layout pass's `clearNeedsLayoutSubtree` walk. The
         // tree flag is the only one observed by `Surface.ensureLayout`.
         self.needs_layout = false;
     }
@@ -421,7 +437,7 @@ pub const BoxTree = struct {
 
     /// Shifts an existing box subtree by a cell delta without re-running text
     /// layout. Used when a retained line only moves to another row.
-    pub fn translateSubtree(self: *BoxTree, node: *dom.Node, dx: f64, dy: f64) bool {
+    pub fn translateSubtree(self: *BoxTree, node: *dom.Node, dx: Unit, dy: Unit) bool {
         const box = self.node_boxes.get(node) orelse return false;
         if (node.kind == .element) {
             const default_inherited = style_mod.ComputedStyle{};
@@ -442,7 +458,7 @@ pub const BoxTree = struct {
             }
             if (computed.pointer != box.pointer) resolvePointers(box, computed.pointer);
         }
-        if (dx == 0 and dy == 0) return true;
+        if (dx.raw == 0 and dy.raw == 0) return true;
         shiftBox(box, &self.line_ellipses, dx, dy);
         return true;
     }
@@ -491,7 +507,7 @@ pub const BoxTree = struct {
     }
 };
 
-fn hitTestBox(current: *const LayoutBox, x: f64, y: f64, clip: style_mod.Rect) ?*dom.Node {
+fn hitTestBox(current: *const LayoutBox, x: Unit, y: Unit, clip: style_mod.Rect) ?*dom.Node {
     switch (current.kind) {
         .text => {
             if (!rectContains(clip, x, y)) return null;
@@ -501,7 +517,7 @@ fn hitTestBox(current: *const LayoutBox, x: f64, y: f64, clip: style_mod.Rect) ?
                         .x = fragment.x,
                         .y = fragment.y,
                         .w = fragment.width,
-                        .h = 1,
+                        .h = Unit.one,
                     }, x, y)) return current.owner;
                 }
                 return null;
@@ -553,8 +569,8 @@ fn hitTestBox(current: *const LayoutBox, x: f64, y: f64, clip: style_mod.Rect) ?
     }
 }
 
-fn rectContains(rect: style_mod.Rect, x: f64, y: f64) bool {
-    return x >= rect.x and x < rect.right() and y >= rect.y and y < rect.bottom();
+fn rectContains(rect: style_mod.Rect, x: Unit, y: Unit) bool {
+    return x.raw >= rect.x.raw and x.raw < rect.right().raw and y.raw >= rect.y.raw and y.raw < rect.bottom().raw;
 }
 
 fn elementForNode(node: *dom.Node) ?*dom.Node {
@@ -568,8 +584,8 @@ fn elementForNode(node: *dom.Node) ?*dom.Node {
 fn rootStyle() style_mod.ComputedStyle {
     return .{
         .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = 0 },
+        .left = .{ .cells = Unit.zero },
+        .top = .{ .cells = Unit.zero },
         .width = .{ .percent = 100 },
         .height = .{ .percent = 100 },
     };
@@ -625,67 +641,30 @@ fn invalidateIntrinsicSubtree(box: *LayoutBox) void {
     for (box.children.items) |child| invalidateIntrinsicSubtree(child);
 }
 
-/// Translates a laid-out box subtree without updating DOM rects (used inside
-/// `layoutFlex` before the final `copyRects` pass).
-pub fn shiftBoxLayoutOnly(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: f64, dy: f64) void {
-    if (dx == 0 and dy == 0) return;
-    box.rect.x += dx;
-    box.rect.y += dy;
-    box.padding_rect.x += dx;
-    box.padding_rect.y += dy;
-    box.content_rect.x += dx;
-    box.content_rect.y += dy;
+/// Translates a laid-out box subtree and its fragments.
+pub fn shiftBox(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: Unit, dy: Unit) void {
+    if (dx.raw == 0 and dy.raw == 0) return;
+    box.rect.x = box.rect.x.add(dx);
+    box.rect.y = box.rect.y.add(dy);
+    box.padding_rect.x = box.padding_rect.x.add(dx);
+    box.padding_rect.y = box.padding_rect.y.add(dy);
+    box.content_rect.x = box.content_rect.x.add(dx);
+    box.content_rect.y = box.content_rect.y.add(dy);
     for (box.text_fragments) |*fragment| {
-        fragment.x += dx;
-        fragment.y += dy;
+        fragment.x = fragment.x.add(dx);
+        fragment.y = fragment.y.add(dy);
     }
     for (box.inline_fragments) |*fragment| {
-        fragment.x += dx;
-        fragment.y += dy;
+        fragment.x = fragment.x.add(dx);
+        fragment.y = fragment.y.add(dy);
     }
     if (line_ellipses.count() > 0) {
         if (line_ellipses.get(box)) |ellipses| {
             for (ellipses) |*line| {
-                line.x += dx;
-                line.y += dy;
-                line.text_y += dy;
+                line.x = line.x.add(dx);
+                line.y = line.y.add(dy);
+                line.text_y = line.text_y.add(dy);
             }
-        }
-    }
-    for (box.children.items) |child| shiftBoxLayoutOnly(child, line_ellipses, dx, dy);
-}
-
-fn shiftBox(box: *LayoutBox, line_ellipses: *const LineEllipsisMap, dx: f64, dy: f64) void {
-    box.rect.x += dx;
-    box.rect.y += dy;
-    box.padding_rect.x += dx;
-    box.padding_rect.y += dy;
-    box.content_rect.x += dx;
-    box.content_rect.y += dy;
-    for (box.text_fragments) |*fragment| {
-        fragment.x += dx;
-        fragment.y += dy;
-    }
-    for (box.inline_fragments) |*fragment| {
-        fragment.x += dx;
-        fragment.y += dy;
-    }
-    if (line_ellipses.count() > 0) {
-        if (line_ellipses.get(box)) |ellipses| {
-            for (ellipses) |*line| {
-                line.x += dx;
-                line.y += dy;
-                line.text_y += dy;
-            }
-        }
-    }
-    // Keep the measurement-boundary DOM rects in step in the same walk; a
-    // separate copyBoxRects pass made every retained scroll touch the tree
-    // twice.
-    if (box.owner) |owner| {
-        switch (owner.kind) {
-            .element => owner.asElement().rect = box.rect,
-            .text => owner.asText().rect = box.rect,
         }
     }
     for (box.children.items) |child| shiftBox(child, line_ellipses, dx, dy);
@@ -936,8 +915,8 @@ fn flushRun(
     style.border = .{};
     style.border_style = .none;
     style.border_color = null;
-    style.translate_x = 0;
-    style.translate_y = 0;
+    style.translate_x = Unit.zero;
+    style.translate_y = Unit.zero;
     style.display = if (flex) .block else .inline_;
     // Flex properties are not inherited; an anonymous box is not a flex
     // container and an anonymous flex item has no order of its own.

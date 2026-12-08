@@ -312,7 +312,7 @@ pub fn Tests(comptime View: type) type {
             try f.widget.paint(&frame, 0, 0, 80, 12);
             const header = binding.headerRange();
             const button = binding.template.collapse_button;
-            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(button.asElement().rect.x) + 1, .y = header.start - binding.rendered_viewport.start + ui.cell.snap(button.asElement().rect.y) };
+            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = ui.cell.snap(button.boundingRect().floatX()) + 1, .y = header.start - binding.rendered_viewport.start + ui.cell.snap(button.boundingRect().floatY()) };
             try testing.expect(try f.widget.dispatchMouse(&click));
             try testing.expect(vm_item.collapsed());
             try testing.expect(vm_item.isFocused());
@@ -380,7 +380,7 @@ pub fn Tests(comptime View: type) type {
             const open_text = try open_node.textContentAlloc(testing.allocator);
             defer testing.allocator.free(open_text);
             try testing.expectEqualStrings("Open Diff", open_text);
-            try testing.expectEqual(ui.Pointer.pointer, (try binding.template.binary_surface.?.pointerAt(ui.cell.snap(open_node.asElement().rect.x), ui.cell.snap(open_node.asElement().rect.y))).?);
+            try testing.expectEqual(ui.Pointer.pointer, (try binding.template.binary_surface.?.pointerAt(ui.cell.snap(open_node.boundingRect().floatX()), ui.cell.snap(open_node.boundingRect().floatY()))).?);
             var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = placeholder.?.x, .y = placeholder.?.y };
             _ = try f.widget.dispatchMouse(&click);
             try testing.expectEqual(@as(usize, 0), f.opened_binary);

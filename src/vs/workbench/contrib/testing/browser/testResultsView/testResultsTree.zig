@@ -235,8 +235,8 @@ pub const OutputPeekTree = struct {
     /// blits the surface into `grid`. Selection, hover, focus, scrolling and
     /// hit testing stay in the shared tree/list.
     pub fn renderDom(self: *OutputPeekTree, grid: *ui.CellGrid, rect: ui.Rect) !void {
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
 
         const view = self.tree.view;
@@ -313,7 +313,7 @@ pub const OutputPeekTree = struct {
             }
         }
 
-        try body.finish(grid, ui.cell.snap(rect.x), ui.cell.snap(rect.y), width, height);
+        try body.finish(grid, rect.x.snap(), rect.y.snap(), width, height);
     }
 
     /// Builds one tree row: indent guides, twistie, result glyph and label.
@@ -349,9 +349,9 @@ pub const OutputPeekTree = struct {
         try row.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = height },
+            .height = .{ .cells = @floatCast(height) },
             .overflow = .hidden,
             .background = background,
             .color = text_foreground,
@@ -503,7 +503,7 @@ test "View: test results tree paints DOM rows, selection and hover" {
 
     var grid = try ui.CellGrid.init(allocator, 30, 6);
     defer grid.deinit();
-    try tree.renderDom(&grid, .{ .x = 0, .y = 0, .w = 30, .h = 6 });
+    try tree.renderDom(&grid, ui.Rect.fromFloats(0, 0, 30, 6));
 
     const task_row = try grid.rowText(allocator, 0);
     defer allocator.free(task_row);
@@ -526,7 +526,7 @@ test "View: test results tree paints DOM rows, selection and hover" {
     // `onHover` indent guides appear.
     var hover = ui.MouseEvent{ .kind = .move, .x = 2, .y = 1 };
     try std.testing.expect(tree.tree.handleMouse(&hover));
-    try tree.renderDom(&grid, .{ .x = 0, .y = 0, .w = 30, .h = 6 });
+    try tree.renderDom(&grid, ui.Rect.fromFloats(0, 0, 30, 6));
     try std.testing.expectEqual(ui.cell.packColor(hover_background), grid.bg[grid.index(0, 1)]);
     try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 1)]);
     const hovered_row = try grid.rowText(allocator, 1);

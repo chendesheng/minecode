@@ -195,8 +195,9 @@ provider decision and compatible-query fallback.
   `docs/terminal-ui.md`. Library tests read `Surface.grid()`, not ANSI strings.
 - Layout runs on the derived box tree in `ui/src/layout/box.zig`, never on DOM nodes:
   viewport root, principal element boxes, anonymous inline/flex-item boxes and
-  text boxes. `ui/src/layout/layout.zig` solves that tree; `ui/src/render/paint.zig` walks it. Copy
-  geometry back to DOM rects only at the measurement boundary.
+  text boxes. `ui/src/layout/layout.zig` solves that tree;
+  `ui/src/render/paint.zig` walks it. Geometry is queried from the box tree
+  on demand through the document geometry provider.
 - Invalidation is WebKit-like: DOM mutations notify the attached box tree,
   which marks boxes/tree dirty (`needs_rebuild`, `needs_layout`). Do not add a
   document-level revision or dirty flag.

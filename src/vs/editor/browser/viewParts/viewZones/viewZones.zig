@@ -372,7 +372,7 @@ pub const ViewZones = struct {
             const node = state.node.?;
             var style = node.style().*;
             style.left = .{ .cells = @floatFromInt(left) };
-            style.top = .{ .cells = top };
+            style.top = .{ .cells = @floatCast(top) };
             style.width = .{ .cells = @floatFromInt(width) };
             style.height = .{ .cells = @floatFromInt(height) };
             try node.setStyle(style);
@@ -391,7 +391,7 @@ pub const ViewZones = struct {
         if (state.node) |node| {
             if (state.top != top) {
                 var style = node.style().*;
-                style.top = .{ .cells = top };
+                style.top = .{ .cells = @floatCast(top) };
                 try node.setStyle(style);
                 if (host) |retained| retained.translateSubtree(node, top - state.top);
                 state.top = top;
@@ -403,7 +403,7 @@ pub const ViewZones = struct {
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left) },
-            .top = .{ .cells = top },
+            .top = .{ .cells = @floatCast(top) },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(height) },
             .overflow = .hidden,

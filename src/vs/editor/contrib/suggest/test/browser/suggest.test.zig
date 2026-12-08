@@ -624,8 +624,8 @@ pub fn Tests(comptime ViewType: type) type {
                 }
             };
             const selected_row = FindRow.find(controller.widget.root.?) orelse return error.ExpectedDocumentationRow;
-            const x = ui.cell.snap(selected_row.asElement().rect.x);
-            const y = ui.cell.snap(selected_row.asElement().rect.y);
+            const x = selected_row.boundingRect().x.snap();
+            const y = selected_row.boundingRect().y.snap();
             var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x, .y = y };
             var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 4, .y = y };
             selected_row.document.dispatchMouse(selected_row, &down);

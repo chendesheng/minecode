@@ -220,14 +220,20 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     var rows: std.ArrayList(*dom.Node) = .empty;
     defer rows.deinit(allocator);
     try Rows.collect(root, allocator, &rows);
-    const x: f64 = @floatFromInt(event.x);
-    const y: f64 = @floatFromInt(event.y);
+    const Unit = style.LayoutUnit;
+    const x = Unit.fromUsize(event.x);
+    const y = Unit.fromUsize(event.y);
     var closest: ?usize = null;
-    var distance: f64 = std.math.inf(f64);
+    var distance: i64 = std.math.maxInt(i64);
     for (rows.items, 0..) |row, index| {
-        const rect = row.asElement().rect;
-        const dy = if (y < rect.y) rect.y - y else if (y >= rect.bottom()) y - rect.bottom() + 1 else 0;
-        if (event.kind == .down and (dy != 0 or x < rect.x or x >= rect.right())) continue;
+        const rect = row.boundingRect();
+        const dy: i64 = if (y.raw < rect.y.raw)
+            @as(i64, rect.y.raw) - @as(i64, y.raw)
+        else if (y.raw >= rect.bottom().raw)
+            @as(i64, y.raw) - @as(i64, rect.bottom().raw) + Unit.scale
+        else
+            0;
+        if (event.kind == .down and (dy != 0 or x.raw < rect.x.raw or x.raw >= rect.right().raw)) continue;
         if (dy < distance) {
             closest = index;
             distance = dy;
@@ -244,7 +250,7 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     const row = rows.items[index];
     const value = try row.textContentAlloc(allocator);
     defer allocator.free(value);
-    const col: usize = @intFromFloat(@max(0, x - row.asElement().rect.x));
+    const col: usize = @intCast(@max(0, x.sub(row.boundingRect().x).floor()));
     const pos: Position = .{ .row = index, .column = try boundary(value, col) };
     if (event.kind == .down) {
         selection.begin(pos, event.mods.shift);

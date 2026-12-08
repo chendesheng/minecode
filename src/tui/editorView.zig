@@ -737,10 +737,10 @@ pub const View = struct {
         return if (allow_self and inside) box.owner else null;
     }
 
-    fn rectHasPoint(rect: ui.layout.Rect, x: f64, y: f64) bool {
-        return rect.w > 0 and rect.h > 0 and
-            x >= rect.x and x < rect.x + rect.w and
-            y >= rect.y and y < rect.y + rect.h;
+    fn rectHasPoint(rect: ui.Rect, x: f64, y: f64) bool {
+        return rect.floatW() > 0 and rect.floatH() > 0 and
+            x >= rect.floatX() and x < rect.floatX() + rect.floatW() and
+            y >= rect.floatY() and y < rect.floatY() + rect.floatH();
     }
 
     // UI listeners use document coordinates, while the editor mouse target
@@ -806,9 +806,9 @@ pub const View = struct {
             node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
-                .top = .{ .cells = inset_f },
+                .top = .{ .cells = @floatCast(inset_f) },
                 .width = .{ .percent = 100 },
-                .height = .{ .cells = height_f },
+                .height = .{ .cells = @floatCast(height_f) },
             }) catch {};
         }
         const zone_roots = [_]?*ui.Node{ self.zone_content_root, self.zone_margin_root };
@@ -817,7 +817,7 @@ pub const View = struct {
             node.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
-                .top = .{ .cells = inset_f },
+                .top = .{ .cells = @floatCast(inset_f) },
                 .width = .{ .percent = 100 },
                 .height = .{ .cells = @floatFromInt(self.editor.textHeight()) },
                 .overflow = .hidden,
@@ -2754,8 +2754,8 @@ pub const View = struct {
                 self.perf.line_rebuilt += 1;
             } else {
                 const origin_y: f64 = @floatFromInt(self.top_inset_rows + if (self.mount) |mount| mount.y else 0);
-                const dy = origin_y + line.paintedTop() - existing.?.rect.y;
-                _ = tree.translateSubtree(node, 0, dy);
+                const dy = origin_y + line.paintedTop() - existing.?.rect.floatY();
+                _ = tree.translateSubtree(node, ui.LayoutUnit.zero, ui.LayoutUnit.fromFloat(dy));
                 self.perf.line_translated += 1;
             }
         }
@@ -2864,7 +2864,7 @@ fn updateStatus(
     if (view.status_right_box) |right_box| {
         const left = cols -| view.status_right_len;
         const current_left = if (right_box.style().left) |dimension| dimension.cells else null;
-        if (current_left != @as(f64, @floatFromInt(left))) {
+        if (current_left != @as(f32, @floatFromInt(left))) {
             try right_box.setStyleField(.left, .{ .cells = @floatFromInt(left) });
             changed = true;
         }
@@ -5095,7 +5095,7 @@ test "View: scrolling reuses the visible line DOM nodes" {
     const node_before = retained.dom_node orelse return error.TestUnexpectedResult;
     const text_before = node_before.first_child orelse return error.TestUnexpectedResult;
     const box_before = view.surface.box_tree.find(node_before) orelse return error.TestUnexpectedResult;
-    const box_y_before = box_before.rect.y;
+    const box_y_before = box_before.rect.floatY();
     // Equal token styles share one interned PaintStyle object (the CSS-class
     // analogue) rather than carrying a full Style per run.
     const neighbor = view_lines.lineAt(retained_number + 1).dom_node orelse return error.TestUnexpectedResult;
@@ -5111,7 +5111,7 @@ test "View: scrolling reuses the visible line DOM nodes" {
     try std.testing.expectEqual(text_before, node_before.first_child.?);
     // The retained line's box is moved, not rebuilt or re-laid-out.
     try std.testing.expectEqual(box_before, view.surface.box_tree.find(node_before).?);
-    try std.testing.expectEqual(box_y_before - 1, box_before.rect.y);
+    try std.testing.expectEqual(box_y_before - 1, box_before.rect.floatY());
 
     const perf = view.perfCounters();
     try std.testing.expectEqual(@as(usize, 1), perf.full_box_solves);
@@ -6961,15 +6961,15 @@ test "View: block decorations paint a bordered range under the text" {
     try std.testing.expectEqual(@as(f64, 1), style.border.?.bottom.?);
 
     const box = view.surface.box_tree.find(node) orelse return error.MissingBox;
-    try std.testing.expectEqual(@as(f64, @floatFromInt(editor.gutterWidth())), box.rect.x);
+    try std.testing.expectEqual(@as(f64, @floatFromInt(editor.gutterWidth())), box.rect.floatX());
 
     // The next frame updates the retained block node instead of recreating it.
     try view.refresh();
     try view.renderAnsi(&out.writer);
     try std.testing.expectEqual(node, view.block_nodes.items[0]);
     // Line 2 starts at view row 1 and the range covers two rows.
-    try std.testing.expectEqual(@as(f64, 1), box.rect.y);
-    try std.testing.expectEqual(@as(f64, 2), box.rect.h);
+    try std.testing.expectEqual(@as(f64, 1), box.rect.floatY());
+    try std.testing.expectEqual(@as(f64, 2), box.rect.floatH());
     try std.testing.expectEqual(@as(u8, 139), style.border_color.?.r);
     try std.testing.expectEqual(@as(u8, 139), style.border_color.?.g);
     try std.testing.expectEqual(@as(u8, 139), style.border_color.?.b);

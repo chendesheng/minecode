@@ -1068,10 +1068,10 @@ pub const SearchView = struct {
 
     pub fn handleMouse(self: *SearchView, event: *const ui.MouseEvent) bool {
         const rect = self.last_rect;
-        const x0 = ui.cell.snap(rect.x);
-        const y0 = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x0 = rect.x.snap();
+        const y0 = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (event.x < x0 or event.x >= x0 + width or event.y < y0 or event.y >= y0 + height) return false;
         const local_x = event.x - x0;
         const local_y = event.y - y0;
@@ -1179,14 +1179,14 @@ pub const SearchView = struct {
 
     pub fn pointerAt(self: *SearchView, x: usize, y: usize) ui.Pointer {
         if (pointInRect(self.open_in_editor_rect, x, y)) return .pointer;
-        const local_x = x -| ui.cell.snap(self.last_rect.x);
-        const local_y = y -| ui.cell.snap(self.last_rect.y);
+        const local_x = x -| self.last_rect.x.snap();
+        const local_y = y -| self.last_rect.y.snap();
         const input_end = self.header_rows + self.widget.layout.height;
         if (local_y >= self.header_rows and local_y < input_end) {
             return self.widget.pointerAt(local_x, local_y - self.header_rows);
         }
         if (self.hovered_row) |row| {
-            if (self.rowAction(row, local_x, ui.cell.snap(self.last_rect.w)) != null) return .pointer;
+            if (self.rowAction(row, local_x, self.last_rect.w.snap()) != null) return .pointer;
         }
         return .default;
     }
@@ -1202,10 +1202,10 @@ pub const SearchView = struct {
     pub fn render(self: *SearchView, grid: *ui.CellGrid, rect: ui.Rect, options: RenderOptions) !void {
         self.last_rect = rect;
         self.open_in_editor_rect = .{};
-        const x = ui.cell.snap(rect.x);
-        const y = ui.cell.snap(rect.y);
-        const width = ui.cell.snap(rect.w);
-        const height = ui.cell.snap(rect.h);
+        const x = rect.x.snap();
+        const y = rect.y.snap();
+        const width = rect.w.snap();
+        const height = rect.h.snap();
         if (width == 0 or height == 0) return;
         var background = base_background;
         var foreground = base_foreground;
@@ -1321,12 +1321,7 @@ pub const SearchView = struct {
                         &.{.{ .text = link, .paint = link_paint }},
                         link_paint,
                     );
-                    self.open_in_editor_rect = .{
-                        .x = @floatFromInt(x + link_x),
-                        .y = @floatFromInt(y + link_y),
-                        .w = @floatFromInt(link_width),
-                        .h = 1,
-                    };
+                    self.open_in_editor_rect = ui.Rect.fromFloats(@floatFromInt(x + link_x), @floatFromInt(y + link_y), @floatFromInt(link_width), 1);
                     top = link_y + 1;
                 }
             }
@@ -1980,8 +1975,8 @@ fn hostFreePaths(context: *anyopaque, allocator: Allocator, paths: [][]u8) void 
 }
 
 fn pointInRect(rect: ui.Rect, x: usize, y: usize) bool {
-    return x >= ui.cell.snap(rect.x) and x < ui.cell.snap(rect.right()) and
-        y >= ui.cell.snap(rect.y) and y < ui.cell.snap(rect.bottom());
+    return x >= rect.x.snap() and x < rect.right().snap() and
+        y >= rect.y.snap() and y < rect.bottom().snap();
 }
 
 /// One styled run of cells for the DOM body. Colors and attributes are end
