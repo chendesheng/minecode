@@ -126,6 +126,12 @@ test "breadcrumbsWidget scrolls to reveal the last item" {
     try std.testing.expect(widget.scrollBy(0, 100));
     try row.draw(&widget, style, true);
     try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+
+    // A model update followed by keyboard selection can precede the next paint.
+    const anchor = widget.hitStart(3).?;
+    try widget.setItems(&items);
+    widget.setFocused(3);
+    try std.testing.expectEqual(@as(?usize, anchor), widget.hitStart(3));
 }
 
 test "breadcrumbsWidget paints a coloured file glyph" {

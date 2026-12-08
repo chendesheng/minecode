@@ -131,8 +131,8 @@ pub const BreadcrumbsWidget = struct {
         self.focused = null;
         self.selected = null;
         self.hovered = null;
-        self.scroll = .{};
         self.pending_reveal = null;
+        if (self.scroll.viewport > 0) self.layout(self.scroll.viewport);
     }
 
     pub fn itemCount(self: *const BreadcrumbsWidget) usize {
