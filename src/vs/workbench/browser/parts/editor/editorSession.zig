@@ -8,9 +8,8 @@
 //! chooses the path; there is no hidden global session location. Older bare
 //! `SerializedEditorPart` files still load.
 //!
-//! EditorPart stores its SerializableGrid, active group and group MRU. Dirty working copies need the
-//! working-copy backup service, which is not ported, so unsaved buffers are
-//! not restored.
+//! EditorPart stores its SerializableGrid, active group and group MRU. The
+//! working-copy backup service separately preserves and resolves dirty contents.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

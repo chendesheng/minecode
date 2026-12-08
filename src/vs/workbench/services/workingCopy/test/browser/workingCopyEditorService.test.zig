@@ -83,7 +83,7 @@ test "working copy editor service: registers handlers and finds open editors" {
                 std.mem.eql(u8, identifier.type_id, self.target.type_identifier) and
                 editor == self.target_editor;
         }
-        fn createEditor(_: *anyopaque, _: working_copy.WorkingCopyIdentifier) ?*EditorInput {
+        fn createEditor(_: *anyopaque, _: working_copy.WorkingCopyIdentifier) !?*EditorInput {
             return null;
         }
     };

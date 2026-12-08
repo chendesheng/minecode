@@ -1,4 +1,4 @@
-// Port of OpenRecentAction from src/vs/workbench/browser/actions/windowActions.ts.
+// Port of OpenRecentAction and ReloadWindowAction from src/vs/workbench/browser/actions/windowActions.ts.
 const std = @import("std");
 const quick = @import("../../../platform/quickinput/common/quickInput.zig");
 const recent = @import("../../../platform/workspaces/common/workspaces.zig");
@@ -113,3 +113,23 @@ const Pick = struct {
         a.destroy(self);
     }
 };
+
+const actions = @import("../../../platform/actions/common/actions.zig");
+const contextkey = @import("../../../platform/contextkey/common/contextkey.zig");
+const is_development = contextkey.Expr{ .Defined = "isDevelopment" };
+pub const reload_window: actions.Action2 = .{
+    .command = .{ .id = "workbench.action.reloadWindow", .title = "Reload Window", .category = "Developer" },
+    .f1 = true,
+    .context = @constCast(&{}),
+    .run_fn = reload,
+    .keybindings = &.{.{
+        .id = "workbench.action.reloadWindow",
+        .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyR) },
+        .weight = 250,
+        .when = &is_development,
+    }},
+};
+
+fn reload(_: *anyopaque, accessor: Accessor) !void {
+    try (try accessor.get(@import("../../services/host/browser/host.zig").host_service_id)).reload();
+}

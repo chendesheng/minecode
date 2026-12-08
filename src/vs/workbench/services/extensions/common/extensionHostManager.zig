@@ -650,12 +650,16 @@ pub const HostManager = struct {
         try self.notify(self.ext_host_commands orelse return error.MissingProtocolIdentifier, "$executeContributedCommand", args);
     }
 
-    pub fn activateByEvent(self: *HostManager, activation_event: []const u8, activation_kind: u32) !void {
+    pub fn rememberActivationEvent(self: *HostManager, activation_event: []const u8) !void {
         if (!self.requested_activation_events.contains(activation_event)) {
             const owned = try self.allocator.dupe(u8, activation_event);
             errdefer self.allocator.free(owned);
             try self.requested_activation_events.put(self.allocator, owned, {});
         }
+    }
+
+    pub fn activateByEvent(self: *HostManager, activation_event: []const u8, activation_kind: u32) !void {
+        try self.rememberActivationEvent(activation_event);
         var args = [_]rpcProtocol.Arg{
             .{ .json = .{ .string = activation_event } },
             .{ .json = .{ .integer = @intCast(activation_kind) } },

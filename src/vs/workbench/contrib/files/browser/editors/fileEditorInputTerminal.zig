@@ -19,9 +19,9 @@ pub const FileEditorInput = @import("../../../../common/editor/fileEditorInput.z
 /// Serializer for file inputs. Upstream `FileEditorInputSerializer` persists
 /// the resource, preferred resource/name/description/encoding/language id; the
 /// terminal editor has no separate preferred state yet, so the canonical path
-/// is the serialized value. Dirty buffers are not persisted (upstream restores
-/// those through working-copy backups, which are not ported).
+/// is the serialized value. Unsaved contents resolve through working-copy backups.
 pub const FileEditorSerializer = struct {
+    backups: ?*@import("../../../../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
     undo_store: ?*@import("../../../../../editor/common/services/modelService.zig").ModelUndoRedoStore = null,
     allocator: Allocator,
     io: std.Io,
@@ -87,11 +87,16 @@ pub const FileEditorSerializer = struct {
             defer files.deinit();
             var service = text_files.TextFileService.init(self.allocator, &files);
             defer service.deinit();
-            var loaded = service.resolve(data, true) catch return null;
-            defer loaded.deinit(self.allocator);
-            const resolved: document_mod.LoadedText = .{ .text = loaded.text, .encoding_name = @tagName(loaded.encoding), .absolute_path = loaded.absolute_path, .disk_version = loaded.disk_version };
-            const created = document_mod.EditorDocument.init(self.allocator, self.io, data, null, null, &resolved, null, self.undo_store) catch return null;
+            const text_model = @import("../../../../services/textfile/common/textFileEditorModel.zig");
+            const backup = if (self.backups) |backups| backups.getBackup(.{ .resource = data, .type_id = text_model.TYPE_ID }) else null;
+            var loaded: ?text_files.ResolvedTextFile = service.resolve(data, true) catch if (backup != null) null else return null;
+            defer if (loaded) |*value| value.deinit(self.allocator);
+            const created = if (loaded) |value| from_disk: {
+                const resolved: document_mod.LoadedText = .{ .text = if (backup) |saved| saved.content else value.text, .encoding_name = @tagName(value.encoding), .absolute_path = value.absolute_path, .disk_version = value.disk_version };
+                break :from_disk try document_mod.EditorDocument.init(self.allocator, self.io, data, null, null, &resolved, null, self.undo_store);
+            } else try document_mod.EditorDocument.init(self.allocator, self.io, data, backup.?.content, null, null, null, self.undo_store);
             errdefer created.release();
+            if (backup) |value| try text_model.restoreBackup(created, value);
             try self.resolved_documents.append(self.allocator, created);
             break :blk created;
         };
@@ -221,4 +226,30 @@ test "FileEditorSerializer round-trips a path" {
     defer restored_file.deinit();
     try std.testing.expectEqualStrings("serialized.txt", restored_file.base.resource.?);
     try std.testing.expect(!restored_file.base.isDirty());
+}
+
+test "FileEditorSerializer restores a working copy whose source file is missing" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const path = try std.fs.path.join(a, &.{ root, "missing.txt" });
+    defer a.free(path);
+    var backups = @import("../../../../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService.init(a);
+    defer backups.deinit();
+    try backups.backup(.{ .resource = path, .type_id = @import("../../../../services/textfile/common/textFileEditorModel.zig").TYPE_ID }, "恢复\r\ncontents", null);
+    var serializer = FileEditorSerializer.init(a, io, 20, 5);
+    defer serializer.deinit();
+    serializer.backups = &backups;
+    const ser = serializer.interface();
+    const restored = (try ser.deserialize(ser.context, path)).?;
+    defer ser.discardDeserialized(restored);
+    const file: *FileEditorInput = @ptrCast(@alignCast(restored.impl.?));
+    try std.testing.expect(file.document.isDirty());
+    var value = try file.document.model.getValue(.TextDefined, true);
+    defer value.deinit();
+    try std.testing.expectEqualStrings("恢复\r\ncontents", value.items);
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(io, path, .{}));
 }

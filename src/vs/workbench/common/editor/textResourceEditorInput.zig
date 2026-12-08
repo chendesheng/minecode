@@ -132,3 +132,62 @@ pub const TextResourceEditorInput = struct {
         return base;
     }
 };
+
+// Untitled editor identity is serialized independently of its working-copy
+// backup. The shared model resolver keeps split editors on the same model.
+pub const UntitledSerializer = struct {
+    allocator: std.mem.Allocator,
+    backups: ?*@import("../../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService,
+    models: @import("../../../editor/common/services/resolverService.zig").ITextModelService = undefined,
+    const factory = @import("editorFactory.zig");
+
+    pub fn create(context: *anyopaque, accessor: @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !factory.IEditorSerializer {
+        const self: *UntitledSerializer = @ptrCast(@alignCast(context));
+        self.models = (try accessor.get(@import("../../../editor/common/services/resolverService.zig").text_model_service_id)).*;
+        return self.interface();
+    }
+
+    pub fn interface(self: *UntitledSerializer) factory.IEditorSerializer {
+        return .{ .context = self, .canSerialize = canSerialize, .serialize = serialize, .deserialize = deserialize, .discard_deserialized = discard };
+    }
+
+    fn canSerialize(_: *anyopaque, input: *EditorInput) bool {
+        if (!std.mem.eql(u8, input.type_id, TextResourceEditorInput.ID)) return false;
+        const resource: *TextResourceEditorInput = @ptrCast(@alignCast(input.impl.?));
+        return std.mem.eql(u8, resource.document.model.uri().scheme, "untitled");
+    }
+
+    const Serialized = struct { path: []const u8, language: []const u8 = "plaintext" };
+
+    fn serialize(_: *anyopaque, input: *EditorInput, a: std.mem.Allocator) !?[]const u8 {
+        const resource: *TextResourceEditorInput = @ptrCast(@alignCast(input.impl.?));
+        return try std.json.Stringify.valueAlloc(a, Serialized{ .path = resource.document.path, .language = resource.document.model.getLanguageId() }, .{});
+    }
+
+    fn deserialize(context: *anyopaque, data: []const u8) !?*EditorInput {
+        const self: *UntitledSerializer = @ptrCast(@alignCast(context));
+        // A working-copy editor handler passes the raw untitled path; session
+        // restoration additionally carries the language of a clean input.
+        const parsed = if (std.mem.startsWith(u8, data, "{")) try std.json.parseFromSlice(Serialized, self.allocator, data, .{}) else null;
+        defer if (parsed) |value| value.deinit();
+        const state = if (parsed) |value| value.value else Serialized{ .path = data };
+        const path = state.path;
+        const uri: std.Uri = .{ .scheme = "untitled", .path = .{ .raw = path } };
+        const text_model = @import("../../services/textfile/common/textFileEditorModel.zig");
+        const existing = self.models.acquireModelReference(uri) catch |err| if (err == error.UnableToResolveResource) null else return err;
+        const reference = existing orelse try self.models.createModelFromText(uri, path, "", state.language, false);
+        const input = try TextResourceEditorInput.initFromReference(self.allocator, reference, "");
+        errdefer input.destroy();
+        if (existing == null) {
+            if (self.backups) |service| {
+                if (service.getBackup(.{ .resource = path, .type_id = text_model.UNTITLED_BACKUP_TYPE })) |backup| try text_model.restoreBackup(input.document, backup);
+            }
+        }
+        return &input.base;
+    }
+
+    fn discard(_: *anyopaque, input: *EditorInput) void {
+        const resource: *TextResourceEditorInput = @ptrCast(@alignCast(input.impl.?));
+        resource.destroy();
+    }
+};

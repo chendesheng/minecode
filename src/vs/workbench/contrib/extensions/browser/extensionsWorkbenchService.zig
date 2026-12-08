@@ -517,8 +517,9 @@ pub const ExtensionsWorkbenchService = struct {
     pub fn restartExtensions(self: *ExtensionsWorkbenchService) !void {
         if (self.runtime == null) return error.ExtensionHostUnavailable;
         const host = self.restart_host orelse return error.ExtensionHostUnavailable;
+        // The native runtime commits the requested inventory only when the
+        // replacement host accepts it (or there are no enabled descriptions).
         try host.restart(host.context);
-        try self.recordRuntime();
     }
 
     pub fn queryLocal(self: *const ExtensionsWorkbenchService) []const IExtension {

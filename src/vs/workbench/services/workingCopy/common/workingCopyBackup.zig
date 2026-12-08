@@ -11,4 +11,5 @@ pub const WorkingCopyBackup = struct {
     content: []const u8,
     /// Optional metadata string (upstream stores a serialized meta object).
     meta: ?[]const u8 = null,
+    version: ?u64 = null,
 };

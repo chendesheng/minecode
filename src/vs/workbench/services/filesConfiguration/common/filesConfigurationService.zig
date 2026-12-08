@@ -1,4 +1,4 @@
-// Port of the session readonly overrides in
+// Port of the session readonly, Hot Exit and autosave configuration in
 // src/vs/workbench/services/filesConfiguration/common/filesConfigurationService.ts.
 const std = @import("std");
 pub const service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(FilesConfigurationService, "filesConfigurationService");
@@ -7,7 +7,50 @@ pub const FilesConfigurationService = struct {
     overrides: std.StringHashMapUnmanaged(bool) = .empty,
     configuration: *@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
     workspace: *@import("../../workspaces/common/workspaceContextService.zig").WorkspaceContextService,
+    marker_service: ?*@import("../../../../platform/markers/common/markerService.zig").MarkerService = null,
     on_did_change_readonly: @import("../../../../base/common/event.zig").Emitter(void),
+
+    pub const HotExit = enum { off, onExit, onExitAndWindowClose };
+
+    pub fn hotExitConfiguration(self: *@This()) HotExit {
+        const value = self.configuration.getString("files.hotExit") orelse return .onExit;
+        return std.meta.stringToEnum(HotExit, value) orelse .onExit;
+    }
+
+    pub fn autoSaveEnabled(self: *@This(), path: []const u8) bool {
+        const mode = self.configuration.getValueWithOverrides("files.autoSave", .{ .resource = path }) orelse return false;
+        if (mode.* != .string) return false;
+        if (!(std.mem.eql(u8, mode.string, "afterDelay") or std.mem.eql(u8, mode.string, "onFocusChange") or std.mem.eql(u8, mode.string, "onWindowChange"))) return false;
+        if (self.configuration.getValueWithOverrides("files.autoSaveWorkspaceFilesOnly", .{ .resource = path })) |setting| {
+            if (setting.* == .bool and setting.bool and self.workspace.getWorkspaceFolder(path) == null) return false;
+        }
+        if (self.autoSaveRequiresNoErrors(path)) {
+            // When diagnostics are not available, preserve user edits via
+            // Hot Exit rather than write a file contrary to this setting.
+            const markers = self.marker_service orelse return false;
+            const found = markers.read(self.allocator, .{
+                .resource = .{ .scheme = "file", .path = path },
+                .severities = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity.Error,
+                .take = 1,
+            }) catch return false;
+            defer self.allocator.free(found);
+            if (found.len > 0) return false;
+        }
+        return true;
+    }
+
+    fn autoSaveRequiresNoErrors(self: *@This(), path: []const u8) bool {
+        const value = self.configuration.getValueWithOverrides("files.autoSaveWhenNoErrors", .{ .resource = path }) orelse return false;
+        return value.* == .bool and value.bool;
+    }
+
+    pub fn hasShortAutoSaveDelay(self: *@This(), path: []const u8) bool {
+        if (!self.autoSaveEnabled(path) or self.autoSaveRequiresNoErrors(path)) return false;
+        const mode = self.configuration.getValueWithOverrides("files.autoSave", .{ .resource = path }) orelse return false;
+        if (mode.* != .string or !std.mem.eql(u8, mode.string, "afterDelay")) return false;
+        const delay = self.configuration.getValueWithOverrides("files.autoSaveDelay", .{ .resource = path }) orelse return true;
+        return delay.* == .integer and delay.integer <= 1000;
+    }
 
     pub fn isReadonly(self: *@This(), resource: std.Uri) bool {
         var arena = std.heap.ArenaAllocator.init(self.allocator);

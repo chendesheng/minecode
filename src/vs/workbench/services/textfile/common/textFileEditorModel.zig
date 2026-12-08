@@ -426,6 +426,8 @@ pub fn workingCopyInterface(document: *EditorDocument) IWorkingCopy {
         .name = wcName,
         .is_dirty = wcIsDirty,
         .is_modified = wcIsDirty,
+        .backup_fn = wcBackup,
+        .restore_backup_fn = wcRestoreBackup,
         .save_fn = wcSave,
         .request_save_fn = wcRequestSave,
         .revert_fn = wcRevert,
@@ -454,8 +456,8 @@ fn wcResource(context: *anyopaque) []const u8 {
 fn wcResourceUri(context: *anyopaque) std.Uri {
     return documentOf(context).model.uri();
 }
-fn wcTypeId(_: *anyopaque) []const u8 {
-    return TYPE_ID;
+fn wcTypeId(context: *anyopaque) []const u8 {
+    return backupType(documentOf(context));
 }
 fn wcName(context: *anyopaque) []const u8 {
     return std.fs.path.basename(documentOf(context).path);
@@ -463,6 +465,52 @@ fn wcName(context: *anyopaque) []const u8 {
 fn wcIsDirty(context: *anyopaque) bool {
     return documentOf(context).isDirty();
 }
+pub const BackupMeta = struct {
+    encoding: []const u8 = "utf8",
+    language: []const u8 = "plaintext",
+    disk_version: ?FileVersion = null,
+    conflict: bool = false,
+};
+
+pub const UNTITLED_BACKUP_TYPE = "untitled";
+
+pub fn backupType(document: *const EditorDocument) []const u8 {
+    return if (std.mem.eql(u8, document.model.uri().scheme, "untitled")) UNTITLED_BACKUP_TYPE else TYPE_ID;
+}
+
+fn wcBackup(context: *anyopaque, a: Allocator) !working_copy.BackupContent {
+    const document = documentOf(context);
+    const value = try document.model.getValue(.TextDefined, true);
+    defer value.deinit();
+    const content = try a.dupe(u8, value.items);
+    errdefer a.free(content);
+    const meta = try std.json.Stringify.valueAlloc(a, BackupMeta{
+        .encoding = document.encoding_name,
+        .language = document.model.getLanguageId(),
+        .disk_version = document.disk_version,
+        .conflict = document.conflict,
+    }, .{});
+    return .{ .content = content, .meta = meta };
+}
+
+fn wcRestoreBackup(context: *anyopaque, value: @import("../../workingCopy/common/workingCopyBackup.zig").WorkingCopyBackup) !void {
+    try restoreBackup(documentOf(context), value);
+}
+
+pub fn restoreBackup(document: *EditorDocument, backup: @import("../../workingCopy/common/workingCopyBackup.zig").WorkingCopyBackup) !void {
+    const parsed = if (backup.meta) |meta| try std.json.parseFromSlice(BackupMeta, document.allocator, meta, .{}) else null;
+    defer if (parsed) |metadata| metadata.deinit();
+    try document.updateTextEditorModel(backup.content);
+    if (parsed) |metadata| {
+        const value = metadata.value;
+        document.setEncoding(@tagName(std.meta.stringToEnum(encoding_mod.Encoding, value.encoding) orelse .utf8));
+        try document.setLanguage(value.language);
+        document.disk_version = value.disk_version;
+        if (value.conflict) document.markConflict();
+    }
+    document.setFileDirty(true);
+}
+
 fn wcSave(context: *anyopaque) !void {
     try documentOf(context).save();
 }

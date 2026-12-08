@@ -1,3 +1,5 @@
+settings {"files.hotExit":"off"}
+
 file one.txt "saved text\n"
 file other.txt "other text\n"
 launch one.txt

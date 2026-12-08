@@ -3022,6 +3022,7 @@ fn applyFoldCommand(editor: *Editor, command: []const u8, args: []const std.json
 
 fn activateTaskType(context: *anyopaque, arena: Allocator, event: []const u8) !void {
     const self: *Extensions = @ptrCast(@alignCast(context));
+    try self.host.rememberActivationEvent(event);
     _ = try self.host.requestAwait(self.services.window, arena, ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService), "$activateByEvent", &.{ .{ .json = .{ .string = event } }, .{ .json = .{ .integer = 0 } } }, null, 5000);
 }
 

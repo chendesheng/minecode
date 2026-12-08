@@ -2074,8 +2074,13 @@ applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
   the scheduled deadline. Scrolling preserves outstanding range requests.
   The terminal joins pending file saves before the final veto reads dirty state.
   A failed write or a newer unsaved edit still prompts for confirmation.
-  Hot-exit backups, backup restore and auto-save-on-shutdown are not ported, so
-  modified working copies always take the confirmation branch.
+  The native backup tracker now flushes modified working copies on reload or
+  quit when Hot Exit is enabled. It first waits for configured shutdown
+  autosaves, and vetoes shutdown on backup errors. When Hot Exit is disabled
+  or backup storage is unavailable, it takes the confirmation branch.
+  Developer: Reload Window uses the same lifecycle with a reload reason and
+  reconstructs the workbench from a snapshot of its current workspace,
+  editor part and layout. Persistent terminal reconnection remains unported.
   Editor groups mount their active panes beneath the editor part’s grid. Directional
   focus chooses the most recently active group sharing the requested edge. At the
   outside edge, focus wraps within the same row or column. The group focus actions
@@ -3072,9 +3077,10 @@ a palette item.
   `--session <file>` restores them on startup and writes them back on exit; a
   missing file falls back to the given paths. The grid restores split orientation,
   order, proportional sizes and the maximized group. Sessions from before grid
-  persistence open their groups in horizontal splits. Dirty working copies are not persisted by the
-  session format (the in-memory backup/history services are ported but not
-  wired into session restore). Side-by-side/diff inputs exist at the workbench
+  persistence open their groups in horizontal splits. The host also records
+  the same editor memento automatically for profile-backed windows.
+  Dirty contents are kept separately by the working-copy backup service
+  and applied to file and untitled models during restoration. Side-by-side/diff inputs exist at the workbench
   layer while the TUI tab strip remains single-editor; the Settings editor is
   still a placeholder. Quick open
   searches
@@ -3187,7 +3193,7 @@ a palette item.
   TUI cursor orchestration replaces the browser cursor/controller, and the
   remaining DOM view parts are documented omissions. The P5e file-service layer
   now has provider/disk providers, encoding, save participants, revert and the
-  working-copy services wired to editors; backups/history remain.
+  working-copy services and Hot Exit backups wired to editors; persistent history remains.
 
 ## Additional ported layers
 
@@ -3396,10 +3402,25 @@ a palette item.
 
 ### Working copy backups
 
-- `WorkingCopyBackupService` is ported in memory
-  (`workingCopyBackupService.zig`): backup/replace/discard, resource deletion,
-  lookup and change events, with a backup/replace/discard/delete test. Disk
-  backup persistence is a documented terminal omission.
+- `WorkingCopyBackupService` persists private atomic snapshots with content
+  and metadata keyed by resource and working-copy type, under the profile's
+  workspace/window storage. A native advisory lock prevents simultaneous
+  writers to the same backup directory. The in-memory implementation is
+  retained for isolated tests. `WorkingCopyBackupTracker` uses the upstream
+  registration, dirty and content events and 1/2-second deadlines, with
+  cancellable, serialized writes and a final shutdown flush. Backups are
+  resolved by the file and untitled serializers, and orphaned backed-up
+  editors are reopened. This is a native JSON disk representation rather
+  than VS Code's byte-stream backup format. The terminal currently writes
+  the atomic snapshot synchronously on the owner; normal background
+  autosave and reconnecting persistent terminal processes are separate gaps.
+  Concurrent terminal windows acquire separate backup identities. On startup,
+  an unlocked dirty window is recovered without overwriting a live window.
+  In-place workspace switching still does not emit the desktop LOAD shutdown
+  sequence; Reload Window migrates the current window's backups if its
+  workspace identity changed. Extension host stop vetoes currently use the
+  synchronous event subset; asynchronous extension stop vetoes and the
+  desktop force-restart confirmation are not ported.
 
 ### Foundation services
 

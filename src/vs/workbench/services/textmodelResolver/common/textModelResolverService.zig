@@ -1014,7 +1014,8 @@ const ResourceModelCollection = struct {
 
         fn registerWorkingCopy(self: *Entry) !void {
             if (self.working_copy_registered or self.readonly) return;
-            if (!std.mem.eql(u8, self.document.model.uri().scheme, "file")) return;
+            const scheme = self.document.model.uri().scheme;
+            if (!std.mem.eql(u8, scheme, "file") and !std.mem.eql(u8, scheme, "untitled")) return;
             const collection = self.collection orelse return;
             const service = collection.working_copies orelse return;
             try service.acquireWorkingCopy(text_file_model.workingCopyInterface(self.document));

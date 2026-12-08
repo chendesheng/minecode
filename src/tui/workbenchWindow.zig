@@ -468,6 +468,7 @@ pub const TerminalWorkbench = struct {
     working_copy_service: WorkingCopyService,
     /// Port of the native working-copy backup tracker's shutdown veto.
     shutdown_tracker: ?*WorkingCopyBackupTracker = null,
+    working_copy_backups: ?*@import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService = null,
     tab_service: ?*keybinding_service.KeybindingService,
     tab_command_result: ?TabKeyResult = null,
     /// Workbench-created service for the editor action table. The widget no
@@ -636,6 +637,7 @@ pub const TerminalWorkbench = struct {
             .keybindings_paths = undefined,
         };
         self.previous_state = state;
+        self.working_copy_backups = options.working_copy_backups;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
         self.sticky_definition_position = null;
@@ -860,6 +862,14 @@ pub const TerminalWorkbench = struct {
         else
             try WorkspaceContextService.initEmpty(allocator, "workspace");
         errdefer self.workspace.deinit();
+        for (options.initial_workspace_names, 0..) |name, index| {
+            if (index >= self.workspace.workspace.folders.items.len) break;
+            const folder = &self.workspace.workspace.folders.items[index];
+            const replacement = try allocator.dupe(u8, name);
+            allocator.free(folder.name);
+            folder.name = replacement;
+        }
+        try self.workspace.setConfiguration(options.initial_workspace_configuration);
         self.label_service = .{ .workspace = self.workspace };
         self.label_api = self.label_service.interface();
         self.configuration = null;
@@ -1733,6 +1743,11 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindServices(self.configuration_api, self.editor_api, self.clipboard_api);
         _ = try self.services.set(@import("../vs/platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
         self.host_api = self.host_service.interface();
+        self.host_api.request_reload = .{ .context = self, .run = requestReload };
+        if (self.working_copy_backups) |backups| {
+            const tracker = try @import("../vs/workbench/services/workingCopy/common/workingCopyBackupTracker.zig").BackupTracker.init(self.allocator, &self.working_copy_service, backups, &self.window_events, &self.files_configuration);
+            try self.shutdown_tracker.?.attachBackups(tracker, self.notification_api);
+        }
         self.host_api.open_window_context = self;
         self.host_api.open_window_fn = openWindowTarget;
         _ = try self.services.set(@import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
@@ -2565,6 +2580,7 @@ pub const TerminalWorkbench = struct {
         if (self.word_completion_provider) |provider| self.allocator.destroy(provider);
         if (self.marker_decorations) |service| service.deinit();
         if (self.marker_navigation) |*service| service.deinit();
+        self.files_configuration.marker_service = null;
         if (self.marker_service) |service| {
             service.deinit();
             self.allocator.destroy(service);
@@ -3794,6 +3810,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../vs/editor/contrib/semanticTokens/browser/documentSemanticTokens.zig").document_semantic_tokens_id, self.document_semantic_tokens.?);
         self.language_features = features;
         self.marker_service = marker_service;
+        self.files_configuration.marker_service = marker_service;
         self.marker_decorations = marker_decorations;
         self.json_features = json_features;
         self.markdown_features = markdown_features;
@@ -5703,6 +5720,7 @@ pub const TerminalWorkbench = struct {
         errdefer self.allocator.destroy(service);
         service.* = context_key_mod.ContextKeyService.init(self.allocator);
         errdefer service.deinit();
+        _ = try service.createKey("isDevelopment", .{ .boolean = @import("builtin").mode == .debug and !@import("builtin").is_test });
         self.configuration_context = .init(self.allocator, service, self.configuration_api);
         errdefer self.configuration_context.deinit();
         try self.configuration_context.registerListeners();
@@ -6054,6 +6072,12 @@ pub const TerminalWorkbench = struct {
     /// Port of the window close request: start the lifecycle shutdown. The
     /// host leaves only after `onDidShutdown`; a before-shutdown veto (for
     /// example the working-copy save confirmation) leaves the window open.
+    fn requestReload(context: *anyopaque) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+        if (self.isDialogOpen()) return;
+        self.lifecycle.shutdown(.reload);
+    }
+
     fn requestQuit(context: *anyopaque) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (self.isDialogOpen()) return;

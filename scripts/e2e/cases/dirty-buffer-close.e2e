@@ -1,3 +1,5 @@
+settings {"files.hotExit":"off"}
+
 # Manually restore the saved text without Undo, leaving the buffer dirty.
 file discard.txt "DiscardUniqueContents\n"
 file remaining.txt "RemainingUniqueContents\n"

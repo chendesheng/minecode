@@ -18,6 +18,7 @@ comptime {
     _ = @import("./extensions/git/src/test/staging.test.zig");
     _ = @import("./extensions/git/src/test/util.test.zig");
     _ = @import("./tui/vscodeProfile.zig");
+    _ = @import("./tui/workspaceStorage.zig");
     _ = @import("./tui/benchmark.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./tui/workbench.zig").TerminalWorkbench, @import("./tui/editorView.zig").View.createHandle);
     _ = @import("./tui/workbench.test.zig");

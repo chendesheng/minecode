@@ -1113,6 +1113,14 @@ pub const EditorOpening = struct {
     /// Opens an input kept alive by its owning service. Preferences keeps
     /// its singleton input across closing and reopening the Settings pane.
     pub fn openInputEditor(self: *EditorOpening, input: *EditorInput, options: OpenOptions) !void {
+        if (std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) {
+            const file: *FileEditorInput = @ptrCast(@alignCast(input.impl.?));
+            return self.openExistingInput(file.document.path, file, options);
+        }
+        if (std.mem.eql(u8, input.type_id, text_diff_editor_mod.TextResourceEditorInput.ID)) {
+            const resource: *text_diff_editor_mod.TextResourceEditorInput = @ptrCast(@alignCast(input.impl.?));
+            return self.openTextResourceInput(resource);
+        }
         var consumed = false;
         return self.mountInput(input, options, &consumed);
     }
@@ -1238,6 +1246,7 @@ pub const EditorOpening = struct {
         tab_owned = false;
         mounted = true;
         self.host.configure_tab(self.host.context, tab);
+        self.host.register_working_copy(self.host.context, tab);
         tab.ensureControllers() catch {};
         tab.focusEditor();
         self.host.focus_editor(self.host.context);

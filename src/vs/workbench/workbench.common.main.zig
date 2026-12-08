@@ -166,6 +166,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileCommands.zig").compare_saved);
     for (@import("browser/actions/workspaceActions.zig").descriptors) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("browser/actions/windowActions.zig").open_recent);
+    try commands.registerAction(instantiation, @import("browser/actions/windowActions.zig").reload_window);
     try commands.registerAction(instantiation, @import("browser/parts/editor/editorActions.zig").clear_recent_files);
     for (@import("browser/actions/listCommands.zig").list_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.github_publish);
@@ -204,6 +205,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, terminal_actions.editor_action);
     try commands.registerAction(instantiation, @import("contrib/files/browser/explorerViewlet.zig").show_explorer_action);
     try commands.registerAction(instantiation, scm_contribution.show_scm_action);
+    try commands.registerAction(instantiation, @import("services/extensions/electron-browser/nativeExtensionService.zig").restart_extension_host);
     for (@import("contrib/extensions/browser/extensions.contribution.zig").actions) |action| try commands.registerAction(instantiation, action);
     for (markers_contribution.view_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/output/browser/output.contribution.zig").view_actions) |action| try commands.registerAction(instantiation, action);

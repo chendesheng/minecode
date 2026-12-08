@@ -1,0 +1,53 @@
+# The reload command must rebuild the window and restore unsaved file tabs.
+file reload-one.txt "FirstOriginal\n"
+file reload-two.txt "SecondOriginal\n"
+launch reload-one.txt reload-two.txt
+expect screen() "SecondOriginal"
+type Home "SecondDirty "
+expect screen() "SecondDirty SecondOriginal"
+expect extension-host() ready
+type Ctrl+P ">Restart Extension Host"
+expect screen(.picker) "Restart Extension Host"
+type Enter
+expect log("main.log") contains "extension host restarted"
+expect screen() "SecondDirty SecondOriginal"
+type Ctrl+P ">Split Editor Right"
+expect screen(.picker) "Split Editor Right"
+type Enter
+expect screen(:4) "SecondDirty SecondOriginal" --count 2
+type Ctrl+P "reload-one.txt"
+expect screen(.picker) "reload-one.txt"
+type Enter
+expect screen() "FirstOriginal"
+type Home "FirstDirty "
+type Ctrl+P ">Reload Window"
+expect screen(.picker) "Reload Window"
+type Enter
+expect log("main.log") contains "window reloaded"
+expect-all
+    expect screen() "FirstDirty FirstOriginal"
+    expect screen() "SecondDirty SecondOriginal"
+    expect screen(:2) "reload-two.txt"
+    expect file("reload-one.txt") equals "FirstOriginal\n"
+    expect file("reload-two.txt") equals "SecondOriginal\n"
+end
+type Ctrl+P "reload-two.txt"
+expect screen(.picker) "reload-two.txt"
+type Enter
+expect screen() "SecondDirty SecondOriginal"
+
+# An unsaved untitled editor also survives a normal quit and fresh launch.
+type Ctrl+N
+expect screen(:2) "Untitled-1"
+expect-not screen(:2) "↔"
+type "UntitledRecoveryUnique"
+expect screen() "UntitledRecoveryUnique"
+type Alt+Q
+expect app() stopped
+launch
+expect screen() "UntitledRecoveryUnique"
+expect screen(:2) "Untitled-1"
+expect file("reload-one.txt") equals "FirstOriginal\n"
+expect file("reload-two.txt") equals "SecondOriginal\n"
+type Alt+Q
+expect app() stopped

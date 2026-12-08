@@ -1,0 +1,14 @@
+# Crash before any session shutdown save, after the background backup is durable.
+file crash-test.txt "CrashOriginal\n"
+launch crash-test.txt
+expect screen() "CrashOriginal"
+type Home "CrashRecoveryUnique "
+expect screen() "CrashRecoveryUnique CrashOriginal"
+expect log("main.log") contains "working copy backup completed"
+crash
+launch
+expect screen() "CrashRecoveryUnique CrashOriginal"
+expect screen(:2) "crash-test.txt"
+expect file("crash-test.txt") equals "CrashOriginal\n"
+type Alt+Q
+expect app() stopped

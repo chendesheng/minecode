@@ -1,0 +1,25 @@
+file restart-editor.txt "RestartEditorOriginal\n"
+launch restart-editor.txt
+expect screen(.editor) "RestartEditorOriginal"
+expect extension-host() ready
+type Home "Dirty "
+expect screen(.editor) "Dirty RestartEditorOriginal"
+type Ctrl+P ">New Terminal"
+expect screen(.picker) "New Terminal"
+type Enter
+expect screen() "$"
+type "export MINECODE_RESTART_SENTINEL=NativeShellSurvived; printf ready > restart-terminal-ready.txt" Enter
+expect file("restart-terminal-ready.txt") equals "ready"
+type Ctrl+P ">Restart Extension Host"
+expect screen(.picker) "Restart Extension Host"
+type Enter
+expect log("main.log") contains "extension host restarted"
+# The variable only exists in the original shell. A replacement shell would
+# write an empty file, even if the panel and prompt were visually identical.
+type "printf '%s' \"$MINECODE_RESTART_SENTINEL\" > terminal-survived.txt" Enter
+expect file("terminal-survived.txt") equals "NativeShellSurvived"
+click :2, text="restart-editor.txt"
+expect screen(.editor) "Dirty RestartEditorOriginal"
+expect file("restart-editor.txt") equals "RestartEditorOriginal\n"
+type Alt+Q
+expect app() stopped

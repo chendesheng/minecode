@@ -2,12 +2,8 @@
 // `src/vs/workbench/services/workingCopy/electron-browser/workingCopyBackupTracker.ts`
 // and `.../common/workingCopyBackupTracker.ts`.
 //
-// Upstream registers a final before-shutdown veto that saves, reverts or
-// cancels modified working copies (hot exit/backups if configured). The
-// terminal window registers the same final veto and dialog. Backup scheduling,
-// backup restore, auto-save-on-shutdown and the shutdown save-participant skip
-// are not ported yet, so the shutdown path always asks and saves through the
-// normal working-copy save path.
+// Native final veto: when Hot Exit is available, flush working-copy backups
+// instead of asking to save. The terminal has one window per process.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
@@ -27,6 +23,33 @@ pub const WorkingCopyBackupTracker = struct {
     listener: ?SignalSubscription = null,
     /// Set while the save confirmation is waiting for user input.
     pending: ?*PendingConfirm = null,
+    backup_tracker: ?*@import("../common/workingCopyBackupTracker.zig").BackupTracker = null,
+    notification: ?@import("../../../../platform/notification/common/notification.zig").INotificationService = null,
+    veto_listener: ?SignalSubscription = null,
+    auto_save_task: @import("../../../../base/common/windowDispatch.zig").Task = .{},
+    auto_save_veto: ?*lifecycle.PendingVeto = null,
+    auto_save_pending: ?*AutoSaveState = null,
+
+    pub fn attachBackups(self: *WorkingCopyBackupTracker, tracker: *@import("../common/workingCopyBackupTracker.zig").BackupTracker, notification: @import("../../../../platform/notification/common/notification.zig").INotificationService) !void {
+        self.backup_tracker = tracker;
+        self.notification = notification;
+        self.auto_save_task = .{ .queue = tracker.window, .context = self, .run = runAutoSave };
+        self.veto_listener = try self.lifecycle_service.on_shutdown_veto.listenDisposable(self, onVeto);
+    }
+
+    fn onVeto(_: void, self: *WorkingCopyBackupTracker) !void {
+        if (self.backup_tracker) |tracker| tracker.resumeOperations();
+    }
+
+    fn shouldBackup(self: *WorkingCopyBackupTracker) bool {
+        const tracker = self.backup_tracker orelse return false;
+        const config = tracker.configuration.hotExitConfiguration();
+        if (config == .off) return false;
+        return switch (self.lifecycle_service.shutdown_reason) {
+            .quit, .reload => true,
+            .close, .load => config == .onExitAndWindowClose and tracker.configuration.workspace.getWorkbenchState() != .EMPTY,
+        };
+    }
 
     pub fn init(
         allocator: Allocator,
@@ -49,6 +72,10 @@ pub const WorkingCopyBackupTracker = struct {
     pub fn deinit(self: *WorkingCopyBackupTracker) void {
         if (self.listener) |listener| listener.dispose();
         self.listener = null;
+        self.auto_save_task.detach();
+        if (self.auto_save_pending) |state| state.tracker = null;
+        if (self.veto_listener) |listener| listener.dispose();
+        if (self.backup_tracker) |tracker| tracker.deinit();
         // The confirmation owns a lifecycle veto handle; it is only pending
         // while the window is open, so the shutdown flow has already resolved
         // it before deinit. Detach a late dialog disposal from this record.
@@ -65,12 +92,83 @@ pub const WorkingCopyBackupTracker = struct {
             .run = runFinalVeto,
             .id = "veto.backups",
         });
+        if (self.backup_tracker) |tracker| {
+            const modified = try self.working_copies.modifiedWorkingCopies(self.allocator);
+            defer self.allocator.free(modified);
+            for (modified) |copy| {
+                if (std.mem.eql(u8, copy.getResourceUri().scheme, "file") and tracker.configuration.autoSaveEnabled(copy.getResource())) {
+                    self.auto_save_veto = event.vetoLater("autosave.backups");
+                    if (self.auto_save_veto != null) self.auto_save_task.post();
+                    break;
+                }
+            }
+        }
+    }
+
+    fn runAutoSave(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *WorkingCopyBackupTracker = @ptrCast(@alignCast(context));
+        const modified = self.working_copies.modifiedWorkingCopies(self.allocator) catch {
+            self.finishAutoSave();
+            return false;
+        };
+        defer self.allocator.free(modified);
+        const state = self.allocator.create(AutoSaveState) catch {
+            self.finishAutoSave();
+            return false;
+        };
+        state.* = .{ .allocator = self.allocator, .tracker = self };
+        self.auto_save_pending = state;
+        const tracker = self.backup_tracker.?;
+        for (modified) |copy| {
+            if (!std.mem.eql(u8, copy.getResourceUri().scheme, "file") or !tracker.configuration.autoSaveEnabled(copy.getResource())) continue;
+            state.remaining += 1;
+            copy.requestSave(.{ .context = state, .complete = AutoSaveState.complete }) catch AutoSaveState.complete(state, false);
+        }
+        AutoSaveState.complete(state, true);
+        return true;
+    }
+
+    const AutoSaveState = struct {
+        allocator: Allocator,
+        tracker: ?*WorkingCopyBackupTracker,
+        remaining: usize = 1, // guard synchronous completions during enumeration
+
+        fn complete(context: *anyopaque, _: anyerror!bool) void {
+            const self: *AutoSaveState = @ptrCast(@alignCast(context));
+            self.remaining -= 1;
+            if (self.remaining != 0) return;
+            const owner = self.tracker;
+            self.allocator.destroy(self);
+            if (owner) |tracker| {
+                tracker.auto_save_pending = null;
+                tracker.finishAutoSave();
+            }
+        }
+    };
+
+    fn finishAutoSave(self: *WorkingCopyBackupTracker) void {
+        const veto = self.auto_save_veto orelse return;
+        self.auto_save_veto = null;
+        // Remaining modified copies are backed up or confirmed by the final veto.
+        veto.resolve(false);
     }
 
     fn runFinalVeto(context: *anyopaque, veto_later: lifecycle.VetoLater) anyerror!lifecycle.FinalVetoResult {
         const self: *WorkingCopyBackupTracker = @ptrCast(@alignCast(context));
         const modified = try self.working_copies.modifiedWorkingCopies(self.allocator);
         if (modified.len == 0) {
+            self.allocator.free(modified);
+            return .{ .now = false };
+        }
+        if (self.shouldBackup()) {
+            const tracker = self.backup_tracker.?;
+            tracker.suspended = true;
+            tracker.flush(modified) catch |err| {
+                self.allocator.free(modified);
+                if (self.notification) |notifications| notifications.err(.{ .text = "Unable to preserve unsaved changes. Save or revert the affected editors before reloading or quitting." });
+                std.log.err("Hot Exit failed: {s}", .{@errorName(err)});
+                return .{ .now = true };
+            };
             self.allocator.free(modified);
             return .{ .now = false };
         }
@@ -116,7 +214,10 @@ pub const WorkingCopyBackupTracker = struct {
         switch (result) {
             .CANCEL => resolve(state, true),
             .DONT_SAVE => {
-                for (state.modified) |copy| copy.revert(true) catch {};
+                for (state.modified) |copy| copy.revert(true) catch {
+                    resolve(state, true);
+                    return;
+                };
                 resolve(state, false);
             },
             .SAVE => {

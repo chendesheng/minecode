@@ -38,6 +38,13 @@ pub const RestoredEditorPanes = struct {
             const diff = try DiffView.createFromInput(.{ .view_factory = self.view_factory, .window = self.window }, allocator, self.io, diff_input, self.width, self.height, self.diff_options);
             return try Tab.initDiff(allocator, diff);
         }
+        const ResourceInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
+        if (std.mem.eql(u8, input.type_id, ResourceInput.ID)) {
+            const resource: *ResourceInput = @ptrCast(@alignCast(input.impl.?));
+            const tab = try Tab.initResourceFromInput(self.view_factory, allocator, resource, self.width, self.height);
+            resource.destroy(); // the pane now owns the deserialized reference
+            return tab;
+        }
         if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return null;
         const file: *FileEditorInput = @ptrCast(@alignCast(input.impl.?));
         const editor = try Editor.createViewFromDocument(file.document, self.width, self.height, .{ .reserve_scrollbar = true });

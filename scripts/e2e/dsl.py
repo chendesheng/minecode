@@ -235,7 +235,7 @@ REGION = {"ltrb": ltrb, "on-row": str, "exclude-row": str}
 SCREEN = {**TIMEOUT, "bg": rgb, "fg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
 SCROLL_DIRECTIONS = {"up", "down", "left", "right"}
 SPECS = {
-    "file": (2, 2, {}), "settings": (1, 1, {}),
+    "file": (2, 2, {}), "settings": (1, 1, {}), "crash": (0, 0, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
                         "no-workspace": None}),
@@ -501,7 +501,7 @@ def parse_script(path):
             if active:
                 raise step.error("wait for the active session to exit before launching again")
             active = True
-        elif cmd == "expect app stopped":
+        elif cmd in {"expect app stopped", "crash"}:
             if step.negated:
                 raise step.error("use a screen assertion to observe a running session")
             if not active:
@@ -707,8 +707,11 @@ class Interpreter:
                 cols=options.get("cols", 140), rows=options.get("rows", 40),
                 session=options.get("session", False),
                 no_workspace=options.get("no-workspace", False)))
-        elif cmd == "expect app stopped":
-            self.app.wait_for_exit(options.get("timeout", 15))
+        elif cmd in {"expect app stopped", "crash"}:
+            if cmd == "crash":
+                self.app.crash()
+            else:
+                self.app.wait_for_exit(options.get("timeout", 15))
             self.closed_session = self.app
             try:
                 stack.close()

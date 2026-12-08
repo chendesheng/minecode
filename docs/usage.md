@@ -60,7 +60,25 @@ version and discard the buffer edits, run **File: Revert File**.
 `--session` restores the saved tab/group session
 and writes it back on exit; a missing session file falls back to the given
 paths, so `--session` still needs a restorable file or a path of its own and
-does not add the current directory. `--preview` opens a single file read-only.
+does not add the current directory. Without `--session`, the workspace profile
+keeps the editor group state automatically. `--preview` opens a single file read-only.
+
+**Developer: Restart Extension Host** restarts the Node host and replays
+activation events without closing editors or integrated terminals.
+Use **Restart Extensions** in Extensions to apply pending enablement changes.
+**Developer: Reload Window** rebuilds the current workbench and reloads the
+extension inventory, restoring supported editor tabs, groups and view state.
+
+Hot Exit is enabled by default (`"files.hotExit": "onExit"`). Unsaved file and
+untitled text is backed up under the Minecode profile's workspace storage
+and restored on reload or quit; the original files are not saved by the
+backup. Completed background backups also recover after a crash. Set
+`"files.hotExit": "off"` for Save / Don't Save / Cancel on quit or reload.
+The `onExitAndWindowClose` setting also permits backup for eligible workspace
+close/load lifecycle reasons.
+A failed backup prevents shutdown; simultaneous windows use separate backup
+identities. If backup storage is unavailable, save confirmation remains available. Integrated terminal processes do not
+reconnect after Reload Window.
 
 `--help`, `-h`, `--version` and `-v` print to stdout and exit successfully with
 redirected streams and no TTY. The help text is generated from the same option

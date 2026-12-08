@@ -16,11 +16,16 @@ pub const IHostService = struct {
     on_did_change_focus: *Emitter(bool),
     request_shutdown: @import("../../../../base/common/async.zig").Continuation,
 
+    request_reload: ?@import("../../../../base/common/async.zig").Continuation = null,
     open_window_context: ?*anyopaque = null,
     open_window_fn: ?*const fn (*anyopaque, WindowTarget) anyerror!void = null,
 
     pub fn openWindow(self: IHostService, target: WindowTarget) !void {
         try (self.open_window_fn orelse return error.WindowOpeningUnavailable)(self.open_window_context orelse self.context, target);
+    }
+
+    pub fn reload(self: IHostService) !void {
+        try (self.request_reload orelse return error.WindowReloadUnavailable).call();
     }
 
     pub fn shutdown(self: IHostService) !void {

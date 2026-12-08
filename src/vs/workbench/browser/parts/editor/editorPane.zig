@@ -595,8 +595,8 @@ pub const Tab = struct {
         try self.view.refresh();
     }
 
-    /// A comparison only contributes the file-backed sides as working
-    /// copies. Immutable virtual resources must never register as disk files.
+    /// A comparison contributes writable file and untitled working copies.
+    /// Immutable virtual resources never register as working copies.
     pub fn workingCopyCount(self: *const Tab) usize {
         if (self.multi_diff) |multi| return multi.vtable.count(multi.context) * 2;
         return 2;
@@ -607,7 +607,7 @@ pub const Tab = struct {
             if (index / 2 >= multi.vtable.count(multi.context)) return null;
             const entry = multi.vtable.entry(multi.context, index / 2);
             const side = (if (index % 2 == 0) entry.original else entry.modified) orelse return null;
-            return if (side.fileInput()) |input| input.document else null;
+            return writableWorkingCopy(side);
         }
         if (self.diff) |diff| {
             const side = switch (index) {
@@ -615,10 +615,21 @@ pub const Tab = struct {
                 1 => diff.modified_input,
                 else => return null,
             };
-            const input = side.fileInput() orelse return null;
-            return input.document;
+            return writableWorkingCopy(side);
         }
-        return if (index == 0 and self.file_input != null) self.editor.document else null;
+        if (index != 0) return null;
+        if (self.file_input != null) return self.editor.document;
+        if (self.text_resource_input) |resource| {
+            if (!resource.base.isReadonly() and std.mem.eql(u8, resource.document.model.uri().scheme, "untitled")) return resource.document;
+        }
+        return null;
+    }
+
+    fn writableWorkingCopy(side: @import("textDiffEditor.zig").SideInput) ?*@import("../../../../editor/common/services/editorDocument.zig").EditorDocument {
+        if (side.fileInput()) |input| return input.document;
+        const resource = side.resolve();
+        if (!side.interface().isReadonly() and std.mem.eql(u8, resource.model.uri().scheme, "untitled")) return resource;
+        return null;
     }
 
     pub fn isDiff(self: *const Tab) bool {

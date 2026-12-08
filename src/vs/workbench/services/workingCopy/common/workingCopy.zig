@@ -19,6 +19,15 @@ pub const SaveCompletion = struct {
 };
 
 /// Mirrors upstream `IWorkingCopy` for the terminal working-copy service.
+pub const BackupContent = struct {
+    content: []u8,
+    meta: ?[]u8 = null,
+    pub fn deinit(self: BackupContent, a: std.mem.Allocator) void {
+        a.free(self.content);
+        if (self.meta) |meta| a.free(meta);
+    }
+};
+
 pub const IWorkingCopy = struct {
     context: *anyopaque,
     resource: *const fn (context: *anyopaque) []const u8,
@@ -27,6 +36,8 @@ pub const IWorkingCopy = struct {
     name: *const fn (context: *anyopaque) []const u8,
     is_dirty: *const fn (context: *anyopaque) bool,
     is_modified: *const fn (context: *anyopaque) bool,
+    backup_fn: ?*const fn (*anyopaque, std.mem.Allocator) anyerror!BackupContent = null,
+    restore_backup_fn: ?*const fn (*anyopaque, @import("workingCopyBackup.zig").WorkingCopyBackup) anyerror!void = null,
     request_save_fn: ?*const fn (*anyopaque, ?SaveCompletion) anyerror!void = null,
     save_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
     revert_fn: ?*const fn (context: *anyopaque, soft: bool) anyerror!void = null,
@@ -36,6 +47,14 @@ pub const IWorkingCopy = struct {
     remove_content_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
     add_save_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
     remove_save_listener: *const fn (context: *anyopaque, listener: WorkingCopyListener) void,
+
+    pub fn backup(self: IWorkingCopy, allocator: std.mem.Allocator) !BackupContent {
+        return (self.backup_fn orelse return error.BackupUnsupported)(self.context, allocator);
+    }
+
+    pub fn restoreBackup(self: IWorkingCopy, value: @import("workingCopyBackup.zig").WorkingCopyBackup) !void {
+        try (self.restore_backup_fn orelse return error.BackupUnsupported)(self.context, value);
+    }
 
     pub fn getResource(self: IWorkingCopy) []const u8 {
         return self.resource(self.context);

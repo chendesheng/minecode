@@ -142,13 +142,13 @@ const SessionOnShutdown = struct {
     }
 
     fn persist(self: *@This()) !void {
-        if (self.workbench.tabCount() == 0) return;
         const allocator = self.workbench.allocator;
         var data = self.workbench.part.createState(allocator, self.registry) catch |err| {
             report(self.log, "session serialize failed: {s}", .{@errorName(err)});
             return;
         };
         defer data.deinit(allocator);
+        if (std.fs.path.dirname(self.path)) |directory| try std.Io.Dir.cwd().createDirPath(self.workbench.io, directory);
         session.savePart(allocator, self.workbench.io, self.path, &data) catch |err| {
             report(self.log, "session save failed: {s}", .{@errorName(err)});
         };
@@ -348,8 +348,6 @@ pub fn main(init: std.process.Init) !u8 {
             std.debug.print("app allocator: allocations leaked at exit\n", .{});
         }
     };
-    const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
-
     // Raw arguments without the executable name. `initAllocator` owns the
     // copies, so they stay valid until `argument_iterator` is deinitialized at
     // the end of the launch.
@@ -460,6 +458,77 @@ pub fn main(init: std.process.Init) !u8 {
         paths.items.len,
     });
 
+    var reload_state = ReloadState{};
+    defer reload_state.deinit(allocator);
+    while (true) {
+        var next_reload_state: ReloadState = .{};
+        errdefer next_reload_state.deinit(allocator);
+        const status = try runWindow(init, allocator, &args, &profile, paths.items, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state);
+        if (status != reload_status) return status;
+        // Old startup options and layout strings remain live until the old
+        // window has disposed all its listeners, parts and services.
+        reload_state.deinit(allocator);
+        reload_state = next_reload_state;
+    }
+}
+
+const reload_status: u8 = 254;
+const SerializedEditorPart = @import("../vs/workbench/services/editor/common/editorGroupsService.zig").SerializedEditorPart;
+const BackupService = @import("../vs/workbench/services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
+const ReloadState = struct {
+    arena: ?std.heap.ArenaAllocator = null,
+    part: ?SerializedEditorPart = null,
+    folders: []const []const u8 = &.{},
+    names: []const []const u8 = &.{},
+    configuration: ?[]const u8 = null,
+    backup_root: ?[]const u8 = null,
+    layout: ?@import("../vs/workbench/browser/layout.zig").Layout.WorkspaceState = null,
+    layout_profile: ?@import("../vs/workbench/browser/layout.zig").Layout.ProfileState = null,
+
+    fn deinit(self: *ReloadState, allocator: std.mem.Allocator) void {
+        if (self.part) |*part| part.deinit(allocator);
+        if (self.arena) |*arena| arena.deinit();
+        self.* = .{};
+    }
+
+    fn capture(self: *ReloadState, allocator: std.mem.Allocator, workbench: *Workbench, registry: *EditorFactoryRegistry) !void {
+        var next: ReloadState = .{ .arena = .init(allocator) };
+        errdefer next.deinit(allocator);
+        const a = next.arena.?.allocator();
+        const workspace = workbench.workspace.getWorkspace();
+        const folders = try a.alloc([]const u8, workspace.folders.items.len);
+        const names = try a.alloc([]const u8, folders.len);
+        for (workspace.folders.items, 0..) |folder, i| {
+            folders[i] = try a.dupe(u8, folder.resource);
+            names[i] = try a.dupe(u8, folder.name);
+        }
+        next.folders = folders;
+        next.names = names;
+        next.configuration = if (workspace.configuration) |path| try a.dupe(u8, path) else null;
+        if (workbench.working_copy_backups) |backups| {
+            if (backups.disk) |disk| next.backup_root = try a.dupe(u8, disk.root);
+        }
+        var layout = workbench.layout.workspaceState();
+        if (layout.@"workbench.panelpart.activepanelid") |value| layout.@"workbench.panelpart.activepanelid" = try a.dupe(u8, value);
+        if (layout.@"workbench.sidebar.activeviewletid") |value| layout.@"workbench.sidebar.activeviewletid" = try a.dupe(u8, value);
+        next.layout = layout;
+        next.layout_profile = workbench.layout.profileState();
+        next.part = try workbench.part.createState(allocator, registry);
+        self.deinit(allocator);
+        self.* = next;
+    }
+};
+
+fn finishWindow(workbench: *Workbench, registry: *EditorFactoryRegistry, state: *ReloadState, allocator: std.mem.Allocator) !u8 {
+    if (workbench.lifecycle.shutdown_reason != .reload) return 0;
+    try state.capture(allocator, workbench, registry);
+    return reload_status;
+}
+
+fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const @import("../vs/platform/environment/common/argv.zig").NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState) !u8 {
+    const io = init.io;
+    const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
+    const reloading = reload_state.part != null;
     var folders: std.ArrayList([]u8) = .empty;
     defer {
         for (folders.items) |folder| allocator.free(folder);
@@ -473,7 +542,9 @@ pub fn main(init: std.process.Init) !u8 {
     const cwd_len = cwd.realPath(io, &cwd_buffer) catch 0;
     const cwd_path = cwd_buffer[0..cwd_len];
 
-    try classifyPaths(allocator, io, cwd_path, paths.items, &folders, &files);
+    if (reloading) {
+        for (reload_state.folders) |folder| try folders.append(allocator, try allocator.dupe(u8, folder));
+    } else try classifyPaths(allocator, io, cwd_path, paths, &folders, &files);
 
     const merge_request: ?struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 } =
         if (files.items.len == 4 and folders.items.len == 0)
@@ -598,7 +669,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     if (args.preview) {
         var json_client: ?*json_language.Client = null;
-        if (isJsonPath(paths.items[0])) {
+        if (isJsonPath(paths[0])) {
             json_client = json_language.Client.start(allocator, io) catch |err| blk: {
                 infoLog(log_service, "JSON language service unavailable: {s}", .{@errorName(err)});
                 break :blk null;
@@ -617,7 +688,7 @@ pub fn main(init: std.process.Init) !u8 {
         defer disk.deinit();
         var text_files = editor_files.TextFileService.init(allocator, &disk);
         defer text_files.deinit();
-        var loaded = try text_files.resolve(paths.items[0], true);
+        var loaded = try text_files.resolve(paths[0], true);
         defer loaded.deinit(allocator);
         const resolved: @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").LoadedText = .{
             .text = loaded.text,
@@ -628,7 +699,7 @@ pub fn main(init: std.process.Init) !u8 {
         var preview_catalog = try @import("../vs/workbench/services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
         defer preview_catalog.deinit();
         if (declarative) |*registry| try preview_catalog.setDeclarative(registry);
-        var editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths.items[0], size.width, size.height, preview_catalog.interface(), .{});
+        var editor = try editor_all.createWithLanguageCatalogFromLoadedText(allocator, io, &resolved, paths[0], size.width, size.height, preview_catalog.interface(), .{});
         if (json_features) |features| features.attachDocument(editor.document);
         defer {
             editor.deinit();
@@ -643,6 +714,45 @@ pub fn main(init: std.process.Init) !u8 {
     var probe_host = ProbeHost{ .io = io };
     const probe_session = try ui.probe.Session.start(io, out);
 
+    // Give file-only windows a stable identity even without --session.
+    var empty_identity: ?[]u8 = null;
+    defer if (empty_identity) |value| allocator.free(value);
+    if (folders.items.len == 0 and args.session == null) {
+        var hash = std.hash.Wyhash.init(0);
+        hash.update(cwd_path);
+        for (paths) |path| {
+            hash.update("\x00");
+            hash.update(path);
+        }
+        empty_identity = try std.fmt.allocPrint(allocator, ".minecode-window-{x}", .{hash.final()});
+    }
+    const identity = args.session orelse empty_identity;
+    const workspace_storage_path = if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, identity) else null;
+    defer if (workspace_storage_path) |path| allocator.free(path);
+    // Explicit session files have an independent backup identity even in the
+    // same folder workspace. Layout storage remains workspace scoped.
+    const explicit_backup_storage = if (args.session) |path| if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, &.{}, path) else null else null;
+    defer if (explicit_backup_storage) |path| allocator.free(path);
+    const window_directory = if (explicit_backup_storage orelse workspace_storage_path) |path| std.fs.path.dirname(path) else null;
+    var backup_service: ?BackupService = if (window_directory) |dir|
+        @import("workspaceStorage.zig").openWindowBackups(allocator, io, dir, reload_state.backup_root) catch |err| blk: {
+            if (reloading and reload_state.backup_root != null) return err;
+            report(log_service, "working-copy backups unavailable: {s}", .{@errorName(err)});
+            break :blk null;
+        }
+    else
+        null;
+    defer if (backup_service) |*backups| backups.deinit();
+    const automatic_session = if (backup_service) |*backups| blk: {
+        const root = backups.disk.?.root;
+        const directory = if (std.mem.eql(u8, std.fs.path.basename(root), "Backups")) window_directory.? else root;
+        break :blk try std.fs.path.join(allocator, &.{ directory, "editors.state.json" });
+    } else null;
+    defer if (automatic_session) |path| allocator.free(path);
+    // The explicit session path belongs to its primary window. A second
+    // live window sharing that path gets its own editor memento too.
+    const session_path = if (backup_service != null and !std.mem.eql(u8, std.fs.path.basename(backup_service.?.disk.?.root), "Backups")) automatic_session else args.session orelse automatic_session;
+
     var file_serializer: ?FileEditorSerializer = null;
     defer if (file_serializer) |*value| value.deinit();
     var image_serializer: ?ImagePreviewEditorInputSerializer = null;
@@ -650,16 +760,22 @@ pub fn main(init: std.process.Init) !u8 {
     var diff_serializer: ?DiffSerializer = null;
     const multi_diff = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditorInput.zig");
     var multi_diff_serializer = multi_diff.MultiDiffEditorSerializer.init(allocator);
+    var untitled_serializer: @import("../vs/workbench/common/editor/textResourceEditorInput.zig").UntitledSerializer = .{
+        .allocator = allocator,
+        .backups = if (backup_service) |*value| value else null,
+    };
     var registry: ?EditorFactoryRegistry = null;
     defer if (registry) |*value| value.deinit();
-    if (args.session != null) {
+    {
         // The workbench status bar takes one row and each group's tab strip
         // takes one; restored editors are opened as workbench panes, so their
         // content height is the remaining rows.
         const restored_editor_height = @max(size.height -| 2, 1);
         file_serializer = FileEditorSerializer.init(allocator, io, size.width, restored_editor_height);
+        file_serializer.?.backups = if (backup_service) |*value| value else null;
         image_serializer = ImagePreviewEditorInputSerializer.init(allocator);
         registry = EditorFactoryRegistry.init(allocator);
+        try registry.?.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled_serializer, .create = @TypeOf(untitled_serializer).create });
         try registry.?.registerEditorSerializerFactory(FileEditorInput.TYPE_ID, factory_registry.SerializerFactory.bound(FileEditorSerializer, &file_serializer.?));
         try registry.?.registerEditorSerializerFactory(ImagePreviewEditorInput.ID, factory_registry.SerializerFactory.bound(ImagePreviewEditorInputSerializer, &image_serializer.?));
         diff_serializer = DiffSerializer.init(allocator, &registry.?);
@@ -671,11 +787,12 @@ pub fn main(init: std.process.Init) !u8 {
     defer if (profile_storage_path) |path| allocator.free(path);
     const application_storage_path = if (profile.user_data_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "User", "globalStorage", "application.state.vscdb" }) else null;
     defer if (application_storage_path) |path| allocator.free(path);
-    const workspace_storage_path = if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, folders.items, args.session) else null;
-    defer if (workspace_storage_path) |path| allocator.free(path);
     const startup_options: @import("./workbenchWindow.zig").IWorkbenchOptions = .{
         .initial_user_settings_paths = profile.settings_paths,
         .initial_workspace_folders = folders.items,
+        .initial_workspace_names = if (reloading) reload_state.names else &.{},
+        .initial_workspace_configuration = if (reloading) reload_state.configuration else null,
+        .working_copy_backups = if (backup_service) |*value| value else null,
         .initial_declarative = if (declarative) |*decl_ext| decl_ext else null,
         .profile_storage_path = profile_storage_path,
         .application_storage_path = application_storage_path,
@@ -687,8 +804,11 @@ pub fn main(init: std.process.Init) !u8 {
     defer surface.deinit();
     var workbench: *Workbench = undefined;
     var restored = false;
-    if (args.session) |session_path| {
-        const loaded = session.loadPart(allocator, io, session_path) catch |err| blk: {
+    if (reloading) {
+        workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = reload_state.part, .registry = &registry.? }, startup_options);
+        restored = true;
+    } else if (session_path != null and (args.session != null or files.items.len == 0 or (backup_service != null and backup_service.?.backupCount() > 0))) {
+        const loaded = session.loadPart(allocator, io, session_path.?) catch |err| blk: {
             report(log_service, "session load failed: {s}", .{@errorName(err)});
             break :blk null;
         };
@@ -712,13 +832,14 @@ pub fn main(init: std.process.Init) !u8 {
         infoLog(log_service, "session restored: {d} tab(s)", .{workbench.tabCount()});
     }
     if (!restored) {
-        if (files.items.len == 0 and folders.items.len == 0) {
+        if (files.items.len == 0 and folders.items.len == 0 and !reloading and (backup_service == null or backup_service.?.backupCount() == 0)) {
             report(log_service, "no files or folders to open and no restorable session", .{});
             return 0;
         }
         workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, if (registry) |*value| .{ .registry = value } else null, startup_options);
     }
     if (file_serializer) |*value| value.clearResolvedDocuments();
+    untitled_serializer.models = workbench.text_model_api;
     infoLog(log_service, "startup: workbench-init={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,
     });
@@ -768,7 +889,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     try workbench.prepareSidebarFromWorkspace();
     const LayoutStorage = @import("layoutStorage.zig").LayoutStorage;
-    var layout_storage: ?LayoutStorage = if (profile.user_data_dir) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, args.session) else null;
+    var layout_storage: ?LayoutStorage = if (profile.user_data_dir) |dir| try .init(workbench.allocator, workbench.io, workbench.layout, workbench.workspace.getWorkspace().folders.items, dir, identity) else null;
     defer if (layout_storage) |*storage| storage.deinit();
     var saved_layout: ?@import("../vs/workbench/browser/layout.zig").Layout.WorkspaceState = null;
     if (layout_storage) |*storage| {
@@ -777,6 +898,10 @@ pub fn main(init: std.process.Init) !u8 {
             _ = try workbench.core.on_will_shutdown.listen(storage, LayoutStorage.save);
             _ = try workbench.storage_api.on_will_save_state.listen(storage, LayoutStorage.onWillSaveState);
         } else |err| report(log_service, "layout restore failed: {s}", .{@errorName(err)});
+    }
+    if (reloading) {
+        saved_layout = reload_state.layout;
+        if (reload_state.layout_profile) |sizes| try workbench.layout.restorePartSizes(sizes);
     }
     try workbench.layout.initializeSidebarVisibility(saved_layout);
     // Color themes come from the enabled declarative catalog: the installed
@@ -828,6 +953,11 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
+    if (backup_service) |*backups| {
+        try recoverWorkingCopies(workbench, backups, &registry.?);
+        file_serializer.?.clearResolvedDocuments();
+    }
+
     // Native Vim and Helix are compiled-in modal built-ins. Their runtimes
     // register Enable/Disable even while the startup settings are false.
     // Only one modal built-in may consume keys at a time; enabling either one
@@ -861,8 +991,8 @@ pub fn main(init: std.process.Init) !u8 {
     });
 
     var session_writer: SessionOnShutdown = undefined;
-    if (args.session) |session_path| {
-        session_writer = .{ .workbench = workbench, .registry = &registry.?, .path = session_path, .log = log_service };
+    if (session_path) |path| {
+        session_writer = .{ .workbench = workbench, .registry = &registry.?, .path = path, .log = log_service };
         _ = try workbench.core.on_will_shutdown.listen(&session_writer, SessionOnShutdown.save);
         _ = try workbench.storage_api.on_will_save_state.listen(&session_writer, SessionOnShutdown.onWillSaveState);
     }
@@ -1008,6 +1138,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (workbench.activeTab()) |active| active.editor.view_lines.rebuildAllCount() else 0,
     });
 
+    if (reloading) infoLog(log_service, "window reloaded", .{});
     const outline_models = try workbench.instantiation.invokeFunction(@import("../vs/editor/contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService, .{});
     outline_models.attachWindow(&workbench.window_events);
     // The native host closes only after the lifecycle reports that every
@@ -1030,12 +1161,12 @@ pub fn main(init: std.process.Init) !u8 {
         const now_ms = time_compat.milliTimestamp(workbench.async_io);
         if (try workbench.window_events.dispatchChecked(now_ms)) needs_render = true;
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return 0;
+        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
         var timeout = workbench.window_events.nextTimeout(now_ms, 250);
         timeout = restore_timer.nextTimeout(timeout);
         const polled = try terminal_host.wait(if (needs_render) 0 else timeout);
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return 0;
+        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
         if (polled.redraw) needs_render = true;
         const ready = polled.input or terminal_host.hasBufferedInput();
         if (restore_timer.callback != null) try workbench.window_events.dispatchEvent(InputDelivery.restore, .{ &delivery, &restore_timer, !ready and !needs_render });
@@ -1053,7 +1184,7 @@ pub fn main(init: std.process.Init) !u8 {
             needs_render = true;
         }
         if (terminal_host.failure) |err| return err;
-        if (shutdown_exit.requested) return 0;
+        if (shutdown_exit.requested) return finishWindow(workbench, &registry.?, next_reload_state, allocator);
         if (needs_render) {
             if (!ready or delivery.refresh_editor) {
                 if (workbench.activeTab()) |current| try current.refresh();
@@ -1064,6 +1195,21 @@ pub fn main(init: std.process.Init) !u8 {
             try terminal_host.render();
         }
     }
+}
+
+fn recoverWorkingCopies(workbench: *Workbench, backups: *BackupService, registry: *EditorFactoryRegistry) !void {
+    const text_model = @import("../vs/workbench/services/textfile/common/textFileEditorModel.zig");
+    const resource = @import("../vs/workbench/common/editor/textResourceEditorInput.zig");
+    const copy_editors = @import("../vs/workbench/services/workingCopy/common/workingCopyEditorService.zig");
+    var service = copy_editors.WorkingCopyEditorService.init(workbench.allocator);
+    defer service.deinit();
+    var file = copy_editors.SerializerHandler{ .registry = registry, .working_copy_type = text_model.TYPE_ID, .editor_type = FileEditorInput.TYPE_ID, .scheme = "file" };
+    var untitled = copy_editors.SerializerHandler{ .registry = registry, .working_copy_type = text_model.UNTITLED_BACKUP_TYPE, .editor_type = resource.TextResourceEditorInput.ID, .scheme = "untitled" };
+    const file_handler = file.interface();
+    const untitled_handler = untitled.interface();
+    try service.registerHandler(&file_handler);
+    try service.registerHandler(&untitled_handler);
+    try service.restoreBackups(backups, &workbench.working_copy_service, workbench.editor_api);
 }
 
 const InputDelivery = struct {
@@ -2943,4 +3089,139 @@ test "app: shutdown completion exits the host after Save All" {
     // Upstream closes the window, not the editors.
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expect(!workbench.activeTab().?.editor.isDirty());
+}
+
+test "app: reload flushes dirty file and untitled backups and restores both editors" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "original\r\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "reload.txt", a);
+    defer a.free(path);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    var file = FileEditorSerializer.init(a, io, 70, 20);
+    defer file.deinit();
+    file.backups = &backups;
+    var untitled: @import("../vs/workbench/common/editor/textResourceEditorInput.zig").UntitledSerializer = .{ .allocator = a, .backups = &backups };
+    var registry = EditorFactoryRegistry.init(a);
+    defer registry.deinit();
+    try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
+    try registry.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled, .create = @TypeOf(untitled).create });
+
+    var reload_state: ReloadState = .{};
+    defer reload_state.deinit(a);
+    {
+        const window = try TestWindow.initWithOptions(a, io, &.{path}, 70, 20, .{ .working_copy_backups = &backups }, .{ .registry = &registry });
+        defer window.deinit();
+        const wb = window.workbench;
+        try wb.activeTab().?.editor.insertText("dirty ");
+        try wb.commands.execute("workbench.action.files.newUntitledFile");
+        try wb.activeTab().?.editor.insertText("untitled backup");
+        try wb.commands.execute("workbench.action.reloadWindow");
+        try std.testing.expectEqual(.reload, wb.lifecycle.shutdown_reason);
+        try std.testing.expect(wb.lifecycle.will_shutdown);
+        try std.testing.expect(!wb.isDialogOpen());
+        try std.testing.expectEqual(@as(usize, 2), backups.backupCount());
+        try std.testing.expectEqual(reload_status, try finishWindow(wb, &registry, &reload_state, a));
+    }
+    // An external change while the old window was closed must not become
+    // the saved version of the restored dirty buffer.
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "externally changed\r\n" });
+    // The factory is window-bound. Rebuild it just as the host does on reload.
+    var restored_registry = EditorFactoryRegistry.init(a);
+    defer restored_registry.deinit();
+    try restored_registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file.interface());
+    try restored_registry.registerEditorSerializerFactory(@import("../vs/workbench/common/editor/textResourceEditorInput.zig").TextResourceEditorInput.ID, .{ .context = &untitled, .create = @TypeOf(untitled).create });
+    const window = try TestWindow.initWithOptions(a, io, &.{}, 70, 20, .{ .working_copy_backups = &backups }, .{ .registry = &restored_registry, .data = reload_state.part });
+    defer window.deinit();
+    file.clearResolvedDocuments();
+    const wb = window.workbench;
+    try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
+    try std.testing.expect(wb.activeTab().?.editor.document.isDirty());
+    var content = try wb.activeTab().?.editor.model.getValue(.TextDefined, true);
+    defer content.deinit();
+    try std.testing.expectEqualStrings("untitled backup", content.items);
+    const input_file = wb.findOpenInput(path) orelse return error.FileNotRestored;
+    try std.testing.expect(input_file.document.isDirty());
+    var file_content = try input_file.document.model.getValue(.TextDefined, true);
+    defer file_content.deinit();
+    try std.testing.expectEqualStrings("dirty original\r\n", file_content.items);
+    try std.testing.expectError(error.FileModifiedSince, input_file.document.save());
+    try std.testing.expect(input_file.document.isDirty());
+    const on_disk = try tmp.dir.readFileAlloc(io, "reload.txt", a, .unlimited);
+    defer a.free(on_disk);
+    try std.testing.expectEqualStrings("externally changed\r\n", on_disk);
+}
+
+test "app: reload with Hot Exit disabled can be cancelled" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "reload.txt", .data = "original" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"files.hotExit\":\"off\"}" });
+    const path = try tmp.dir.realPathFileAlloc(io, "reload.txt", a);
+    defer a.free(path);
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
+    defer window.deinit();
+    const wb = window.workbench;
+    wb.ensureConfigurationReady();
+    try wb.activeTab().?.editor.insertText("dirty ");
+    try wb.commands.execute("workbench.action.reloadWindow");
+    try std.testing.expect(wb.isDialogOpen());
+    var escape = ui.KeyEvent{ .key = .escape };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &escape));
+    try std.testing.expect(!wb.lifecycle.will_shutdown);
+    try std.testing.expect(wb.activeTab().?.editor.isDirty());
+    // Let the scheduled background backup complete before explicitly discarding.
+    for (0..100) |_| {
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io) + 2000);
+        if (backups.backupCount() == 1) break;
+    }
+    try std.testing.expectEqual(@as(usize, 1), backups.backupCount());
+    try wb.commands.execute("workbench.action.reloadWindow");
+    var down = ui.KeyEvent{ .key = .down };
+    var enter = ui.KeyEvent{ .key = .enter };
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &down));
+    try std.testing.expect(terminal_workbench.handleDialogKey(wb, &enter));
+    try std.testing.expect(wb.lifecycle.will_shutdown);
+    try std.testing.expectEqual(@as(usize, 0), backups.backupCount());
+}
+
+test "app: reload joins configured autosave before taking backups" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "auto.txt", .data = "original" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"files.autoSave\":\"afterDelay\"}" });
+    const path = try tmp.dir.realPathFileAlloc(io, "auto.txt", a);
+    defer a.free(path);
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", a);
+    defer a.free(settings);
+    var backups = BackupService.init(a);
+    defer backups.deinit();
+    const window = try TestWindow.initWithOptions(a, io, &.{path}, 60, 20, .{ .working_copy_backups = &backups, .initial_user_settings_paths = &.{settings} }, null);
+    defer window.deinit();
+    const wb = window.workbench;
+    wb.ensureConfigurationReady();
+    try wb.activeTab().?.editor.insertText("saved ");
+    try wb.commands.execute("workbench.action.reloadWindow");
+    const deadline = time_compat.milliTimestamp(io) + 5000;
+    while (!wb.lifecycle.will_shutdown) {
+        if (time_compat.milliTimestamp(io) >= deadline) return error.ReloadTimedOut;
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expectEqual(@as(usize, 0), backups.backupCount());
+    try std.testing.expect(!wb.activeTab().?.editor.isDirty());
+    const contents = try tmp.dir.readFileAlloc(io, "auto.txt", a, .unlimited);
+    defer a.free(contents);
+    try std.testing.expectEqualStrings("saved original", contents);
 }

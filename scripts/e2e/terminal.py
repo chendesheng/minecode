@@ -239,6 +239,7 @@ class Session:
         self.screen = self.terminal.screen
         self.transcript = bytearray()
         self.inputs = []
+        self.expected_crash = False
         self.master, slave = pty.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -403,6 +404,18 @@ class Session:
         self.send(ALT_Q)
         self.wait_for_exit(timeout)
 
+    def crash(self):
+        # Only the disposable fixture process is killed. Do not run shutdown
+        # handlers: recovery must use the already committed background backup.
+        self.process_tree.observe()
+        if self.process.poll() is not None:
+            raise AssertionError("Fixture already stopped before crash")
+        self.process.kill()
+        if self.process.wait(timeout=10) != -signal.SIGKILL:
+            raise AssertionError(f"Fixture did not terminate with SIGKILL: {self.process.returncode}")
+        self.expected_crash = True
+        self.process_tree.cleanup()
+
     def wait_for_exit(self, timeout):
         deadline = time.monotonic() + timeout
         while self.process.poll() is None and time.monotonic() < deadline:
@@ -459,7 +472,7 @@ class Session:
                 except BaseException:
                     self.dump()
                     raise
-            elif self.process.returncode != 0:
+            elif self.process.returncode != 0 and not self.expected_crash:
                 self.dump()
                 raise AssertionError(f"Minecode exited {self.process.returncode}")
         finally:

@@ -5,11 +5,11 @@ const extensions_enablement = @import("../vs/workbench/services/extensionManagem
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
 
-test "Extensions: Restart Extensions applies active removal without closing editors" {
+test "Extensions: host restart applies active removal without closing editors" {
     try verifyRestart(false);
 }
 
-test "Extensions: an extension can request its own host restart" {
+test "Extensions: host restart can be requested by an extension" {
     try verifyRestart(true);
 }
 
@@ -59,22 +59,42 @@ fn verifyRestart(from_extension: bool) !void {
     try std.testing.expectEqualStrings("*", activation.activation_event);
     try std.testing.expect(activation.activate_call_time >= 0);
     const tab = workbench.activeTab().?;
-    try std.testing.expect(try service.setEnablement("fixture.active", .DisabledGlobally));
-    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
-    try std.testing.expectEqual(abstract.RuntimeInventory.Action.RestartExtensions, service.runtimeState("fixture.active").?);
     if (from_extension) {
+        const old_pid = host.?.host.child.native.id;
+        var vetoed = false;
+        const listener = try runtime.on_will_stop.?.listenDisposable(&vetoed, struct {
+            fn veto(event: @import("../vs/workbench/services/extensions/common/extensions.zig").WillStopEvent, called: *bool) !void {
+                called.* = true;
+                event.veto(true);
+            }
+        }.veto);
+        try workbench.commands.execute("workbench.action.restartExtensionHost");
+        try std.testing.expect(vetoed);
+        try std.testing.expectEqual(old_pid, host.?.host.child.native.id);
+        listener.dispose();
+        try tab.editor.insertText("dirty ");
         try workbench.commands.execute("fixture.active.command");
         const restart_deadline = time_compat.milliTimestamp(io) + 10_000;
-        while ((host != null or runtime.restarting) and time_compat.milliTimestamp(io) < restart_deadline) {
+        while (time_compat.milliTimestamp(io) < restart_deadline) {
             _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            if (host != null and host.?.host.child.native.id != old_pid and !runtime.restarting and workbench.commands.get("fixture.active.command") != null) break;
             time_compat.sleepMillis(io, 1);
         }
+        try std.testing.expect(host != null and host.?.host.child.native.id != old_pid);
         try std.testing.expect(!runtime.restarting);
-    } else try workbench.commands.execute("workbench.action.restartExtensionHost");
-    try std.testing.expect(host == null);
-    try std.testing.expect(service.getRuntimeStatus("fixture.active") == null);
-    try std.testing.expect(workbench.commands.get("fixture.active.command") == null);
-    try std.testing.expect(!workbench.configuration.?.registry.getConfigurationProperties().contains("fixture.active.enabled"));
-    try std.testing.expect(workbench.activeTab().? == tab);
-    try std.testing.expect(service.runtimeState("fixture.active") == null);
+        try std.testing.expect(workbench.commands.get("fixture.active.command") != null);
+        try std.testing.expect(workbench.activeTab().? == tab);
+        try std.testing.expect(tab.editor.document.isDirty());
+    } else {
+        try std.testing.expect(try service.setEnablement("fixture.active", .DisabledGlobally));
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        try std.testing.expectEqual(abstract.RuntimeInventory.Action.RestartExtensions, service.runtimeState("fixture.active").?);
+        try service.restartExtensions();
+        try std.testing.expect(host == null);
+        try std.testing.expect(service.getRuntimeStatus("fixture.active") == null);
+        try std.testing.expect(workbench.commands.get("fixture.active.command") == null);
+        try std.testing.expect(!workbench.configuration.?.registry.getConfigurationProperties().contains("fixture.active.enabled"));
+        try std.testing.expect(workbench.activeTab().? == tab);
+        try std.testing.expect(service.runtimeState("fixture.active") == null);
+    }
 }

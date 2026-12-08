@@ -1,3 +1,5 @@
+settings {"files.hotExit":"off"}
+
 file src/alpha.txt "A header\nalpha: needle!\nomit: needle!\n"
 file src/beta.txt "B header\n\nb: needle!\n"
 file src/skip.txt "略过: needle!\n"

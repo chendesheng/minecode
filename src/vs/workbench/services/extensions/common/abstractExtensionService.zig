@@ -208,7 +208,7 @@ test "ActivationTracker deduplicates languages" {
 pub const RuntimeInventory = struct {
     const util = @import("../../../../platform/extensionManagement/common/extensionManagementUtil.zig");
     pub const Action = enum { RestartExtensions };
-    const Entry = struct { identifier: []const u8, version: []const u8, location: []const u8 };
+    const Entry = struct { identifier: []const u8, version: []const u8, location: []const u8, is_builtin: bool };
     arena: std.heap.ArenaAllocator,
     entries: []Entry,
 
@@ -221,8 +221,20 @@ pub const RuntimeInventory = struct {
             .identifier = try scratch.dupe(u8, description.identifier),
             .version = try scratch.dupe(u8, description.version),
             .location = try scratch.dupe(u8, description.location),
+            .is_builtin = description.isBuiltin(),
         };
         return .{ .arena = arena, .entries = entries };
+    }
+
+    pub fn resolvePaths(self: *const RuntimeInventory, allocator: Allocator, io: Io, runtime_dir: []const u8) ![]ExtensionPath {
+        var paths: std.ArrayList(ExtensionPath) = .empty;
+        errdefer {
+            for (paths.items) |entry| freePath(allocator, entry);
+            paths.deinit(allocator);
+        }
+        try paths.ensureTotalCapacity(allocator, self.entries.len);
+        for (self.entries) |entry| paths.appendAssumeCapacity(try resolveExtensionPath(allocator, io, entry.location, entry.is_builtin, runtime_dir));
+        return paths.toOwnedSlice(allocator);
     }
 
     pub fn deinit(self: *RuntimeInventory) void {

@@ -43,3 +43,59 @@ test "working copy backup service: backup, replace, discard and delete" {
     try testing.expectEqual(@as(usize, 0), service.backupCount());
     try testing.expect(events >= 5);
 }
+
+test "working copy backup service: durable replacement and discard across launches" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const id = backup.WorkingCopyBackupIdentifier{ .resource = "/file.txt", .type_id = "text" };
+    const untitled = backup.WorkingCopyBackupIdentifier{ .resource = "/file.txt", .type_id = "untitled" };
+    {
+        var service = try service_mod.WorkingCopyBackupService.initPersistent(a, io, root);
+        defer service.deinit();
+        try service.backup(id, "old", null);
+        try service.backupVersion(id, "你好\r\nnew", "meta", 2);
+        try service.backup(untitled, "", null);
+        try testing.expectError(error.WouldBlock, service_mod.WorkingCopyBackupService.initPersistent(a, io, root));
+    }
+    {
+        var service = try service_mod.WorkingCopyBackupService.initPersistent(a, io, root);
+        defer service.deinit();
+        try testing.expectEqualStrings("你好\r\nnew", service.getBackup(id).?.content);
+        try testing.expectEqualStrings("meta", service.getBackup(id).?.meta.?);
+        try testing.expectEqual(@as(?u64, 2), service.getBackup(id).?.version);
+        try testing.expectEqualStrings("", service.getBackup(untitled).?.content);
+        try service.discard(id);
+    }
+    var reopened = try service_mod.WorkingCopyBackupService.initPersistent(a, io, root);
+    defer reopened.deinit();
+    try testing.expect(!reopened.hasBackup(id));
+    try testing.expect(reopened.hasBackup(untitled));
+}
+
+test "working copy backup service: failed replacement keeps the last completed backup" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const invalid_root = try std.fs.path.join(a, &.{ root, "missing-directory" });
+    defer a.free(invalid_root);
+    const id = backup.WorkingCopyBackupIdentifier{ .resource = "/test.txt", .type_id = "text" };
+    var service = try service_mod.WorkingCopyBackupService.initPersistent(a, io, root);
+    defer service.deinit();
+    try service.backupVersion(id, "completed", null, 1);
+    {
+        const disk_root = service.disk.?.root;
+        defer service.disk.?.root = disk_root;
+        service.disk.?.root = invalid_root;
+        try testing.expectError(error.FileNotFound, service.backupVersion(id, "not completed", null, 2));
+        try testing.expectEqualStrings("completed", service.getBackup(id).?.content);
+    }
+    try service.backupVersion(id, "next", null, 3);
+    try testing.expectEqual(@as(?u64, 3), service.getBackup(id).?.version);
+}
