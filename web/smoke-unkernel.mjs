@@ -84,9 +84,8 @@ try {
   assert.equal(gitCheck.exitCode, 0, `expected git in Alpine image: ${gitCheck.stderr}`);
   assert.match(gitCheck.stdout, /^git version /);
 
-  const rgCheck = await vm.exec("rg", ["--version"], { user: "user" });
-  assert.equal(rgCheck.exitCode, 0, `expected rg in Alpine image: ${rgCheck.stderr}`);
-  assert.match(rgCheck.stdout, /^ripgrep /);
+  const rgCheck = await vm.exec("sh", ["-c", "! command -v rg"], { user: "user" });
+  assert.equal(rgCheck.exitCode, 0, "ripgrep must not be installed in the demo image");
 
   await installWorkbench(vm);
   const install = await vm.exec(

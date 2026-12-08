@@ -1,13 +1,12 @@
 #!/usr/bin/env node
-// Builds an Alpine aarch64 EROFS image for the browser demo with `git` and
-// `ripgrep` (`rg`) preinstalled.
+// Builds an Alpine aarch64 EROFS image for the browser demo with `git` preinstalled.
 //
 // Boots the stock unkernel Alpine image with host networking, installs `git`
-// and `ripgrep` via `apk`, exports a clean overlay of only the distro rootfs
+// via `apk`, exports a clean overlay of only the distro rootfs
 // plus the apk upperdir (excluding unkernel's runtime `/kw/layer` and virtual
 // filesystems) as a tarball, repacks it with `mkfs.erofs -L kwroot --tar=f`,
 // stamps the KWDISTRO header, and verifies that the resulting image boots and
-// runs `git --version` and `rg --version`.
+// runs `git --version` without a ripgrep dependency.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -82,8 +81,7 @@ try {
       [
         "-euc",
         [
-          'community="$(sed -n \'s|/main$|/community|p\' /etc/apk/repositories | head -n 1)"',
-          'apk add --no-cache -X "$community" git ripgrep',
+          "apk add --no-cache git",
           'git config --system user.name "minecode demo"',
           'git config --system user.email "demo@minecode.local"',
           "git config --system init.defaultBranch main",
@@ -94,7 +92,6 @@ try {
           "tar -C /tmp/merged -cf /mnt/out/rootfs.tar .",
           "umount /tmp/merged",
           "git --version",
-          "rg --version | head -n 1",
         ].join("\n"),
       ],
       { user: "root" },
@@ -132,14 +129,15 @@ try {
   assert.equal(probed?.fs, "erofs");
   assert.equal(probed?.label, "kwroot");
 
-  // Verify the built image boots cleanly, preserves user ownership, and has working `git` and `rg`.
+  // Verify the image boots cleanly, preserves user ownership, and includes Git
+  // without the obsolete external search dependency.
   const verifyVm = await createKernel({ distro: resolvedOut, worker: false });
   try {
     const check = await verifyVm.exec(
       "sh",
       [
         "-euc",
-        'git --version && rg --version | head -n 1 && test "$(git config --get user.name)" = "minecode demo" && test -w /home/user',
+        'git --version && test "$(git config --get user.name)" = "minecode demo" && test -w /home/user && ! command -v rg',
       ],
       { user: "user" },
     );

@@ -15,9 +15,10 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 
 It prepares `zig-out/pages` with the static page, native executable, pinned
 Ghostty bundle, built-in declarative extension catalog (including the Seti
-file icon theme), unkernel SDK, a custom Alpine EROFS image with `git` and
-`ripgrep` (`rg`) preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm
-Nerd Font.
+file icon theme), unkernel SDK, a custom Alpine EROFS image with `git`
+preinstalled (`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
+Quick Open and workspace search use the bundled Zig and PCRE2 search engine;
+the demo does not need a ripgrep executable.
 The demo installs the executable and catalog under the same guest prefix, so
 file icons and other declarative extension contributions resolve just as in
 the native distribution.
