@@ -8,8 +8,10 @@
 // row under the editor group's title node.
 //
 // Terminal adaptations, documented in `docs/terminal-ui.md`:
-// - No horizontal scrollbar: overflow drops leading items behind a leading
-//   ellipsis and truncates the final label with a trailing ellipsis.
+// - The one-cell row cannot accommodate a separate horizontal scrollbar.
+//   ScrollView clips/translates the row; wheel and focus reveal scroll it.
+//   The 80% maximum item width from editortitlecontrol.css is measured in
+//   whole cells; overflowing icon labels use the UI text ellipsis.
 // - The separator is the cell glyph `>` instead of the codicon chevron.
 // - Hover/focus colors and the underline come from direct `PaintStyle`s. An
 //   item's icon is either one Nerd Font file glyph with its own colour (the
@@ -22,7 +24,6 @@ const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../common/event.zig").Emitter;
 
-const CellGrid = ui.CellGrid;
 const PaintStyle = ui.cell.PaintStyle;
 
 pub const ItemKind = enum { file, folder, symbol, placeholder };
@@ -71,7 +72,6 @@ pub const Style = struct {
 };
 
 pub const separator_width: usize = 3;
-pub const leading_ellipsis_width: usize = 2;
 
 pub const BreadcrumbsWidget = struct {
     allocator: std.mem.Allocator,
@@ -83,7 +83,9 @@ pub const BreadcrumbsWidget = struct {
     focused: ?usize = null,
     selected: ?usize = null,
     hovered: ?usize = null,
-    first_visible: usize = 0,
+    scroll: ui.ScrollWindow = .{},
+    viewport_x: usize = 0,
+    pending_reveal: ?struct { index: usize, minimal: bool } = null,
     enabled: bool = true,
 
     pub fn init(allocator: std.mem.Allocator) BreadcrumbsWidget {
@@ -107,14 +109,14 @@ pub const BreadcrumbsWidget = struct {
 
     pub fn selectItem(self: *BreadcrumbsWidget, index: usize) !void {
         if (index >= self.items.items.len) return;
-        self.focused = index;
+        self.setFocused(index);
         self.selected = index;
         try self.on_did_select_item.fire(index);
     }
 
     pub fn emitFocus(self: *BreadcrumbsWidget, index: usize) !void {
         if (index >= self.items.items.len) return;
-        self.focused = index;
+        self.setFocused(index);
         try self.on_did_focus_item.fire(index);
     }
 
@@ -129,7 +131,8 @@ pub const BreadcrumbsWidget = struct {
         self.focused = null;
         self.selected = null;
         self.hovered = null;
-        self.first_visible = 0;
+        self.scroll = .{};
+        self.pending_reveal = null;
     }
 
     pub fn itemCount(self: *const BreadcrumbsWidget) usize {
@@ -142,9 +145,13 @@ pub const BreadcrumbsWidget = struct {
 
     pub fn setFocused(self: *BreadcrumbsWidget, index: ?usize) void {
         if (index) |value| {
-            if (value < self.items.items.len) self.focused = value;
+            if (value < self.items.items.len) {
+                self.focused = value;
+                self.revealItem(value, true);
+            }
         } else {
             self.focused = null;
+            self.pending_reveal = null;
         }
     }
 
@@ -165,31 +172,100 @@ pub const BreadcrumbsWidget = struct {
     }
 
     pub fn focusNext(self: *BreadcrumbsWidget) void {
-        if (self.items.items.len == 0) return;
-        const current = self.focused orelse return;
-        if (current + 1 < self.items.items.len) self.focused = current + 1;
-        self.reveal(self.focused.?);
+        const next = if (self.focused) |current| current + 1 else 0;
+        if (next < self.items.items.len) self.setFocused(next);
     }
 
     pub fn focusPrev(self: *BreadcrumbsWidget) void {
-        if (self.items.items.len == 0) return;
         const current = self.focused orelse return;
-        if (current > 0) self.focused = current - 1;
-        self.reveal(self.focused.?);
+        if (current > 0) self.setFocused(current - 1);
     }
 
-    /// Minimal reveal: scroll just enough for `index` to be visible.
+    /// Upstream reveal(item)/revealLast request a non-minimal reveal after
+    /// measuring the row; focus requests a minimal reveal and cancels it.
     pub fn reveal(self: *BreadcrumbsWidget, index: usize) void {
-        if (index >= self.items.items.len) return;
-        if (index < self.first_visible) self.first_visible = index;
+        self.revealItem(index, false);
     }
 
     pub fn revealLast(self: *BreadcrumbsWidget) void {
-        if (self.items.items.len == 0) {
-            self.first_visible = 0;
-            return;
+        if (self.items.items.len > 0) self.reveal(self.items.items.len - 1);
+    }
+
+    fn revealItem(self: *BreadcrumbsWidget, index: usize, minimal: bool) void {
+        self.pending_reveal = null;
+        if (index >= self.items.items.len) return;
+        if (!minimal or self.scroll.viewport == 0) {
+            self.pending_reveal = .{ .index = index, .minimal = minimal };
+        } else {
+            self.revealNode(index, minimal);
         }
-        self.reveal(self.items.items.len - 1);
+    }
+
+    fn revealNode(self: *BreadcrumbsWidget, index: usize, minimal: bool) void {
+        const start = if (index == 0) 0 else self.itemOffset(index);
+        // _revealNode in upstream aligns the item's start, clamped by the
+        // scroll dimensions, unless that start is already visible.
+        if (!minimal or start < self.scroll.visibleStart() or start >= self.scroll.visibleEnd()) {
+            _ = self.scroll.scrollTo(start);
+        }
+    }
+
+    fn paddingLeft(width: usize) usize {
+        return @min(2, width -| 3);
+    }
+
+    // editortitlecontrol.css limits each breadcrumb item to 80% of the
+    // scrollable viewport. In the browser the separator belongs to the item;
+    // reserve its cells here when measuring the label/icon portion.
+    fn measuredItemWidth(item: Item, width: usize, has_separator: bool) usize {
+        const maximum = (width * 80) / 100;
+        const label_width = @max(1, maximum -| (if (has_separator) separator_width else 0));
+        return @min(label_width, itemWidth(item));
+    }
+
+    fn itemWidthAt(self: *const BreadcrumbsWidget, index: usize) usize {
+        return measuredItemWidth(self.items.items[index], self.scroll.viewport, index + 1 < self.items.items.len);
+    }
+
+    fn itemOffset(self: *const BreadcrumbsWidget, index: usize) usize {
+        var col = paddingLeft(self.scroll.viewport);
+        for (0..index) |i| col += self.itemWidthAt(i) + separator_width;
+        return col;
+    }
+
+    fn layout(self: *BreadcrumbsWidget, width: usize) void {
+        var extent = paddingLeft(width);
+        for (self.items.items, 0..) |item, i| {
+            if (i > 0) extent += separator_width;
+            extent += measuredItemWidth(item, width, i + 1 < self.items.items.len);
+        }
+        self.scroll.setExtents(width, extent);
+        if (self.pending_reveal) |pending| {
+            self.pending_reveal = null;
+            self.revealNode(pending.index, pending.minimal);
+        }
+    }
+
+    /// DomScrollableElement uses scrollYToX for breadcrumbs.
+    pub fn scrollBy(self: *BreadcrumbsWidget, delta_x: i32, delta_y: i32) bool {
+        return self.scroll.scrollBy(if (delta_x != 0) delta_x else delta_y);
+    }
+
+    fn itemHit(self: *const BreadcrumbsWidget, index: usize) ?Hit {
+        if (index >= self.items.items.len or self.scroll.viewport == 0) return null;
+        const offset = self.itemOffset(index);
+        return self.clippedHit(index, offset, offset + self.itemWidthAt(index));
+    }
+
+    fn clippedHit(self: *const BreadcrumbsWidget, index: usize, item_start: usize, item_end: usize) ?Hit {
+        const start = @max(item_start, self.scroll.visibleStart());
+        const end = @min(item_end, self.scroll.visibleEnd());
+        if (start >= end) return null;
+        return .{
+            .start = self.viewport_x + start - self.scroll.offset,
+            .end = self.viewport_x + end - self.scroll.offset,
+            .index = index,
+        };
     }
 
     pub fn hitAt(self: *const BreadcrumbsWidget, x: usize) ?usize {
@@ -204,18 +280,12 @@ pub const BreadcrumbsWidget = struct {
     /// breadcrumb picker below the focused item when it is opened from the
     /// keyboard.
     pub fn hitStart(self: *const BreadcrumbsWidget, index: usize) ?usize {
-        for (self.hits.items) |hit| {
-            if (hit.index == index) return hit.start;
-        }
-        return null;
+        return if (self.itemHit(index)) |hit| hit.start else null;
     }
 
     /// End column (exclusive) of an item's painted rectangle.
     pub fn hitEnd(self: *const BreadcrumbsWidget, index: usize) ?usize {
-        for (self.hits.items) |hit| {
-            if (hit.index == index) return hit.end;
-        }
-        return null;
+        return if (self.itemHit(index)) |hit| hit.end else null;
     }
 
     /// Paints the widget. `row_style` is the base row background/foreground;
@@ -233,66 +303,36 @@ pub const BreadcrumbsWidget = struct {
         focused_widget: bool,
     ) !void {
         self.hits.clearRetainingCapacity();
-        if (width == 0) return;
-        const cols = width;
-        // Workbench breadcrumb chrome has a two-cell leading inset. Shrink it
-        // first in narrow editors to leave room for the ellipsis and label.
-        const padding_left = @min(2, cols -| 3);
+        if (width == 0) {
+            self.scroll.setExtents(0, 0);
+            return;
+        }
+        self.viewport_x = x;
+        self.layout(width);
 
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(cols) },
-            .height = .{ .cells = 1 },
-            .overflow = .hidden,
+        // A ScrollView supplies the shared clip and translated content box.
+        // The workbench forwards wheel events to the widget's scroll state.
+        var viewport: ui.ScrollView = undefined;
+        try viewport.init(doc, parent, .{
+            .width = width,
+            .height = 1,
+            .content_width = self.scroll.content,
+            .content_height = 1,
+            .initial_scroll_left = self.scroll.offset,
+            .scrollbar = false,
+            .handle_mouse_wheel = false,
             .background = ui.cell.unpackColor(style.background.bg),
         });
-        _ = try parent.appendChild(root);
-        if (self.items.items.len == 0) return;
-
-        const widths = try self.allocator.alloc(usize, self.items.items.len);
-        defer self.allocator.free(widths);
-        for (self.items.items, 0..) |item, index| widths[index] = itemWidth(item);
-
-        const last = self.focused orelse self.items.items.len - 1;
-        var first = @min(self.first_visible, self.items.items.len - 1);
-        if (first > last) first = last;
-
-        // Drop leading items until the wanted tail fits.
-        while (first < last) {
-            var used: usize = padding_left + @as(usize, if (first > 0) leading_ellipsis_width else 0);
-            var index = first;
-            while (index < self.items.items.len) : (index += 1) {
-                const separator: usize = if (index > first) separator_width else 0;
-                used += widths[index] + separator;
-            }
-            if (used <= cols) break;
-            first += 1;
-        }
-        self.first_visible = first;
-
-        var col: usize = padding_left;
-        if (first > 0) {
-            if (cols -| col < leading_ellipsis_width) return;
-            const hidden_index = first - 1;
-            _ = try textSpan(doc, root, col, "…", if (self.hovered == hidden_index) style.hovered else style.separator, null);
-            try self.hits.append(.{ .start = x + col, .end = x + col + leading_ellipsis_width, .index = hidden_index });
-            col += leading_ellipsis_width;
-        }
-
-        var index = first;
-        while (index < self.items.items.len and col < cols) : (index += 1) {
-            if (index > first) {
-                if (col + separator_width > cols) break;
+        const root = viewport.contentNode();
+        var col = paddingLeft(width);
+        for (self.items.items, 0..) |_, index| {
+            if (index > 0) {
                 const separator_text = style.separator_text;
                 const separator_text_width = textWidth(separator_text);
                 const separator_x = col + (separator_width -| separator_text_width) / 2;
                 _ = try textSpan(doc, root, separator_x, separator_text, style.separator, null);
                 col += separator_width;
             }
-
             const item = self.items.items[index];
             var paint = style.item;
             if (focused_widget and self.focused == index and self.selected == index) {
@@ -304,11 +344,13 @@ pub const BreadcrumbsWidget = struct {
             }
 
             const start = col;
+            const item_end = start + self.itemWidthAt(index);
             var icon_width: usize = 0;
+            const icon_fits = item.icon.width() + 1 < item_end - start;
             switch (item.icon) {
                 .none => {},
                 .glyph => |icon| {
-                    if (cols -| col >= 1) {
+                    if (icon_fits) {
                         var buffer: [4]u8 = undefined;
                         const length = std.unicode.utf8Encode(icon.codepoint, &buffer) catch 0;
                         if (length > 0) {
@@ -322,41 +364,28 @@ pub const BreadcrumbsWidget = struct {
                     }
                 },
                 .text => |text| {
-                    if (text.len > 0) {
+                    if (text.len > 0 and icon_fits) {
                         _ = try textSpan(doc, root, col, text, style.icon, null);
                         icon_width = textWidth(text);
-                        if (icon_width > cols -| col) icon_width = cols -| col;
                     }
                 },
             }
             col += icon_width;
-            if (icon_width > 0 and col < cols) col += 1;
+            if (icon_width > 0) col += 1;
 
-            const available = cols -| col;
-            if (available == 0) break;
-            const label = truncateText(item.label, available);
-            _ = try textSpan(doc, root, col, label, paint, null);
-            const label_width = textWidth(label);
-            col += label_width;
-            if (label_width < textWidth(item.label)) {
-                if (col < cols) {
-                    _ = try textSpan(doc, root, col, "…", paint, null);
-                    col += 1;
-                }
+            const available = item_end - col;
+            if (available > 0) {
+                const label = try textSpan(doc, root, col, item.label, paint, null);
+                var label_style = label.style().*;
+                label_style.width = .{ .cells = @floatFromInt(available) };
+                label_style.text_overflow = .ellipsis;
+                label_style.white_space = .pre;
+                try label.setStyle(label_style);
             }
-            try self.hits.append(.{ .start = x + start, .end = x + col, .index = index });
+            col = item_end;
+            if (self.clippedHit(index, start, item_end)) |hit| try self.hits.append(hit);
         }
     }
-};
-
-const SpanPaint = struct {
-    background: PaintStyle,
-    item: PaintStyle,
-    focused: PaintStyle,
-    focused_selected: PaintStyle,
-    hovered: PaintStyle,
-    separator: PaintStyle,
-    icon: PaintStyle,
 };
 
 fn textSpan(
@@ -377,16 +406,13 @@ fn textSpan(
         .overflow = .hidden,
         .background = background,
         .pointer = .pointer,
-    });
-    const text = try doc.createText(value);
-    try text.setStyle(.{
         .color = ui.cell.unpackColor(paint.fg),
         .bold = paint.attrs & ui.cell.Attr.bold != 0,
         .italic = paint.attrs & ui.cell.Attr.italic != 0,
         .dim = paint.attrs & ui.cell.Attr.dim != 0,
         .underline = paint.attrs & ui.cell.Attr.underline != 0,
     });
-    _ = try span.appendChild(text);
+    _ = try span.appendChild(try doc.createText(value));
     _ = try parent.appendChild(span);
     return span;
 }
@@ -476,16 +502,26 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.setEnabled(false);
     try std.testing.expect(widget.hitAt(2) == null);
 
-    // When the path overflows, the leading ellipsis anchors the picker for
-    // the last hidden segment instead of becoming a dead cell.
+    // Overflow reveals the last real item and never synthesizes a crumb.
     widget.setEnabled(true);
     widget.setFocused(null);
     widget.hovered = null;
+    widget.revealLast();
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(u32, '…'), surface.grid().cluster[surface.grid().index(2, 0)]);
-    try std.testing.expectEqual(@as(?usize, null), widget.hitAt(0));
-    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
+    try std.testing.expectEqual(@as(usize, 2), widget.scroll.offset);
+    try std.testing.expectEqual(@as(u32, 'a'), surface.grid().cluster[surface.grid().index(0, 0)]);
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(0));
     try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(4));
+    try std.testing.expect(widget.scrollBy(-10, 0));
+    root.clearChildren();
+    try widget.drawDom(doc, root, 0, 5, style, false);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
+    try std.testing.expectEqual(@as(?usize, null), widget.hitAt(4));
+    // Vertical wheel is mapped to the same horizontal axis.
+    try std.testing.expect(widget.scrollBy(0, 10));
+    try std.testing.expectEqual(@as(usize, 2), widget.scroll.offset);
 }

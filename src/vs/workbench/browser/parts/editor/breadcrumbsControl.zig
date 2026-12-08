@@ -478,6 +478,13 @@ pub const BreadcrumbsControl = struct {
         try self.widget.drawDom(doc, row, x, width, style, self.focused);
     }
 
+    pub fn handleWheel(self: *BreadcrumbsControl, event: *const ui.MouseEvent) bool {
+        if (self.hitEditorTypeAt(event.x)) return false;
+        if (!self.widget.scrollBy(event.delta_x, event.delta_y)) return false;
+        self.host.request_render(self.host.context);
+        return true;
+    }
+
     pub fn hitAt(self: *const BreadcrumbsControl, x: usize) ?usize {
         return self.widget.hitAt(x);
     }

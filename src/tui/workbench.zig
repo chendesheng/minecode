@@ -1255,6 +1255,10 @@ pub fn handleTabMouse(self: *Workbench, event: *const ui.MouseEvent) bool {
     }
 
     if (event.y == breadcrumb_y and pane.breadcrumbsVisible()) {
+        if (event.kind == .wheel) {
+            if (self.breadcrumbs.getControl(pane)) |control| _ = control.handleWheel(event);
+            return true;
+        }
         if (event.kind == .down and pane.tabs.items.len > 0) {
             self.service.activateGroup(pane.group);
             if (self.ensureBreadcrumbsControl(pane)) |control| {

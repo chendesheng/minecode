@@ -85,7 +85,7 @@ test "breadcrumbsWidget draws items, separators and hits" {
     try std.testing.expect(widget.hitAt(widget.hits.items[2].start) == 2);
 }
 
-test "breadcrumbsWidget hides leading items and reveals the last" {
+test "breadcrumbsWidget scrolls to reveal the last item" {
     const allocator = std.testing.allocator;
     var row: TestRow = undefined;
     try row.init(allocator, 16);
@@ -113,8 +113,19 @@ test "breadcrumbsWidget hides leading items and reveals the last" {
     try row.draw(&widget, style, true);
     const text = try row.grid().rowText(allocator, 0);
     defer allocator.free(text);
-    try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null or std.mem.indexOf(u8, text, ">") != null);
-    try std.testing.expect(widget.first_visible > 0);
+    try std.testing.expect(std.mem.indexOf(u8, text, "file.ts") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "…") == null);
+    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    try std.testing.expect(widget.hitStart(0) == null);
+    try std.testing.expect(widget.scrollBy(-100, 0));
+    try row.draw(&widget, style, true);
+    const at_start = try row.grid().rowText(allocator, 0);
+    defer allocator.free(at_start);
+    try std.testing.expect(std.mem.indexOf(u8, at_start, "very") != null);
+    try std.testing.expect(widget.hitStart(3) == null);
+    try std.testing.expect(widget.scrollBy(0, 100));
+    try row.draw(&widget, style, true);
+    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
 }
 
 test "breadcrumbsWidget paints a coloured file glyph" {
@@ -141,7 +152,61 @@ test "breadcrumbsWidget paints a coloured file glyph" {
     };
     try row.draw(&widget, style, true);
 
-    try std.testing.expectEqual(@as(u32, 0xE628), row.grid().cluster[row.grid().index(0, 0)]);
-    try std.testing.expectEqual(ui.cell.packColor(color), row.grid().fg[row.grid().index(0, 0)]);
+    const icon_column = widget.hitStart(0).?;
+    try std.testing.expectEqual(@as(u32, 0xE628), row.grid().cluster[row.grid().index(icon_column, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(color), row.grid().fg[row.grid().index(icon_column, 0)]);
     try std.testing.expectEqual(@as(usize, 1 + 1 + "file.ts".len), widget_mod.itemWidth(items[0]));
+}
+
+test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
+    const allocator = std.testing.allocator;
+    var widget = BreadcrumbsWidget.init(allocator);
+    defer widget.deinit();
+    try widget.setItems(&.{
+        .{ .label = "folder" },
+        .{ .label = "file.md" },
+        .{ .label = "Long heading with more text", .kind = .symbol, .icon = .{ .text = "#" } },
+    });
+    var surface = try ui.Surface.init(allocator, .{ .cols = 12, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const style = Style{
+        .background = .{},
+        .item = .{},
+        .focused = .{},
+        .focused_selected = .{},
+        .hovered = .{},
+        .separator = .{},
+        .icon = .{},
+    };
+    widget.revealLast();
+    widget.reveal(0);
+    widget.setFocused(2); // cancels the previous deferred reveal
+    try widget.drawDom(doc, root, 0, 12, style, true);
+    try surface.paintFrame();
+    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    const heading_start = widget.hitStart(2).?;
+    try std.testing.expectEqual(@as(usize, 3), heading_start);
+    try std.testing.expectEqual(@as(u32, '#'), surface.grid().cluster[surface.grid().index(heading_start, 0)]);
+    try std.testing.expectEqual(@as(u32, '…'), surface.grid().cluster[surface.grid().index(11, 0)]);
+    try std.testing.expectEqual(@as(?usize, 2), widget.hitAt(11));
+    widget.focusPrev();
+    try std.testing.expectEqual(@as(?usize, 1), widget.getFocused());
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitStart(1));
+    widget.focusPrev();
+    try std.testing.expectEqual(@as(?usize, 0), widget.getFocused());
+    try std.testing.expectEqual(@as(?usize, 2), widget.hitStart(0));
+    // A larger viewport restores all items without stale scroll offset.
+    try surface.resize(80, 1);
+    root.clearChildren();
+    try widget.drawDom(doc, root, 0, 80, style, false);
+    try surface.paintFrame();
+    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 3), widget.hits.items.len);
+    const full_row = try surface.grid().rowText(allocator, 0);
+    defer allocator.free(full_row);
+    try std.testing.expect(std.mem.indexOf(u8, full_row, "Long heading with more text") != null);
+    try std.testing.expect(std.mem.indexOf(u8, full_row, "…") == null);
 }

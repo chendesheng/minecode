@@ -1195,9 +1195,11 @@ in [terminal-ui.md](terminal-ui.md).
   the tree, Space reveals and Escape returns to the editor. Terminal
   substitutions: the browser chevron/codicon is `>`, the file icon theme
   supplies Nerd Font glyphs, the context view is an anchored cell overlay
-  with a box-drawing frame, and overflow clips leading segments behind an
-  ellipsis instead of a horizontal scrollbar. The right-aligned editor-type
-  dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
+  with a box-drawing frame. Overflow follows upstream’s horizontal scroll/reveal
+  behavior using ScrollView; the single-cell row omits the visual scrollbar
+  but supports wheel and keyboard scrolling. Items use the upstream 80%
+  viewport width limit, with UI text ellipsis for overlong labels. The
+  right-aligned editor-type dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
   `EditorResolverService`) is ported for switching between Text Editor and
   Markdown Preview (and configuring `workbench.editorAssociations`). Breadcrumb
   drag-and-drop, tab context menus/actions toolbar and the symbol-kind filters

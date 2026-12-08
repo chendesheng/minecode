@@ -119,3 +119,48 @@ click .editor, text="lastEntry"
 expect-not screen(.editor) "╭────────────────────────────╮"
 type Alt+Q
 expect app() stopped
+
+# Horizontal overflow is a viewport, not a synthetic leading ellipsis.
+# The long Markdown heading must truncate before the editor-type button.
+file first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md <<MD
+# Overflow heading with a deliberately long title to exercise the breadcrumb viewport and trailing ellipsis without obscuring the editor type
+
+Body marker for breadcrumb scrolling.
+MD
+launch first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md --cols 95 --rows 25
+type Ctrl+Home Right Right Right
+expect screen(.editor,on-row="Text Editor") "Overflow heading" --timeout 45
+expect screen(.editor,on-row="Text Editor") "…" --right-of "Overflow heading"
+expect-not screen(.editor,on-row="Text Editor") "first-overflow-folder"
+# Vertical wheel is converted to horizontal scrolling, like VS Code.
+scroll .editor,on-row="Text Editor",text="Overflow heading" up 40
+expect screen(.editor,on-row="Text Editor") "first-overflow-folder"
+expect-not screen(.editor,on-row="Text Editor") "…"
+# Hit testing must follow the scrolled item, not its former viewport position.
+click .editor,on-row="Text Editor",text="first-overflow-folder"
+expect screen(.editor,on-row="first-overflow-folder") "first-overflow-folder" --bg "#234567"
+type Escape
+# Horizontal wheel restores the tail without replacing any actual item.
+scroll .editor,on-row="Text Editor",text="first-overflow-folder" right 40
+expect screen(.editor,on-row="Text Editor") "Overflow heading"
+expect screen(.editor,on-row="Text Editor") "…" --right-of "Overflow heading"
+# A real breadcrumb remains clickable after focus reveals it to the left.
+type Ctrl+P ">Focus Breadcrumbs"
+expect screen(.picker) "Focus Breadcrumbs"
+click .picker, text="Focus Breadcrumbs"
+type Left Left Left Left
+expect screen(.editor,on-row="Text Editor") "first-overflow-folder"
+type Right Right Right Right
+expect screen(.editor,on-row="Text Editor") "Overflow heading"
+type Left Left Left Left
+expect screen(.editor,on-row="Text Editor") "first-overflow-folder"
+type Down
+expect screen(.editor,on-row="first-overflow-folder") "first-overflow-folder" --bg "#234567"
+type Escape
+# Widening the viewport makes the full heading fit without a stale ellipsis.
+resize 240 25
+type Ctrl+Home Right Right Right
+expect screen(.editor,on-row="Text Editor") "without obscuring the editor type"
+expect-not screen(.editor,on-row="Text Editor") "…"
+type Alt+Q
+expect app() stopped

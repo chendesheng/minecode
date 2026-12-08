@@ -220,6 +220,10 @@ The line-operation commands also include Trim Trailing Whitespace, Delete
 Duplicate Lines, Reverse Lines, Join Lines, Delete All Left/Right and
 Transpose Characters around the Cursor. View commands include Toggle
 Breadcrumbs, Toggle Tree Sticky Scroll and Toggle Editor Area Visibility.
+When the breadcrumb row overflows, use the mouse wheel over it to scroll
+horizontally, or run Focus Breadcrumbs and navigate with Left/Right.
+A truncated item label ends in an ellipsis; an outline-root ellipsis opens
+the symbol picker.
 Indent Using Tabs/Spaces and Change Tab Display Size open a size picker for
 the current file, not the global configuration. Go Back, Go Forward, Go
 Previous and the edit/navigation-location commands use the scoped navigation

@@ -939,7 +939,12 @@ with the editor chrome. Items are painted left to right with a dim `>` between
 them; a file segment starts with the Explorer's Nerd Font file icon (glyph and
 color), while folder segments have no icon, matching upstream's `hideIcon`;
 focused/selected items are underlined and white, hovered items brighten,
-and long paths drop leading items behind a clickable `…`. An outline with symbols
+and long paths scroll horizontally to reveal the last item, matching upstream.
+The one-cell row uses the shared ScrollView without a separate scrollbar; both
+vertical and horizontal wheel input scroll the row, and keyboard focus reveals
+the focused item. Each item is bounded by 80% of the viewport width (from
+`editortitlecontrol.css`) and uses the UI library’s cell-aware text overflow
+ellipsis. An outline with symbols
 but no active symbol has a clickable `…` that opens its root tree. A
 directory/file click opens an anchored cell overlay under the clicked item. The terminal overlay uses a
 continuous rounded frame in place of the browser context view's border and
