@@ -26,6 +26,7 @@ pub const Row = struct {
     rule: bool = false,
     no_wrap: bool = false,
     block: BlockInfo = .{},
+    copy_info: ui.text_selection.RowInfo = .{},
 };
 
 pub const Element = struct {
@@ -95,6 +96,31 @@ pub const Document = struct {
         const parent = self.arena.child_allocator;
         self.arena.deinit();
         parent.destroy(self.arena);
+    }
+
+    pub fn rowText(self: *const Document, allocator: Allocator, index: usize) ![]u8 {
+        var text: std.ArrayList(u8) = .empty;
+        errdefer text.deinit(allocator);
+        for (self.rows[index].spans) |span| try text.appendSlice(allocator, span.text);
+        return text.toOwnedSlice(allocator);
+    }
+
+    /// The UI projection owns selection and copy; Markdown supplies only
+    /// its rendered row text and soft-wrap metadata.
+    pub fn rowSource(self: *const Document, indented: bool) ui.text_selection.RowSource {
+        return .{ .context = self, .count = self.rows.len, .get = if (indented) getIndentedRow else getRow };
+    }
+
+    fn getRow(context: *const anyopaque, allocator: Allocator, index: usize) !ui.text_selection.ProjectedRow {
+        const self: *const Document = @ptrCast(@alignCast(context));
+        return .{ .text = try self.rowText(allocator, index), .info = self.rows[index].copy_info };
+    }
+
+    fn getIndentedRow(context: *const anyopaque, allocator: Allocator, index: usize) !ui.text_selection.ProjectedRow {
+        const self: *const Document = @ptrCast(@alignCast(context));
+        var row = try getRow(context, allocator, index);
+        row.indent = self.rows[index].indent;
+        return row;
     }
 
     pub fn rowCount(self: *const Document) usize {
@@ -243,7 +269,8 @@ fn appendLineRows(
         return;
     }
 
-    const wrapped = try markdown.wrapLine(allocator, line, width);
+    var joins: std.ArrayList(ui.text_selection.Join) = .empty;
+    const wrapped = try markdown.wrapLineWithJoins(allocator, line, width, &joins);
     for (wrapped, 0..) |spans, row_index_in_line| {
         const row_spans = if (row_index_in_line == 0)
             spans
@@ -252,6 +279,7 @@ fn appendLineRows(
         const row_index = rows.items.len;
         try rows.append(.{
             .spans = row_spans,
+            .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(line) },
             .continuation = line.continuation,
             .indent = line.indent,
             .block = line.block,
@@ -323,7 +351,8 @@ fn flushLineSegment(
     segment_line.spans = try allocator.dupe(Span, spans);
     segment_line.rule = false;
     segment_line.no_wrap = false;
-    const wrapped = try markdown.wrapLine(allocator, segment_line, width);
+    var joins: std.ArrayList(ui.text_selection.Join) = .empty;
+    const wrapped = try markdown.wrapLineWithJoins(allocator, segment_line, width, &joins);
     for (wrapped, 0..) |row_spans, row_index_in_line| {
         const row_spans_final = if (row_index_in_line == 0)
             row_spans
@@ -332,6 +361,7 @@ fn flushLineSegment(
         const row_index = rows.items.len;
         try rows.append(.{
             .spans = row_spans_final,
+            .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(segment_line) },
             .continuation = segment_line.continuation,
             .indent = segment_line.indent,
             .block = segment_line.block,
@@ -375,6 +405,12 @@ const ImageCells = struct { cols: usize, rows: usize };
 fn imageCells(spec: *const ImageSpec, width: usize, options: BuildOptions) ImageCells {
     const cells = ui.image.fitCells(spec.width, spec.height, options.cell.width_px, options.cell.height_px, width);
     return .{ .cols = cells.width, .rows = cells.height };
+}
+
+fn continuationWidth(line: Line) usize {
+    var width: usize = 0;
+    for (line.continuation) |span| width += markdown.textWidth(span.text);
+    return @max(width, line.indent);
 }
 
 fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]const Span {
@@ -518,4 +554,18 @@ test "previewDocument: images without a catalog spec keep their alt text" {
         }
     }
     try std.testing.expect(saw_alt);
+}
+
+test "markdown selection copies prose across wraps without introducing line breaks" {
+    const a = std.testing.allocator;
+    var content = try markdown.parseDocument(a, std.testing.io, "alpha beta gamma extraordinarilylongword", .{});
+    defer content.deinit();
+    var document = try build(a, &content, 10, .{});
+    defer document.deinit();
+    var projection: ui.text_selection.Projection = .{};
+    projection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    projection.selection.update((try ui.text_selection.Projection.positionAt(document.rowSource(false), a, document.rows.len - 1, 100)).?);
+    const text = try projection.copyText(document.rowSource(false), a);
+    defer a.free(text);
+    try std.testing.expectEqualStrings("alpha beta gamma extraordinarilylongword", text);
 }

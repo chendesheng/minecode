@@ -950,13 +950,35 @@ pub const View = struct {
                 const view: *View = @ptrCast(@alignCast(context));
                 return view.dispatchKey(event);
             }
-        }.dispatch };
+        }.dispatch, .copy_text_selection = struct {
+            fn copy(context: *anyopaque, event: *ui.KeyEvent) bool {
+                const view: *View = @ptrCast(@alignCast(context));
+                return view.dispatchSelectionCopy(event);
+            }
+        }.copy };
+    }
+
+    fn selectionClipboard(accessor: @import("../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor) ?ui.text_selection.Clipboard {
+        const clipboard = accessor.get(@import("../vs/platform/clipboard/common/clipboardService.zig").clipboard_service_id) catch return null;
+        return .{ .context = clipboard.context, .write = clipboard.write_text };
+    }
+
+    fn dispatchSelectionCopy(self: *View, event: *ui.KeyEvent) bool {
+        if (!ui.text_selection.isCopyKey(event)) return false;
+        self.ensureRendered() catch return false;
+        const services = self.editor.contribution_services orelse return false;
+        const clipboard = (services.invokeFunction(selectionClipboard, .{}) catch return false) orelse return false;
+        const doc = self.renderSurface().document();
+        const scope = doc.text_selection.scope orelse return false;
+        if (!self.ownsNode(scope)) return false;
+        return doc.text_selection.handleKey(doc, event, clipboard);
     }
 
     /// Sends the event through the widget document when a widget owns focus.
     /// Returns true when a listener consumed it, so the editor must not also
     /// handle the key.
     pub fn dispatchKey(self: *View, event: *ui.KeyEvent) bool {
+        if (self.dispatchSelectionCopy(event)) return true;
         self.ensureRendered() catch return false;
         if (self.editor.on_did_key_down.hasListeners()) {
             self.editor.on_did_key_down.fire(event) catch {};

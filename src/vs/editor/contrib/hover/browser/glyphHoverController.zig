@@ -213,6 +213,7 @@ pub const GlyphHoverController = struct {
 
     pub fn onEditorMouseLeave(self: *GlyphHoverController, event: MouseEvent) void {
         if (self.should_keep_open_on_editor_mouse_move_or_leave) return;
+        if (self.widget) |widget| if (widget.hasSelection()) return;
         self.cancelScheduler();
         if (!self.isMouseOnWidget(event)) self.hideGlyphHover();
     }
@@ -221,6 +222,7 @@ pub const GlyphHoverController = struct {
         if (self.model == null or self.should_keep_open_on_editor_mouse_move_or_leave) return;
         self.mouse_move = event;
         self.mouse_move.?.target.element = null;
+        if (self.widget) |widget| if (widget.hasSelection()) return;
         if (self.settings.sticky and self.isMouseOnWidget(event)) return;
         if (!hover_utils.shouldShowHover(self.settings.enabled, self.settings.multi_cursor_modifier, modifierState(event.mods))) {
             self.hideGlyphHover();

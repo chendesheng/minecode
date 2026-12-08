@@ -3032,3 +3032,25 @@ Empty Workspace launches Terminal.app on macOS, a configured
 `x-terminal-emulator` on Linux, or a console window on Windows.
 Compare with Clipboard reads plain text using the host clipboard reader.
 Without a reader it uses the last text Minecode copied in that session.
+
+
+### Native read-only text selection
+
+The browser supplies text selection, not VS Code's Markdown components.
+The terminal UI substitutes a document-owned selection controller
+(`ui/src/dom/selection.zig`). `Style.user_select` has an intentional
+terminal default of `.none`. A view declares `.text` on a selectable scope;
+unset descendants follow the used value and explicit `.none` excludes controls.
+DOM event default actions own the drag/click distinction, focus and Ctrl+C.
+The host supplies a plain-text clipboard writer; widgets have no selection
+mouse listeners or clipboard implementation.
+
+The selection controller uses cell-boundary anchor/head ranges and recognizes
+laid-out single-line text rows; pre-projected Markdown rows provide optional
+logical soft-wrap annotations. The box painter highlights text without
+altering layout. Grapheme boundaries preserve wide and combining characters.
+Virtualized Markdown preview and extension-detail documents use the same
+UI-owned `Projection` controller with a row source and viewport: copy reads
+off-screen source rows, not painted cells, and scrolling preserves the range.
+A reflow or document replacement clears row-coordinate ranges. Rich HTML
+clipboard and arbitrary browser inline-layout ranges are not implemented.

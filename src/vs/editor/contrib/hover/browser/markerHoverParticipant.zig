@@ -666,5 +666,6 @@ fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
         .white_space = .pre,
     });
     _ = try parent.appendChild(node);
+    try ui.text_selection.markRow(node);
     return node;
 }

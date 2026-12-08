@@ -109,6 +109,7 @@ pub const SuggestWidget = struct {
     pub fn show(self: *SuggestWidget, anchor: Position) void {
         const was_visible = self.anchor != null;
         self.anchor = anchor;
+        if (self.root) |root| root.clearTextSelection();
         self.focused = false;
         if (!was_visible) self.on_did_show.fire(self) catch {};
     }
@@ -116,6 +117,7 @@ pub const SuggestWidget = struct {
     pub fn hide(self: *SuggestWidget) void {
         const was_visible = self.anchor != null;
         self.anchor = null;
+        if (self.root) |root| root.clearTextSelection();
         self.focused = false;
         self.details_focused = false;
         self.details_node = null;
@@ -191,6 +193,7 @@ pub const SuggestWidget = struct {
                 const text = try doc.createText(line);
                 try text.setStyle(.{ .color = self.theme.dim_foreground });
                 _ = try row.appendChild(text);
+                try ui.text_selection.markRow(row);
                 _ = try panel.appendChild(row);
                 count += 1;
             }
@@ -205,6 +208,7 @@ pub const SuggestWidget = struct {
                 try text.setStyle(span.style);
                 _ = try row.appendChild(text);
             }
+            try ui.text_selection.markRow(row);
             _ = try panel.appendChild(row);
         }
     }
@@ -275,6 +279,7 @@ pub const SuggestWidget = struct {
     pub fn toggleDetails(self: *SuggestWidget) void {
         self.details_visible = !self.details_visible;
         if (!self.details_visible) {
+            if (self.root) |root| root.clearTextSelection();
             self.details_focused = false;
             self.focused = false;
         }
@@ -302,7 +307,7 @@ pub const SuggestWidget = struct {
 
     fn focusNode(context: *anyopaque) ?*ui.Node {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        return if (self.details_focused) self.details_node orelse self.root else self.root;
+        return if (self.details_focused or self.hasSelection()) self.details_node orelse self.root else self.root;
     }
 
     fn beforeNodeRemoved(context: *anyopaque) void {
@@ -313,7 +318,11 @@ pub const SuggestWidget = struct {
 
     fn isFocused(context: *anyopaque) bool {
         const self: *SuggestWidget = @ptrCast(@alignCast(context));
-        return self.focused;
+        return self.focused or self.hasSelection();
+    }
+
+    fn hasSelection(self: *const SuggestWidget) bool {
+        return if (self.root) |root| root.hasTextSelection() else false;
     }
 
     /// Retain the widget root across frames and move the rebuilt children
@@ -357,6 +366,7 @@ pub const SuggestWidget = struct {
             .display = .flex,
             .flex_direction = .column,
             .background = self.theme.background,
+            .user_select = if (details != null) .text else .none,
             .overflow = .hidden,
         });
 
@@ -402,6 +412,7 @@ pub const SuggestWidget = struct {
         try list.setStyle(.{
             .position = .relative,
             .width = .{ .cells = @floatFromInt(list_width) },
+            .user_select = .none,
             .height = .{ .cells = @floatFromInt(visible) },
             .display = .flex,
             .flex_direction = .column,
@@ -606,6 +617,7 @@ pub const SuggestWidget = struct {
                 .white_space = .pre,
                 .padding = .{ .left = 1, .right = 1 },
                 .background = self.theme.background,
+                .user_select = .none,
                 .overflow = .hidden,
             });
             if (self.model.selectedItem()) |selected_item| {

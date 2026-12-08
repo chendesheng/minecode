@@ -15472,7 +15472,7 @@ fn expectGlyphHoverVisible(workbench: *Workbench, widget: *@import("../vs/editor
     try std.testing.expect(widget.visible);
 }
 
-test "Diff editor glyph hover follows real pane mouse targets, settings and boundary leave events" {
+test "Diff editor glyph hover follows real pane mouse targets, settings and boundary leave events; markdown selection" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -15534,6 +15534,32 @@ test "Diff editor glyph hover follows real pane mouse targets, settings and boun
     try expectGlyphHoverVisible(wb, modified_widget);
     wb.leaveEditorHover();
     try std.testing.expect(!original_widget.visible and !modified_widget.visible);
+
+    // The glyph hover uses the same selectable Markdown rows as content
+    // hover, and keeps the range active while it owns focus.
+    mouse.x = 0;
+    _ = try tab.handleDiffMouse(&mouse);
+    try expectGlyphHoverVisible(wb, original_widget);
+    try renderFrame(wb, &frame.writer);
+    const FindRow = struct {
+        fn find(node: *ui.Node) ?*ui.Node {
+            if (node.isSelectableTextRow()) return node;
+            var child = node.firstChild();
+            while (child) |next| : (child = next.nextSibling()) if (find(next)) |row| return row;
+            return null;
+        }
+    };
+    const row = FindRow.find(original_widget.root.?) orelse return error.ExpectedSelectableGlyphRow;
+    const x = ui.cell.snap(row.asElement().rect.x);
+    const y = ui.cell.snap(row.asElement().rect.y);
+    var press: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 9, .y = y };
+    var release: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 14, .y = y };
+    row.document.dispatchMouse(row, &press);
+    row.document.dispatchMouse(row, &release);
+    var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(diff.original_view.interface().dispatchTextSelectionCopy(&copy));
+    try std.testing.expect(copy.default_prevented);
+    try std.testing.expectEqualStrings("glyph", wb.clipboard_service.text.?);
 }
 
 test "Diff editor commands: marker hover opens related locations from both real diff resources" {
@@ -16065,7 +16091,7 @@ test "Word highlights drive the active editor context and upstream F7 action bef
     try std.testing.expect(!keys.getContextKeyValue("hasWordHighlights").boolean);
 }
 
-test "Workbench: extensions panel lists, filters, opens and disables" {
+test "Workbench: extensions panel lists, filters, opens and disables; markdown selection" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -16190,6 +16216,24 @@ test "Workbench: extensions panel lists, filters, opens and disables" {
     const detail = @import("../vs/workbench/contrib/extensions/browser/extensionEditor.zig").fromTab(active) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(*anyopaque, @ptrCast(detail)), active.interface().getControl().?);
     try std.testing.expectEqualStrings("# User extension guide\n\nHello from README.", detail.readme);
+    // Select a substring of the rendered README instead of its Markdown
+    // source. The existing clipboard service receives only that substring.
+    try renderFrame(workbench, &out.writer);
+    const layout = &detail.layout.?;
+    for (layout.rows, 0..) |row, index| {
+        const value = try layout.rowText(allocator, index);
+        defer allocator.free(value);
+        if (std.mem.indexOf(u8, value, "Hello from README.")) |column| {
+            const start_x = 1 + row.indent + column + 6;
+            const y = 7 + index - detail.scroll;
+            try std.testing.expect(try detail.handleMouse(&.{ .kind = .down, .button = .left, .x = start_x, .y = y }));
+            try std.testing.expect(try detail.handleMouse(&.{ .kind = .up, .button = .left, .x = start_x + 4, .y = y }));
+            try std.testing.expect(try detail.handleKey(&.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expectEqualStrings("from", workbench.clipboard_service.text.?);
+            break;
+        }
+    } else return error.ExpectedReadmeSelectionRow;
+
     try std.testing.expectEqual(@as(usize, 4), detail.tab_count);
     try detail.selectTab(.changelog);
     try std.testing.expectEqualStrings("# Changes\n\nVersion two.", detail.changelog.?);
@@ -16222,6 +16266,10 @@ test "Workbench: extensions panel lists, filters, opens and disables" {
     const link = detail.layout.?.links[0];
     try std.testing.expectEqualStrings("minecode-extension-id:pub.system-ext", link.href);
     try std.testing.expect(try detail.handleMouse(&.{ .kind = .down, .button = .left, .x = 1 + link.start, .y = 7 + link.row }));
+    // Link activation is a click (release), not a press; the latter may
+    // still become a text-selection drag.
+    try std.testing.expect(workbench.activeTab().? == active);
+    try std.testing.expect(try detail.handleMouse(&.{ .kind = .up, .button = .left, .x = 1 + link.start, .y = 7 + link.row }));
     // Opening a preview is deferred past the originating mouse handler.
     try std.testing.expect(workbench.activeTab().? == active);
     const deadline = time_compat.milliTimestamp(io) + 2_000;
@@ -19368,4 +19416,101 @@ test "Workbench: language hover preserves provider content and copies only the s
     _ = copy.document.dispatchKey(.enter, .{});
     try std.testing.expectEqualStrings(multi.parts[1].accessible_content, wb.clipboard_service.text orelse return error.NoClipboardAfterKeyboardCopy);
     try std.testing.expect(!std.mem.eql(u8, multi.parts[0].accessible_content, wb.clipboard_service.text.?));
+}
+
+test "Workbench: markdown selection in rendered preview copies only rendered text" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "selection-preview.md", "Hello **world**!\n\nSecond line.");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 80, 20);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.markdown_previews.openDynamicPreview(true);
+    const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+    var frame: std.Io.Writer.Allocating = .init(a);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 7, .y = 0 };
+    var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = 12, .y = 0 };
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = 12, .y = 0 };
+    _ = preview.handleMouse(&down, 100);
+    _ = preview.handleMouse(&move, 150);
+    _ = preview.handleMouse(&up, 200);
+    try renderFrame(wb, &frame.writer);
+    try std.testing.expectEqual(preview, terminal_markdown_preview.fromTab(wb.activeTab().?).?);
+    const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
+    try preview.handleKey(&copy, wb.clipboard_api);
+    try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
+    const grid = preview.surface.?.grid();
+    try std.testing.expect(grid.bg[grid.index(7, 0)] != grid.bg[grid.index(6, 0)]);
+    // A later plain click collapses the selection.
+    down.x = 1;
+    _ = preview.handleMouse(&down, 800);
+    up.x = 1;
+    _ = preview.handleMouse(&up, 850);
+    try std.testing.expect(!preview.selection.selection.nonempty());
+}
+
+test "Workbench: markdown selection in hover excludes controls and copies partial text" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    const Provider = struct {
+        fn provide(_: *anyopaque, _: ITextModel, _: Position, _: CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+            return .{ .range = Range.init(1, 1, 1, 5), .contents = &.{.{ .value = "Hello **world**!" }} };
+        }
+    };
+    const Find = struct {
+        fn row(root: *ui.Node) ?*ui.Node {
+            if (root.isSelectableTextRow()) return root;
+            var child = root.firstChild();
+            while (child) |node| : (child = node.nextSibling()) if (row(node)) |found| return found;
+            return null;
+        }
+    };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "selection-hover.zig", "type\n");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 100, 26);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    var provider: u8 = 0;
+    const registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &provider, .provide_hover = Provider.provide });
+    defer registration.dispose();
+    const editor = wb.activeTab().?.editor;
+    var frame: std.Io.Writer.Allocating = .init(a);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    try editor.setCursorPosition(Position.init(1, 2));
+    try std.testing.expect(try wb.showHover());
+    try renderFrame(wb, &frame.writer);
+    const controller = editor.getContribution(HoverController).?;
+    const widget = controller.widget().widget;
+    const row = Find.row(widget.root.?) orelse return error.MissingSelectableMarkdownRow;
+    const x = ui.cell.snap(row.asElement().rect.x);
+    const y = ui.cell.snap(row.asElement().rect.y);
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x + 6, .y = y };
+    row.document.dispatchMouse(row, &down);
+    var move: ui.MouseEvent = .{ .kind = .move, .button = .left, .x = x + 11, .y = y };
+    row.document.dispatchMouse(row, &move);
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 11, .y = y };
+    row.document.dispatchMouse(row, &up);
+    try std.testing.expect(widget.root.?.hasTextSelection());
+    try renderFrame(wb, &frame.writer);
+    try std.testing.expect(controller.isVisible());
+    const current = Find.row(widget.root.?) orelse return error.MissingSelectableMarkdownRow;
+    try std.testing.expect(current.textSelection() != null);
+    var copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    try std.testing.expect(!try terminal_workbench.handleGlobalKey(wb, &copy));
+    var pasting = false;
+    try std.testing.expect(!try wb.activeTab().?.handleEditorKey(&copy, &pasting, 0, null));
+    try std.testing.expect(copy.default_prevented);
+    try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
+    try std.testing.expect(editor.getSelection().isEmpty());
 }

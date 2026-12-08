@@ -170,7 +170,7 @@ pub const TerminalMouseHandler = struct {
                         self.press = null;
                         const drag_moved = self.drag_moved;
                         self.drag_moved = false;
-                        if (!drag_moved) host.dispatch_click(host.context, press.x, press.y, event.x, event.y, event.mods);
+                        if (!drag_moved and !event.default_prevented) host.dispatch_click(host.context, press.x, press.y, event.x, event.y, event.mods);
                     }
                 }
                 return false;

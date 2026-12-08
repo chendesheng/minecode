@@ -121,6 +121,7 @@ pub const MarkdownPreview = struct {
     is_scrolling: bool = false,
     scroll_disabled: bool = false,
     pending_reveal: bool = false,
+    selection: ui.text_selection.Projection = .{},
     last_down_ms: ?i64 = null,
     last_down_row: usize = 0,
 
@@ -404,6 +405,7 @@ pub const MarkdownPreview = struct {
             const replacement = try self.buildDocument(content);
             if (self.document) |*document| document.deinit();
             self.document = replacement;
+            self.selection.clear();
             self.clampScroll();
         }
         self.dirty = true;
@@ -427,6 +429,7 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn close(self: *MarkdownPreview) void {
+        self.selection.clear();
         self.visible = false;
         self.refresh_timer.cancel();
     }
@@ -507,7 +510,10 @@ pub const MarkdownPreview = struct {
     }
 
     /// Native webviews scroll the focused document with navigation keys.
-    pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent) void {
+    pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
+        if (self.document) |*document| {
+            if (try self.selection.handleKey(document.rowSource(false), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
+        }
         if (event.mods.alt or event.mods.ctrl) return;
         const target = switch (event.key) {
             .up => self.scroll -| 1,
@@ -522,43 +528,54 @@ pub const MarkdownPreview = struct {
         self.setScroll(target, .preview);
     }
 
-    /// Returns the one-based source line requested by a preview double click.
+    /// Translate the virtual preview viewport to the UI selection provider.
+    /// Only completed clicks reach Markdown link and double-click behavior.
     pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent, now_ms: i64) ?usize {
         if (!self.visible) return null;
         if (event.kind == .wheel) {
             self.scrollBy(event.delta_y, now_ms);
             return null;
         }
-        if (event.kind != .down) return null;
-        if (event.x >= self.width -| 1) {
+        if (event.kind == .down and event.button == .left and event.x >= self.width -| 1) {
             const max_scroll = self.maxScroll();
             const target = if (self.height == 0) 0 else (event.y * max_scroll) / self.height;
             self.setScroll(target, .preview);
             return null;
         }
-
-        const row = self.scroll + event.y;
-        const column = event.x -| 1;
-        if (self.document) |*document| {
-            if (document.linkAt(row, column)) |href| {
-                if (href.len > 0 and href[0] == '#') {
-                    _ = self.scrollToAnchor(href[1..]);
-                    return null;
-                }
-            }
+        const document = &(self.document orelse return null);
+        switch (self.selection.handleMouse(document.rowSource(false), self.allocator, .{
+            .left = 1,
+            .width = self.content_width,
+            .height = self.height,
+            .first_row = self.scroll,
+        }, event) catch .ignored) {
+            .ignored => return null,
+            .changed => {
+                self.dirty = true;
+                if (event.kind == .up) self.last_down_ms = null;
+                return null;
+            },
+            .click => self.dirty = true,
         }
 
+        const row = self.scroll + event.y;
+        if (document.linkAt(row, event.x -| 1)) |href| {
+            self.last_down_ms = null;
+            if (href.len > 0 and href[0] == '#') _ = self.scrollToAnchor(href[1..]);
+            return null;
+        }
         const double_click = if (self.last_down_ms) |last|
             now_ms - last <= 500 and self.last_down_row == row
         else
             false;
         if (double_click) {
             self.last_down_ms = null;
+            self.selection.clear();
             if (self.options.double_click_to_switch_to_editor) return self.sourceLineAt(row);
-            return null;
+        } else {
+            self.last_down_ms = now_ms;
+            self.last_down_row = row;
         }
-        self.last_down_ms = now_ms;
-        self.last_down_row = row;
         return null;
     }
 
@@ -586,6 +603,7 @@ pub const MarkdownPreview = struct {
         if (self.content) |*old| old.deinit();
         self.content = content;
         self.document = document;
+        self.selection.clear();
         self.last_version = self.source_document.model.getVersionId();
         self.last_error = null;
 
@@ -702,6 +720,7 @@ pub const MarkdownPreview = struct {
         };
         if (self.document) |*document| document.deinit();
         self.document = replacement;
+        self.selection.clear();
         self.clampScroll();
         self.dirty = true;
     }
@@ -805,6 +824,7 @@ pub const MarkdownPreview = struct {
             // Markdown body text uses the browser's I-beam; link spans and
             // the scrollbar override it.
             .pointer = .text,
+            .user_select = .text,
         });
         doc.setRoot(root);
 
@@ -852,6 +872,7 @@ pub const MarkdownPreview = struct {
                 .overflow = .hidden,
             });
             _ = try row_node.appendChild(line_node);
+            if (!row.rule) try self.selection.paintRow(line_node, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 });
 
             if (row.rule) {
                 try appendSpans(doc, line_node, row.spans);

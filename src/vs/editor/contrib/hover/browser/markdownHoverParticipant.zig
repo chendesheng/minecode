@@ -655,6 +655,7 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
             links.node = null;
             if (line.rule) {
                 const rule_row = try appendRow(doc, parent, row);
+                try rule_row.setStyleField(.user_select, .none);
                 row += 1;
                 for (line.spans) |span| {
                     if (span.text.len == 0) continue;
@@ -673,15 +674,18 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
 
             if (line.no_wrap) {
                 const line_row = try appendRow(doc, parent, row);
+                try ui.text_selection.markRow(line_row);
                 row += 1;
                 try appendClippedSpans(doc, line_row, line.spans, width, &links);
                 continue;
             }
 
-            const rows = try markdown.wrapLine(allocator, line, width);
+            var joins: std.ArrayList(ui.text_selection.Join) = .empty;
+            const rows = try markdown.wrapLineWithJoins(allocator, line, width, &joins);
             for (rows, 0..) |wrapped, index| {
                 const line_row = try appendRow(doc, parent, row);
                 row += 1;
+                var prefix_width: usize = 0;
                 if (index > 0) {
                     var continuation_width: usize = 0;
                     for (line.continuation) |span| {
@@ -692,11 +696,13 @@ fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.D
                         continuation_width += markdown.textWidth(span.text);
                     }
                     const padding = line.indent -| continuation_width;
+                    prefix_width = continuation_width + padding;
                     if (padding > 0) {
                         const indent_text = try doc.createText(try spaces(allocator, padding));
                         _ = try line_row.appendChild(indent_text);
                     }
                 }
+                try line_row.setSelectableTextRow(.{ .join = joins.items[index], .synthetic_prefix = prefix_width });
                 links.node = null;
                 for (wrapped) |span| {
                     try links.append(doc, line_row, span);

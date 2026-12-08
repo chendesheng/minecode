@@ -213,6 +213,7 @@ pub const EditorHoverStatusBar = struct {
             .height = .{ .cells = @floatFromInt(height) },
             .white_space = .pre,
             .background = self.theme.status_background,
+            .user_select = .none,
             .color = self.theme.status_foreground,
             .overflow = .hidden,
         });

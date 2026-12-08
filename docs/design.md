@@ -2519,6 +2519,13 @@ The preview view and renderer worker are owned by `src/vs/workbench/contrib/mark
   marks the cursor's block, and `markdown.preview.breaks` renders source soft
   breaks as rows. Timers use the same 300 ms refresh debounce, 50 ms throttles,
   and 50/200 ms scroll-suppression windows as `preview.ts`/`scroll-sync.ts`.
+- Read-only text selection is owned by the UI library. The virtualized preview
+  supplies its document-row source and viewport to `ui.text_selection.Projection`. Mouse drag
+  selects rendered text, not Markdown markup; Ctrl+C writes the selected
+  text through `IClipboardService`. Soft wrapping retains its separator so
+  copied paragraphs do not acquire viewport-dependent line breaks.
+  Link and double-click source navigation occur only for completed clicks,
+  not selection drags.
 - Headings get GitHub-style anchors; clicking an internal `#fragment` link in
   the preview scrolls to that heading. The rendered block model carries source
   line ranges for the ported `scroll-sync` mapping, including multi-line code
@@ -2901,7 +2908,12 @@ a palette item.
   eligible rendered part owns its own copy control, revealed on pointer hover
   or focus; copying uses that part's accessible content rather than the whole
   popup or status-bar actions. The terminal reserves two cells for the control
-  rather than using a pixel-positioned overlay.
+  rather than using a pixel-positioned overlay. Content and glyph hovers
+  use the ported `user_select = .text` CSS declaration (terminal default is
+  `.none`). The document-owned UI controller handles mouse drag and Ctrl+C,
+  copying just that range without including the copy button, verbosity buttons,
+  or status actions. Completion documentation and extension-detail Markdown
+  use the same UI selection contract.
   Horizontal scrolling is replaced by terminal line wrapping. Keyboard `gh` opens the
   hover through `editor.action.showHover`. Hover over the empty area *after* a
   line needs sub-cell horizontal distances, so only a zero-cell distance (the

@@ -443,6 +443,11 @@ pub const IDiffEditor = struct {
 pub const IEditorKeyTarget = struct {
     context: *anyopaque,
     dispatch_fn: *const fn (*anyopaque, *ui.KeyEvent) bool,
+    copy_text_selection: ?*const fn (*anyopaque, *ui.KeyEvent) bool = null,
+
+    pub fn dispatchTextSelectionCopy(self: IEditorKeyTarget, event: *ui.KeyEvent) bool {
+        return if (self.copy_text_selection) |copy| copy(self.context, event) else false;
+    }
 
     pub fn dispatchKey(self: IEditorKeyTarget, event: *ui.KeyEvent) bool {
         return self.dispatch_fn(self.context, event);

@@ -794,6 +794,12 @@ The intermediate bundles under `host/dist` are also used by the repository's
 interop tests. The host transports use Unix sockets on macOS/Linux and Windows
 named pipes, with a shared Node launcher.
 
+In a Markdown file preview, hover popup, completion documentation or extension
+details/changelog, drag across the rendered text and press **Ctrl+C** to copy
+the selection as plain text. Markdown syntax and popup controls are not
+included; wrapped prose is copied as a continuous paragraph. A plain click
+clears the selection; links still activate on a click rather than a drag.
+
 Markdown preview uses KaTeX from the optional host to render Greek symbols,
 roots, fractions and scripts in inline, display and fenced math. Unsupported
 expressions keep their TeX source. Set `markdown.math.enabled` to `false` to

@@ -1683,7 +1683,7 @@ pub const TerminalWorkbench = struct {
         try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").descriptor(&self.editor_opening));
         try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/terminal/browser/terminalEditor.zig").descriptor(&self.editor_opening));
         try @import("../vs/workbench/contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
-        self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_service };
+        self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_service, .clipboard = self.clipboard_api };
         try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
         try self.editor_panes.registerEditorPane(@import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").descriptor(&self.editor_opening));
         self.editor_api = self.editors.interface();

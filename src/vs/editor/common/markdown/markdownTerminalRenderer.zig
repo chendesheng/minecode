@@ -1334,6 +1334,13 @@ const Token = struct {
 };
 
 pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const Span {
+    return wrapLineWithJoins(allocator, line, width, null);
+}
+
+/// Exposes the discarded soft-wrap separators to native text selection
+/// without changing the renderer's row geometry.
+pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: ?*std.ArrayList(ui.text_selection.Join)) ![]const []const Span {
+    var join: ui.text_selection.Join = .newline;
     const limit = @max(width, 1);
     var rows = std.array_list.Managed([]const Span).init(allocator);
     var row: std.ArrayList(Span) = .empty;
@@ -1343,6 +1350,7 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
     for (line.spans) |span| try tokenize(&tokens, span);
     if (tokens.items.len == 0) {
         try rows.append(try row.toOwnedSlice(allocator));
+        if (joins) |list| try list.append(allocator, join);
         return try rows.toOwnedSlice();
     }
 
@@ -1361,12 +1369,16 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
                 if (token.is_code) {
                     try row.append(allocator, .{ .text = token.text, .style = token.style, .link = token.link });
                     row_width += token.width;
+                } else if (rows.items.len > 0) {
+                    join = .space;
                 }
                 continue;
             }
             const next_width = if (index + 1 < tokens.items.len) tokens.items[index + 1].width else 0;
             if (row_width + token.width + next_width > active_limit) {
                 try rows.append(try row.toOwnedSlice(allocator));
+                if (joins) |list| try list.append(allocator, join);
+                join = .space;
                 row = .empty;
                 row_width = 0;
                 continue;
@@ -1384,6 +1396,8 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
 
         if (row_width > 0) {
             try rows.append(try row.toOwnedSlice(allocator));
+            if (joins) |list| try list.append(allocator, join);
+            join = .contiguous;
             row = .empty;
             row_width = 0;
         }
@@ -1401,13 +1415,21 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
             try row.append(allocator, .{ .text = remaining[0..split], .style = token.style, .link = token.link });
             remaining = remaining[split..];
             try rows.append(try row.toOwnedSlice(allocator));
+            if (joins) |list| try list.append(allocator, join);
+            join = .contiguous;
             row = .empty;
             row_width = 0;
         }
     }
 
-    if (row.items.len > 0) try rows.append(try row.toOwnedSlice(allocator));
-    if (rows.items.len == 0) try rows.append(&.{});
+    if (row.items.len > 0) {
+        try rows.append(try row.toOwnedSlice(allocator));
+        if (joins) |list| try list.append(allocator, join);
+    }
+    if (rows.items.len == 0) {
+        try rows.append(&.{});
+        if (joins) |list| try list.append(allocator, join);
+    }
     return try rows.toOwnedSlice();
 }
 

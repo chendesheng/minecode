@@ -1,6 +1,6 @@
 // Port of `src/vs/editor/contrib/hover/browser/hover.css`.
 // Theme variables are resolved by the editor's host. The native cell border
-// substitutes for a CSS radius; shadows, pixel units, browser selection and
+// substitutes for a CSS radius; shadows, pixel units and
 // selector matching have no terminal counterpart.
 const ui = @import("ui");
 const Theme = @import("../../../../base/browser/ui/hover/hoverWidget.zig").Theme;
@@ -19,10 +19,10 @@ fn styles(theme: Theme) [6]ui.Style {
     return .{
         .{ .background = theme.background, .color = theme.foreground, .border_color = theme.border, .border_style = .rounded },
         .{ .border_color = theme.focused_border },
-        .{ .position = .absolute, .overflow = .hidden },
-        .{ .pointer = .pointer, .text_align = .center },
+        .{ .position = .absolute, .overflow = .hidden, .user_select = .none },
+        .{ .pointer = .pointer, .text_align = .center, .user_select = .none },
         .{ .pointer = .default, .dim = true },
-        .{ .pointer = .pointer, .text_align = .center },
+        .{ .pointer = .pointer, .text_align = .center, .user_select = .none },
     };
 }
 const default_styles = styles(.{});

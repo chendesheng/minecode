@@ -81,6 +81,9 @@ pub const ExtensionEditor = struct {
     additional_content: ?markdown.Content = null,
     additional_layout: ?document.Document = null,
     additional_scroll: usize = 0,
+    selection: ui.text_selection.Projection = .{},
+    selection_area: enum { body, additional } = .body,
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
     scroll: usize = 0,
     viewport: usize = 0,
     width: usize = 0,
@@ -160,6 +163,7 @@ pub const ExtensionEditor = struct {
     }
 
     fn clearContent(self: *ExtensionEditor) void {
+        if (self.selection_area == .body) self.selection.clear();
         if (self.layout) |*layout| layout.deinit();
         self.layout = null;
         if (self.content) |*content| content.deinit();
@@ -167,6 +171,7 @@ pub const ExtensionEditor = struct {
     }
 
     fn clearAdditionalDetails(self: *ExtensionEditor) void {
+        if (self.selection_area == .additional) self.selection.clear();
         if (self.additional_layout) |*layout| layout.deinit();
         self.additional_layout = null;
         if (self.additional_content) |*content| content.deinit();
@@ -341,8 +346,14 @@ pub const ExtensionEditor = struct {
     }
 
     pub fn handleKey(self: *ExtensionEditor, event: *const ui.KeyEvent) !bool {
+        if (self.clipboard) |clipboard| {
+            if (self.selectionDocument()) |layout| {
+                if (try self.selection.handleKey(layout.rowSource(true), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
+            }
+        }
         switch (event.key) {
             .tab, .backtab => {
+                self.selection.clear();
                 const reverse = event.key == .backtab or event.mods.shift;
                 const has_features = self.active_tab == .features and self.feature_tab.available.len > 0;
                 self.focus_area = switch (self.focus_area) {
@@ -525,8 +536,48 @@ pub const ExtensionEditor = struct {
         return if (y == 3 or y == 5) .pointer else .default;
     }
 
+    fn selectionDocument(self: *ExtensionEditor) ?*const document.Document {
+        return switch (self.selection_area) {
+            .body => if (self.layout) |*layout| layout else null,
+            .additional => if (self.additional_layout) |*layout| layout else null,
+        };
+    }
+
+    fn selectionViewport(self: *ExtensionEditor) ui.text_selection.Viewport {
+        const feature_width = self.featureListWidth();
+        const left = if (self.selection_area == .additional) self.bodyWidth() + 1 else if (feature_width > 0) feature_width + 1 else 0;
+        return .{
+            .left = left + 1,
+            .top = 7,
+            .width = (if (self.selection_area == .additional) self.additionalWidth() else self.documentWidth()) -| 1,
+            .height = self.viewport,
+            .first_row = if (self.selection_area == .additional) self.additional_scroll else self.scroll,
+        };
+    }
+
     pub fn handleMouse(self: *ExtensionEditor, event: *const ui.MouseEvent) !bool {
-        switch (event.kind) {
+        if (event.kind == .down and event.button == .left) {
+            const area: @TypeOf(self.selection_area) = if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) .additional else .body;
+            if (!event.mods.shift or area != self.selection_area) self.selection.clear();
+            self.selection_area = area;
+        }
+        const kind = kind: {
+            if (self.selectionDocument()) |layout| {
+                switch (try self.selection.handleMouse(layout.rowSource(true), self.allocator, self.selectionViewport(), event)) {
+                    .ignored => {},
+                    .changed => {
+                        self.focus_area = if (self.selection_area == .additional) .additional else .body;
+                        return true;
+                    },
+                    .click => {
+                        if (event.y < 7) return true;
+                        break :kind .down;
+                    },
+                }
+            }
+            break :kind event.kind;
+        };
+        switch (kind) {
             .wheel => {
                 const scroll = if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) &self.additional_scroll else &self.scroll;
                 if (event.delta_y < 0) scroll.* -|= @abs(event.delta_y) else scroll.* +|= @intCast(event.delta_y);
@@ -608,6 +659,7 @@ pub const ExtensionEditor = struct {
         const bg = if (self.palette) |p| p.colorOr("editor.background", colors.background) else colors.background;
         const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
         if (self.width != w) {
+            self.selection.clear();
             if (self.layout) |*layout| layout.deinit();
             self.layout = null;
             self.width = w;
@@ -736,16 +788,17 @@ pub const ExtensionEditor = struct {
             for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);
         }
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
-        if (self.layout) |*layout| try renderDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim);
+        if (self.layout) |*layout| try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) self.selection else .{}, colors.active_selection);
         if (self.additional_layout) |*layout| {
             const left = self.bodyWidth();
             for (0..self.viewport) |row| try appendGlyph(doc, body, left, row, '│', dim);
-            try renderDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim);
+            try renderSelectedDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim, if (self.selection_area == .additional) self.selection else .{}, colors.active_selection);
         }
     }
 };
 
 const TextStyle = struct {
+    user_select: ui.UserSelect = .none,
     color: ui.Color,
     background: ?ui.Color = null,
     bold: bool = false,
@@ -758,6 +811,10 @@ const TextStyle = struct {
 /// span per markdown span, a repeated `─` span for a rule row, and the same
 /// one-cell indentation, clipping and ellipsis behavior.
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
+    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, .{}, .{ .r = 38, .g = 79, .b = 120 });
+}
+
+fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: ui.text_selection.Projection, selection_color: ui.Color) !void {
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
@@ -773,15 +830,20 @@ pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const doc
             _ = try appendTextRun(doc, parent, left + col, top + index, count, rule, TextStyle{ .color = dim });
             continue;
         }
+        const content_x = col;
         for (row.spans) |span| {
             if (col >= width) break;
-            var style = TextStyle{ .color = foreground };
+            var style = TextStyle{ .color = foreground, .user_select = .text };
             if (span.style.color) |color| style.color = color;
             if (span.style.background) |color| style.background = color;
             if (span.style.bold orelse false) style.bold = true;
             if (span.style.italic orelse false) style.italic = true;
             if (span.style.underline orelse false) style.underline = true;
-            col += try appendEllipsizedText(doc, parent, left + col, top + index, width - col, span.text, style);
+            const clipped = try ellipsizeText(doc.arena.allocator(), span.text, width - col);
+            if (clipped.used == 0) continue;
+            const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, clipped.text, style);
+            try selection.paintRow(node, start + index, col - content_x, clipped.used, selection_color);
+            col += clipped.used;
         }
     }
 }
@@ -847,6 +909,7 @@ fn appendTextRun(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, w
         .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
         .white_space = .pre,
+        .user_select = style.user_select,
         .overflow = .hidden,
     });
     const text = try doc.createText(value);
@@ -956,6 +1019,7 @@ pub fn fromTab(tab: *pane_mod.Tab) ?*ExtensionEditor {
 pub const PaneFactory = struct {
     opening: *EditorOpening,
     service: *const ?*service_mod.ExtensionsWorkbenchService,
+    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
 
     pub fn register(self: *PaneFactory, panes: *@import("../../../browser/parts/editor/editorPaneRegistry.zig").Registry, icons: *@import("../../../../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
         _ = try icons.registerIcon(input_mod.ExtensionsInput.icon_id, .{ .theme_icon = @import("../../../../base/common/codicons.zig").Codicon.extensions }, "Icon of the extensions editor label.");
@@ -964,15 +1028,16 @@ pub const PaneFactory = struct {
 
     fn create(context: *anyopaque, input: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
         const self: *PaneFactory = @ptrCast(@alignCast(context));
-        return createTab(self.opening, self.service.* orelse return error.ExtensionServiceUnavailable, input, placement);
+        return createTab(self.opening, self.service.* orelse return error.ExtensionServiceUnavailable, input, placement, self.clipboard);
     }
 };
 
-fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchService, base: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane_mod.Tab {
+fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchService, base: *EditorInput, placement: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement, clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !*pane_mod.Tab {
     const input: *input_mod.ExtensionsInput = @ptrCast(@alignCast(base.impl orelse return error.InvalidEditorInput));
     const pane = try ExtensionEditor.init(opening.allocator, opening.io, service, input, opening.window_events);
     errdefer pane.deinit();
     pane.opener = opening.external_opener;
+    pane.clipboard = clipboard;
     var control = pane_mod.RegisteredPane.init(pane);
     control.editor_control = pane;
     control.release_input = releaseInput;

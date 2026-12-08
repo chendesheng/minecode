@@ -575,7 +575,7 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqualStrings("foo", controller.model.selectedItem().?.label);
         }
 
-        test "SuggestController: resolved documentation appears in the details pane" {
+        test "SuggestController: resolved documentation appears in the details pane; markdown selection" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             const editor = try editor_all.createFromText(allocator, io, "foo\nf", "test.txt", 60, 10);
@@ -615,6 +615,35 @@ pub fn Tests(comptime ViewType: type) type {
                 }
             }
             try std.testing.expect(found);
+            const FindRow = struct {
+                fn find(node: *ui.Node) ?*ui.Node {
+                    if (node.isSelectableTextRow()) return node;
+                    var child = node.firstChild();
+                    while (child) |next| : (child = next.nextSibling()) if (find(next)) |value| return value;
+                    return null;
+                }
+            };
+            const selected_row = FindRow.find(controller.widget.root.?) orelse return error.ExpectedDocumentationRow;
+            const x = ui.cell.snap(selected_row.asElement().rect.x);
+            const y = ui.cell.snap(selected_row.asElement().rect.y);
+            var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = x, .y = y };
+            var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = x + 4, .y = y };
+            selected_row.document.dispatchMouse(selected_row, &down);
+            selected_row.document.dispatchMouse(selected_row, &up);
+            const Copy = struct {
+                called: bool = false,
+                fn write(context: *anyopaque, text: []const u8) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    try std.testing.expectEqualStrings("DOCS", text);
+                    self.called = true;
+                }
+            };
+            var copy = Copy{};
+            selected_row.document.selection_clipboard = .{ .context = &copy, .write = Copy.write };
+            defer selected_row.document.selection_clipboard = null;
+            const key = selected_row.document.dispatchKey(.{ .char = 'c' }, .{ .ctrl = true });
+            try std.testing.expect(key.default_prevented);
+            try std.testing.expect(copy.called);
         }
 
         test "SuggestController: snippet variables and mirrors" {

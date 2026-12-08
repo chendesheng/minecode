@@ -37,6 +37,7 @@ pub const GlyphHoverWidget = struct {
     theme: Theme = .{},
     code_background: ?ui.Color = null,
     visible: bool = false,
+    root: ?*ui.Node = null,
     left: usize = 0,
     top: usize = 0,
     width_cells: usize = 0,
@@ -122,6 +123,7 @@ pub const GlyphHoverWidget = struct {
         self.operation.cancel();
         if (!self.visible) return;
         self.visible = false;
+        if (self.root) |root| root.clearTextSelection();
         self.width_cells = 0;
         self.height_cells = 0;
         self.contents = &.{};
@@ -173,6 +175,7 @@ pub const GlyphHoverWidget = struct {
             self.hide();
             return;
         }
+        if (self.root) |root| root.clearTextSelection();
         self.contents = parsed.items;
         self.options = result.options;
         self.visible = true;
@@ -218,7 +221,9 @@ pub const GlyphHoverWidget = struct {
             fit = ui.ScrollView.fitWidth(content_width, self.border, show_scrollbar, max_width);
         }
 
-        self.content_width = @max(fit.content_width, 1);
+        const next_width = @max(fit.content_width, 1);
+        if (next_width != self.content_width) if (self.root) |root| root.clearTextSelection();
+        self.content_width = next_width;
         self.content_rows = content_rows;
         self.visible_rows = @min(content_rows, max_rows);
         self.scrollbar = fit.scrollbar and content_rows > self.visible_rows;
@@ -257,9 +262,33 @@ pub const GlyphHoverWidget = struct {
             .on_scroll = .{ .context = self, .callback = onScrollBar },
         }, self.theme);
         try widget.containerDomNode.addClass(hover_css.Class.monaco_hover);
-        try widget.containerDomNode.addEventListener(.{ .context = self, .wheel = onWheel });
+        const root = widget.containerDomNode;
+        self.root = root;
+        root.asElement().focusable = true;
+        try root.addEventListener(.{ .context = self, .wheel = onWheel });
         _ = try markdown_rows.buildMarkdownContents(self.contents, doc, widget.contentsDomNode, self.content_width, 0);
-        return widget.containerDomNode;
+        return root;
+    }
+
+    fn update(context: *anyopaque, doc: *ui.Document, node: *ui.Node) !bool {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
+        const fresh = try build(context, doc);
+        defer fresh.remove();
+        node.clearChildren();
+        while (fresh.first_child) |child| _ = try node.appendChild(child);
+        try node.setStyle(fresh.style().*);
+        try node.setClasses(fresh.classList());
+        self.root = node;
+        return true;
+    }
+
+    fn beforeNodeRemoved(context: *anyopaque, _: bool) void {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
+        self.root = null;
+    }
+
+    pub fn hasSelection(self: *const GlyphHoverWidget) bool {
+        return if (self.root) |root| root.hasTextSelection() else false;
     }
 
     fn onScrollBar(context: ?*anyopaque, _: usize, top: usize) void {
@@ -278,14 +307,16 @@ pub const GlyphHoverWidget = struct {
         self.invalidate();
     }
 
-    fn focusNode(_: *anyopaque) ?*ui.Node {
-        return null;
+    fn focusNode(context: *anyopaque) ?*ui.Node {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
+        return self.root;
     }
-    fn focused(_: *anyopaque) bool {
-        return false;
+    fn focused(context: *anyopaque) bool {
+        const self: *GlyphHoverWidget = @ptrCast(@alignCast(context));
+        return self.hasSelection();
     }
 
     pub fn interface(self: *GlyphHoverWidget) editorBrowser.IOverlayWidget {
-        return .{ .context = self, .get_id = id, .get_position = preference, .get_position_coordinates = coordinates, .width = width, .height = height, .build = build, .focus_node = focusNode, .is_focused = focused };
+        return .{ .context = self, .get_id = id, .get_position = preference, .get_position_coordinates = coordinates, .width = width, .height = height, .build = build, .update = update, .on_before_node_removed = beforeNodeRemoved, .focus_node = focusNode, .is_focused = focused };
     }
 };

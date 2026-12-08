@@ -150,6 +150,7 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent, is_pasting: *bool) bool 
 
 const ContributionView = @import("terminalEditorView.zig").IEditorView;
 pub fn handleViewKey(editor: *Editor, view: *ContributionView, event: *@import("ui").KeyEvent, pasting: *bool, now_ms: i64, fallback: ?@import("ui").KeyEvent) !bool {
+    if (view.interface().dispatchTextSelectionCopy(event)) return false;
     if (ViewBinding.input(editor)) |handler| return handler.key(view, event, pasting, now_ms, fallback);
     if (view.interface().dispatchKey(event)) return false;
     return dispatch(editor, fallback orelse event.*, pasting);

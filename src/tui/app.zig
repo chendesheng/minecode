@@ -1344,7 +1344,7 @@ const InputDelivery = struct {
                     return;
                 }
                 if (terminal_markdown_preview.fromTab(current)) |preview| {
-                    preview.handleKey(event);
+                    try preview.handleKey(event, workbench.clipboard_api);
                     return;
                 }
                 if (current.isImage()) {
@@ -2233,7 +2233,11 @@ test "app: hovering a word shows the rendered markdown hover" {
     });
     defer hover.deinit();
     try hover.attachEditorEvents(editor);
-    try view.addContentWidget(hover.widget().contentWidget());
+    const hover_widget = hover.widget().contentWidget();
+    try view.addContentWidget(hover_widget);
+    // Manual test registrations have the same lifetime contract as
+    // MountedHover: detach the node before freeing its widget owner.
+    defer view.removeContentWidget(hover_widget.get_id(hover_widget.context)) catch {};
     // Establish the viewport before generating browser-equivalent hover input.
     try view.refresh();
     try view.paint();
@@ -2530,7 +2534,11 @@ test "app: hover renders a GFM table and task list" {
     });
     defer hover.deinit();
     try hover.attachEditorEvents(editor);
-    try view.addContentWidget(hover.widget().contentWidget());
+    const hover_widget = hover.widget().contentWidget();
+    try view.addContentWidget(hover_widget);
+    // Manual test registrations have the same lifetime contract as
+    // MountedHover: detach the node before freeing its widget owner.
+    defer view.removeContentWidget(hover_widget.get_id(hover_widget.context)) catch {};
     // Establish the viewport before generating browser-equivalent hover input.
     try view.refresh();
     try view.paint();
@@ -2635,7 +2643,11 @@ test "app: long hover content scrolls without moving the editor" {
     });
     defer hover.deinit();
     try hover.attachEditorEvents(editor);
-    try view.addContentWidget(hover.widget().contentWidget());
+    const hover_widget = hover.widget().contentWidget();
+    try view.addContentWidget(hover_widget);
+    // Manual test registrations have the same lifetime contract as
+    // MountedHover: detach the node before freeing its widget owner.
+    defer view.removeContentWidget(hover_widget.get_id(hover_widget.context)) catch {};
     // Establish the viewport before generating browser-equivalent hover input.
     try view.refresh();
     try view.paint();

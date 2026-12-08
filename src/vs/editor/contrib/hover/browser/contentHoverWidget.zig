@@ -114,6 +114,7 @@ pub const ContentHoverWidget = struct {
             .update = updateContent,
             .focus_node = focusNode,
             .is_focused = isFocusedCallback,
+            .on_before_node_removed = beforeNodeRemoved,
         };
     }
 
@@ -266,6 +267,7 @@ pub const ContentHoverWidget = struct {
     fn clearRendered(self: *ContentHoverWidget) void {
         if (self.rendered) |rendered| rendered.deinit();
         self.rendered = null;
+        if (self.root) |root| root.clearTextSelection();
         self.root = null;
         self.focused = false;
         self.setFocusedPart(null);
@@ -343,7 +345,9 @@ pub const ContentHoverWidget = struct {
         }
 
         self.widget_width = @max(fit.width, border_width * 2 + 1);
-        self.content_width = @max(fit.content_width, 1);
+        const next_width = @max(fit.content_width, 1);
+        if (next_width != self.content_width) if (self.root) |root| root.clearTextSelection();
+        self.content_width = next_width;
         self.content_rows = content_rows;
         self.visible_rows = @max(@min(content_rows, available_rows), 1);
         self.show_scrollbar = fit.scrollbar and content_rows > self.visible_rows;
@@ -479,6 +483,11 @@ pub const ContentHoverWidget = struct {
             }
         }
         return .{ .index = result.index, .action = result.action };
+    }
+
+    fn beforeNodeRemoved(context: *anyopaque) void {
+        const self: *ContentHoverWidget = @ptrCast(@alignCast(context));
+        self.root = null;
     }
 
     fn isFocusedCallback(context: *anyopaque) bool {
