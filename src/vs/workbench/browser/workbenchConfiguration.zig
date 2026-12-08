@@ -82,6 +82,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
         .default = .{ .string = "left" },
         .scope = .WINDOW,
     },
+    .{ .key = "workbench.panel.showLabels", .value_type = "boolean", .description = "Controls whether activity items in the panel title are shown as label or icon.", .default = .{ .bool = true }, .scope = .WINDOW },
     .{
         .key = "workbench.panel.defaultLocation",
         .value_type = "string",

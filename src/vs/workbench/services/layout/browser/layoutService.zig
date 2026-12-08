@@ -168,6 +168,7 @@ pub const LayoutSettings = struct {
     pub const sidebar_position = "workbench.sideBar.location";
     pub const panel_opens_maximized = "workbench.panel.opensMaximized";
     pub const panel_position = "workbench.panel.defaultLocation";
+    pub const panel_show_labels = "workbench.panel.showLabels";
     pub const status_bar_visible = "workbench.statusBar.visible";
     pub const activity_bar_location = "workbench.activityBar.location";
     pub const activity_bar_auto_hide = "workbench.activityBar.autoHide";
@@ -199,6 +200,7 @@ pub const LayoutSettingsValues = struct {
     sidebar_position: Position = .left,
     panel_opens_maximized: PartOpensMaximizedOptions = .preserve,
     panel_position: Position = .bottom,
+    panel_show_labels: bool = true,
     status_bar_visible: bool = true,
     activity_bar_location: ActivityBarPosition = .default,
     activity_bar_auto_hide: bool = false,
@@ -216,6 +218,9 @@ pub const LayoutSettingsValues = struct {
         const overrides: configuration.Overrides = if (resource) |path| .{ .resource = path } else .{};
         if (config.getValue(LayoutSettings.sidebar_position, overrides)) |v| {
             if (v.* == .string and std.mem.eql(u8, v.string, "right")) values.sidebar_position = .right;
+        }
+        if (config.getValue(LayoutSettings.panel_show_labels, overrides)) |value| {
+            if (value.* == .bool) values.panel_show_labels = value.bool;
         }
         if (config.getValue(LayoutSettings.panel_position, overrides)) |value| {
             if (value.* == .string) values.panel_position = std.meta.stringToEnum(Position, value.string) orelse .bottom;

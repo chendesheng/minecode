@@ -17,7 +17,8 @@
 // label is uppercased (`text-transform: uppercase` upstream). The activity bar
 // at the top/bottom becomes a one-row icon composite bar in the side bar
 // header/footer; there is no horizontal activity bar widget because a cell row
-// already is one. The 1px theme borders around the title/header/footer have no
+// already is one. Its active-item border is represented by the active
+// foreground rather than an underlined glyph. The 1px theme borders around the title/header/footer have no
 // cell equivalent and are not painted; the terminal draws part borders as
 // single-cell dividers in the workbench layout. The active viewlet settings key
 // (`workbench.sidebar.activeviewletid`, WORKSPACE scope) is restored by Layout
@@ -535,7 +536,7 @@ fn sidebarColors(palette: ?*const theme_colors_mod.ThemeColors) struct {
             .bar_background = colors.colorOr("activityBarTop.background", background),
             .bar_foreground = colors.color("activityBarTop.foreground", .{ 231, 231, 231 }),
             .bar_inactive_foreground = colors.color("activityBarTop.inactiveForeground", .{ 150, 150, 150 }),
-            .bar_active_background = colors.colorOr("activityBarTop.activeBackground", colors.color("activityBar.activeBackground", .{ 45, 45, 50 })),
+            .bar_active_background = colors.colorOr("activityBarTop.activeBackground", colors.colorOr("activityBarTop.background", background)),
             .badge_foreground = colors.color("activityBarBadge.foreground", .{ 250, 200, 80 }),
         };
     }
@@ -547,7 +548,7 @@ fn sidebarColors(palette: ?*const theme_colors_mod.ThemeColors) struct {
         .bar_background = side_bar_background,
         .bar_foreground = .{ .r = 231, .g = 231, .b = 231 },
         .bar_inactive_foreground = .{ .r = 150, .g = 150, .b = 150 },
-        .bar_active_background = .{ .r = 45, .g = 45, .b = 50 },
+        .bar_active_background = side_bar_background,
         .badge_foreground = .{ .r = 250, .g = 200, .b = 80 },
     };
 }
@@ -723,15 +724,8 @@ pub fn renderCompositeBar(
             .height = .{ .percent = 100 },
             .width = .{ .cells = 3 },
             .flex_shrink = 0,
-            .background = if (active)
-                colors.bar_active_background
-            else if (hovered)
-                colors.hover_background
-            else
-                null,
-            .color = if (active) colors.bar_foreground else colors.bar_inactive_foreground,
-            .bold = active,
-            .underline = active,
+            .background = if (active) colors.bar_active_background else null,
+            .color = if (active or hovered) colors.bar_foreground else colors.bar_inactive_foreground,
         });
         const glyph = if (descriptor.icon) |icon|
             (if (palette) |icon_colors| icon_colors.icon(icon) else icon.fallback)
@@ -995,6 +989,10 @@ test "sidebarPart: composite bar header and footer layout" {
     defer allocator.free(bar_row);
     try std.testing.expectEqual(@as(u8, 'E'), bar_row[1]);
     try std.testing.expectEqual(@as(u8, 'F'), bar_row[4]);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), grid.fg[1]);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[4]);
+    try std.testing.expectEqual(grid.bg[1], grid.bg[4]);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[4] & ui.cell.Attr.underline);
     try std.testing.expectEqualStrings("explorer", hitTest(&part, rect, 1, 0).?.composite);
     try std.testing.expectEqualStrings("search", hitTest(&part, rect, 4, 0).?.composite);
     try std.testing.expect(hitTest(&part, rect, 1, 1) == null);
@@ -1014,6 +1012,11 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(bottom.content.y));
     try std.testing.expectEqual(@as(usize, 2), ui.cell.snap(bottom.footer.?.y));
     try std.testing.expectEqual(@as(usize, 1), ui.cell.snap(bottom.content.h));
+    _ = try part.pane.openPaneComposite("explorer", true);
+    try renderCompositeBar(&part, &grid, bottom.footer.?, null, &.{});
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_foreground), grid.fg[grid.index(1, 2)]);
+    try std.testing.expectEqual(ui.cell.packColor(sidebarColors(null).bar_inactive_foreground), grid.fg[grid.index(4, 2)]);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(1, 2)] & ui.cell.Attr.underline);
 }
 
 test "sidebarPart: switching views follows the visible bar order" {

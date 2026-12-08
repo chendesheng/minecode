@@ -440,6 +440,8 @@ Terminal tabs form a resizable list beside the shell. By default the list is on
 the right and hides with one terminal. The `terminal.integrated.tabs` settings
 control visibility, side, click-to-focus mode, and the active title and actions
 in the panel toolbar. The toolbar opens new terminals and offers profile and terminal-switch dropdown menus.
+Panel tabs use labels by default; set `workbench.panel.showLabels` to `false`
+for icon-only tabs.
 Split groups share the terminal area; each pane has its own PTY size, and the
 list shows branch markers for group members.
 

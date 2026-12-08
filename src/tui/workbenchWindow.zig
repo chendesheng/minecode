@@ -6221,6 +6221,7 @@ pub const TerminalWorkbench = struct {
     fn applyLayoutSettings(self: *TerminalWorkbench, change: ?configuration_mod.Change) void {
         const values = layout_service_mod.LayoutSettingsValues.load(self.configuration, self.workspaceRoot());
         self.layout.panel_opens_maximized = values.panel_opens_maximized;
+        self.panel_part.setShowLabels(values.panel_show_labels) catch {};
         if (change == null) self.layout.initializePanelPosition(values.panel_position) catch {};
         if (change == null or @import("../vs/platform/configuration/common/configuration.zig").affectsConfiguration(change.?, layout_service_mod.LayoutSettings.status_bar_visible))
             self.layout.setStatusBarConfiguration(values.status_bar_visible) catch {};

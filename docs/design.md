@@ -1540,7 +1540,8 @@ in [terminal-ui.md](terminal-ui.md).
   `workbench.activityBar.autoHide` and `workbench.activityBar.compact` are read
   from settings (workspace `.minecode/settings.json` or the user setting files).
   For `top`/`bottom` the rail is hidden and the activity items move into the
-  side bar as a one-row icon composite bar in the header/footer. Closing the
+  side bar as a one-row icon composite bar in the header/footer. The active
+  icon uses the theme foreground instead of a text underline. Closing the
   side bar (`Ctrl-B`) keeps the rail visible and clickable, so an activity
   entry reopens the side bar.
 - The primary side bar is a ported pane-composite part
@@ -1607,6 +1608,10 @@ in [terminal-ui.md](terminal-ui.md).
   (`src/vs/workbench/browser/parts/panel/panelPart.zig`) with a one-row
   composite bar inside a rounded outline matching the sidebar. The glyph
   fallback reserves border cells when there is room for the title and content.
+  Tabs use uppercase text labels by default, as in VS Code.
+  `workbench.panel.showLabels: false` switches to icon-only tabs. The
+  one-cell title uses theme active/inactive foregrounds rather than drawing
+  the browser active-item border as a text underline.
   Problems and Terminal are registered at the upstream
   `ViewContainerLocation.Panel` (`markers.contribution.ts` order 0,
   `terminal.contribution.ts` order 3), so Problems opens as a panel tab next
@@ -3467,7 +3472,8 @@ a palette item.
   affects the next resolve without rebuilding views.
 - Refactor Preview is the first end-to-end port: the bulk-edit contribution
   registers `refactor-preview-view-icon` with `Codicon.lightbulb`, the view
-  container and panel descriptor carry that ID, and the panel renderer resolves
+  container and panel descriptor carry that ID, and the panel renderer, in
+  icon-only mode (`workbench.panel.showLabels: false`), resolves
   it through the normal product-icon path (`U+EA61` in Nerd Font mode, `≋` in
   plain mode). A direct product theme override on the feature ID, or an
   inherited override on `lightbulb`, changes this panel independently from the

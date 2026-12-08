@@ -14,7 +14,10 @@
 // is still built the upstream way: `renderTitle` creates a `ui.Document`
 // element tree (flex row, one element per composite) and paints it through a
 // `ui.Surface`, so tabs keep DOM-shaped node state instead of ad-hoc spans.
-// Container icons resolve through the terminal presentation. PanelTitle menu
+// Like upstream, the default is text labels; icon-only mode resolves container
+// icons through the terminal presentation. The browser active-item border is
+// omitted in the one-cell title; active/inactive foregrounds indicate selection.
+// PanelTitle menu
 // actions are resolved
 // through MenuService and reserve the trailing title cells. Floating panels, the
 // overflow switcher and drag-and-drop move actions are not ported.
@@ -47,6 +50,7 @@ pub const PanelPart = struct {
     pane: pane.PaneCompositePart,
     visible: bool = false,
     focused: bool = false,
+    show_labels: bool = true,
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
     /// Terminal cells. Upstream stores pixels in the layout service.
     size: usize = 10,
@@ -223,6 +227,13 @@ pub const PanelPart = struct {
 
     pub fn activeViewPaneContainer(self: *const PanelPart) ?*ViewPaneContainer {
         return self.getViewPaneContainer(self.pane.active_id orelse return null);
+    }
+
+    pub fn setShowLabels(self: *PanelPart, show_labels: bool) !void {
+        if (self.show_labels == show_labels) return;
+        self.show_labels = show_labels;
+        self.title_signature = null;
+        try self.on_did_change.fire({});
     }
 
     pub fn setFocused(self: *PanelPart, focused: bool) void {
@@ -408,7 +419,7 @@ pub fn renderTitle(
     hasher.update(std.mem.asBytes(&height));
     const palette_ptr: usize = if (palette) |p| @intFromPtr(p) else 0;
     hasher.update(std.mem.asBytes(&palette_ptr));
-    hasher.update(&[_]u8{@intFromBool(focused)});
+    hasher.update(&[_]u8{ @intFromBool(focused), @intFromBool(part.show_labels) });
     hasher.update(part.pane.active_id orelse "");
     hasher.update(&[_]u8{0});
     hasher.update(part.hovered_id orelse "");
@@ -418,9 +429,11 @@ pub fn renderTitle(
         hasher.update(&[_]u8{0});
         hasher.update(&[_]u8{@intFromBool(item.visible)});
         if (part.pane.getPaneComposite(item.id)) |descriptor| {
-            if (descriptor.icon) |icon| {
-                hasher.update(if (palette) |colors| colors.icon(icon) else icon.fallback);
-                hasher.update(&[_]u8{0});
+            if (!part.show_labels) {
+                if (descriptor.icon) |icon| {
+                    hasher.update(if (palette) |colors| colors.icon(icon) else icon.fallback);
+                    hasher.update(&[_]u8{0});
+                }
             }
             hasher.update(descriptor.name);
             hasher.update(&[_]u8{0});
@@ -459,10 +472,6 @@ pub fn renderTitle(
         colors.color("descriptionForeground", .{ 165, 165, 165 })
     else
         ui.Color{ .r = 165, .g = 165, .b = 165 };
-    const active_background = if (palette) |colors|
-        colors.color("panelTitle.activeBackground", .{ 45, 45, 48 })
-    else
-        ui.Color{ .r = 45, .g = 45, .b = 48 };
     const hover_background = if (palette) |colors|
         colors.color("toolbar.hoverBackground", .{ 48, 48, 52 })
     else
@@ -496,7 +505,10 @@ pub fn renderTitle(
         const active = part.pane.active_id != null and std.mem.eql(u8, part.pane.active_id.?, item.id);
         const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, item.id);
 
-        const glyph = if (descriptor.icon) |icon|
+        var name_buf: [96]u8 = undefined;
+        const text = if (part.show_labels)
+            upperAscii(&name_buf, descriptor.name)
+        else if (descriptor.icon) |icon|
             (if (palette) |colors| colors.icon(icon) else icon.fallback)
         else
             "?";
@@ -508,26 +520,13 @@ pub fn renderTitle(
             .height = .{ .percent = 100 },
             .overflow = .hidden,
             .padding = .{ .left = 1, .right = 1 },
-            .min_width = .{ .cells = @floatFromInt(doc.measureText(glyph) + 1) },
-            .background = if (active)
-                active_background
-            else if (hovered)
-                hover_background
-            else
-                null,
-            .color = if (active) active_foreground else inactive_foreground,
-            .bold = active,
-            .underline = active and focused,
+            .min_width = .{ .cells = @floatFromInt(if (part.show_labels) 3 else doc.measureText(text) + 2) },
+            .color = if (active or hovered) active_foreground else inactive_foreground,
         });
 
-        var name_buf: [96]u8 = undefined;
-        const icon = try doc.createElement(.span);
-        try icon.setStyle(.{ .flex_shrink = 0, .padding = .{ .right = 1 } });
-        _ = try icon.appendText(glyph);
-        _ = try tab.appendChild(icon);
         const label = try doc.createElement(.span);
         try label.setStyle(.{ .white_space = .nowrap, .overflow = .hidden, .text_overflow = .ellipsis });
-        _ = try label.appendText(upperAscii(&name_buf, descriptor.name));
+        _ = try label.appendText(text);
         _ = try tab.appendChild(label);
 
         if (badge.len > 0) {
@@ -692,8 +691,24 @@ test "panelPart: title order, badges and hit testing" {
     const problems_index = std.mem.indexOf(u8, row, "PROBLEMS") orelse return error.TestUnexpectedResult;
     const terminal_index = std.mem.indexOf(u8, row, "TERMINAL") orelse return error.TestUnexpectedResult;
     try std.testing.expect(problems_index < terminal_index);
+    try std.testing.expectEqualStrings(" PROBLEMS", row[0 .. problems_index + "PROBLEMS".len]);
+    try std.testing.expect(std.mem.indexOfScalar(u8, row, '>') == null);
+    const problems_col = std.mem.indexOfScalar(u32, grid.cluster, 'P').?;
+    const terminal_col = std.mem.indexOfScalar(u32, grid.cluster, 'T').?;
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[problems_col]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[terminal_col]);
+    try std.testing.expectEqual(grid.bg[terminal_col], grid.bg[problems_col]);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[problems_col] & ui.cell.Attr.underline);
 
     try std.testing.expectEqualStrings("workbench.panel.markers", hitTest(&part, rect, 3, 0).?);
-    try std.testing.expectEqualStrings("terminal", hitTest(&part, rect, 30, 0).?);
+    try std.testing.expectEqualStrings("terminal", hitTest(&part, rect, terminal_col, 0).?);
     try std.testing.expect(hitTest(&part, rect, 3, 1) == null);
+
+    _ = try part.openPaneComposite("terminal");
+    try renderTitle(&part, &grid, rect, false, null, &.{
+        .{ .id = "workbench.panel.markers", .text = "\u{2716} 8 \u{26A0} 0" },
+    }, 0);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }), grid.fg[problems_col]);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }), grid.fg[terminal_col]);
+    try std.testing.expectEqual(@as(u16, 0), grid.attrs[terminal_col] & ui.cell.Attr.underline);
 }

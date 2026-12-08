@@ -1979,7 +1979,11 @@ Library constraints:
   `text-transform: uppercase`) and its actions; the Explorer, Search and SCM
   views render below it with `show_header = false` instead of painting their
   own section headers. Title colors come from `sideBarTitle.*`; the
-  top/bottom composite bar uses `activityBarTop.*`. The Search toolbar runs
+  top/bottom composite bar uses `activityBarTop.*`. Panel tabs use uppercase
+  labels by default (`workbench.panel.showLabels: false` selects icons). The
+  panel and horizontal side bar composite bars use their active/inactive
+  foreground colors instead of underlining text to simulate the browser
+  active-item border. The Search toolbar runs
   `search.action.clearSearchResults` and
   `workbench.action.search.toggleQueryDetails`; the SCM title toolbar refreshes
   the provider and toggles list/tree mode. The Explorer title/file actions are

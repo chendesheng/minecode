@@ -16713,7 +16713,7 @@ test "golden frame: dirty close dialog over the workspace chrome" {
     try golden.expectFrameNormalized(allocator, wb, "chrome-dialog-80x24", &replacements);
 }
 
-test "Workbench: Refactor Preview panel uses the registered icon in both font modes" {
+test "Workbench: Refactor Preview panel uses labels by default and registered icons on request" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -16724,6 +16724,10 @@ test "Workbench: Refactor Preview panel uses the registered icon in both font mo
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 16);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+
+    const settings_path = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings_path);
+    try workbench.setUserSettingsPaths(&.{settings_path});
 
     const BulkEditPane = @import("../vs/workbench/contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
     try std.testing.expect(try workbench.openPanelContainer(BulkEditPane.ID));
@@ -16745,8 +16749,15 @@ test "Workbench: Refactor Preview panel uses the registered icon in both font mo
 
     const nerd_title = try findPanelTitleRow(allocator, workbench);
     defer allocator.free(nerd_title);
-    try std.testing.expect(std.mem.indexOf(u8, nerd_title, "\u{ea61}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, nerd_title, "\u{ea61}") == null);
     try std.testing.expect(std.mem.indexOf(u8, nerd_title, "REFACTOR PREVIEW") != null);
+
+    try workbench.setUserConfigurationValue("workbench.panel.showLabels", .{ .bool = false });
+    try renderFrame(workbench, &out.writer);
+    const icon_title = try findPanelTitleRow(allocator, workbench);
+    defer allocator.free(icon_title);
+    try std.testing.expect(std.mem.indexOf(u8, icon_title, "\u{ea61}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, icon_title, "REFACTOR PREVIEW") == null);
 
     // The presentation is shared with the palette, so switching the mode is
     // visible to the next resolve without rebuilding the panel.
@@ -16756,6 +16767,13 @@ test "Workbench: Refactor Preview panel uses the registered icon in both font mo
     defer allocator.free(plain_title);
     try std.testing.expect(std.mem.indexOf(u8, plain_title, "≋") != null);
     try std.testing.expect(std.mem.indexOf(u8, plain_title, "\u{ea61}") == null);
+
+    try workbench.setUserConfigurationValue("workbench.panel.showLabels", .{ .bool = true });
+    try renderFrame(workbench, &out.writer);
+    const restored_title = try findPanelTitleRow(allocator, workbench);
+    defer allocator.free(restored_title);
+    try std.testing.expect(std.mem.indexOf(u8, restored_title, "REFACTOR PREVIEW") != null);
+    try std.testing.expect(std.mem.indexOf(u8, restored_title, "≋") == null);
 }
 
 test "Workbench: status bar renders Nerd Font codicons and updates on iconMode change" {
@@ -16814,12 +16832,8 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
 }
 
 fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *@import("workbenchWindow.zig").TerminalWorkbench) ![]u8 {
-    for (0..workbench.rows) |row| {
-        const text = try workbench.frame.prev.rowText(allocator, row);
-        if (std.mem.indexOf(u8, text, "REFACTOR PREVIEW") != null) return text;
-        allocator.free(text);
-    }
-    return error.MissingPanelTitle;
+    const title = workbench.geometry().panelRect();
+    return workbench.frame.prev.rowText(allocator, ui.cell.snap(title.y));
 }
 
 fn gitFileUrl(allocator: Allocator, path: []const u8) ![]u8 {
