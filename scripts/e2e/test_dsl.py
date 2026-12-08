@@ -43,6 +43,9 @@ class FakeSession:
     def click(self, row, col, *, right=False):
         self.events.append(("right-click" if right else "click", row, col))
 
+    def hover(self, row, col):
+        self.events.append(("hover", row, col))
+
     def scroll(self, row, col, direction, count=1):
         self.events.append(("scroll", row, col, direction, count))
 
@@ -263,6 +266,15 @@ class DSLTests(unittest.TestCase):
             self.run_script('launch\ndrag .picker:2, text="界pick"\n')
         self.assertIn(("send", ("\x1b[<0;13;4M", "\x1b[<32;19;4M", "\x1b[<0;19;4m")),
                       self.fixture.sessions[0].events)
+
+    def test_hover_action_sends_sgr_motion_without_buttons(self):
+        self.run_script('launch\nhover text="Ready"\n')
+        self.assertIn(("hover", 3, 6), self.fixture.sessions[0].events)
+        sent = []
+        session_obj = Session.__new__(Session)
+        session_obj.send = lambda *keys: sent.extend(keys)
+        session_obj.hover(3, 6)
+        self.assertEqual(sent, ["\x1b[<35;7;4M"])
 
     def test_scroll_action_sends_sgr_wheel_events(self):
         self.run_script(

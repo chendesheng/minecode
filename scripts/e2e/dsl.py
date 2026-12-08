@@ -246,7 +246,7 @@ SPECS = {
     "expect process": (2, 2, TIMEOUT),
     "type": (1, None, {}),
     "click": (1, 1, {**TIMEOUT, "right": None}),
-    "drag": (1, 1, TIMEOUT), "scroll": (2, 3, TIMEOUT),
+    "hover": (1, 1, TIMEOUT), "drag": (1, 1, TIMEOUT), "scroll": (2, 3, TIMEOUT),
     "expect has-cursor": (1, 2, TIMEOUT),
     "resize": (2, 2, {}), "expect": (1, 1, SCREEN),
     "expect file": (3, 3, TIMEOUT), "expect extension-host ready": (0, 0, TIMEOUT),
@@ -374,7 +374,7 @@ def parse_step(path, line, source):
                 raise ValueError("settings requires a JSON object")
             step.args = [value]
             return step
-        if command in {"click", "drag", "scroll"}:
+        if command in {"click", "hover", "drag", "scroll"}:
             step.locator, target_text, rest = screen_locator(rest, require_text=True)
             step.args.append(target_text)
         args = subject_tokens(step, rest) if command == "expect" else tokens(rest)
@@ -446,7 +446,7 @@ def parse_step(path, line, source):
                 raise ValueError("process match cannot be empty")
             if step.args[1] not in {"running", "absent"}:
                 raise ValueError("expected process state running or absent")
-        if command in {"expect", "click", "drag"} and (not all(step.args) or step.options.get("right-of") == ""):
+        if command in {"expect", "click", "hover", "drag"} and (not all(step.args) or step.options.get("right-of") == ""):
             raise ValueError("screen text cannot be empty")
         if command == "scroll":
             if not step.args[0]:
@@ -775,6 +775,9 @@ class Interpreter:
         elif cmd == "click":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             self.app.click(*step.locator.find(self.app, args[0]), right=options.get("right", False))
+        elif cmd == "hover":
+            self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
+            self.app.hover(*step.locator.find(self.app, args[0]))
         elif cmd == "drag":
             self.wait(step, lambda: step.locator.find(self.app, args[0]) is not None)
             row, col = step.locator.find(self.app, args[0])

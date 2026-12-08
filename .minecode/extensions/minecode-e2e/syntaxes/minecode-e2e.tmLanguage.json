@@ -70,7 +70,7 @@
     },
     {
       "name": "keyword.control.minecode-e2e",
-      "match": "^\\s*\\K(?:file|launch|install-extension|click|drag|resize|remember-row|expect-all|fswatch|end|git-init|git-add|git-commit)(?=\\s|$)"
+      "match": "^\\s*\\K(?:file|launch|install-extension|click|hover|drag|resize|remember-row|expect-all|fswatch|end|git-init|git-add|git-commit)(?=\\s|$)"
     },
     {
       "name": "keyword.operator.comparison.minecode-e2e",

@@ -108,6 +108,7 @@ expect screen() "Python"
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
 | `click [locator,] text="text" [--right] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. |
+| `hover [locator,] text="text" [--timeout N]` | Move the mouse to the first matching cell without pressing a button. |
 | `drag [locator,] text="text" [--timeout N]` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |

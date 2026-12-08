@@ -311,6 +311,10 @@ class Session:
         button = 2 if right else 0
         self.send(f"\x1b[<{button};{col + 1};{row + 1}M", f"\x1b[<{button};{col + 1};{row + 1}m")
 
+    def hover(self, row, col):
+        # SGR all-motion event with no button held.
+        self.send(f"\x1b[<35;{col + 1};{row + 1}M")
+
     def drag(self, row, col, end_col):
         # SGR left press, motion with button held, then release at the endpoint.
         self.send(f"\x1b[<0;{col + 1};{row + 1}M", f"\x1b[<32;{end_col + 1};{row + 1}M",
