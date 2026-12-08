@@ -161,6 +161,12 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("contrib/files/browser/fileCommands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").focus_files_explorer);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").show_active_file_in_explorer);
+    for (@import("contrib/files/browser/fileActions.zig").file_actions) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, @import("contrib/files/browser/fileCommands.zig").new_untitled);
+    try commands.registerAction(instantiation, @import("contrib/files/browser/fileCommands.zig").compare_saved);
+    for (@import("browser/actions/workspaceActions.zig").descriptors) |action| try commands.registerAction(instantiation, action);
+    try commands.registerAction(instantiation, @import("browser/actions/windowActions.zig").open_recent);
+    try commands.registerAction(instantiation, @import("browser/parts/editor/editorActions.zig").clear_recent_files);
     for (@import("browser/actions/listCommands.zig").list_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, contributions.github_publish);
     for (contributions.simple_browser) |action| try commands.registerAction(instantiation, action);

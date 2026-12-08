@@ -355,7 +355,7 @@ pub const QuickAccessService = struct {
 
     pub fn interface(self: *QuickAccessService) quick_input.IQuickInputService {
         return .{
-            .quick_access = .{ .context = self, .show_fn = showQuickAccess },
+            .quick_access = .{ .context = self, .show_fn = showQuickAccess, .pick_file_fn = pickFile },
             .context = self.input,
             .pick_fn = pick,
             .input_fn = promptInput,
@@ -390,6 +390,15 @@ pub const QuickAccessService = struct {
     fn pick(context: *anyopaque, items: []const QuickPickItem, options: quick_input.IPickOptions, handler: quick_input.PickResultHandler, handler_context: *anyopaque) anyerror!void {
         const input: *QuickInputService = @ptrCast(@alignCast(context));
         try input.pick(items, options, handler, handler_context);
+    }
+
+    fn pickFile(context: *anyopaque, callback: @import("../../../../platform/quickinput/common/quickAccess.zig").PickCallback) !void {
+        const self: *QuickAccessService = @ptrCast(@alignCast(context));
+        self.controller.hide();
+        try self.showFilePicker();
+        self.controller.pick_callback = callback;
+        const picker = self.controller.pickerRef();
+        if (picker.rows.items.len > 1) picker.setActiveIndex(picker.rows.items[1]);
     }
 
     fn showQuickAccess(context: *anyopaque, value: []const u8) anyerror!void {

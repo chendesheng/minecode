@@ -8101,7 +8101,11 @@ test "command palette preserves registration order, metadata and editor precondi
     }
     try std.testing.expectEqual(empty.len, empty_index);
     try std.testing.expectEqual(editing.len, editing_index);
-    try std.testing.expectEqualStrings(@embedFile("fixtures/workbench-palette.jsonl"), snapshot.written());
+    const fixture = @embedFile("fixtures/workbench-palette.jsonl");
+    const mac_open = "[\"workbench.action.files.openFileFolder\",\"Open...\",\"File\",\"\",true,false,false,true,true]\n";
+    const expected = try std.mem.replaceOwned(u8, allocator, fixture, mac_open, if (@import("builtin").os.tag == .macos) mac_open else "");
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, snapshot.written());
 }
 
 test "Workbench: clicking a pane body focuses its group" {
@@ -19010,4 +19014,172 @@ test "Workbench: viewport semantic tokens defer configuration reads on scroll" {
     }
     try std.testing.expect(viewport.timer.at == null);
     try std.testing.expect(probe.calls > 0);
+}
+
+test "File palette commands: saved, clipboard, picker and writable untitled comparisons" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(a, io, &tmp, "a.txt", "disk");
+    defer a.free(first);
+    const other = try seedFile(a, io, &tmp, "b.txt", "other");
+    defer a.free(other);
+    const utf16 = try seedFile(a, io, &tmp, "encoded.txt", "\xff\xfeb\x00");
+    defer a.free(utf16);
+    const window = try TestWindow.init(a, io, &.{ other, first }, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const original_tab = wb.activeTab().?;
+    const HostProbe = struct {
+        expected: []const u8,
+        called: bool = false,
+        fn open(ctx: *anyopaque, target: @import("../vs/workbench/services/host/browser/host.zig").WindowTarget) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expectEqualStrings(self.expected, target.file);
+            self.called = true;
+        }
+    };
+    const full_path = try @import("../vs/workbench/services/textfile/common/textFileService.zig").absolutePath(a, io, first);
+    defer a.free(full_path);
+    var host_probe = HostProbe{ .expected = full_path };
+    wb.host_api.open_window_context = &host_probe;
+    wb.host_api.open_window_fn = HostProbe.open;
+    try wb.commands.execute("workbench.action.files.showOpenedFileInNewWindow");
+    try std.testing.expect(host_probe.called);
+    try wb.files_configuration.updateReadonly(original_tab.editor.model.uri(), true);
+    try std.testing.expect(original_tab.editor.isReadOnly());
+    try wb.commands.execute("workbench.action.files.resetActiveEditorReadonlyInSession");
+    try std.testing.expect(!original_tab.editor.isReadOnly());
+    try original_tab.editor.insertText("edited ");
+    try wb.commands.execute("workbench.files.action.compareWithSaved");
+    try pumpDiffForTests(wb);
+    const saved = wb.activeTab().?.diff orelse return error.MissingSavedComparison;
+    try expectLine(saved.original_input.resolve().model, 1, "disk");
+    try expectLine(saved.modified_input.resolve().model, 1, "edited disk");
+    try std.testing.expect(saved.modified_input.resolve() == original_tab.editor.document);
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "external edit" });
+    wb.handleFileChanges(&.{.{ .type = .UPDATED, .resource = first }});
+    for (0..2000) |_| {
+        if (wb.editor_opening.reload_jobs.items.len == 0) break;
+        _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+        try std.Io.sleep(io, .fromMilliseconds(1), .awake);
+    }
+    try expectLine(saved.original_input.resolve().model, 1, "external edit");
+    try expectLine(saved.modified_input.resolve().model, 1, "edited disk");
+    try wb.clipboard_api.writeText("clipboard");
+    try wb.commands.execute("workbench.files.action.compareWithClipboard");
+    try pumpDiffForTests(wb);
+    const clip = wb.activeTab().?.diff orelse return error.MissingClipboardComparison;
+    try expectLine(clip.original_input.resolve().model, 1, "clipboard");
+    try std.testing.expect(clip.modified_input.resolve() == original_tab.editor.document);
+
+    try wb.commands.execute("workbench.files.action.compareFileWith");
+    const picker = wb.quick_access.controller.pickerRef();
+    for (picker.items.items, 0..) |item, i| {
+        if (item == .item and std.mem.eql(u8, std.fs.path.basename(item.item.id), "b.txt")) {
+            picker.setActiveIndex(i);
+            break;
+        }
+    } else return error.MissingComparisonPick;
+    picker.accept();
+    try pumpDiffForTests(wb);
+    const selected = wb.activeTab().?.diff orelse return error.MissingPickedComparison;
+    try std.testing.expect(selected.original_input.resolve() == original_tab.editor.document);
+    try expectLine(selected.modified_input.resolve().model, 1, "other");
+
+    const encoded_path = try @import("../vs/workbench/services/textfile/common/textFileService.zig").absolutePath(a, io, utf16);
+    defer a.free(encoded_path);
+    try wb.editor_api.openDiff(.{ .resource = original_tab.editor.model.uri() }, .{ .resource = .{ .scheme = "file", .path = .{ .raw = encoded_path } } });
+    try pumpDiffForTests(wb);
+    const encoded = wb.activeTab().?.diff orelse return error.MissingEncodedComparison;
+    try expectLine(encoded.modified_input.resolve().model, 1, "b");
+    try std.testing.expectEqualStrings("utf16le_with_bom", encoded.modified_input.resolve().encodingName());
+
+    try wb.commands.execute("workbench.action.files.newUntitledFile");
+    const untitled = wb.activeTab().?.editor;
+    try std.testing.expectEqualStrings("untitled", untitled.model.uri().scheme);
+    try untitled.insertText("scratch");
+    try expectLine(untitled.model, 1, "scratch");
+    try wb.commands.execute("workbench.files.action.compareNewUntitledTextFiles");
+    try pumpDiffForTests(wb);
+    const pair = wb.activeTab().?.diff orelse return error.MissingUntitledComparison;
+    try std.testing.expect(pair.original_input.resolve() != pair.modified_input.resolve());
+    try std.testing.expect(!pair.widget.original_editor.isReadOnly());
+    try std.testing.expect(!pair.widget.modified_editor.isReadOnly());
+    try pair.widget.original_editor.insertText("left");
+    try pair.widget.modified_editor.insertText("right");
+    try expectLine(pair.original_input.resolve().model, 1, "left");
+    try expectLine(pair.modified_input.resolve().model, 1, "right");
+}
+
+test "File palette commands: create, open, workspace history and clear confirmation" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "root.txt", "root");
+    defer a.free(path);
+    var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo.code-workspace", .data = "{ // folders\n\"folders\":[{\"path\":\"nested\", \"name\":\"Named root\"},],}" });
+    const window = try TestWindow.init(a, io, &.{path}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    const picker = wb.quick_access.inputService().pickerRef();
+    try wb.commands.execute("explorer.newFolder");
+    try picker.setValue("nested");
+    picker.accept();
+    try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+    pumpSidebarForTests(wb);
+    var nested = try tmp.dir.openDir(io, "nested", .{});
+    defer nested.close(io);
+    try wb.commands.execute("explorer.newFile");
+    try picker.setValue("new.txt");
+    picker.accept();
+    try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings("new.txt", wb.activeTab().?.input.getName());
+    _ = try nested.statFile(io, "new.txt", .{});
+
+    try wb.commands.execute("workbench.action.files.openFile");
+    try picker.setValue("root.txt");
+    picker.accept();
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings("root.txt", wb.activeTab().?.input.getName());
+
+    try wb.commands.execute("workbench.action.openWorkspace");
+    try picker.setValue("demo.code-workspace");
+    picker.accept();
+    try std.testing.expect(wb.workspace.getWorkspace().configuration != null);
+    try std.testing.expectEqualStrings("Named root", wb.workspace.getWorkspace().folders.items[0].name);
+
+    try wb.commands.execute("workbench.action.openRecent");
+    try std.testing.expect(picker.items.items.len > 2);
+    for (picker.items.items) |row| {
+        if (row == .item and std.mem.eql(u8, row.item.label, "new.txt")) {
+            picker.triggerButton(row.item.id, row.item.buttons[0]);
+            break;
+        }
+    } else return error.MissingRecentFile;
+    for (picker.items.items) |row| if (row == .item) try std.testing.expect(!std.mem.eql(u8, row.item.label, "new.txt"));
+    for (picker.items.items, 0..) |row, idx| {
+        if (row == .item and std.mem.eql(u8, row.item.id, root)) {
+            picker.setActiveIndex(idx);
+            picker.accept();
+            break;
+        }
+    } else return error.MissingRecentFolder;
+    try std.testing.expect(wb.workspace.getWorkspace().configuration == null);
+    try std.testing.expectEqualStrings(root, wb.workspace.getWorkspace().folders.items[0].resource);
+    try wb.commands.execute("workbench.action.clearRecentFiles");
+    wb.dialog_service.model.close(1);
+    try std.testing.expect(wb.history.getHistory().len > 0);
+    try wb.commands.execute("workbench.action.clearRecentFiles");
+    wb.dialog_service.model.close(0);
+    try std.testing.expectEqual(@as(usize, 0), wb.history.getHistory().len);
+    try wb.commands.execute("workbench.action.openRecent");
+    for (picker.items.items) |item| if (item == .item) try std.testing.expect(item.item.description.len == 0);
 }

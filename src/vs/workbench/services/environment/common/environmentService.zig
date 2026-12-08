@@ -5,6 +5,7 @@
 const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
 
 pub const IWorkbenchEnvironmentService = struct {
+    cwd: []const u8 = ".",
     isSessionsWindow: bool = false,
 };
 

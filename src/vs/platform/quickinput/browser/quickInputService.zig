@@ -412,7 +412,7 @@ pub const QuickInputService = struct {
     ) anyerror!?[]QuickPickItem {
         const self: *QuickInputService = @ptrCast(@alignCast(context));
         self.filtered.clearRetainingCapacity();
-        if (self.allow_free_input) return self.filtered.items;
+        if (self.allow_free_input) return self.master.items;
         for (self.master.items) |item| {
             switch (item) {
                 .separator => if (filter.len == 0) try self.filtered.append(self.allocator, item),

@@ -133,17 +133,13 @@ Selection-anchor actions were already registered in this checkout and are no lon
 
 ### File & Explorer (`contrib/files/browser/fileActions.ts`, `fileActions.contribution.ts`, `browser/actions/workspaceActions.ts`, `windowActions.ts`)
 
-- `workbench.action.files.newUntitledFile` — **File: New Untitled Text File**
-- `workbench.action.files.openFile` — **File: Open File...**
-- `workbench.action.files.openFolder` — **File: Open Folder...**
 - `workbench.action.files.saveAs` — **File: Save As...**
 - `workbench.action.files.saveWithoutFormatting` — **File: Save without Formatting**
 - `workbench.action.files.saveFiles` / `saveAll` / `workbench.files.action.saveAllInGroup` — **File: Save All** / **Save All in Group** *(service method `EditorService.saveAll` exists for extension host `$saveAll`, not as a user command)*
 - `workbench.action.toggleAutoSave` — **File: Toggle Auto Save**
-- `workbench.files.action.compareWithSaved`, `compareFileWith`, `compareWithClipboard`, `compareNewUntitledTextFiles`
-- `explorer.newFile`, `explorer.newFolder`, `renameFile`, `deleteFile`
-- `workbench.action.files.setActiveEditorReadonlyInSession`, `setActiveEditorWriteableInSession`, `toggleActiveEditorReadonlyInSession`, `resetActiveEditorReadonlyInSession`
-- `workbench.action.quickOpenRecent` — **File: Open Recent...**
+- `renameFile`, `deleteFile`
+- `workbench.action.files.setActiveEditorReadonlyInSession`, `setActiveEditorWriteableInSession`, `toggleActiveEditorReadonlyInSession`
+- `workbench.action.quickOpenRecent` — **Quick Open Recent...** (quick navigation)
 - `workbench.action.closeFolder` — **File: Close Folder/Workspace**
 
 ### View, Tabs & Layout (`browser/actions/layoutActions.ts`, `browser/parts/editor/editorActions.ts`, `editorCommands.ts`, `breadcrumbsControl.ts`, `browser/actions/navigationActions.ts`, `contrib/quickaccess/browser/viewQuickAccess.ts`)

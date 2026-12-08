@@ -163,6 +163,19 @@ Delete Line, Insert Line Above/Below, Add/Remove Line Comment, Detect
 Indentation from Content, Fold Level 1–7, Go to Parent Fold, Add Cursors to
 Line Ends/Top/Bottom, and Developer: Force Retokenize.
 
+Type `File:` in the Command Palette to create a file or folder in the selected
+Explorer directory, create an untitled text editor, or open a file, folder or
+`.code-workspace` file. The path picker accepts typed paths and directory
+navigation. On macOS, **Open...** accepts either a file or a folder.
+**Open Recent...** lists folders, workspaces and files. **Clear Recently
+Opened...** asks for confirmation before clearing the history.
+
+With a file active, compare its current text with the saved file, the clipboard,
+or a file selected from Go to File. **Compare New Untitled Text Files** opens
+two editable buffers. **Open Active Editor in New Empty Workspace** launches
+the file in a separate terminal window. **Reset Active Editor Read-only in
+Session** restores the configured read-only behavior for that file.
+
 View commands include Toggle Render Whitespace, Toggle Control Characters,
 Toggle Status Bar Visibility, Toggle Primary Side Bar Position, Hide Editor
 Tabs, Show Multiple Editor Tabs and Show Single Editor Tab. These update the

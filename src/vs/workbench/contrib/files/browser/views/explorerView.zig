@@ -557,6 +557,30 @@ pub const Sidebar = struct {
         self.files_filter.setOpenEditorQuery(query);
     }
 
+    pub fn refreshCreatedResource(self: *Sidebar, path: []const u8, folder: bool) !void {
+        const ws = self.model.context.getWorkspaceFolder(path) orelse return;
+        var parent = self.model.findClosest(ws.resource) orelse return;
+        var parts = std.mem.tokenizeAny(u8, path[ws.resource.len..], "/\\");
+        while (parts.next()) |name| {
+            if (!parent.is_directory_resolved) return; // The listing will include the new entry.
+            if (parent.getChild(name)) |existing| {
+                parent = existing;
+                continue;
+            }
+            const resource = try std.fs.path.join(self.allocator, &.{ parent.resource, name });
+            defer self.allocator.free(resource);
+            const child = try ExplorerItem.create(self.allocator, resource, name, null, folder or parts.peek() != null);
+            parent.addChild(child) catch |err| {
+                child.destroy();
+                return err;
+            };
+            parent.sortChildren(self.sort_order);
+            const tree_parent = if (!self.show_roots and parent.parent == null) null else parent;
+            if (tree_parent == null or self.tree.hasNode(parent)) _ = try self.tree.updateChildren(tree_parent, false, true);
+            parent = child;
+        }
+    }
+
     /// Reveals a resource like VS Code's `explorer.autoReveal`: expands lazy
     /// ancestors asynchronously, then selects and scrolls to the item without
     /// moving focus. The walk resumes from `pollLoad` after each listing.

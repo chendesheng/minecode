@@ -49,19 +49,48 @@ pub const TextEditorConfiguration = struct {
     theme: *const ?*ThemeColors,
     tab_focus: ?*@import("../../../../editor/browser/config/tabFocus.zig").TabFocus = null,
     listener: ?SignalSubscription = null,
+    files_configuration: ?*@import("../../../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService = null,
+    readonly_listener: ?SignalSubscription = null,
     zen_hide_line_numbers: bool = false,
 
     pub fn attach(self: *TextEditorConfiguration) !void {
+        if (self.files_configuration) |files| self.readonly_listener = try files.on_did_change_readonly.listenDisposable(self, onReadonlyChanged);
+        errdefer if (self.readonly_listener) |listener| listener.dispose();
         self.listener = try self.configuration.on_did_change_configuration.listenDisposable(self, onConfigurationChanged);
     }
 
     pub fn deinit(self: *TextEditorConfiguration) void {
+        if (self.readonly_listener) |listener| listener.dispose();
         if (self.listener) |listener| listener.dispose();
         self.listener = null;
     }
 
+    fn onReadonlyChanged(_: void, self: *TextEditorConfiguration) !void {
+        for (self.part.group_views.items) |pane| for (pane.tabs.items) |tab| self.applyReadonly(tab);
+    }
+
+    fn setFileCapabilities(self: *TextEditorConfiguration, input: *@import("../../../common/editor/fileEditorInput.zig").FileEditorInput) void {
+        const service = self.files_configuration orelse return;
+        const flag = @import("../../../common/editor.zig").EditorInputCapabilities.Readonly;
+        const readonly = service.isReadonly(input.document.model.uri());
+        input.base.setCapabilities(if (readonly) input.base.capabilities | flag else input.base.capabilities & ~flag) catch {};
+    }
+
+    fn applyReadonly(self: *TextEditorConfiguration, tab: *Tab) void {
+        if (self.files_configuration == null) return;
+        if (tab.diff) |diff| {
+            if (diff.original_input.fileInput()) |file| self.setFileCapabilities(file);
+            if (diff.modified_input.fileInput()) |file| self.setFileCapabilities(file);
+            _ = diff.updateOptions(diff.widget.currentOptions()) catch {};
+        } else if (tab.file_input) |file| {
+            self.setFileCapabilities(file);
+            tab.editor.setReadOnly(file.base.isReadonly());
+        }
+    }
+
     fn onConfigurationChanged(change: config.Change, self: *TextEditorConfiguration) !void {
         if (self.configuration.service == null) return;
+        if (config.affectsConfiguration(change, "files.readonlyInclude") or config.affectsConfiguration(change, "files.readonlyExclude")) try onReadonlyChanged({}, self);
         if (config.affectsConfiguration(change, "editor") or config.affectsConfiguration(change, "diffEditor") or config.affectsConfiguration(change, "accessibility.verbosity.diffEditor") or
             (change.source == .DEFAULT and change.keys.len == 0))
             self.applyToAllTabs();
@@ -101,6 +130,7 @@ pub const TextEditorConfiguration = struct {
     }
 
     pub fn applyToTab(self: *TextEditorConfiguration, tab: *Tab) void {
+        self.applyReadonly(tab);
         if (tab.multi_diff) |multi| {
             if (self.configuration.service) |service| {
                 for (0..multi.vtable.count(multi.context)) |entry_index| {

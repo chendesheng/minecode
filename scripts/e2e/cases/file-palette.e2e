@@ -1,0 +1,27 @@
+file one.txt "saved text\n"
+file other.txt "other text\n"
+launch one.txt
+expect screen(.editor) "saved text"
+type Home "edited "
+type Ctrl+P ">File: Compare Active File with Saved"
+expect screen(.picker) "Compare Active File with Saved"
+type Enter
+expect screen() "edited saved text"
+expect screen() "(in file)"
+type Ctrl+P ">File: New Untitled Text File"
+click .picker, text="File: New Untitled Text File"
+expect screen(:2) "Untitled-1 ×"
+type "scratch content"
+expect screen(.editor) "scratch content"
+type Ctrl+P ">File: Open File"
+expect screen(.picker) "Open File"
+type Enter
+expect screen(.picker) "Enter a path or choose an entry"
+type "./other.txt"
+expect screen(.picker) "./other.txt"
+type Enter
+expect screen(.editor) "other text"
+type Alt+Q
+expect screen() "Don't Save"
+type Down Enter
+expect app() stopped

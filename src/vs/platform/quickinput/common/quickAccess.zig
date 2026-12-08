@@ -16,9 +16,19 @@ const CancellationToken = cancellation.CancellationToken;
 const quick_input = @import("quickInput.zig");
 const QuickPick = @import("../browser/quickInput.zig").QuickPick;
 
+pub const PickCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, ?[]const u8) anyerror!void,
+};
+
 pub const IQuickAccessController = struct {
+    pick_file_fn: ?*const fn (*anyopaque, PickCallback) anyerror!void = null,
     context: *anyopaque,
     show_fn: *const fn (*anyopaque, []const u8) anyerror!void,
+
+    pub fn pickFile(self: IQuickAccessController, callback: PickCallback) !void {
+        try (self.pick_file_fn orelse return error.QuickAccessUnavailable)(self.context, callback);
+    }
 
     pub fn show(self: IQuickAccessController, value: []const u8) !void {
         try self.show_fn(self.context, value);

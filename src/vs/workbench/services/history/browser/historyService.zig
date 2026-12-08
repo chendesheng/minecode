@@ -161,6 +161,8 @@ const NavigationPane = navigation.NavigationPane;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const text_files = @import("../../textfile/common/textFileService.zig");
 
+pub const history_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(HistoryService, "historyService");
+const recent = @import("../../../../platform/workspaces/common/workspaces.zig");
 pub const HistoryService = struct {
     /// Upstream `HISTORY_STORAGE_KEY`: the recently opened editors, stored in
     /// workspace-scoped storage.
@@ -646,6 +648,15 @@ pub const HistoryService = struct {
 
     /// Moves `path` to the front, deduplicating by exact path.
     pub fn add(self: *HistoryService, path: []const u8) !void {
+        if (self.storage) |store| {
+            if (std.fs.path.isAbsolute(path)) {
+                try recent.record(self.allocator, store, .{ .kind = .file, .path = path });
+            } else if (self.editor_host) |host| {
+                const absolute = try text_files.absolutePath(self.allocator, host.io, path);
+                defer self.allocator.free(absolute);
+                try recent.record(self.allocator, store, .{ .kind = .file, .path = absolute });
+            }
+        }
         if (!self.included(path)) return;
         self.ensureHistoryLoaded();
         for (self.paths.items, 0..) |existing, index| {
@@ -688,6 +699,13 @@ pub const HistoryService = struct {
                 return;
             }
         }
+    }
+
+    pub fn clearRecentlyOpened(self: *HistoryService) void {
+        for (self.paths.items) |path| self.allocator.free(path);
+        self.paths.clearRetainingCapacity();
+        self.history_loaded = true;
+        self.saveState();
     }
 
     pub fn getHistory(self: *HistoryService) []const []u8 {

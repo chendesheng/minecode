@@ -60,7 +60,19 @@ pub const IEditorCloseEvent = struct {
 pub const IEditorIdentifier = struct { editor: *EditorInput, group_id: editor.GroupIdentifier };
 pub const EditorReplacement = struct { editor: *EditorInput, resource: []const u8, options: OpenOptions };
 
+/// A comparison side can use a live model, a saved revision, clipboard text,
+/// or a newly allocated untitled resource.
+pub const DiffOperand = union(enum) {
+    resource: std.Uri,
+    saved: std.Uri,
+    clipboard: struct { resource: std.Uri, text: []const u8 },
+    untitled,
+};
+
 pub const IEditorService = struct {
+    open_diff_fn: ?*const fn (*anyopaque, DiffOperand, DiffOperand) anyerror!void = null,
+    new_untitled_fn: ?*const fn (*anyopaque, ?[]const u8) anyerror!void = null,
+
     context: *anyopaque,
     active_editor_pane_fn: *const fn (*anyopaque) ?editor.IVisibleEditorPane,
     active_editor_fn: *const fn (*anyopaque) ?*EditorInput,
@@ -79,6 +91,14 @@ pub const IEditorService = struct {
     on_did_active_editor_change: *Emitter(?*EditorInput),
     on_did_visible_editors_change: *Emitter(void),
     on_did_close_editor: *Emitter(IEditorCloseEvent),
+
+    pub fn openDiff(self: IEditorService, original: DiffOperand, modified: DiffOperand) !void {
+        return (self.open_diff_fn orelse return error.EditorOpeningUnavailable)(self.context, original, modified);
+    }
+
+    pub fn newUntitled(self: IEditorService, language: ?[]const u8) !void {
+        return (self.new_untitled_fn orelse return error.EditorOpeningUnavailable)(self.context, language);
+    }
 
     pub fn saveAll(self: IEditorService, window: *@import("../../../../base/common/windowDispatch.zig").Queue, include_untitled: bool) !bool {
         const save = self.save_all_fn orelse return error.SaveUnsupported;

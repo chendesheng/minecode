@@ -65,6 +65,7 @@ pub const TerminalHostLoop = struct {
         errdefer workbench.allocator.destroy(wake);
         wake.* = try WakeSignal.init();
         workbench.window_events.setWake(.{ .context = wake, .signal = WakeSignal.notify });
+        workbench.clipboard_service.native_io = workbench.io;
         workbench.clipboard_service.attachOutput(output);
         return .{ .worker_wake = wake, .workbench = workbench, .output = output, .input_buffer = buffer };
     }
@@ -79,6 +80,7 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn deinit(self: *TerminalHostLoop) void {
+        self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
         self.workbench.window_events.setWake(null);
         self.worker_wake.deinit();

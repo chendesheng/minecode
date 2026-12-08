@@ -18,8 +18,16 @@ registry. Cursor undo is an editor-owned event subscriber; column selection
 uses the cursor column-selection state and configuration service. Clipboard
 commands share the platform clipboard contract, while the terminal binding
 stores the local copy metadata and writes OSC 52. External clipboard input
-remains a terminal paste event. Find and suggest commands target their mounted
+normally arrives through terminal paste events. Compare with Clipboard explicitly requests a native text read. Find and suggest commands target their mounted
 controllers; suggestion details focus belongs to the suggestion widget.
+The File contribution opens resource comparisons through the editor service.
+Disk and clipboard snapshots use distinct URI schemes. The working side
+shares its text model with the open editor. File, folder and workspace
+dialogs use Quick Input. The Explorer supplies the parent directory for
+creation, and the bulk edit service records the operation for undo.
+Recently opened files, folders and workspace configurations use application
+storage. The confirmation also clears the current window's navigation history.
+
 Editor-tab palette and context-menu operations share editor group actions.
 Close All Editor Groups uses the shared dirty-editor confirmation and then
 collapses the surviving empty groups, keeping one editor group.
@@ -534,9 +542,9 @@ The main-thread document actor creates unique `untitled:/Untitled-N` models
 through the untitled service and shared text-model resolver, with initial
 contents and language IDs retained for the document lifetime. The editor
 service opens the already-created resource, so extension reports such as Go's
-configured tools report no longer require a fake disk file. The native
-resource editor is currently read-only; editable untitled panes, save-as,
-associated file locations and encoding changes remain separate gaps.
+configured tools report no longer require a fake disk file. Untitled inputs keep their writable model reference and report dirty changes.
+A comparison can mount two independent untitled inputs. Save As, associated
+file locations and changing the encoding of an untitled model remain gaps.
 
 The registered configuration defaults include the upstream editor model
 indentation and file-formatting properties used by language-server clients.

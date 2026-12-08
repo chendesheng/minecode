@@ -128,3 +128,40 @@ fn revealArgument(_: *anyopaque, accessor: ServicesAccessor, argument: CommandAr
     defer arena.deinit();
     if (try files.getResourceForCommand(accessor, try decodeUri(arena.allocator(), argument))) |uri| try revealResource(accessor, uri);
 }
+
+const action = @import("../../../../platform/actions/common/actions.zig").paletteAction;
+pub const new_untitled = blk: {
+    var descriptor = action("File", "workbench.action.files.newUntitledFile", "New Untitled Text File", newUntitled, null, .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyN) });
+    descriptor.run_with_argument_fn = newUntitledArgument;
+    break :blk descriptor;
+};
+pub const compare_saved = blk: {
+    var descriptor = action("File", "workbench.files.action.compareWithSaved", "Compare Active File with Saved", compareSaved, null, .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), @backingInt(key_codes.KeyCode.KeyD)) });
+    descriptor.run_with_argument_fn = compareSavedArgument;
+    break :blk descriptor;
+};
+
+fn newUntitled(_: *anyopaque, accessor: ServicesAccessor) !void {
+    try (try accessor.get(editor_service.editor_service_id)).newUntitled(null);
+}
+fn compareSaved(_: *anyopaque, accessor: ServicesAccessor) !void {
+    try compareSavedResource(accessor, null);
+}
+
+fn compareSavedArgument(_: *anyopaque, accessor: ServicesAccessor, arg: CommandArgument) !void {
+    var arena = std.heap.ArenaAllocator.init((try accessor.get(workspace_service.workspace_context_service_id)).allocator);
+    defer arena.deinit();
+    try compareSavedResource(accessor, try decodeUri(arena.allocator(), arg));
+}
+
+fn newUntitledArgument(_: *anyopaque, accessor: ServicesAccessor, arg: CommandArgument) !void {
+    const args = arg.as([]const std.json.Value) orelse return error.InvalidCommandArgument;
+    const language = if (args.len > 0 and args.*[0] == .object) args.*[0].object.get("languageId") else null;
+    try (try accessor.get(editor_service.editor_service_id)).newUntitled(if (language) |id| if (id == .string) id.string else null else null);
+}
+
+fn compareSavedResource(accessor: ServicesAccessor, explicit: ?std.Uri) !void {
+    const resource = try files.getResourceForCommand(accessor, explicit) orelse return;
+    if (!std.mem.eql(u8, resource.scheme, "file")) return;
+    try (try accessor.get(editor_service.editor_service_id)).openDiff(.{ .saved = resource }, .{ .resource = resource });
+}

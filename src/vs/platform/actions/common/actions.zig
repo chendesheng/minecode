@@ -607,6 +607,21 @@ pub const Action2 = struct {
     run_with_argument_fn: ?ActionRunWithArgument = null,
 };
 
+/// Stateless Action2 with a palette entry and an optional workbench shortcut.
+pub fn paletteAction(category: []const u8, comptime id: []const u8, title: []const u8, run: ActionRun, precondition: ?*const contextkey.Expr, comptime binding: ?keybindings_registry.IKeybindings) Action2 {
+    return .{
+        .command = .{ .id = id, .title = title, .category = category, .precondition = precondition },
+        .context = @constCast(&{}),
+        .run_fn = run,
+        .f1 = true,
+        .keybindings = if (binding) |b| &.{.{
+            .id = id,
+            .bindings = b,
+            .weight = @backingInt(keybindings_registry.KeybindingWeight.WorkbenchContrib),
+        }} else &.{},
+    };
+}
+
 pub const ActionRegistration = struct {
     instantiation: *InstantiationService,
     allocator: Allocator,

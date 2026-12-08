@@ -4,6 +4,8 @@
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 
 pub const properties = [_]registry.PropertySchema{
+    .{ .key = "files.readonlyInclude", .value_type = "object", .description = "Glob patterns for files to open read-only.", .scope = .RESOURCE },
+    .{ .key = "files.readonlyExclude", .value_type = "object", .description = "Glob patterns excluded from files.readonlyInclude.", .scope = .RESOURCE },
     .{
         .key = "files.eol",
         .value_type = "string",

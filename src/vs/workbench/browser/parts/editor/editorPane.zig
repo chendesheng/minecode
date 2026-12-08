@@ -376,7 +376,7 @@ pub const Tab = struct {
             editor.deinit();
             editor_allocator.destroy(editor);
         }
-        editor.setReadOnly(true);
+        editor.setReadOnly(input.base.isReadonly());
         const view = try factory(allocator, editor);
         errdefer view.deinit();
         self.* = .{

@@ -461,6 +461,7 @@ pub const TerminalWorkbench = struct {
     lifecycle: @import("../vs/workbench/services/lifecycle/common/lifecycleService.zig").LifecycleService,
     user_settings_paths: []const []const u8,
     history: HistoryService,
+    files_configuration: @import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
     view_state_storage: ?view_container_model_mod.ViewDescriptorsState = null,
     sidebar_action_anchor: ?MenuAnchor = null,
     commands: CommandRegistry,
@@ -620,6 +621,8 @@ pub const TerminalWorkbench = struct {
         errdefer allocator.destroy(self);
 
         self.* = undefined;
+        self.environment_api = .{ .cwd = try @import("../vs/workbench/services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
+        errdefer allocator.free(self.environment_api.cwd);
         self.editor_panes = editor_pane_registry.Registry.init(allocator);
         errdefer self.editor_panes.deinit();
         // A construction failure can reach `deinit` before the service block
@@ -897,7 +900,9 @@ pub const TerminalWorkbench = struct {
         self.configured_languages = .{ .allocator = allocator, .part = self.part, .configuration = &self.configuration_binding };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
-        self.editor_configuration = .{ .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_palette, .tab_focus = &self.tab_focus };
+        self.files_configuration = .{ .allocator = self.allocator, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
+        errdefer self.files_configuration.deinit();
+        self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = &self.configuration_binding, .theme = &self.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();
         self.markdown_previews = .{
@@ -1164,6 +1169,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.editor_opening = .{
+            .configuration = &self.configuration_api,
             .theme_palette = &self.theme_palette,
             .external_opener = &self.external_opener,
             .allocator = allocator,
@@ -1718,7 +1724,7 @@ pub const TerminalWorkbench = struct {
             self.shutdown_tracker = null;
         };
         _ = try self.lifecycle.on_before_shutdown.listen(&self.text_model_resolver, @TypeOf(self.text_model_resolver).onBeforeShutdown);
-        self.environment_api = .{};
+
         _ = try self.services.set(@import("../vs/workbench/services/environment/common/environmentService.zig").workbench_environment_service_id, &self.environment_api);
         self.configuration_api = self.configuration_binding.interface();
         self.text_model_resolver.undo_store.?.configuration_service = self.configuration_api;
@@ -1727,8 +1733,13 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindServices(self.configuration_api, self.editor_api, self.clipboard_api);
         _ = try self.services.set(@import("../vs/platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
         self.host_api = self.host_service.interface();
+        self.host_api.open_window_context = self;
+        self.host_api.open_window_fn = openWindowTarget;
+        _ = try self.services.set(@import("../vs/workbench/services/filesConfiguration/common/filesConfigurationService.zig").service_id, &self.files_configuration);
+        _ = try self.services.set(@import("../vs/workbench/services/history/browser/historyService.zig").history_service_id, &self.history);
         self.storage_api = self.notification_storage.interface();
         self.history.setStorageService(self.storage_api);
+        for (self.workspace.getWorkspace().folders.items) |folder| try @import("../vs/platform/workspaces/common/workspaces.zig").record(self.allocator, self.storage_api, .{ .kind = .folder, .path = folder.resource });
         _ = try self.services.set(@import("../vs/workbench/services/host/browser/host.zig").host_service_id, &self.host_api);
         _ = try self.services.set(storage_mod.storage_service_id, &self.storage_api);
         _ = try self.services.set(@import("../vs/platform/label/common/label.zig").label_service_id, &self.label_api);
@@ -2464,10 +2475,12 @@ pub const TerminalWorkbench = struct {
         self.working_copy_service.deinit();
         self.menu_service.deinit();
         self.commands.deinit();
+        self.allocator.free(self.environment_api.cwd);
         self.history.deinit();
         // Dispose the service (and unregister editor listeners) before tab
         // inputs/emitters are destroyed.
         self.editor_configuration.deinit();
+        self.files_configuration.deinit();
         self.configured_languages.deinit();
         self.part.disposeGroupModelListeners();
         self.markdown_previews.deinit();
@@ -2657,8 +2670,28 @@ pub const TerminalWorkbench = struct {
     /// the workspace context service is set by the workbench startup; here the
     /// CLI folder arguments replace the empty workspace.
     pub fn setWorkspaceFolders(self: *TerminalWorkbench, folders: []const []const u8) !void {
-        const replacement = try WorkspaceContextService.initWithFolders(self.allocator, "workspace", folders);
+        try self.replaceWorkspace(folders, &.{}, null);
+    }
+
+    fn openWindowTarget(ctx: *anyopaque, target: @import("../vs/workbench/services/host/browser/host.zig").WindowTarget) !void {
+        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
+        switch (target) {
+            .workspace => |w| {
+                try self.replaceWorkspace(w.folders, w.names, w.configuration);
+                if (w.folders.len > 0) try self.initSidebarFromWorkspace();
+            },
+            .file => |path| try @import("workbenchServices.zig").openFileInNewTerminal(self.allocator, self.io, path),
+        }
+    }
+
+    fn replaceWorkspace(self: *TerminalWorkbench, folders: []const []const u8, names: []const ?[]const u8, configuration_path: ?[]const u8) !void {
+        const replacement = try WorkspaceContextService.initEmpty(self.allocator, "workspace");
         defer replacement.deinit();
+        for (folders, 0..) |path, i| {
+            const name = if (i < names.len) names[i] else null;
+            _ = try replacement.workspace.addFolder(path, name orelse std.fs.path.basename(path));
+        }
+        try replacement.setConfiguration(configuration_path);
         self.sidebar_part.setFocused(false);
         if (self.sidebar) |sidebar| {
             sidebar.deinit();
@@ -2716,6 +2749,11 @@ pub const TerminalWorkbench = struct {
         self.layoutAll();
         try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
+        const recent = @import("../vs/platform/workspaces/common/workspaces.zig");
+        if (configuration_path) |path| {
+            try recent.record(self.allocator, self.storage_api, .{ .kind = .workspace, .path = path });
+        } else for (folders) |path| try recent.record(self.allocator, self.storage_api, .{ .kind = .folder, .path = path });
+        self.updateContextKeys();
         if (self.lifecycle.phase.reached(.Restored) and self.workspace.getWorkspace().folders.items.len > 0) {
             self.ensureWorkspaceWatcher() catch |err| {
                 std.log.scoped(.file_watcher).err("failed to start workspace watcher: {s}", .{@errorName(err)});
@@ -5703,7 +5741,7 @@ pub const TerminalWorkbench = struct {
             .active_editor = target,
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,
-            .active_pane_id = if (multi_diff != null) @import("../vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else "",
+            .active_pane_id = if (multi_diff != null) @import("../vs/workbench/contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else if (active) |tab| tab.pane_id orelse tab.input.editor_id orelse tab.input.type_id else "",
             .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
             .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,
             .multi_diff_file_list_available = if (multi_diff) |multi| multi.fileListAvailable() else false,
@@ -5733,6 +5771,8 @@ pub const TerminalWorkbench = struct {
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
+            .workspace_folder_count = self.workspace.getWorkspace().folders.items.len,
+            .can_toggle_readonly = if (active) |tab| tab.file_input != null or (tab.diff != null and tab.diff.?.modified_input.fileInput() != null) else false,
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,

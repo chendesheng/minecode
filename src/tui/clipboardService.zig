@@ -16,6 +16,7 @@ const IClipboardService = clipboard.IClipboardService;
 
 pub const ClipboardService = struct {
     allocator: std.mem.Allocator,
+    native_io: ?std.Io = null,
     text: ?[]u8 = null,
     linewise: bool = false,
     segments: []const []const u8 = &.{},
@@ -38,7 +39,26 @@ pub const ClipboardService = struct {
     }
 
     pub fn interface(self: *ClipboardService) IClipboardService {
-        return .{ .context = self, .write_text = writeText, .write_editor_text = writeEditorText, .read_editor_text = readEditorText };
+        return .{ .context = self, .write_text = writeText, .read_text = readText, .write_editor_text = writeEditorText, .read_editor_text = readEditorText };
+    }
+
+    fn readText(context: *anyopaque, a: std.mem.Allocator) ![]u8 {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        if (self.native_io) |io| {
+            const commands: []const []const []const u8 = switch (@import("builtin").os.tag) {
+                .macos => &.{&.{"pbpaste"}},
+                .windows => &.{&.{ "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))" }},
+                .linux, .freebsd => &.{ &.{ "wl-paste", "--no-newline" }, &.{ "xclip", "-selection", "clipboard", "-out" } },
+                else => &.{},
+            };
+            for (commands) |argv| {
+                const result = std.process.run(a, io, .{ .argv = argv }) catch continue;
+                defer a.free(result.stderr);
+                if (result.term == .exited and result.term.exited == 0) return result.stdout;
+                a.free(result.stdout);
+            }
+        }
+        return a.dupe(u8, self.text orelse "");
     }
 
     fn writeText(context: *anyopaque, text: []const u8) !void {

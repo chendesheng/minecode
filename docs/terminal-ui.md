@@ -2983,3 +2983,12 @@ scroll synchronization or `View`/`ViewPart` merge view yet. The result editor
 is the ordinary text editor, so its caret, selection, scrolling and repaint
 behavior are the existing terminal editor behavior rather than a merge-specific
 view adaptation.
+
+### File palette dialogs
+
+File and workspace dialogs use the terminal path picker. Explorer creation
+uses a name prompt for the selected directory. Open Active Editor in New
+Empty Workspace launches Terminal.app on macOS, a configured
+`x-terminal-emulator` on Linux, or a console window on Windows.
+Compare with Clipboard reads plain text using the host clipboard reader.
+Without a reader it uses the last text Minecode copied in that session.

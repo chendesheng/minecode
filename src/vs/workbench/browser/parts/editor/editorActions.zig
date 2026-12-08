@@ -888,3 +888,20 @@ fn maximizeEditorGroup(_: *anyopaque, accessor: ServicesAccessor) !void {
     const service = try accessor.get(groups.editor_groups_service_id);
     service.arrangeGroups(.MAXIMIZE);
 }
+
+pub const clear_recent_files = @import("../../../../platform/actions/common/actions.zig").paletteAction("File", "workbench.action.clearRecentFiles", "Clear Recently Opened...", clearRecentFiles, null, null);
+
+fn clearRecentFiles(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+    const dialog = @import("../../../../platform/dialogs/common/dialogs.zig");
+    const history_mod = @import("../../../services/history/browser/historyService.zig");
+    const history = try accessor.get(history_mod.history_service_id);
+    const callback = struct {
+        fn complete(context: *anyopaque, result: dialog.IConfirmationResult) void {
+            if (!result.confirmed) return;
+            const target: *history_mod.HistoryService = @ptrCast(@alignCast(context));
+            if (target.storage) |store| @import("../../../../platform/workspaces/common/workspaces.zig").clear(store);
+            target.clearRecentlyOpened();
+        }
+    };
+    _ = try (try accessor.get(dialog.dialog_service_id)).confirm(.{ .message = "Do you want to clear all recently opened files and workspaces?", .detail = "This action is irreversible!", .primary_button = "Clear" }, .{ .context = history, .complete = callback.complete });
+}

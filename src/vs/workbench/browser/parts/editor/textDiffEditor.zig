@@ -183,6 +183,10 @@ pub const SideSource = struct {
         defer allocator.free(absolute);
         const resource = self.resource orelse snapshotResource(absolute, label);
         if (self.resolver) |resolver| {
+            if (std.mem.eql(u8, resource.scheme, "untitled")) {
+                const reference = try resolver.createResolvedModelReference(resource, path, text, false);
+                return .{ .resource = try TextResourceEditorInput.initFromReference(allocator, reference, label) };
+            }
             var reference = try resolver.createResolvedModelReference(resource, path, text, true);
             // The provider may have returned an updated mutable revision URI.
             _ = TextModelResolverService.documentOf(reference).replaceGeneratedContents(text) catch |err| {
@@ -393,10 +397,10 @@ pub const DiffView = struct {
     }
 
     pub fn replaceWithDiff(self: *Self, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, computed: ?IDocumentDiff) !void {
-        if (self.original_input == .resource and !snapshotLinesEqual(self.allocator, self.widget.originalModel(), original_text)) {
+        if (self.original_input == .resource and self.original_input.interface().isReadonly() and !snapshotLinesEqual(self.allocator, self.widget.originalModel(), original_text)) {
             try self.widget.original_editor.replaceGeneratedContents(original_text, false);
         }
-        if (self.modified_input == .resource and !snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified_text)) {
+        if (self.modified_input == .resource and self.modified_input.interface().isReadonly() and !snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified_text)) {
             try self.widget.modified_editor.replaceGeneratedContents(modified_text, false);
         }
         const result_matches = snapshotLinesEqual(self.allocator, self.widget.originalModel(), original_text) and snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified_text);

@@ -18,6 +18,11 @@ pub fn originalResource(input: *EditorInput) ?std.Uri {
         const file: *FileInput = @ptrCast(@alignCast(input.impl.?));
         return file.document.model.uri();
     }
+    const ResourceInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
+    if (std.mem.eql(u8, input.type_id, ResourceInput.ID) and input.impl != null) {
+        const resource: *ResourceInput = @ptrCast(@alignCast(input.impl.?));
+        return resource.document.model.uri();
+    }
     const path = input.resource orelse return null;
     if (!std.fs.path.isAbsolute(path)) return null;
     return .{ .scheme = "file", .path = .{ .raw = path } };

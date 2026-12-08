@@ -38,6 +38,7 @@ pub const QuickAccessController = struct {
     registry: *Registry,
     presenter: Presenter,
     picker: QuickPick,
+    pick_callback: ?quick_access.PickCallback = null,
     cts: ?CancellationTokenSource = null,
     visible_provider: ?Provider = null,
     active_prefix: []const u8 = "",
@@ -69,6 +70,10 @@ pub const QuickAccessController = struct {
     }
 
     pub fn deinit(self: *QuickAccessController) void {
+        if (self.pick_callback) |callback| {
+            self.pick_callback = null;
+            callback.complete(callback.context, null) catch |err| self.report(err);
+        }
         self.cancelRun();
         self.picker.deinit();
         self.allocator.destroy(self);
@@ -177,6 +182,15 @@ pub const QuickAccessController = struct {
 
     fn onPickerAccepted(context: *anyopaque) void {
         const self: *QuickAccessController = @ptrCast(@alignCast(context));
+        if (self.pick_callback) |callback| {
+            self.pick_callback = null;
+            const item = self.picker.selectedItem();
+            const path = if (self.active_prefix.len == 0 and item != null) self.allocator.dupe(u8, item.?.id) catch null else null;
+            defer if (path) |owned| self.allocator.free(owned);
+            self.hide();
+            callback.complete(callback.context, path) catch |err| self.report(err);
+            return;
+        }
         if (self.visible_provider) |provider| {
             provider.accept(provider.context, &self.picker) catch |err| self.report(err);
         }
@@ -187,6 +201,10 @@ pub const QuickAccessController = struct {
         self.cancelRun();
         self.visible_provider = null;
         self.presenter.hide(self.presenter.context);
+        if (self.pick_callback) |callback| {
+            self.pick_callback = null;
+            callback.complete(callback.context, null) catch |err| self.report(err);
+        }
     }
 
     fn report(self: *QuickAccessController, err: anyerror) void {

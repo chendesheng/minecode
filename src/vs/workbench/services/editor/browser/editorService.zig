@@ -351,6 +351,22 @@ pub const EditorService = struct {
         return .{ .pane = pane, .tab = tab, .is_new = true };
     }
 
+    fn openUntitled(context: *anyopaque, language: ?[]const u8) !void {
+        const self: *EditorService = @ptrCast(@alignCast(context));
+        const opening = self.opening orelse return error.EditorOpeningUnavailable;
+        const reference = try opening.untitled.create(opening.allocator, opening.text_model_resolver.interface(), "", language);
+        const input = try text_diff_editor_mod.TextResourceEditorInput.initFromReference(opening.allocator, reference, "");
+        defer input.destroy();
+        try opening.openTextResourceInput(input);
+    }
+
+    fn openResourceDiff(context: *anyopaque, original: DiffOperand, modified: DiffOperand) !void {
+        const self: *EditorService = @ptrCast(@alignCast(context));
+        const opening = self.opening orelse return error.EditorOpeningUnavailable;
+        const source = try ResourceDiff.create(opening, original, modified);
+        try opening.requestOpenSnapshotDiff(if (opening.configuration) |service| service.* else null, source.right.resource.path, .{ .context = source, .read = ResourceDiff.read, .destroy = ResourceDiff.destroy }, source.left.label, source.right.label);
+    }
+
     pub fn openDiffSide(self: EditorService, input: text_diff_editor_mod.SideInput) !void {
         const opening = self.opening orelse return error.EditorOpeningUnavailable;
         switch (input) {
@@ -498,6 +514,8 @@ pub const EditorService = struct {
                     return service.part.service.activeGroup().model.activeEditor();
                 }
             }.get,
+            .new_untitled_fn = openUntitled,
+            .open_diff_fn = openResourceDiff,
             .open_editor_fn = struct {
                 fn open(context: *anyopaque, resource: []const u8, options: OpenOptions) !void {
                     const service: *EditorService = @ptrCast(@alignCast(context));
@@ -686,6 +704,7 @@ pub const MultiDiffOpening = struct {
 };
 
 pub const EditorOpening = struct {
+    configuration: ?*IConfigurationService = null,
     allocator: Allocator,
     part: *EditorPart,
     group_actions: *GroupActions,
@@ -718,6 +737,8 @@ pub const EditorOpening = struct {
         show_status: *const fn (*anyopaque, []const u8) void,
     },
     multi_diff_opener: ?MultiDiffOpening = null,
+    untitled: @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
+    clipboard_comparisons: usize = 0,
     pending_open: ?struct { read: *TextFileRead, options: OpenOptions } = null,
     pending_resource_open: ?struct {
         request: @import("../../../../editor/common/services/resolverService.zig").ModelReferenceRequest,
@@ -1187,7 +1208,7 @@ pub const EditorOpening = struct {
     }
 
     pub fn openTextResourceInput(self: *EditorOpening, input: *text_diff_editor_mod.TextResourceEditorInput) !void {
-        try self.text_model_resolver.registerDocument(input.document, true);
+        try self.text_model_resolver.registerDocument(input.document, input.base.isReadonly());
         const previous_read = self.takePendingOpen();
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
@@ -1623,6 +1644,13 @@ pub const EditorOpening = struct {
         var content = job.awaitResult() catch return false;
         defer content.deinit(self.allocator);
         const input = self.findOpenInput(job.path) orelse return false;
+        var saved_uri = input.document.model.uri();
+        saved_uri.scheme = "showModifications";
+        if (self.text_model_resolver.acquireExisting(saved_uri) catch null) |reference| {
+            var owned = reference;
+            defer owned.dispose();
+            _ = TextModelResolverService.documentOf(owned).replaceGeneratedContents(content.text) catch {};
+        }
         if (input.document.isDirty()) {
             input.document.markConflict();
         } else {
@@ -1705,6 +1733,13 @@ pub const EditorOpening = struct {
             if (self.findOpenInput(change.resource)) |input| {
                 if (input.document.isDirty()) {
                     input.document.markConflict();
+                    var saved_uri = input.document.model.uri();
+                    saved_uri.scheme = "showModifications";
+                    if (self.text_model_resolver.acquireExisting(saved_uri) catch null) |reference| {
+                        var owned = reference;
+                        defer owned.dispose();
+                        self.requestFileReload(change.resource);
+                    }
                 } else {
                     self.requestFileReload(change.resource);
                 }
@@ -1731,5 +1766,98 @@ pub const EditorOpening = struct {
                 break;
             } else return;
         }
+    }
+};
+
+const DiffOperand = @import("../common/editorService.zig").DiffOperand;
+const ResourceDiff = struct {
+    arena: std.heap.ArenaAllocator,
+    io: std.Io,
+    left: Side,
+    right: Side,
+
+    const Side = struct {
+        resource: diff_provider.SnapshotSource.Resource,
+        label: []const u8,
+        text: ?[]const u8,
+        untitled: ?@import("../../../../editor/common/services/resolverService.zig").ModelReference,
+
+        const Loaded = struct { text: []const u8, resource: diff_provider.SnapshotSource.Resource };
+
+        fn read(self: Side, io: std.Io, a: std.mem.Allocator) !Loaded {
+            if (self.text) |value| return .{ .text = value, .resource = self.resource };
+            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, self.resource.path, a, .unlimited);
+            defer a.free(bytes);
+            const decoded = try @import("../../textfile/common/encoding.zig").decodeText(a, bytes) orelse return error.BinaryFile;
+            var resource = self.resource;
+            resource.encoding = @tagName(decoded.encoding);
+            return .{ .text = decoded.text, .resource = resource };
+        }
+    };
+
+    fn create(opening: *EditorOpening, lhs: DiffOperand, rhs: DiffOperand) !*ResourceDiff {
+        const self = try opening.allocator.create(ResourceDiff);
+        errdefer opening.allocator.destroy(self);
+        self.* = .{ .arena = .init(opening.allocator), .io = @import("../../../../base/common/windowDispatch.zig").backingIo(opening.io), .left = undefined, .right = undefined };
+        errdefer self.arena.deinit();
+        self.left = try self.side(opening, lhs);
+        errdefer if (self.left.untitled) |*ref| ref.dispose();
+        self.right = try self.side(opening, rhs);
+        return self;
+    }
+
+    fn side(self: *ResourceDiff, opening: *EditorOpening, operand: DiffOperand) !Side {
+        const a = self.arena.allocator();
+        const models = opening.text_model_resolver.interface();
+        var untitled = if (operand == .untitled) try opening.untitled.create(a, models, "", null) else null;
+        errdefer if (untitled) |*ref| ref.dispose();
+        const uri = switch (operand) {
+            .resource, .saved => |uri| uri,
+            .clipboard => |clip| clip.resource,
+            .untitled => untitled.?.object.textEditorModel.uri(),
+        };
+        const path = try a.dupe(u8, if (std.mem.eql(u8, uri.scheme, "file")) try resource_uri.fsPath(uri, a) else try uri.path.toRawMaybeAlloc(a));
+        var identity = try resource_uri.clone(a, uri);
+        var label: []const u8 = std.fs.path.basename(path);
+        var text: ?[]const u8 = null;
+        switch (operand) {
+            .saved => {
+                identity.scheme = "showModifications";
+                label = try std.fmt.allocPrint(a, "{s} (in file)", .{label});
+            },
+            .clipboard => |clip| {
+                identity.scheme = try std.fmt.allocPrint(a, "clipboardCompare{d}", .{opening.clipboard_comparisons});
+                opening.clipboard_comparisons += 1;
+                label = "Clipboard";
+                text = try a.dupe(u8, clip.text);
+            },
+            .untitled => text = "",
+            .resource => {
+                if (models.acquireModelReference(uri)) |value| {
+                    var ref = value;
+                    defer ref.dispose();
+                    var contents = try ref.object.textEditorModel.getValue(null, false);
+                    defer contents.deinit();
+                    text = try a.dupe(u8, contents.items);
+                } else |err| if (err != error.UnableToResolveResource or !std.mem.eql(u8, identity.scheme, "file")) return err;
+            },
+        }
+        return .{ .untitled = untitled, .resource = .{ .path = path, .uri = identity, .is_working_file = std.mem.eql(u8, identity.scheme, "file") }, .label = label, .text = text };
+    }
+
+    fn read(ctx: *anyopaque, a: std.mem.Allocator) anyerror!diff_provider.SnapshotSource.Texts {
+        const self: *ResourceDiff = @ptrCast(@alignCast(ctx));
+        const left = try self.left.read(self.io, a);
+        const right = try self.right.read(self.io, a);
+        return .{ .original = left.text, .modified = right.text, .original_resource = left.resource, .modified_resource = right.resource };
+    }
+
+    fn destroy(ctx: *anyopaque) void {
+        const self: *ResourceDiff = @ptrCast(@alignCast(ctx));
+        const a = self.arena.child_allocator;
+        if (self.left.untitled) |*ref| ref.dispose();
+        if (self.right.untitled) |*ref| ref.dispose();
+        self.arena.deinit();
+        a.destroy(self);
     }
 };

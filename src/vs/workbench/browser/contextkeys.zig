@@ -12,6 +12,8 @@ const ModelLanguageChangedEvent = @import("../../editor/common/textModelEvents.z
 /// Terminal adaptation of the browser's scoped focus/context services. One
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
+    workspace_folder_count: usize = 0,
+    can_toggle_readonly: bool = false,
     active_editor: ?*Editor,
     active_diff: bool = false,
     active_multi_diff: bool = false,
@@ -52,6 +54,8 @@ pub const WindowContextState = struct {
 };
 
 const WindowContextKeys = struct {
+    workspace_folder_count: contextkeys.IContextKey,
+    can_toggle_readonly: contextkeys.IContextKey,
     editor_focus: contextkeys.IContextKey,
     active_editor_pane: contextkeys.IContextKey,
     in_multi_diff_editor: contextkeys.IContextKey,
@@ -125,6 +129,8 @@ const WindowContextKeys = struct {
     fn init(service: contextkeys.IContextKeyService) !WindowContextKeys {
         return .{
             .editor_focus = try service.createKey("editorFocus", .{ .boolean = false }),
+            .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
+            .can_toggle_readonly = try service.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
             .active_editor_pane = try service.createKey("activeEditor", .{ .string = "" }),
             .in_multi_diff_editor = try service.createKey("inMultiDiffEditor", .{ .boolean = false }),
             .multi_diff_editor_all_collapsed = try service.createKey("multiDiffEditorAllCollapsed", .{ .boolean = false }),
@@ -307,6 +313,8 @@ pub const WorkbenchContextKeysHandler = struct {
         const explorer_active = std.mem.eql(u8, state.active_activity, "explorer");
         const search_active = std.mem.eql(u8, state.active_activity, "search");
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
+        keys.workspace_folder_count.set(.{ .number = @floatFromInt(state.workspace_folder_count) });
+        keys.can_toggle_readonly.set(.{ .boolean = state.can_toggle_readonly });
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.text_compare_editor_active.set(.{ .boolean = state.active_diff });
         keys.active_compare_editor_can_swap.set(.{ .boolean = state.active_diff });

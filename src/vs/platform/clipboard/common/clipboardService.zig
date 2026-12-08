@@ -17,6 +17,14 @@ pub const IClipboardService = struct {
     write_editor_text: ?*const fn (*anyopaque, ClipboardText) anyerror!void = null,
     read_editor_text: ?*const fn (*anyopaque) ?ClipboardText = null,
 
+    read_text: ?*const fn (*anyopaque, @import("std").mem.Allocator) anyerror![]u8 = null,
+
+    pub fn readText(self: IClipboardService, allocator: @import("std").mem.Allocator) ![]u8 {
+        if (self.read_text) |read| return read(self.context, allocator);
+        const value = self.readEditorText();
+        return allocator.dupe(u8, if (value) |clip| clip.text else "");
+    }
+
     pub fn writeEditorText(self: IClipboardService, value: ClipboardText) !void {
         if (self.write_editor_text) |write| return write(self.context, value);
         return self.writeText(value.text);
