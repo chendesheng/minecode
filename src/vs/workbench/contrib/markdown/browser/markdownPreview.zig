@@ -155,6 +155,8 @@ pub const MarkdownPreview = struct {
             .mermaid = .{ .allocator = allocator, .script_name = "render-mermaid.mjs" },
             .math = .{ .allocator = allocator, .script_name = "render-math.mjs" },
         };
+        self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(null, window);
+        self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
         errdefer self.image_specs.deinit();
         if (window) |queue| {
             self.monitor_task = .{ .queue = queue, .context = self, .run = onMonitorDeadline };
@@ -310,6 +312,7 @@ pub const MarkdownPreview = struct {
 
     pub fn setThemeColors(self: *MarkdownPreview, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, self.window);
         self.dirty = true;
     }
 
@@ -518,7 +521,6 @@ pub const MarkdownPreview = struct {
     /// Native webviews scroll the focused document with navigation keys.
     pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
         if (self.document) |*document| {
-            self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
             if (try self.selection.handleKey(document.rowSource(false), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
         }
         if (event.mods.alt or event.mods.ctrl) return;

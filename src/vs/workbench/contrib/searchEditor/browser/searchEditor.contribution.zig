@@ -33,6 +33,7 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
     const input = SearchEditorInput.fromBase(base) orelse return error.InvalidEditorInput;
     const tab = try opening.allocator.create(Tab);
     errdefer opening.allocator.destroy(tab);
+    input.search_editor.form.setCopySupport(opening.copy_support);
     tab.* = .{
         .allocator = opening.allocator,
         .editor = input.editor,

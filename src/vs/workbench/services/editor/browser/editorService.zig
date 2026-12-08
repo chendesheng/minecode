@@ -704,6 +704,7 @@ pub const MultiDiffOpening = struct {
 };
 
 pub const EditorOpening = struct {
+    copy_support: *const ui.text_selection.CopySupport = &.{},
     configuration: ?*IConfigurationService = null,
     allocator: Allocator,
     part: *EditorPart,

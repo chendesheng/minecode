@@ -429,6 +429,7 @@ pub const SettingsEditor2 = struct {
 
         const body = self.bodySurface();
         const doc = (try body.begin(w, h, bg)) orelse return;
+        if (self.search_box.copy_support) |support| doc.copy_support = support;
         if (doc.classStyle(settingsCss.base) == null) _ = try doc.registerSheet(settingsCss.sheet);
         self.search_box.focused = self.focus == .search;
         self.search_box.color = if (palette) |p| p.colorOr("input.foreground", fg) else fg;
@@ -1752,6 +1753,8 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
     const settings: *preferencesEditorInput.SettingsEditor2Input = @ptrCast(@alignCast(input.impl orelse return error.InvalidEditorInput));
     const pane = try SettingsEditor2.init(opening.allocator, opening.io, settings, opening.window_events);
     errdefer pane.deinit();
+    pane.search_box.copy_support = opening.copy_support;
+    pane.edit_box.copy_support = opening.copy_support;
     if (opening.theme_palette) |palette| pane.setThemeColors(palette.*);
     var control = pane_mod.RegisteredPane.init(pane);
     control.focus = struct {

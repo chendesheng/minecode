@@ -37,6 +37,7 @@ const INotificationService = @import("../../../../platform/notification/common/n
 
 /// Host capability boundary for opening a typed extension editor by identifier.
 pub const Host = struct {
+    copy_support: *const ui.text_selection.CopySupport = &.{},
     context: *anyopaque,
     open_extension: *const fn (context: *anyopaque, identifier: []const u8) anyerror!void,
     request_frame: *const fn (context: *anyopaque) void,
@@ -129,6 +130,7 @@ pub const ExtensionsListView = struct {
         errdefer allocator.destroy(self);
         var input_box = ui.InputBox.init(allocator);
         errdefer input_box.deinit();
+        input_box.copy_support = options.host.copy_support;
         input_box.placeholder = "Search Extensions";
         input_box.placeholder_when_focused = true;
         input_box.callback_context = self;

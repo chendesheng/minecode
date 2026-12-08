@@ -10,6 +10,10 @@ pub const SelectionFlash = struct {
         background: Color = .{ .r = 224, .g = 190, .b = 102 },
         foreground: Color = .{ .r = 30, .g = 30, .b = 30 },
     };
+    pub const Feedback = struct {
+        host: Host,
+        colors: Colors = .{},
+    };
     pub const Callback = struct {
         context: *anyopaque,
         notify: *const fn (*anyopaque) void,

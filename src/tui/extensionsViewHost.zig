@@ -29,6 +29,7 @@ pub fn attach(workbench: *TerminalWorkbench) !void {
             .service = workbench.extensions_service,
             .host = .{
                 .context = workbench,
+                .copy_support = &workbench.copy_support,
                 .open_extension = openExtension,
                 .request_frame = requestFrame,
                 .status = showStatus,

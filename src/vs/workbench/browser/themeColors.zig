@@ -42,6 +42,11 @@ pub const ThemeColors = struct {
         return .{ .theme = theme, .background = background, .foreground = foreground };
     }
 
+    pub fn flashFeedback(palette: ?*const ThemeColors, window: ?*@import("../../base/common/windowDispatch.zig").Queue) ?ui.SelectionFlash.Feedback {
+        const queue = window orelse return null;
+        return .{ .host = queue.selectionFlashHost() orelse return null, .colors = flashColors(palette) };
+    }
+
     pub fn flashColors(palette: ?*const ThemeColors) ui.SelectionFlash.Colors {
         const defaults: ui.SelectionFlash.Colors = .{};
         const colors = palette orelse return defaults;

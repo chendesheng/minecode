@@ -274,6 +274,12 @@ fn handleMouse(root: *dom.Node, selection: *Selection, event: *dom.MouseEvent) !
     return true;
 }
 
+/// Window capabilities borrowed by documents and directly hosted inputs.
+pub const CopySupport = struct {
+    clipboard: ?Clipboard = null,
+    feedback: ?SelectionFlash.Feedback = null,
+};
+
 pub const Clipboard = struct {
     context: *anyopaque,
     write: *const fn (*anyopaque, []const u8) anyerror!void,
@@ -294,11 +300,11 @@ const RowFlash = struct {
     selection: Selection = .{},
     colors: SelectionFlash.Colors = .{},
 
-    fn start(self: *RowFlash, selection: Selection, event: *const dom.KeyEvent, changed: ?SelectionFlash.Callback) void {
-        const host = event.flash_host orelse return;
+    fn start(self: *RowFlash, selection: Selection, feedback: ?SelectionFlash.Feedback, changed: ?SelectionFlash.Callback) void {
+        const options = feedback orelse return;
         self.selection = selection;
-        self.colors = event.flash_colors;
-        self.effect.start(host, changed);
+        self.colors = options.colors;
+        self.effect.start(options.host, changed);
     }
 
     fn paint(self: *const RowFlash, row: usize, info: RowInfo, offset: usize, cells: usize) ?Paint {
@@ -462,7 +468,7 @@ pub const Controller = struct {
     pub fn handleKey(self: *Controller, document: *dom.Document, event: *dom.KeyEvent, clipboard: Clipboard) bool {
         if (!isCopyKey(event)) return false;
         if (!(self.copyTo(document, clipboard) catch false)) return false;
-        self.flash.start(self.selection, event, .{ .context = self, .notify = flashChanged });
+        self.flash.start(self.selection, document.copy_support.feedback, .{ .context = self, .notify = flashChanged });
         event.preventDefault();
         event.stopPropagation();
         return true;
@@ -497,6 +503,7 @@ pub const Projection = struct {
     selection: Selection = .{},
     flash: RowFlash = .{},
     repaint_rows: ?SelectionFlash.Callback = null,
+    feedback: ?SelectionFlash.Feedback = null,
 
     pub fn clear(self: *Projection) void {
         self.flash.cancel();
@@ -552,7 +559,7 @@ pub const Projection = struct {
         const value = try self.copyText(source, allocator);
         defer allocator.free(value);
         try clipboard.write(clipboard.context, value);
-        self.flash.start(self.selection, event, self.repaint_rows);
+        self.flash.start(self.selection, self.feedback, self.repaint_rows);
         return true;
     }
 

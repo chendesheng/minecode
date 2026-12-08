@@ -1127,17 +1127,23 @@ test "InputBox: copied range flashes across scrolling, restarts, and expires on 
     const first = 8 - input.view_start;
     var probe: Probe = .{};
     var event = keyEvent(.{ .char = 'c' }, .{ .ctrl = true });
-    event.selection_clipboard = .{ .context = &probe, .write = Probe.copy };
-    event.flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &probe, .notify = Probe.repaint } };
+    const support: ui.text_selection.CopySupport = .{
+        .clipboard = .{ .context = &probe, .write = Probe.copy },
+        .feedback = .{ .host = .{ .scheduler = &runtime, .repaint = .{ .context = &probe, .notify = Probe.repaint } } },
+    };
+    surface.document().copy_support = &support;
     try std.testing.expect(input.handleKey(&event));
     try std.testing.expect(probe.copied);
     try surface.paintFrame();
-    const bg = cell.packColor(event.flash_colors.background);
+    const bg = cell.packColor(support.feedback.?.colors.background);
     try std.testing.expectEqual(bg, surface.grid().bg[first]);
     try std.testing.expectEqual(bg, surface.grid().bg[first + 1]);
     try std.testing.expect(surface.grid().bg[first - 1] != bg);
     try std.testing.expect(surface.grid().attrs[first] & cell.Attr.inverse == 0);
 
+    // The same input can also be hosted directly.
+    surface.document().copy_support = &.{};
+    input.copy_support = &support;
     Clock.ms = 100;
     try std.testing.expect(input.handleKey(&event));
     Clock.ms = 249;

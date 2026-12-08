@@ -146,6 +146,12 @@ pub const SearchWidget = struct {
         self.allocator.destroy(self);
     }
 
+    pub fn setCopySupport(self: *SearchWidget, support: *const ui.text_selection.CopySupport) void {
+        inline for (.{ "search", "replace", "includes", "excludes", "context_lines" }) |field| {
+            @field(self, field).copy_support = support;
+        }
+    }
+
     pub fn input(self: *SearchWidget, field: Field) *ui.InputBox {
         return switch (field) {
             .search => &self.search,
@@ -330,6 +336,11 @@ pub const SearchWidget = struct {
         hasher.update(std.mem.asBytes(&box.cursor));
         hasher.update(std.mem.asBytes(&box.anchor));
         hasher.update(std.mem.asBytes(&box.scroll_x.offset));
+        if (box.flash.active()) {
+            hasher.update(std.mem.asBytes(&box.flashed_range.start));
+            hasher.update(std.mem.asBytes(&box.flashed_range.end));
+            hasher.update(std.mem.asBytes(&box.flash_colors));
+        }
         hasher.update(&[_]u8{ @intFromBool(box.focused), @intFromBool(box.enabled) });
     }
 

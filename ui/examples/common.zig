@@ -584,19 +584,18 @@ const Runner = struct {
             for (items.items) |*item| {
                 switch (item.*) {
                     .focus => {},
-                    .key => |key| {
-                        var event = key.toKeyEvent();
+                    .key => |*key| {
                         if (self.example.quit_on_q) {
-                            if (isQuitKey(event)) return;
-                        } else if (isCtrlQ(event)) {
+                            if (isQuitKey(key.*)) return;
+                        } else if (isCtrlQ(key.*)) {
                             return;
                         }
                         if (self.example.overlay) |overlay| {
                             if (overlay.key_down) |handler| {
-                                if (handler(overlay.context, &event)) continue;
+                                if (handler(overlay.context, key)) continue;
                             }
                         }
-                        _ = doc.dispatchKey(event.key, event.mods);
+                        _ = doc.dispatchKey(key.key, key.mods);
                         needs_rebuild = needs_rebuild or self.example.rebuild_after_event;
                     },
                     .mouse => |*mouse| {

@@ -431,9 +431,7 @@ reusing that buffer.
 
 `ui.input.decode` returns a mixed stream of keyboard and mouse items, in
 arrival order. SGR reports (mode 1006) become `ui.MouseEvent`s with zero-based
-cell coordinates. A decoded key holds the key, modifiers and paste flag. Call
-`key.toKeyEvent()` when dispatch needs a full `ui.KeyEvent`. Keyboard-only
-hosts can use `decodeKeys` to get those events directly.
+cell coordinates; `decodeKeys` filters the stream for keyboard-only hosts.
 
 ```zig
 var items = try ui.input.decode(allocator, bytes);
@@ -769,10 +767,11 @@ input.on_copy = onCopy; // fn (?*anyopaque, []const u8) void
 input.on_paste = onPaste; // fn (?*anyopaque) ?[]const u8
 ```
 
-A host can supply a fallible plain-text writer through
-`KeyEvent.selection_clipboard` or `Document.selection_clipboard`. To show copy
-feedback, pass a `SelectionFlash.Host` in `KeyEvent.flash_host` and optionally
-set `flash_colors`. Inputs and selectable rows snapshot the copied range and
+The host sets `Document.copy_support` to its window's clipboard writer and
+optional flash feedback (scheduler, repaint callback and colors). A directly
+hosted input can bind the same support through `InputBox.copy_support`.
+`Document.selection_clipboard` can override the writer for a document.
+Inputs and selectable rows snapshot the copied range and
 repaint for 150 ms. Custom views can use `SelectionFlash.start` with their own
 range projection. Keep the effect at a stable address and call `cancel` before
 disposing its owner.

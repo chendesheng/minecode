@@ -103,6 +103,7 @@ pub const ExtensionEditor = struct {
         const self = try allocator.create(ExtensionEditor);
         self.* = .{ .allocator = allocator, .io = io, .service = service, .input = input, .arena = std.heap.ArenaAllocator.init(allocator), .window = window, .feature_tab = features.ExtensionFeaturesTab.init(allocator, &service.feature_registry) };
         errdefer self.deinit();
+        self.setThemeColors(null);
         if (input.snapshot.state == .Uninstalled and window != null) try self.requestRemote();
         try self.update();
         self.listener = try service.on_change.listenSignal(self, onChange);
@@ -337,6 +338,7 @@ pub const ExtensionEditor = struct {
 
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
         self.palette = palette;
+        self.selection.feedback = theme.ThemeColors.flashFeedback(palette, self.window);
     }
 
     fn cycleTab(self: *ExtensionEditor, reverse: bool) !void {

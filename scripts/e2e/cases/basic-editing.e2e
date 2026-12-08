@@ -12,6 +12,10 @@ expect screen(.sidebar) "first.txt"
 # Quick Open must focus the first editor in a folder-only window.
 type Ctrl+P "first.txt"
 expect screen(.picker) "first.txt"
+# The Quick Open input sits above the result list, on screen row 2.
+type Ctrl+A Ctrl+Insert
+expect screen(:2) "first.txt" --bg "#ebbc62"
+expect-not screen(:2) "first.txt" --bg "#ebbc62"
 type Enter
 expect screen(.editor, text="alpha needle") has-cursor .steady-underline
 type "Added "

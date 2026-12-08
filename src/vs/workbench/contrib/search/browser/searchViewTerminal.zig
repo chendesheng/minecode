@@ -2325,6 +2325,7 @@ pub const SearchWindow = struct {
             },
         );
         errdefer view.deinit();
+        view.widget.setCopySupport(self.editor_opening.copy_support);
         view.setThemeColors(self.theme);
         view.file_icons = self.file_icons;
         try view.registerList(self.lists);

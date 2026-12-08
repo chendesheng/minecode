@@ -62,6 +62,8 @@ pub const InputBox = struct {
     /// Horizontal window in whole terminal cells. The byte offset above maps
     /// the cell offset onto a codepoint boundary for rendering and hit tests.
     scroll_x: ScrollWindow = .{},
+    /// Explicit services for inputs hosted independently of a document.
+    copy_support: ?*const selection.CopySupport = null,
     flash: SelectionFlash = .{},
     flashed_range: Range = .{ .start = 0, .end = 0 },
     flash_colors: SelectionFlash.Colors = .{},
@@ -263,7 +265,7 @@ pub const InputBox = struct {
         self.clampState();
 
         if (selection.isCopyKey(event)) {
-            self.copySelection(event);
+            self.copySelection();
             event.stopPropagation();
             event.preventDefault();
             return true;
@@ -660,21 +662,22 @@ pub const InputBox = struct {
         try appendText(doc, root, mask, style);
     }
 
-    fn copySelection(self: *InputBox, event: *const KeyEvent) void {
+    fn copySelection(self: *InputBox) void {
         if (self.password or !self.hasSelection()) return;
         const range = self.getSelection() orelse return;
         const value = self.value.items[range.start..range.end];
+        const doc = if (self.currentNode()) |node| node.document else null;
+        const support: *const selection.CopySupport = self.copy_support orelse if (doc) |d| d.copy_support else &.{};
         if (self.on_copy) |callback| {
             callback(self.callback_context, value);
         } else {
-            const clipboard = event.selection_clipboard orelse
-                (if (self.currentNode()) |node| node.document.selection_clipboard else null) orelse return;
+            const clipboard = (if (doc) |d| d.selection_clipboard else null) orelse support.clipboard orelse return;
             clipboard.write(clipboard.context, value) catch return;
         }
-        if (event.flash_host) |host| {
+        if (support.feedback) |feedback| {
             self.flashed_range = range;
-            self.flash_colors = event.flash_colors;
-            self.flash.start(host, .{ .context = self, .notify = flashChanged });
+            self.flash_colors = feedback.colors;
+            self.flash.start(feedback.host, .{ .context = self, .notify = flashChanged });
         }
     }
 

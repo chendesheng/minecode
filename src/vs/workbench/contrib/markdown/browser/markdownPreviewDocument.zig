@@ -574,11 +574,12 @@ test "markdown selection flashes copied prose across wraps without introducing l
     var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
     defer runtime.deinit();
     defer projection.clear();
-    var event: ui.KeyEvent = .{
-        .key = .{ .char = 'c' },
-        .mods = .{ .ctrl = true },
-        .flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &projection, .notify = Probe.repaint } },
-    };
+    const event: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+    const feedback: ui.SelectionFlash.Feedback = .{ .host = .{
+        .scheduler = &runtime,
+        .repaint = .{ .context = &projection, .notify = Probe.repaint },
+    } };
+    projection.feedback = feedback;
     try std.testing.expect(try projection.handleKey(document.rowSource(false), a, &event, .{ .context = &projection, .write = Probe.write }));
     // Mount just one continuation row after copying the entire document.
     // Moving the selection must leave the copy highlight on this row.
@@ -595,5 +596,5 @@ test "markdown selection flashes copied prose across wraps without introducing l
     const normal: ui.Color = .{ .r = 0, .g = 0, .b = 0 };
     try projection.paintProjectedRow(row, 1, 0, 10, normal, document.rows[1].copy_info);
     try surface.paintFrame();
-    try std.testing.expectEqual(ui.cell.packColor(event.flash_colors.background), surface.grid().bg[0]);
+    try std.testing.expectEqual(ui.cell.packColor(feedback.colors.background), surface.grid().bg[0]);
 }

@@ -2,8 +2,8 @@
 //!
 //! The decoder turns the ANSI escape sequences a terminal sends into key
 //! events: one event per printable codepoint, control bytes, cursor and
-//! editing keys, and bracketed paste boundaries. Decoded keys become DOM key
-//! events at dispatch, when focus, listeners and copy capabilities are known. Paste
+//! editing keys, and bracketed paste boundaries. Each key event carries a
+//! browser-shaped `KeyboardEvent` for the keybinding/editor pipeline. Paste
 //! content stays one text run (flagged `from_paste`) so it cannot run
 //! keybindings. SGR mouse reports (`CSI < b ; x ; y M/m`) become `MouseEvent`s
 //! with zero-based cell coordinates and wheel deltas in lines. Text runs borrow
@@ -25,20 +25,9 @@ pub const MouseButton = event.MouseButton;
 pub const MouseKind = event.MouseKind;
 pub const Modifiers = event.Modifiers;
 
-/// Only the data supplied by the terminal needs to be buffered.
-pub const DecodedKey = struct {
-    key: Key,
-    mods: Modifiers = .{},
-    from_paste: bool = false,
-
-    pub fn toKeyEvent(self: DecodedKey) KeyEvent {
-        return .{ .key = self.key, .mods = self.mods, .from_paste = self.from_paste };
-    }
-};
-
 /// One decoded terminal event, in arrival order.
 pub const Item = union(enum) {
-    key: DecodedKey,
+    key: KeyEvent,
     mouse: MouseEvent,
     focus: bool,
 };
@@ -84,7 +73,7 @@ pub fn decodeKeys(allocator: std.mem.Allocator, input: []const u8) !std.ArrayLis
     errdefer result.deinit(allocator);
     for (items.items) |item| {
         switch (item) {
-            .key => |key_event| try result.append(allocator, key_event.toKeyEvent()),
+            .key => |key_event| try result.append(allocator, key_event),
             .mouse, .focus => {},
         }
     }
@@ -173,7 +162,7 @@ const Token = union(enum) {
     /// Bracketed-paste content: a text run, not key presses.
     paste: []const u8,
     csi: Csi,
-    key: DecodedKey,
+    key: KeyEvent,
 
     const Csi = struct {
         parameters: []const u8,

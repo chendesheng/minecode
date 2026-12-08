@@ -536,6 +536,7 @@ pub const TerminalWorkbench = struct {
     accessible_view: @import("../vs/workbench/contrib/accessibility/browser/accessibleView.zig").AccessibleViewService,
     accessible_view_api: @import("../vs/platform/accessibility/browser/accessibleView.zig").IAccessibleViewService,
     clipboard_service: @import("clipboardService.zig").ClipboardService,
+    copy_support: ui.text_selection.CopySupport,
     clipboard_api: @import("../vs/platform/clipboard/common/clipboardService.zig").IClipboardService,
     context_menu_api: context_menus.IContextMenuService,
     action_widget_service: @import("../vs/platform/actionWidget/browser/actionWidget.zig").ActionWidgetService,
@@ -815,6 +816,13 @@ pub const TerminalWorkbench = struct {
         self.clipboard_service = .init(allocator);
         errdefer self.clipboard_service.deinit();
         self.clipboard_api = self.clipboard_service.interface();
+        self.copy_support = .{
+            .clipboard = .{ .context = self.clipboard_api.context, .write = self.clipboard_api.write_text },
+            .feedback = theme_colors_mod.ThemeColors.flashFeedback(self.theme_palette, &self.window_events),
+        };
+        self.editor_surface.document().copy_support = &self.copy_support;
+        errdefer self.detachSelectionDocument();
+        self.overlay_surface.document().copy_support = &self.copy_support;
         self.hovered_tab = null;
         self.hovered_pane = null;
         self.declarative = options.initial_declarative;
@@ -1179,6 +1187,7 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.editor_opening = .{
+            .copy_support = &self.copy_support,
             .configuration = &self.configuration_api,
             .theme_palette = &self.theme_palette,
             .external_opener = &self.external_opener,
@@ -2164,6 +2173,7 @@ pub const TerminalWorkbench = struct {
             },
         );
         errdefer self.quick_access.deinit();
+        self.quick_access.widget.input.copy_support = &self.copy_support;
         self.quick_input_api = self.quick_access.interface();
         self.testing_contribution.view.quick_input_service = self.quick_input_api;
         _ = try self.services.set(@import("../vs/platform/quickinput/common/quickInput.zig").quick_input_service_id, &self.quick_input_api);
@@ -2365,8 +2375,17 @@ pub const TerminalWorkbench = struct {
         }
     }
 
+    fn detachSelectionDocument(self: *TerminalWorkbench) void {
+        // The caller owns the surface and can reuse it after this window closes.
+        const document = self.editor_surface.document();
+        if (document.copy_support != &self.copy_support) return;
+        document.text_selection.flash.cancel();
+        document.copy_support = &.{};
+    }
+
     pub fn deinit(self: *TerminalWorkbench) void {
         self.window_events.joinHandlers();
+        self.detachSelectionDocument();
         // Direct teardown (including a failed startup) has no did-shutdown event.
         self.contributions.dispose();
         self.editors.disposeVisibleEditorWatches();
@@ -4680,6 +4699,7 @@ pub const TerminalWorkbench = struct {
         });
         self.scm.attachHistoryProvider(provider.interface(), self.theme_palette);
         if (self.scm.changes) |view| {
+            view.input_box.copy_support = &self.copy_support;
             try view.registerList(&self.lists);
             view.file_icons = file_icons;
             view.setThemeColors(self.theme_palette);
@@ -5939,6 +5959,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
+        self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.hover.registerTheme(self.editor_surface.document(), theme_colors_mod.ThemeColors.hoverTheme(palette)) catch {};
         editor_contrib_css.parameter_hints.registerTheme(self.editor_surface.document(), editor_contrib_css.parameter_hints.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};
         editor_contrib_css.rename.registerTheme(self.editor_surface.document(), editor_contrib_css.rename.resolveTheme(if (palette) |colors| colors.interface() else null)) catch {};

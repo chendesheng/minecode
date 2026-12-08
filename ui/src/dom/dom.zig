@@ -290,6 +290,7 @@ pub const Document = struct {
     /// CSS-like hover chain from it. Cleared when the node leaves the tree.
     hover_target: ?*Node = null,
     text_selection: @import("selection.zig").Controller = .{},
+    copy_support: *const @import("selection.zig").CopySupport = &.{},
     selection_clipboard: ?@import("selection.zig").Clipboard = null,
     selected_text_rows: usize = 0,
     /// Sequential focus navigation starting point: the element a press last

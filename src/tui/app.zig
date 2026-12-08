@@ -1276,14 +1276,7 @@ const InputDelivery = struct {
                     if (workbench.cancelSashDrag()) self.needs_render.* = true;
                 }
             },
-            .key => |key| {
-                var key_event = key.toKeyEvent();
-                const event = &key_event;
-                if (ui.text_selection.isCopyKey(event)) {
-                    event.selection_clipboard = .{ .context = workbench.clipboard_api.context, .write = workbench.clipboard_api.write_text };
-                    event.flash_host = workbench.window_events.selectionFlashHost();
-                    event.flash_colors = @import("../vs/workbench/browser/themeColors.zig").ThemeColors.flashColors(workbench.theme_palette);
-                }
+            .key => |*event| {
                 if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
                     self.needs_render.* = true;
                     return;
@@ -1688,8 +1681,7 @@ fn runPreview(allocator: std.mem.Allocator, io: Io, out: *Io.Writer, editor: *Ed
         for (events.items) |*item| {
             switch (item.*) {
                 .focus => {},
-                .key => |key| {
-                    const event = key.toKeyEvent();
+                .key => |event| {
                     _ = bindings.dispatch(event);
                     if (quit_requested) return;
                     if (handlePreviewKey(editor, view, event)) redraw = true;

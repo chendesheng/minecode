@@ -1425,16 +1425,15 @@ test "user-select defaults to none and only an opted-in subtree copies and flash
     const control_y = inline_control.boundingRect().y.snap();
     try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != selected);
 
-    var flash_event: ui.KeyEvent = .{
-        .key = .insert,
-        .mods = .{ .ctrl = true },
-        .flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &clipboard, .notify = struct {
+    const support: ui.text_selection.CopySupport = .{ .feedback = .{
+        .host = .{ .scheduler = &runtime, .repaint = .{ .context = &clipboard, .notify = struct {
             fn repaint(_: *anyopaque) void {}
         }.repaint } },
-    };
-    doc.dispatchEvent(&flash_event);
+    } };
+    doc.copy_support = &support;
+    _ = doc.dispatchKey(.insert, .{ .ctrl = true });
     try surface.paintFrame();
-    const flashed = ui.cell.packColor(flash_event.flash_colors.background);
+    const flashed = ui.cell.packColor(support.feedback.?.colors.background);
     try std.testing.expectEqual(flashed, grid.bg[grid.index(0, control_y)]);
     try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != flashed);
 
