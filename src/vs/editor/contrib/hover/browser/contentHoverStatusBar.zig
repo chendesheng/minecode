@@ -40,9 +40,6 @@ pub const EditorHoverStatusBar = struct {
     message: ?[]u8 = null,
     node: ?*ui.Node = null,
     theme: hoverTheme.Theme = .{},
-    /// "Copy" action payload for the rendered hover content.
-    copy_text: ?[]u8 = null,
-    copy_clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
     keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
     keybinding_context: ?*anyopaque = null,
 
@@ -73,26 +70,6 @@ pub const EditorHoverStatusBar = struct {
         self.handles.deinit();
         self.actions.deinit();
         if (self.message) |message| self.allocator.free(message);
-        if (self.copy_text) |text| self.allocator.free(text);
-    }
-
-    /// Adds upstream's hover-part "Copy" button when a clipboard is attached.
-    pub fn addCopyAction(self: *EditorHoverStatusBar, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService, text: []const u8) !void {
-        if (text.len == 0 or self.copy_text != null) return;
-        const copy = try self.allocator.dupe(u8, text);
-        self.copy_text = copy;
-        self.copy_clipboard = clipboard;
-        _ = addAction(self, .{
-            .label = "Copy",
-            .command_id = "editor.action.copyHover",
-            .run = copyRun,
-            .run_context = self,
-        });
-    }
-
-    fn copyRun(context: ?*anyopaque) void {
-        const self: *EditorHoverStatusBar = @ptrCast(@alignCast(context orelse return));
-        self.copyToClipboard();
     }
 
     /// Accessible description of the bar for the hover's screen-reader text.
@@ -109,12 +86,6 @@ pub const EditorHoverStatusBar = struct {
             try text.appendSlice(allocator, line);
         }
         return text.toOwnedSlice(allocator);
-    }
-
-    pub fn copyToClipboard(self: *EditorHoverStatusBar) void {
-        if (self.copy_text) |text| if (self.copy_clipboard) |clipboard| {
-            clipboard.writeText(text) catch {};
-        };
     }
 
     pub fn interface(self: *EditorHoverStatusBar) IEditorHoverStatusBar {
@@ -407,34 +378,14 @@ test "status bar: transient message and distinct focusable actions retain their 
     try std.testing.expectEqual(@as(usize, 1), probe.first);
 }
 
-test "contentHoverStatusBar: copy action writes the rendered content" {
-    const CopyProbe = struct {
-        written: []const u8 = "",
-        fn write(context: *anyopaque, text: []const u8) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.written = text;
-        }
-    };
-    var probe = CopyProbe{};
-    var bar = EditorHoverStatusBar.init(std.testing.allocator);
-    defer bar.deinit();
-    try bar.addCopyAction(.{ .context = &probe, .write_text = CopyProbe.write }, "hover body");
-    try std.testing.expectEqual(@as(usize, 1), bar.actions.items.len);
-    try std.testing.expectEqualStrings("Copy", bar.actions.items[0].label);
-    bar.copyToClipboard();
-    try std.testing.expectEqualStrings("hover body", probe.written);
-}
-
 test "contentHoverStatusBar: accessible description lists actions" {
     var bar = EditorHoverStatusBar.init(std.testing.allocator);
     defer bar.deinit();
-    try bar.addCopyAction(.{ .context = undefined, .write_text = struct {
-        fn write(_: *anyopaque, _: []const u8) anyerror!void {}
-    }.write }, "body");
+    _ = bar.interface().add_action(&bar, .{ .label = "View Problem", .command_id = "test.problem", .run = null });
     const description = try bar.accessibleDescription(std.testing.allocator);
     defer std.testing.allocator.free(description);
     try std.testing.expect(std.mem.indexOf(u8, description, "This is a hover status bar.") != null);
-    try std.testing.expect(std.mem.indexOf(u8, description, "label Copy.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, description, "label View Problem.") != null);
 }
 
 test "contentHoverStatusBar: action keybinding labels resolve" {

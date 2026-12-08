@@ -199,6 +199,7 @@ pub const IRenderedHoverPart = struct {
     ) anyerror!usize,
     /// Plain text equivalent for the accessible view.
     accessible_content: []const u8 = "",
+    can_copy: bool = false,
     can_increase_verbosity: bool = false,
     can_decrease_verbosity: bool = false,
 };

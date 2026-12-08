@@ -36,6 +36,10 @@ const IEditorHoverParticipant = hoverTypes.IEditorHoverParticipant;
 const IEditorHoverRenderContext = hoverTypes.IEditorHoverRenderContext;
 const getHover = @import("./getHover.zig");
 const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
+const opener_mod = @import("../../../../platform/opener/common/opener.zig");
+const std_uri = @import("../../../../base/common/stdUri.zig");
+const URI = @import("../../../../base/common/uri.zig").URI;
+const Opener = opener_mod.IOpenerService;
 
 /// VS Code's defaults for `editor.stopRenderingLineAfter` and
 /// `editor.maxTokenizationLineLength`. The TUI has no configuration service
@@ -70,6 +74,7 @@ pub const MarkdownHoverParticipant = struct {
     providers: []const HoverProvider,
     registry: ?*@import("../../../common/languageFeatureRegistry.zig").LanguageFeatureRegistry(HoverProvider) = null,
     hover_ordinal: i32 = 3,
+    opener: ?Opener = null,
     show_long_line_warning: bool = true,
     /// Theme-resolved `textCodeBlock.background`. Null leaves fenced code
     /// transparent so the hover widget background shows through.
@@ -403,6 +408,7 @@ pub const MarkdownHoverParticipant = struct {
                 try contents.append(try markdown.parseWithOptions(allocator, self.model.clockIo(), content.value, .{
                     .code_fence_fallback_language = self.model.getLanguageId(),
                     .code_background = self.code_background,
+                    .hover_link_labels_only = true,
                 }));
             }
             if (contents.items.len == 0) continue;
@@ -412,6 +418,7 @@ pub const MarkdownHoverParticipant = struct {
                 .hover_part = part,
                 .contents = try contents.toOwnedSlice(),
                 .allocator = self.allocator,
+                .opener = self.opener,
             };
             state.accessible = try accessibleText(allocator, state.contents);
 
@@ -573,6 +580,7 @@ const RenderedMarkdownHover = struct {
     contents: []markdown.Content,
     allocator: Allocator,
     accessible: []const u8 = "",
+    opener: ?Opener = null,
 };
 
 fn lessThanOrdinal(_: void, left: IHoverPart, right: IHoverPart) bool {
@@ -626,18 +634,25 @@ fn buildRenderedMarkdown(
     top: usize,
 ) !usize {
     const state: *const RenderedMarkdownHover = @ptrCast(@alignCast(context));
-    return buildMarkdownContents(state.contents, doc, parent, width, top);
+    return buildMarkdownContentsWithLinks(state.contents, doc, parent, width, top, state.opener);
 }
 
 pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Document, parent: *ui.Node, width: usize, top: usize) !usize {
+    return buildMarkdownContentsWithLinks(contents, doc, parent, width, top, null);
+}
+
+fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.Document, parent: *ui.Node, width: usize, top: usize, opener: ?Opener) !usize {
     var scratch = std.heap.ArenaAllocator.init(doc.allocator);
     defer scratch.deinit();
     const allocator = scratch.allocator();
 
     var row = top;
+    var links: LinkRenderer = .{ .opener = opener };
     for (contents, 0..) |content, content_index| {
         if (content_index > 0) row += 1; // blank separator between hover rows
         for (content.lines) |line| {
+            links.previous_target = null;
+            links.node = null;
             if (line.rule) {
                 const rule_row = try appendRow(doc, parent, row);
                 row += 1;
@@ -659,7 +674,7 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
             if (line.no_wrap) {
                 const line_row = try appendRow(doc, parent, row);
                 row += 1;
-                try appendClippedSpans(doc, line_row, line.spans, width);
+                try appendClippedSpans(doc, line_row, line.spans, width, &links);
                 continue;
             }
 
@@ -682,17 +697,92 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
                         _ = try line_row.appendChild(indent_text);
                     }
                 }
+                links.node = null;
                 for (wrapped) |span| {
-                    if (span.text.len == 0) continue;
-                    const span_node = try doc.createText(span.text);
-                    try span_node.setStyle(span.style);
-                    _ = try line_row.appendChild(span_node);
+                    try links.append(doc, line_row, span);
                 }
             }
         }
     }
     return row - top;
 }
+
+// Like the browser markdown renderer, link labels carry their destination
+// independently of text layout. The terminal uses a focusable inline span,
+// with a single keyboard stop for a link that wraps onto multiple rows.
+const LinkRenderer = struct {
+    opener: ?Opener,
+    previous_target: ?[]const u8 = null,
+    node: ?*ui.Node = null,
+    index: usize = 0,
+
+    fn append(self: *LinkRenderer, doc: *ui.Document, row: *ui.Node, span: markdown.Span) !void {
+        if (span.text.len == 0) return;
+        const text = try doc.createText(span.text);
+        try text.setStyle(span.style);
+        if (self.opener) |opener| if (span.link) |target| {
+            if (markdown.isOpenableHoverLink(target)) {
+                const same = if (self.previous_target) |last| std.mem.eql(u8, last, target) else false;
+                if (!same or self.node == null) {
+                    if (!same) self.index += 1;
+                    const link = try doc.createElement(.span);
+                    var buffer: [32]u8 = undefined;
+                    try link.setAttribute("data-markdown-hover-link", try std.fmt.bufPrint(&buffer, "{d}", .{self.index}));
+                    try link.setStyle(.{ .pointer = .pointer });
+                    link.asElement().focusable = !same;
+                    const arena = doc.arena.allocator();
+                    const action = try arena.create(OpenMarkdownLink);
+                    action.* = .{ .opener = opener, .target = try arena.dupe(u8, target) };
+                    try link.addEventListener(.{ .context = action, .click = OpenMarkdownLink.click, .key_down = OpenMarkdownLink.key });
+                    _ = try row.appendChild(link);
+                    self.node = link;
+                }
+                _ = try self.node.?.appendChild(text);
+                self.previous_target = target;
+                return;
+            }
+        };
+        _ = try row.appendChild(text);
+        self.previous_target = null;
+        self.node = null;
+    }
+};
+
+const OpenMarkdownLink = struct {
+    opener: Opener,
+    target: []const u8,
+
+    fn click(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *OpenMarkdownLink = @ptrCast(@alignCast(context orelse return));
+        event.preventDefault();
+        event.stopPropagation();
+        self.open(event.target orelse return);
+    }
+
+    fn key(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        if (event.key != .enter and !(event.key == .char and event.key.char == ' ')) return;
+        const self: *OpenMarkdownLink = @ptrCast(@alignCast(context orelse return));
+        event.preventDefault();
+        event.stopPropagation();
+        self.open(event.target orelse return);
+    }
+
+    fn open(self: *const OpenMarkdownLink, node: *ui.Node) void {
+        var parsed = URI.parse(node.document.allocator, self.target, true) catch return;
+        defer parsed.deinit();
+        const resource: std_uri.Components = .{
+            .scheme = parsed.scheme,
+            .authority = parsed.authority,
+            .path = parsed.path,
+            .query = parsed.query,
+            .fragment = parsed.fragment,
+        };
+        if (std.mem.eql(u8, resource.scheme, "file")) {
+            const extracted = opener_mod.extractSelection(resource);
+            self.opener.open(extracted.resource, extracted.selection);
+        } else self.opener.open(resource, null);
+    }
+};
 
 fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
     const node = try doc.createElement(.div);
@@ -713,6 +803,7 @@ fn appendClippedSpans(
     row: *ui.Node,
     spans: []const markdown.Span,
     width: usize,
+    links: *LinkRenderer,
 ) !void {
     var used: usize = 0;
     for (spans) |span| {
@@ -720,9 +811,9 @@ fn appendClippedSpans(
         if (span.text.len == 0) continue;
         const take = markdown.splitAtWidth(span.text, width - used);
         if (take == 0) break;
-        const text = try doc.createText(span.text[0..take]);
-        try text.setStyle(span.style);
-        _ = try row.appendChild(text);
+        var clipped = span;
+        clipped.text = span.text[0..take];
+        try links.append(doc, row, clipped);
         used += markdown.textWidth(span.text[0..take]);
     }
 }

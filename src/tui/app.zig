@@ -56,7 +56,6 @@ const MarkdownHoverParticipant = @import("../vs/editor/contrib/hover/browser/mar
 const WordHighlighterContribution = @import("../vs/editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterContribution;
 const SuggestController = @import("../vs/editor/contrib/suggest/browser/suggestController.zig").SuggestController;
 const WordBasedCompletionProvider = @import("../vs/editor/contrib/suggest/browser/wordBasedSuggestions.zig").WordBasedCompletionProvider;
-const TuiHoverProvider = @import("../vs/editor/contrib/hover/browser/terminalHoverProvider.zig").TuiHoverProvider;
 
 /// Process-wide `std.log` sink. The TUI owns the terminal, so engine
 /// diagnostics (libghostty-vt's parser included) must never reach stderr while
@@ -2196,6 +2195,12 @@ test "app: hover coordinate host uses the wrapped segment start" {
     try std.testing.expectEqual(expected_column, viewModelColumnAtViewLineStart(view, Position.init(1, 18)));
 }
 
+const TestHoverProvider = struct {
+    fn provide(_: *anyopaque, _: @import("../vs/editor/common/model.zig").ITextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+        return .{ .range = Range.init(1, 7, 1, 12), .contents = &.{.{ .value = "**value**" }} };
+    }
+};
+
 test "app: hovering a word shows the rendered markdown hover" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2208,9 +2213,8 @@ test "app: hovering a word shows the rendered markdown hover" {
     const view = try View.init(allocator, editor);
     defer view.deinit();
 
-    var tui_provider = TuiHoverProvider.init(allocator);
-    defer tui_provider.deinit();
-    const providers = [_]languages.HoverProvider{tui_provider.interface()};
+    var context: u8 = 0;
+    const providers = [_]languages.HoverProvider{.{ .context = &context, .provide_hover = TestHoverProvider.provide }};
     var participant = MarkdownHoverParticipant.init(allocator, editor.model, &providers);
     defer participant.deinit();
     const participants = [_]hoverTypes.IEditorHoverParticipant{participant.interface()};
@@ -2419,6 +2423,10 @@ test "app: vim motions reach the hover before the extension key handler" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const tab = workbench.activeTab().?;
+    try workbench.enableLanguageFeatures();
+    var context: u8 = 0;
+    const registration = try workbench.language_features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_hover = TestHoverProvider.provide });
+    defer registration.dispose();
     try tab.editor.setCursorPosition(Position.init(1, 7));
     try std.testing.expect(try workbench.showHover());
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());

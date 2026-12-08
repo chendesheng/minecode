@@ -225,8 +225,7 @@ fn verifyLiveInstall(workspace_marker: enum { missing, literal, glob }) !void {
     const editor = workbench.activeTab().?.editor;
     try std.testing.expectEqualStrings("fixture-live-startup", editor.languageId());
     const provider_deadline = time_compat.milliTimestamp(io) + 10_000;
-    // The editor has a fallback hover provider even before extension
-    // activation. Wait for this extension's actual activation acknowledgement.
+    // Wait for the extension activation acknowledgement before querying its provider.
     while (!host.?.activation_times.contains("fixture.live-startup") and time_compat.milliTimestamp(io) < provider_deadline) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
         time_compat.sleepMillis(io, 10);

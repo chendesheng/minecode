@@ -24,6 +24,7 @@ const IRenderedHoverPart = hoverTypes.IRenderedHoverPart;
 const IEditorHoverParticipant = hoverTypes.IEditorHoverParticipant;
 const IEditorHoverRenderContext = hoverTypes.IEditorHoverRenderContext;
 const ContentHoverResult = @import("./contentHoverTypes.zig").ContentHoverResult;
+const HoverCopyButton = @import("hoverCopyButton.zig").HoverCopyButton;
 const EditorHoverStatusBar = @import("./contentHoverStatusBar.zig").EditorHoverStatusBar;
 const IDisposable = @import("../../../../base/common/cancellation.zig").IDisposable;
 
@@ -133,7 +134,11 @@ pub const RenderedContentHover = struct {
             if (owned.items.len == 0) continue;
             const render = participant.render_hover_parts orelse continue;
             const parts = try render(participant.context, &render_context, owned.items);
-            try rendered.appendSlice(allocator, parts);
+            for (parts) |part| {
+                var rendered_part = part;
+                rendered_part.can_copy = host.clipboard != null and participant.hide_copy_button != true;
+                try rendered.append(allocator, rendered_part);
+            }
         }
         self.parts = try rendered.toOwnedSlice(allocator);
 
@@ -163,21 +168,6 @@ pub const RenderedContentHover = struct {
         }
         self.accessible_text = try accessible.toOwnedSlice(allocator);
 
-        if (host.clipboard) |clipboard| {
-            var allow_copy = false;
-            for (self.parts) |part| {
-                if (part.accessible_content.len == 0) continue;
-                for (participants) |participant| {
-                    if (part.hover_part.owner == participant.context and participant.hide_copy_button != true) {
-                        allow_copy = true;
-                        break;
-                    }
-                }
-                if (allow_copy) break;
-            }
-            if (allow_copy) try self.status_bar.addCopyAction(clipboard, self.accessible_text);
-        }
-
         return self;
     }
 
@@ -205,10 +195,14 @@ pub const RenderedContentHover = struct {
         return if (width >= 3 and (part.can_increase_verbosity or part.can_decrease_verbosity)) 2 else 0;
     }
 
+    fn copyWidth(part: IRenderedHoverPart, width: usize) usize {
+        return if (part.can_copy and width -| verbosityWidth(part, width) >= 3) HoverCopyButton.width else 0;
+    }
+
     pub fn measureWidth(self: *const RenderedContentHover, max_width: usize) usize {
         var width: usize = 1;
         for (self.parts) |part| {
-            const actions_width = verbosityWidth(part, max_width);
+            const actions_width = verbosityWidth(part, max_width) + copyWidth(part, max_width);
             width = @max(width, part.measure(part.context, max_width -| actions_width) + actions_width);
         }
         return @min(@max(width, self.status_bar.measureWidth()), max_width);
@@ -219,19 +213,20 @@ pub const RenderedContentHover = struct {
         for (self.parts) |part| {
             if (rows > 0) rows += 1;
             const actions_width = verbosityWidth(part, width);
-            rows += @max(part.height(part.context, width -| actions_width), if (actions_width > 0) @as(usize, 2) else 1);
+            rows += @max(part.height(part.context, width -| actions_width -| copyWidth(part, width)), if (actions_width > 0) @as(usize, 2) else 1);
         }
         rows += self.status_bar.heightAt(width);
         return @max(rows, 1);
     }
 
-    pub fn build(self: *const RenderedContentHover, doc: *ui.Document, parent: *ui.Node, width: usize, top: usize) !usize {
+    pub fn build(self: *const RenderedContentHover, doc: *ui.Document, parent: *ui.Node, width: usize, top: usize, focused_part: ?usize) !usize {
         const hover_css = @import("hover_css.zig");
         var row = top;
         for (self.parts, 0..) |part, index| {
             if (row > top) row += 1;
             const actions_width = verbosityWidth(part, width);
-            const content_width = width -| actions_width;
+            const copy_width = copyWidth(part, width);
+            const content_width = width -| actions_width -| copy_width;
             const height = @max(part.height(part.context, content_width), if (actions_width > 0) @as(usize, 2) else 1);
             const element = try doc.createElement(.div);
             _ = try parent.appendChild(element);
@@ -259,6 +254,9 @@ pub const RenderedContentHover = struct {
                     try button.setAttribute("aria-label", if (action_index == 0) "Increase Hover Verbosity Level" else "Decrease Hover Verbosity Level");
                     _ = try button.appendChild(try doc.createText(if (action_index == 0) "+" else "−"));
                 }
+            }
+            if (copy_width > 0) {
+                try HoverCopyButton.build(doc, element, width - copy_width, focused_part == index, self.host.clipboard, part.accessible_content);
             }
             row += height;
         }

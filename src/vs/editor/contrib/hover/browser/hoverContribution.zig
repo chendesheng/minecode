@@ -13,15 +13,11 @@ const ModelDecorationSink = @import("../../../browser/widget/codeEditor/terminal
 const editorBrowser = @import("../../../browser/editorBrowser.zig");
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
-const languages = @import("../../../common/languages.zig");
 const hoverTypes = @import("hoverTypes.zig");
 const ContentHoverController = @import("contentHoverController.zig").ContentHoverController;
 const InlayHintsHover = @import("../../inlayHints/browser/inlayHintsHover.zig").InlayHintsHover;
 const MarkdownHoverParticipant = @import("markdownHoverParticipant.zig").MarkdownHoverParticipant;
 const MarkerHoverParticipant = @import("markerHoverParticipant.zig").MarkerHoverParticipant;
-const TuiHoverProvider = @import("terminalHoverProvider.zig").TuiHoverProvider;
-const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
-const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 
 pub fn register(binding: *ViewBinding) !void {
     try binding.registerViewContribution(ContentHoverController, .before_first_interaction);
@@ -32,15 +28,11 @@ pub const MountedHover = struct {
     editor: *Editor,
     view: *View,
     hover_sink: ModelDecorationSink,
-    hover_provider: TuiHoverProvider,
-    hover_providers: [1]languages.HoverProvider,
     hover_participant: MarkdownHoverParticipant,
     marker_hover_participant: MarkerHoverParticipant,
     inlay_hover_participant: InlayHintsHover,
     participants: [3]hoverTypes.IEditorHoverParticipant,
     hover: *ContentHoverController,
-    language_features: ?*LanguageFeaturesService = null,
-    hover_registration: ?IDisposable = null,
     theme_listener: ?usize = null,
 
     pub fn mount(editor: *Editor, view: *View) !void {
@@ -54,13 +46,8 @@ pub const MountedHover = struct {
         const allocator = editor.allocator;
         const self = try allocator.create(MountedHover);
         errdefer allocator.destroy(self);
-        self.* = .{ .editor = editor, .view = view, .hover_sink = .{ .model = editor.model, .owner = 4 }, .hover_provider = undefined, .hover_providers = undefined, .hover_participant = undefined, .marker_hover_participant = undefined, .inlay_hover_participant = undefined, .participants = undefined, .hover = undefined };
-        self.hover_provider = TuiHoverProvider.init(allocator);
-        self.hover_provider.setModel(editor.model.interface());
-        errdefer self.hover_provider.deinit();
-        self.hover_providers = .{self.hover_provider.interface()};
-
-        self.hover_participant = MarkdownHoverParticipant.init(allocator, editor.model, &self.hover_providers);
+        self.* = .{ .editor = editor, .view = view, .hover_sink = .{ .model = editor.model, .owner = 4 }, .hover_participant = undefined, .marker_hover_participant = undefined, .inlay_hover_participant = undefined, .participants = undefined, .hover = undefined };
+        self.hover_participant = MarkdownHoverParticipant.init(allocator, editor.model, &.{});
         errdefer self.hover_participant.deinit();
         self.marker_hover_participant = MarkerHoverParticipant.init(
             allocator,
@@ -94,7 +81,6 @@ pub const MountedHover = struct {
         errdefer hover.unbindModel();
         self.hover = hover;
         try self.updateServices();
-        errdefer if (self.hover_registration) |reg| reg.dispose();
         try view.addConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
         errdefer view.removeConfigurationListener(.{ .context = self, .notify = onConfigurationChanged });
         self.theme_listener = try editor.on_did_change_color_theme.listen(self, onTheme);
@@ -106,17 +92,7 @@ pub const MountedHover = struct {
 
     fn updateServices(self: *MountedHover) !void {
         const features = self.editor.language_features;
-        if (features != self.language_features) {
-            if (self.hover_registration) |reg| reg.dispose();
-            self.hover_registration = null;
-            self.language_features = null;
-            self.hover_participant.registry = null;
-            if (features) |service| {
-                self.hover_registration = try service.hover_provider.register(.{ .language = "*" }, self.hover_provider.interface());
-                self.language_features = service;
-                self.hover_participant.registry = &service.hover_provider;
-            }
-        }
+        self.hover_participant.registry = if (features) |service| &service.hover_provider else null;
         self.marker_hover_participant.marker_decorations = self.editor.marker_decorations;
         self.marker_hover_participant.code_actions = null;
         if (self.editor.window_queue) |window| {
@@ -129,6 +105,7 @@ pub const MountedHover = struct {
     fn resolveServices(accessor: accessor_mod.ServicesAccessor, self: *MountedHover) !void {
         const opener = accessor.get(@import("../../../../platform/opener/common/opener.zig").opener_service_id) catch null;
         self.marker_hover_participant.opener = if (opener) |service| service.* else null;
+        self.hover_participant.opener = self.marker_hover_participant.opener;
         const menus = accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id) catch null;
         const keys = accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id) catch null;
         self.marker_hover_participant.menus = if (menus != null and keys != null) .{ .menus = menus.?, .parent_context = keys.?.getContext() } else null;
@@ -162,11 +139,9 @@ pub const MountedHover = struct {
         const widget = self.hover.widget().contentWidget();
         self.view.removeContentWidget(widget.get_id(widget.context)) catch {};
         self.hover.unbindModel();
-        if (self.hover_registration) |reg| reg.dispose();
         self.marker_hover_participant.deinit();
         self.inlay_hover_participant.deinit();
         self.hover_participant.deinit();
-        self.hover_provider.deinit();
         self.editor.allocator.destroy(self);
     }
 };

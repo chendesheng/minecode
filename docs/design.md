@@ -2481,13 +2481,16 @@ duplicate it.
   through. Glyph hover passes the hover foreground as the default prose color
   (`ParseOptions.text_color`); structural colors (code, links, headings) keep
   their fixed palette.
-- Terminal substitutions: a link shows its text underlined and, when the URL
-  differs, the URL in dim text because cells cannot open a link; hover images
+- Terminal substitutions: actionable editor-hover links show the underlined
+  label with the destination retained as metadata (file and HTTP(S) links
+  use the shared opener, including file line/column fragments). Their
+  destinations do not affect the popup's measured width. Other schemes appear as plain labels; noninteractive consumers outside
+  editor hover can retain the readable URL suffix. Hover images
   show their alt text; tables render as box-drawing grids with width-capped
   columns; raw HTML is dropped (there is no HTML sanitizer or renderer); one
   blank line separates sibling blocks in place of browser margins; tabs expand
-  to four spaces. MDX, math and frontmatter are disabled; there is no clickable
-  link support.
+  to four spaces. MDX, math and frontmatter are disabled; command URI activation
+  requires the upstream trusted Markdown contract and is not enabled here.
 
 ### Markdown preview
 
@@ -2884,13 +2887,13 @@ a palette item.
   diagnostic message, and dim `source(code)` line, so hovering a squiggle and
   `gh` both show the error in the popup. The hovered range is painted through
   the same `LineDecoration.filter`/`extractWrapped` path as find and bracket
-  highlights (`hoverHighlight`). The app registers a TUI-local provider
-  (`src/vs/editor/contrib/hover/browser/terminalHoverProvider.zig`) that reports the word, language and token type,
-  alongside JSON-language and contributed extension-host providers. The public
-  hover execution commands run against either real resource. Remaining portable
-  gaps include color-picker/inlay-hint participants, diagnostic related-information
-  and quick-fix/View Problem actions, hover verbosity controls, clipboard copy,
-  accessible hover view integration and participant-supplied status-bar actions.
+  highlights (`hoverHighlight`). Language hover contents come only from registered
+  language providers; the editor does not synthesize word or tokenizer metadata.
+  The public hover execution commands run against either real resource. Each
+  eligible rendered part owns its own copy control, revealed on pointer hover
+  or focus; copying uses that part's accessible content rather than the whole
+  popup or status-bar actions. The terminal reserves two cells for the control
+  rather than using a pixel-positioned overlay.
   Horizontal scrolling is replaced by terminal line wrapping. Keyboard `gh` opens the
   hover through `editor.action.showHover`. Hover over the empty area *after* a
   line needs sub-cell horizontal distances, so only a zero-cell distance (the

@@ -59,8 +59,10 @@ pub const ContentHoverWidget = struct {
     focused: bool = false,
     focused_part: ?usize = null,
     focused_action: ?HoverVerbosityAction = null,
+    focused_copy: bool = false,
     focused_status_action: ?usize = null,
     focused_marker_link: ?usize = null,
+    focused_markdown_link: ?usize = null,
     root: ?*ui.Node = null,
     scroll_view: ui.ScrollView = undefined,
 
@@ -121,8 +123,10 @@ pub const ContentHoverWidget = struct {
         const was_focused = self.focused;
         const previous_part = self.focused_part;
         const previous_action = self.focused_action;
+        const previous_copy = self.focused_copy;
         const previous_status_action = self.focused_status_action;
         const previous_marker_link = self.focused_marker_link;
+        const previous_markdown_link = self.focused_markdown_link;
         self.clearRendered();
         self.rendered = rendered;
         rendered.status_bar.setTheme(self.theme);
@@ -131,7 +135,9 @@ pub const ContentHoverWidget = struct {
         if (previous_part != null and previous_part.? < rendered.parts.len) {
             self.focused_part = previous_part;
             self.focused_action = previous_action;
+            self.focused_copy = previous_copy;
             self.focused_marker_link = previous_marker_link;
+            self.focused_markdown_link = previous_markdown_link;
         }
         self.focused_status_action = previous_status_action;
         self.minimum_width = 1;
@@ -192,6 +198,26 @@ pub const ContentHoverWidget = struct {
         return rendered.getWidgetContent();
     }
 
+    /// The terminal has no :focus-within selector. Update only the old and
+    /// new part's copy control at the focus transition, not during rendering.
+    pub fn setFocusedPart(self: *ContentHoverWidget, index: ?usize) void {
+        if (self.root) |root| {
+            if (self.focused_part) |previous| {
+                if (previous != index) setCopyVisibility(root, previous, false);
+            }
+            if (index) |current| setCopyVisibility(root, current, true);
+        }
+        self.focused_part = index;
+    }
+
+    fn setCopyVisibility(root: *ui.Node, index: usize, visible: bool) void {
+        const part = findIndexedTarget(root, "data-hover-part", index) orelse return;
+        const button = findCopy(part) orelse return;
+        var style = button.style().*;
+        style.visibility = if (visible) .visible else .hidden;
+        button.setStyle(style) catch {};
+    }
+
     pub fn focusedHoverPartIndex(self: *const ContentHoverWidget) ?usize {
         return self.focused_part;
     }
@@ -242,10 +268,12 @@ pub const ContentHoverWidget = struct {
         self.rendered = null;
         self.root = null;
         self.focused = false;
-        self.focused_part = null;
+        self.setFocusedPart(null);
         self.focused_action = null;
+        self.focused_copy = false;
         self.focused_status_action = null;
         self.focused_marker_link = null;
+        self.focused_markdown_link = null;
         self.scroll_top = 0;
     }
 
@@ -387,12 +415,21 @@ pub const ContentHoverWidget = struct {
         if (self.focused_status_action) |index| if (findIndexedTarget(root, "data-hover-status-action", index)) |button| return button;
         if (self.focused_part) |part_index| {
             if (findIndexedTarget(root, "data-hover-part", part_index)) |part| {
+                if (self.focused_copy) if (findCopy(part)) |button| return button;
                 if (self.focused_action) |action| if (findAction(part, action)) |button| return button;
+                if (self.focused_markdown_link) |index| if (findIndexedTarget(part, "data-markdown-hover-link", index)) |link| return link;
                 if (self.focused_marker_link) |index| if (findIndexedTarget(part, "data-marker-hover-link", index)) |link| return link;
                 return part;
             }
         }
         return root;
+    }
+
+    fn findCopy(root: *ui.Node) ?*ui.Node {
+        if (root.getAttribute("data-hover-copy") != null) return root;
+        var child = root.firstChild();
+        while (child) |node| : (child = node.nextSibling()) if (findCopy(node)) |button| return button;
+        return null;
     }
 
     fn actionAt(node: *ui.Node) ?HoverVerbosityAction {
@@ -429,11 +466,12 @@ pub const ContentHoverWidget = struct {
         return null;
     }
 
-    fn targetPart(self: *ContentHoverWidget, target: ?*ui.Node) struct { index: ?usize = null, action: ?HoverVerbosityAction = null } {
-        var result: struct { index: ?usize = null, action: ?HoverVerbosityAction = null } = .{};
+    fn targetPart(self: *ContentHoverWidget, target: ?*ui.Node) struct { index: ?usize = null, action: ?HoverVerbosityAction = null, copy: bool = false } {
+        var result: struct { index: ?usize = null, action: ?HoverVerbosityAction = null, copy: bool = false } = .{};
         var current = target;
         while (current) |node| : (current = node.parent) {
             if (node == self.root) break;
+            if (node.getAttribute("data-hover-copy") != null) result.copy = true;
             if (result.action == null) result.action = actionAt(node);
             if (node.getAttribute("data-hover-part")) |value| {
                 result.index = std.fmt.parseInt(usize, value, 10) catch null;
@@ -471,7 +509,7 @@ pub const ContentHoverWidget = struct {
         try root.addEventListener(.{ .context = self, .wheel = onWheel });
         try root.addEventListener(.{ .context = self, .focus_in = onFocus, .focus_out = onBlur, .click = onClick });
         self.root = root;
-        _ = try rendered.build(doc, widget.contentsDomNode, self.content_width, 0);
+        _ = try rendered.build(doc, widget.contentsDomNode, self.content_width, 0, self.focused_part);
         return root;
     }
 
@@ -552,10 +590,12 @@ pub const ContentHoverWidget = struct {
                     if (root.document.moveFocusWithin(root, direction)) return;
                 }
                 self.focused = false;
-                self.focused_part = null;
+                self.setFocusedPart(null);
                 self.focused_action = null;
+                self.focused_copy = false;
                 self.focused_status_action = null;
                 self.focused_marker_link = null;
+                self.focused_markdown_link = null;
                 self.publishState();
                 self.host.focus_editor(self.host.context);
             },
@@ -565,8 +605,8 @@ pub const ContentHoverWidget = struct {
 
     fn activateTarget(self: *ContentHoverWidget, target: ?*ui.Node) bool {
         const selected = self.targetPart(target);
-        const action = selected.action orelse return false;
         const index = selected.index orelse return false;
+        const action = selected.action orelse return false;
         if (!self.isVisible()) return false;
         const update = self.host.update_verbosity orelse return false;
         update(self.host.context, action, index, true);
@@ -585,10 +625,12 @@ pub const ContentHoverWidget = struct {
         const self: *ContentHoverWidget = @ptrCast(@alignCast(context orelse return));
         const selected = self.targetPart(event.target);
         self.focused = true;
-        self.focused_part = selected.index;
+        self.setFocusedPart(selected.index);
         self.focused_action = selected.action;
+        self.focused_copy = selected.copy;
         self.focused_status_action = self.targetIndex(event.target, "data-hover-status-action");
         self.focused_marker_link = self.targetIndex(event.target, "data-marker-hover-link");
+        self.focused_markdown_link = self.targetIndex(event.target, "data-markdown-hover-link");
         self.publishState();
         self.host.request_frame(self.host.context);
     }
@@ -598,10 +640,12 @@ pub const ContentHoverWidget = struct {
         var related = event.related_target;
         while (related) |node| : (related = node.parent) if (node == self.root) return;
         self.focused = false;
-        self.focused_part = null;
+        self.setFocusedPart(null);
         self.focused_action = null;
+        self.focused_copy = false;
         self.focused_status_action = null;
         self.focused_marker_link = null;
+        self.focused_markdown_link = null;
         self.publishState();
         self.host.request_frame(self.host.context);
     }

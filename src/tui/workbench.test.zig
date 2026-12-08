@@ -6629,7 +6629,8 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expectEqual(@as(usize, 0), workbench.references_view.history.entries.items.len);
 
     try std.testing.expect(try workbench.showHover());
-    try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
+    // A language with other providers but no hover provider must not synthesize a hover.
+    try std.testing.expect(!tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
 
 test "Workbench: LSP no-result message keeps the word" {
@@ -15698,10 +15699,10 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     original.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, true);
     try std.testing.expect(original.widget().isVisible());
     try std.testing.expectEqual(@as(usize, 0), provider.calls);
-    // View Problem + the hover Copy action.
-    try std.testing.expectEqual(@as(usize, 2), original.widget().widget.rendered.?.status_bar.actions.items.len);
+    // Copy belongs to the diagnostic part, not the status bar.
+    try std.testing.expectEqual(@as(usize, 1), original.widget().widget.rendered.?.status_bar.actions.items.len);
     try std.testing.expectEqualStrings("View Problem", original.widget().widget.rendered.?.status_bar.actions.items[0].label);
-    try std.testing.expectEqualStrings("Copy", original.widget().widget.rendered.?.status_bar.actions.items[1].label);
+    try std.testing.expect(original.widget().widget.rendered.?.parts[0].can_copy);
     original.hideContentHover();
     try diff.switchSide();
     try renderFrame(wb, &frame.writer);
@@ -15721,15 +15722,13 @@ test "Diff editor commands: marker hover queries the full diagnostic and transfe
     try std.testing.expectEqualStrings("Checking for quick fixes...", status.message.?);
     provider.resolve(&.{ .{ .title = "Fix diagnostic", .kind = "quickfix", .command = .{ .id = "test.markerQuickFix", .title = "Fix diagnostic" } }, .{ .title = "Not a quick fix", .kind = "refactor" } });
     try std.testing.expect(status.message == null);
-    try std.testing.expectEqual(@as(usize, 3), status.actions.items.len);
+    try std.testing.expectEqual(@as(usize, 2), status.actions.items.len);
     var saw_quick_fix = false;
-    var saw_copy = false;
     for (status.actions.items) |action| {
         if (std.mem.eql(u8, action.label, "Quick Fix...")) saw_quick_fix = true;
-        if (std.mem.eql(u8, action.label, "Copy")) saw_copy = true;
+        try std.testing.expect(!std.mem.eql(u8, action.label, "Copy"));
     }
     try std.testing.expect(saw_quick_fix);
-    try std.testing.expect(saw_copy);
     try renderFrame(wb, &frame.writer);
     var quick_fix_index: ?usize = null;
     for (status.actions.items, 0..) |action, index| {
@@ -15920,10 +15919,9 @@ test "Diff editor commands: marker hover menu actions inherit workbench context 
         controller.showContentHover(Range.init(1, 2, 1, 3), .immediate, .keyboard, false);
         const bar = controller.widget().widget.rendered.?.status_bar;
         try std.testing.expect(bar.message == null);
-        try std.testing.expectEqual(@as(usize, 3), bar.actions.items.len);
+        try std.testing.expectEqual(@as(usize, 2), bar.actions.items.len);
         try std.testing.expectEqualStrings("View Problem", bar.actions.items[0].label);
         try std.testing.expectEqualStrings(label, bar.actions.items[1].label);
-        try std.testing.expectEqualStrings("Copy", bar.actions.items[2].label);
         try renderFrame(wb, &frame.writer);
         const node = Probe.find(controller.widget().widget.root.?) orelse return error.MissingMarkerMenuAction;
         var event: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
@@ -19270,4 +19268,87 @@ test "File palette commands: create, open, workspace history and clear confirmat
     try std.testing.expectEqual(@as(usize, 0), wb.history.getHistory().len);
     try wb.commands.execute("workbench.action.openRecent");
     for (picker.items.items) |item| if (item == .item) try std.testing.expect(item.item.description.len == 0);
+}
+
+test "Workbench: language hover preserves provider content and copies only the selected part" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    const Provider = struct {
+        contents: []const languages.IMarkdownString,
+        fn provide(context: *anyopaque, _: ITextModel, _: Position, _: CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return .{ .range = Range.init(1, 1, 1, 5), .contents = self.contents };
+        }
+    };
+    const Find = struct {
+        fn node(root: *ui.Node, attribute: []const u8, value: []const u8) ?*ui.Node {
+            if (root.getAttribute(attribute)) |actual| if (std.mem.eql(u8, actual, value)) return root;
+            var child = root.firstChild();
+            while (child) |next| : (child = next.nextSibling()) if (node(next, attribute, value)) |found| return found;
+            return null;
+        }
+    };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(a, io, &tmp, "hover-provider.zig", "type\n");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 100, 26);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.enableLanguageFeatures();
+    const editor = wb.activeTab().?.editor;
+    var frame: std.Io.Writer.Allocating = .init(a);
+    defer frame.deinit();
+    try renderFrame(wb, &frame.writer);
+    try editor.setCursorPosition(Position.init(1, 2));
+    const controller = editor.getContribution(HoverController).?;
+    try std.testing.expect(!wb.language_features.?.hover_provider.has(editor.model));
+    try std.testing.expect(try wb.showHover());
+    try std.testing.expect(!controller.isVisible());
+    controller.hideContentHover();
+
+    // The exact markdown payload returned by ZLS 0.17.0 for a Zig type keyword.
+    var zls: Provider = .{ .contents = &.{.{ .value = "```zig\ntype\n```\n```zig\n(type)\n```" }} };
+    const registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &zls, .provide_hover = Provider.provide });
+    defer registration.dispose();
+    try std.testing.expect(try wb.showHover());
+    const widget = controller.widget().widget;
+    const rendered = widget.rendered orelse return error.MissingZlsHover;
+    try std.testing.expectEqual(@as(usize, 1), rendered.parts.len);
+    try std.testing.expectEqual(@as(usize, 0), rendered.status_bar.actions.items.len);
+    const first_content = rendered.parts[0].accessible_content;
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, first_content, "type"));
+    try std.testing.expect(std.mem.indexOf(u8, first_content, "Other") == null);
+    try renderFrame(wb, &frame.writer);
+    var root = widget.root orelse return error.MissingHoverRoot;
+    var part = Find.node(root, "data-hover-part", "0") orelse return error.MissingHoverPart;
+    var copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
+    try std.testing.expectEqual(.hidden, copy.computedStyle().visibility);
+    _ = part.document.setHoverTarget(part);
+    var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 0, .y = 0 };
+    copy.document.dispatchMouse(copy, &click);
+    try std.testing.expectEqualStrings(first_content, wb.clipboard_service.text orelse return error.NoClipboardAfterPointerCopy);
+
+    controller.hideContentHover();
+    var extra: Provider = .{ .contents = &.{.{ .value = "Second provider documentation" }} };
+    const extra_registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &extra, .provide_hover = Provider.provide });
+    defer extra_registration.dispose();
+    try std.testing.expect(try wb.showHover());
+    try renderFrame(wb, &frame.writer);
+    const multi = widget.rendered orelse return error.MissingMultipleProviderHover;
+    try std.testing.expectEqual(@as(usize, 2), multi.parts.len);
+    try std.testing.expectEqual(@as(usize, 0), multi.status_bar.actions.items.len);
+    controller.widget().focusHoverPartWithIndex(1);
+    try renderFrame(wb, &frame.writer);
+    root = widget.root orelse return error.MissingHoverRoot;
+    part = Find.node(root, "data-hover-part", "1") orelse return error.MissingHoverPart;
+    copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
+    try std.testing.expectEqual(.visible, copy.computedStyle().visibility);
+    try std.testing.expect(part.document.focus(part));
+    _ = part.document.dispatchKey(.tab, .{});
+    try std.testing.expectEqual(copy, part.document.activeElement().?);
+    _ = copy.document.dispatchKey(.enter, .{});
+    try std.testing.expectEqualStrings(multi.parts[1].accessible_content, wb.clipboard_service.text orelse return error.NoClipboardAfterKeyboardCopy);
+    try std.testing.expect(!std.mem.eql(u8, multi.parts[0].accessible_content, wb.clipboard_service.text.?));
 }

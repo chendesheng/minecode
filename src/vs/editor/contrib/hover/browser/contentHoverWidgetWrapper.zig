@@ -466,9 +466,11 @@ pub const ContentHoverWidgetWrapper = struct {
     pub fn focusHoverPartWithIndex(self: *ContentHoverWidgetWrapper, index: usize) void {
         const rendered = self.widget.rendered orelse return;
         if (index >= rendered.parts.len) return;
-        self.widget.focused_part = index;
+        self.widget.setFocusedPart(index);
         self.widget.focused_action = null;
+        self.widget.focused_copy = false;
         self.widget.focused_marker_link = null;
+        self.widget.focused_markdown_link = null;
         self.widget.focused_status_action = null;
         self.widget.focus();
     }

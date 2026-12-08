@@ -211,6 +211,11 @@ closing (including Close All Editor Groups), maximization and locking. Column se
 selections with Shift and the configured cursor-navigation keys. Clipboard
 commands remember linewise and multicursor copy metadata within the window;
 external clipboard contents can be pasted using the terminal's paste action.
+**Show or Focus Hover** displays content from language providers or diagnostics.
+Without hover content, no popup appears. Hover or focus an individual part
+to reveal its copy control; click it or Tab to it and press Enter to copy
+that part. Click a file/web link label or focus it and press Enter to open
+its destination; link URLs do not expand the popup.
 The line-operation commands also include Trim Trailing Whitespace, Delete
 Duplicate Lines, Reverse Lines, Join Lines, Delete All Left/Right and
 Transpose Characters around the Cursor. View commands include Toggle

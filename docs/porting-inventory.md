@@ -376,7 +376,7 @@ not scheduled for a port. §7.1 breaks the UI/view files down by code block.
 | `editor.zig` | `editor/browser/widget/codeEditor/codeEditorWidget.ts` (70), `editor/browser/view/viewController.ts` (51), `editor/browser/coreCommands.ts`, `editor/browser/config/editorConfiguration.ts` (40) | Model/widget/controller/command host: creation (181-324), cursor/edit wrappers (715-1747), bracket/word/selection actions | `portable-embedded` | P4 | XL | `editor/test/browser/widget/codeEditorWidget.test.ts` (13), `editor/test/browser/controller/cursor.test.ts` (206), `editor/test/browser/controller/cursorMoveCommand.test.ts` (55) |
 | `explorerTreeSidebar.zig` | `workbench/contrib/files/browser/views/explorerView.ts` (178), `workbench/contrib/files/browser/views/explorerViewer.ts` (ExplorerDelegate 75, ExplorerDataSource 89, FilesRenderer 822, ExplorerCompressionDelegate 2073, FileSorter 1415) | Tree wiring, filter integration and row paint (368-540); compressed label, sort order and incompressible-chain rules are still inline | `mixed` | P1/P2 | M | `workbench/contrib/files/test/browser/explorerView.test.ts`, `workbench/contrib/files/test/browser/explorerFilesFilter.test.ts` (2) |
 | `fileIndex.zig` | `base/common/fuzzyScorer.ts` (25), `workbench/services/search/common/searchService.ts`, `workbench/contrib/search/browser/anythingQuickAccess.ts` | Workspace walk, ignore/exclude handling; replace simple matcher with `scoreItemFuzzy`; honor `search.exclude` | `portable-embedded` | P5b/P5g | M | `base/test/common/fuzzyScorer.test.ts` (68), `workbench/services/search/test/common/search.test.ts`, `workbench/contrib/search/test/browser/anythingQuickAccess.test.ts` |
-| `hoverProvider.zig` | none (word/token stand-in; extension hovers come from the language-feature bridge) | Word/token fallback plus JSON hover; registered into the shared hover registry | `terminal-only` | — | — | none |
+| `hoverCopyButton.zig` | `editor/contrib/hover/browser/hoverCopyButton.ts` | Per-part clipboard control; terminal cells replace browser positioning | `ported` | — | — | content hover tests |
 | `languageConfiguration.zig` | `editor/common/languages/languageConfigurationRegistry.ts`, `workbench/services/language/common/languageService.ts` | `ILanguageConfigurationService` implementation and global activation | `portable-embedded` | P5d | M | `editor/test/common/modes/languageConfiguration.test.ts` |
 | `language.zig` | `workbench/services/language/common/languageService.ts` (223), language association extension point | Bundled language contributions, comment rules, brackets; path matching now uses `LanguageService`/`languagesAssociations` | `portable-embedded` | P5d | S | none direct |
 | `logger.zig` | `platform/log/common/log.ts` (233), `platform/log/common/logService.ts` (10), `platform/log/common/fileLog.ts` (18) | Terminal host over the ported log core: one synchronous `main.log` in upstream `FileLogger` line format with UTC timestamps; `app.zig` reports lifecycle and errors through the service | `ported` | — | — | `platform/log/test/common/log.test.ts` (10, ported) |
@@ -728,10 +728,9 @@ command/file providers live under `vs/platform/quickinput` and
   configuration service. Upstream configuration service normally owns this
   through the file service. P5h moves the watch into the service, or documents
   it as a host adapter if the service stays explicit.
-- **Hover.** `hoverProvider.zig` is a TUI stand-in that reports the word under
-  the cursor. It is not upstream behavior; it exercises the ported hover
-  contribution until a language/extension host exists. Keep it documented as
-  TUI-specific (already in its header and README).
+- **Hover.** The former word/token stand-in was removed. The shared language
+  feature registry supplies the real provider results; marker and decoration
+  participants remain independent. Copy is per rendered hover part.
 
 ### 8.8 Terminal host (`tui.zig`, `ansi.zig`, `cellBorders.zig`, `utf8Helper.zig`, `preview.zig`)
 
@@ -1223,8 +1222,6 @@ of scope:
   terminal compositor.
 - Read-only preview mode (`preview.zig`); the mode stays, but its duplicate
   renderer should be folded into a read-only `Editor`/`View` (see §7.1).
-- The word/token hover stand-in (`hoverProvider.zig`) until a language
-  extension host exists.
 - Console loggers, the URI-keyed `ILoggerService` registry and the log-output
   picker; the TUI has one `main.log` and owns the terminal (see §8.6).
 - Browser-only editor features already documented as deviations in

@@ -1,0 +1,41 @@
+# Plain text has no hover provider; the editor must not invent token metadata.
+file no-provider.txt "unprovidedHoverWord\n"
+launch no-provider.txt
+expect screen(.editor) "unprovidedHoverWord"
+type Home Right
+type Ctrl+P ">Show or Focus Hover"
+expect screen(.picker) "Show or focus the editor hover"
+type Enter
+expect-not screen(.editor) "plaintext · Other"
+expect screen(.editor) "unprovidedHoverWord" --count 1
+type Escape Alt+Q
+expect app() stopped
+
+# A genuine language-service result is displayed without the synthetic fallback.
+settings {"json.schemas":[{"fileMatch":["**/hover-document.json"],"schema":{"type":"object","properties":{"hoverFeature":{"type":"string","markdownDescription":"Provider-supplied documentation. [Reference](https://example.invalid/very/long/markdown/hover/link/destination)"},"readyCheck":{"type":"boolean"}}}}]}
+file hover-document.json <<JSON
+{
+  "hoverFeature": "example",
+  "readyCheck": 0
+}
+JSON
+launch hover-document.json
+expect screen(.editor) "hoverFeature"
+# A schema diagnostic proves the native JSON service completed initialization.
+expect screen(.status) "⚠ 1" --timeout 30
+type Ctrl+Home Down Right Right Right Right
+type Ctrl+P ">Show or Focus Hover"
+expect screen(.picker) "Show or focus the editor hover"
+type Enter
+expect screen(.editor) "Provider-supplied documentation" --timeout 30
+expect-not screen(.editor) "json · Other"
+expect-not screen(.editor) "[Copy]"
+expect screen(.editor) "Reference"
+expect-not screen(.editor) "https://example.invalid/"
+click .editor, text="Provider-supplied documentation"
+expect screen(.editor) "⧉"
+click .editor, text="⧉"
+type Escape
+expect-not screen(.editor) "Provider-supplied documentation"
+type Alt+Q
+expect app() stopped

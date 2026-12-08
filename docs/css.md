@@ -150,7 +150,7 @@ Rules:
   | `peekViewWidget.css` | `0x0110` | peek header, title, actions and body |
   | Multi-diff editor `style.css` | `0x0120` | file header, disclosure, labels, actions, keyboard focus and binary placeholder |
   | Base `hoverWidget.css` | `0x0130` | common hover container and clipped content; native cell scrollbar |
-  | Editor `hover.css` | `0x0140` | themed editor hover and focus border; registered on the native document at theme changes |
+  | Editor `hover.css` | `0x0140` | themed editor hover, focus border, verbosity and copy controls; registered on the native document at theme changes |
   | `lightBulbWidget.css` | `0x0150` | centered one-cell code action control and normal, preferred and AI theme colors; icon fonts and pseudo-elements are omitted |
   | `messageController.css` | `0x0160` | model-anchored inline message and themed cell border; pixel triangle and animation are omitted |
   | `gotoErrorWidget.css` | `0x0170` | marker-navigation message, stale state, details and related-location links; cell insets replace pixel padding |

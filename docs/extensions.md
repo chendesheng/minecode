@@ -1986,7 +1986,7 @@ The editor hands owned UTF-8 buffers on open/resync and incremental UTF-8 deltas
 on edits (never reading edited documents from disk), publishes JSON diagnostics
 into `MarkerService` so the Problems panel view and `Problems` workspace counts
 include them, registers the completion provider on JSON/JSONC/snippets tabs,
-forwards hover through `TuiHoverProvider`, applies formatting edits through
+registers hover through the shared language-feature registry, applies formatting edits through
 `Editor.formatJson` (command `editor.action.formatDocument`), and registers the
 document-symbol provider for breadcrumbs/outline and the
 `workbench.action.gotoSymbol` picker. Configured settings (`json.schemas`,

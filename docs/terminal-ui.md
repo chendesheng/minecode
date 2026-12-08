@@ -1633,7 +1633,10 @@ Library constraints:
   painted (the default themes leave them unset). The existing overview-ruler
   lane carries the marker color. Hovering a marker range, or pressing `gh`
   with the caret inside one, shows the diagnostic message in the content hover
-  through the marker hover participant. The workbench
+  through the marker hover participant. Language hovers require a registered
+  provider; no word/token-type fallback is added. An eligible hover part has a
+  two-cell copy affordance on its first row, painted on pointer hover or
+  keyboard focus, and copies that part alone. The workbench
   `status.problems` entry shows workspace-wide error/warning/info counts from
   `MarkerService.getStatistics()`, and the Problems panel view groups
   markers by file with selection, preview/open and scrolling. Selecting a
@@ -1677,7 +1680,9 @@ Library constraints:
   widget. The real original and modified editors own independent contributions. Markdown is parsed by the
   pinned `taggon/markdown-zig` CommonMark + GFM package (commit `85bcc67`,
   MIT) and rendered to styled cells by `hoverMarkdownRenderer.zig`; there is
-  no HTML/CSS engine, so links show their URL in dim text, hover images show
+  no HTML/CSS engine. Content hover displays only the label for file and
+  HTTP(S) links, with pointer/keyboard activation through the opener;
+  unsupported destinations are plain labels, never activated. Hover images show
   their alt text, tables render as width-capped box-drawing grids, and raw HTML
   is ignored. The Markdown *preview* adds local image blocks through the kitty
   placeholder path described in §6.9. Nested/task lists, setext/indented code, autolinks and reference

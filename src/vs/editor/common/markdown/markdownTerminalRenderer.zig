@@ -14,8 +14,9 @@
 //!
 //! Terminal substitutions, documented in `README.md` and
 //! `docs/terminal-ui.md`:
-//!  * a link renders its text underlined and, when the URL differs, the URL in
-//!    dim text because cells cannot open a link;
+//!  * editor-hover links render their label and keep destinations as metadata;
+//!    file and web links are actionable. Other consumers can retain a URL
+//!    suffix when they cannot activate the destination;
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as `img` elements;
 //!  * tables render as box-drawing grids with width-capped columns;
@@ -90,8 +91,7 @@ pub const Span = struct {
     /// Fenced/indented code. Wrapping keeps leading spaces for code spans even
     /// when the theme leaves their background transparent.
     is_code: bool = false,
-    /// Present on link text so the document preview can hit-test `#fragment`
-    /// links. Hover ignores it.
+    /// Destination metadata for document and interactive hover links.
     link: ?[]const u8 = null,
     /// Present on document-mode image spans. The preview document layout
     /// replaces the alt text with an image block when the file is displayable.
@@ -197,6 +197,7 @@ const Context = struct {
     /// background (hover popup, preview row) visible.
     code_background: ?ui.Color = null,
     mode: Mode = .hover,
+    hover_link_labels_only: bool = false,
     /// Upstream `markdown.preview.breaks`: render soft line breaks as rows.
     preview_breaks: bool = false,
     block: BlockInfo = .{},
@@ -234,6 +235,8 @@ pub const ParseOptions = struct {
     /// transparent so the hover widget background shows through.
     code_background: ?ui.Color = null,
     mode: Mode = .hover,
+    /// Editor hover renders labels without a destination suffix.
+    hover_link_labels_only: bool = false,
     /// Document mode only: render source soft breaks as hard rows.
     preview_breaks: bool = false,
     /// Recolors the renderer's default prose color so callers can inherit a
@@ -280,6 +283,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         .code_background = options.code_background,
         .io = io,
         .mode = options.mode,
+        .hover_link_labels_only = options.hover_link_labels_only,
         .preview_breaks = options.preview_breaks,
         .state = &state,
     }, true, 0);
@@ -1189,24 +1193,28 @@ fn renderInline(
         .inline_code => |code| try builder.appendText(code, withColor(style, code_color)),
         .link => |link| {
             var link_style = style;
-            link_style.color = link_color;
-            link_style.underline = true;
+            if (!builder.ctx.hover_link_labels_only or isOpenableHoverLink(link.url)) {
+                link_style.color = link_color;
+                link_style.underline = true;
+            }
             const previous = builder.link;
             builder.link = link.url;
             try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
             builder.link = previous;
-            if (!isDocument(builder.ctx)) try appendLinkUrl(allocator, builder, node, link.url);
+            if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, link.url);
         },
         .link_reference => |reference| {
             if (definitions.get(reference.identifier)) |definition| {
                 var link_style = style;
-                link_style.color = link_color;
-                link_style.underline = true;
+                if (!builder.ctx.hover_link_labels_only or isOpenableHoverLink(definition.url)) {
+                    link_style.color = link_color;
+                    link_style.underline = true;
+                }
                 const previous = builder.link;
                 builder.link = definition.url;
                 try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
                 builder.link = previous;
-                if (!isDocument(builder.ctx)) try appendLinkUrl(allocator, builder, node, definition.url);
+                if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, definition.url);
             } else {
                 try renderInlineChildren(allocator, builder, node, style, definitions, depth);
             }
@@ -1247,6 +1255,19 @@ fn withColor(style: ui.Style, color: ui.Color) ui.Style {
     var result = style;
     result.color = color;
     return result;
+}
+
+/// The terminal shared opener can activate file and web links. Command links
+/// must not bypass the markdown trust contract.
+pub fn isOpenableHoverLink(url: []const u8) bool {
+    const uri = std.Uri.parse(url) catch return false;
+    return std.ascii.eqlIgnoreCase(uri.scheme, "file") or
+        std.ascii.eqlIgnoreCase(uri.scheme, "http") or
+        std.ascii.eqlIgnoreCase(uri.scheme, "https");
+}
+
+fn showLinkUrl(ctx: Context) bool {
+    return !isDocument(ctx) and !ctx.hover_link_labels_only;
 }
 
 fn appendLinkUrl(
@@ -1814,4 +1835,20 @@ test "document math renderer respects inline, block, code and disabled contexts"
     var disabled = try parseDocument(a, std.testing.io, source, .{});
     defer disabled.deinit();
     try std.testing.expect(findTextLine(a, &disabled, "Result $x^2$") != null);
+}
+
+test "markdown: actionable hover links keep destinations out of measured text" {
+    var content = try parseWithOptions(std.testing.allocator, std.testing.io, "Go to [ArenaAllocator](file:///opt/zig/lib/std/heap/ArenaAllocator.zig#L1) | [Allocator](file:///opt/zig/lib/std/mem/Allocator.zig#L1)", .{ .hover_link_labels_only = true });
+    defer content.deinit();
+    try std.testing.expectEqual(@as(usize, "Go to ArenaAllocator | Allocator".len), content.maxLineWidth());
+    const line = content.lines[0];
+    var count: usize = 0;
+    for (line.spans) |span| {
+        try std.testing.expect(std.mem.indexOf(u8, span.text, "file:///") == null);
+        if (span.link) |link| {
+            try std.testing.expect(std.mem.startsWith(u8, link, "file:///opt/zig/lib/std/"));
+            count += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), count);
 }
