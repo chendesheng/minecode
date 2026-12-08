@@ -4,7 +4,7 @@
 const registry = @import("../../../../platform/configuration/common/configurationRegistry.zig");
 
 pub const properties = [_]registry.PropertySchema{
-    .{ .key = "files.hotExit", .value_type = "string", .enum_values = &.{ "off", "onExit", "onExitAndWindowClose" }, .default = .{ .string = "onExit" }, .description = "Controls whether unsaved files are remembered between sessions.", .scope = .APPLICATION },
+    .{ .key = "files.hotExit", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "onExit" }, .{ .string = "onExitAndWindowClose" } }, .default = .{ .string = "onExit" }, .description = "Controls whether unsaved files are remembered between sessions.", .scope = .APPLICATION },
     .{ .key = "files.readonlyInclude", .value_type = "object", .description = "Glob patterns for files to open read-only.", .scope = .RESOURCE },
     .{ .key = "files.readonlyExclude", .value_type = "object", .description = "Glob patterns excluded from files.readonlyInclude.", .scope = .RESOURCE },
     .{
