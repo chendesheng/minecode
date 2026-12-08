@@ -8203,9 +8203,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             try std.testing.expect(extensions.eager_start_request == null);
             try std.testing.expect(extensions.models_task.at == null);
+            // Supply a deterministic early result through the same provider
+            // registry as the delayed extension hover. Production editors do
+            // not register a synthetic word/token hover (matching VS Code).
+            const languages = @import("../../../editor/common/languages.zig");
+            const EarlyProvider = struct {
+                fn provide(_: *anyopaque, _: @import("../../../editor/common/model.zig").ITextModel, _: Position, _: @import("../../../base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+                    return .{ .range = Range.init(1, 3, 1, 7), .contents = &.{.{ .value = "fixture early hover" }} };
+                }
+            };
+            const early_registration = try features.hover_provider.register(.{ .language = "json" }, .{
+                .context = @constCast(&{}),
+                .provide_hover = EarlyProvider.provide,
+            });
+            defer early_registration.dispose();
             const providers = try features.hover_provider.ordered(a, diff.originalModel(), false);
             defer a.free(providers);
-            try std.testing.expect(providers.len > 2);
+            try std.testing.expect(providers.len >= 2);
             var scratch = std.heap.ArenaAllocator.init(a);
             defer scratch.deinit();
             const arena = scratch.allocator();
@@ -8269,11 +8283,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "start", 1);
             try Pump.fire(&original.operation_timer);
             try std.testing.expect(!original.wrapper.operation.isIdle());
-            try std.testing.expect(original.isVisible()); // built-in textual fallback arrives first
+            try std.testing.expect(original.isVisible());
+            try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "fixture early hover") != null);
+            try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "semantic HoverOriginal") == null);
             try Pump.fire(&original.loading_timer);
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "Loading...") != null);
             try std.testing.expect((try Pump.call(extensions, arena, command, "fixture.releaseHover", "HoverOriginal")).bool);
             try Pump.settle(extensions, original);
+            try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "fixture early hover") != null);
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "semantic HoverOriginal") != null);
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "Loading...") == null);
             original.hideContentHover();
