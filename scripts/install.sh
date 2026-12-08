@@ -211,6 +211,7 @@ else
     cd "$work"
 
     if [ "$mode" = prerelease ]; then
+        printf 'Looking up the nightly release...\n' >&2
         selection=$(pick_prerelease) || fail "No complete published main-branch prerelease found for $target"
         IFS=' ' read -r sha archive <<EOF
 $selection
@@ -229,6 +230,7 @@ EOF
         version=${package#minecode-}
         version=${version%-$target}
     else
+        printf 'Looking up the latest stable release...\n' >&2
         latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")
         tag=${latest##*/}
         version=${tag#v}
@@ -239,14 +241,22 @@ EOF
     fi
 
     if [ ! -d "$root/$package" ]; then
-        for file in "$archive" "$archive.sha256"; do
-            curl -fLSs --retry 2 -o "$file" "$releases/download/$tag/$file"
-        done
+        printf 'Downloading %s...\n' "$archive" >&2
+        # Keep the byte-based progress bar on the terminal, not in CI logs.
+        # stderr remains a terminal even when the installer is piped into sh.
+        if [ -t 2 ]; then
+            curl -fL --progress-bar --retry 2 -o "$archive" "$releases/download/$tag/$archive"
+        else
+            curl -fLSs --retry 2 -o "$archive" "$releases/download/$tag/$archive"
+        fi
+        printf 'Verifying checksum...\n' >&2
+        curl -fLSs --retry 2 -o "$archive.sha256" "$releases/download/$tag/$archive.sha256"
         if command -v sha256sum >/dev/null 2>&1; then
             sha256sum -c "$archive.sha256"
         else
             shasum -a 256 -c "$archive.sha256"
         fi
+        printf 'Extracting %s...\n' "$archive" >&2
         case "$archive" in
             *.zip)
                 if command -v unzip >/dev/null 2>&1; then
@@ -258,9 +268,12 @@ EOF
             *) tar -xzf "$archive" ;;
         esac
         [ -x "$package/bin/$executable" ] && [ -d "$package/share/minecode/extensions" ] || fail "Incomplete release in $archive"
+    else
+        printf 'Reusing installed package %s...\n' "$package" >&2
     fi
 fi
 
+printf 'Installing launcher...\n' >&2
 # Serialize publishing so simultaneous installers cannot nest package directories.
 lock_dir=$root/.publish-lock
 mkdir "$lock_dir" 2>/dev/null || fail "Another install is publishing in $root. Retry shortly."

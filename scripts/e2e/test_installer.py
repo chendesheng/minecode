@@ -32,6 +32,8 @@ class InstallerTests(unittest.TestCase):
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         FIXTURE_TARGET="Darwin", FIXTURE_ARCH="arm64",
                         FIXTURE_EXECUTABLE="minecode", FIXTURE_VERSION="first")
+        self.curl_log = self.root / "curl.log"
+        self.env["FIXTURE_CURL_LOG"] = str(self.curl_log)
         self.script("uname", """case "$1" in
           -s) echo "$FIXTURE_TARGET" ;;
           -m) echo "$FIXTURE_ARCH" ;;
@@ -100,8 +102,7 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.install(*args, success=False)
 
-    def test_download_mode_uses_custom_prefix(self):
-        prefix = self.root / "download install"
+    def stable_fixture(self):
         assets = self.root / "release-assets"
         assets.mkdir()
         package = assets / "minecode-1.2.3-macos-arm64"
@@ -117,6 +118,7 @@ class InstallerTests(unittest.TestCase):
             f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
         self.env["FIXTURE_ASSETS"] = str(assets)
         self.script("curl", """
+        printf '%s\\n' "$*" >> "$FIXTURE_CURL_LOG"
         case "$*" in
           *releases/latest) echo 'https://github.com/chendesheng/minecode/releases/tag/v1.2.3' ;;
           *)
@@ -125,9 +127,24 @@ class InstallerTests(unittest.TestCase):
             cp "$FIXTURE_ASSETS/$1" "$1" ;;
         esac
         """)
-        self.install("--output-dir", str(prefix))
+
+    def test_download_mode_uses_custom_prefix(self):
+        self.stable_fixture()
+        prefix = self.root / "download install"
+        result = self.install("--output-dir", str(prefix))
+        self.assertIn("Downloading minecode-1.2.3-macos-arm64.tar.gz", result.stderr)
+        self.assertIn("Verifying checksum", result.stderr)
+        self.assertIn("Extracting", result.stderr)
+        self.assertIn("Installing launcher", result.stderr)
+        requests = self.curl_log.read_text().splitlines()
+        self.assertEqual(len(requests), 3)
+        self.assertNotIn("--progress-bar", "\n".join(requests))
+        self.assertIn("-fLSs", requests[1])
         self.assertEqual(self.launch(prefix), "release")
-        self.install("--output-dir", str(prefix))
+        result = self.install("--output-dir", str(prefix))
+        self.assertIn("Reusing installed package", result.stderr)
+        self.assertNotIn("Downloading", result.stderr)
+        self.assertEqual(len(self.curl_log.read_text().splitlines()), 4)
         self.assertEqual(self.launch(prefix), "release")
         self.assertFalse((self.home / ".local").exists())
 
@@ -163,6 +180,7 @@ class InstallerTests(unittest.TestCase):
             archive.with_name(archive.name + ".sha256").write_text(
                 f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
         self.script("curl", """
+        printf '%s\\n' "$*" >> "$FIXTURE_CURL_LOG"
         output=''
         url=''
         while [ "$#" -gt 0 ]; do
@@ -179,6 +197,42 @@ class InstallerTests(unittest.TestCase):
             *) echo "Unexpected request: $url" >&2; exit 1 ;;
         esac
         """)
+
+    @unittest.skipUnless(os.name == "posix", "requires a pseudo-terminal")
+    def test_release_download_progress_on_terminal(self):
+        import pty
+
+        for mode in ("stable", "prerelease"):
+            with self.subTest(mode=mode):
+                if mode == "stable":
+                    self.stable_fixture()
+                    args = []
+                else:
+                    selected, package = self.make_prerelease("b" * 40)
+                    self.prerelease_fixture(selected, package)
+                    args = ["--prerelease"]
+                self.curl_log.write_text("")
+                prefix = self.root / mode
+                # Only stderr is a terminal, as with `curl ... | sh`.
+                master, slave = pty.openpty()
+                try:
+                    result = subprocess.run(
+                        ["sh", INSTALLER, *args, "--output-dir", str(prefix)],
+                        cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=slave, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                finally:
+                    os.close(slave)
+                    os.close(master)
+                requests = self.curl_log.read_text().splitlines()
+                self.assertEqual(len(requests), 3)
+                self.assertNotIn("--progress-bar", requests[0])
+                self.assertIn("--progress-bar", requests[1])
+                self.assertNotIn("-fLSs", requests[1])
+                self.assertTrue(requests[1].endswith(".tar.gz"))
+                self.assertNotIn("--progress-bar", requests[2])
+                self.assertTrue(requests[2].endswith(".tar.gz.sha256"))
+                self.assertEqual(self.launch(prefix), "release" if mode == "stable" else mode)
 
     def test_prerelease_selects_advertised_commit_during_rollover(self):
         selected, package = self.make_prerelease("b" * 40)
