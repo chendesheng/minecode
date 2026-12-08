@@ -255,7 +255,8 @@ fn convertSymbol(arena: Allocator, symbol: ServiceDocumentSymbol) !languages.Doc
     return .{
         .name = name,
         .detail = detail,
-        .kind = @backingInt(symbol.kind),
+        // LSP SymbolKind is 1-based; VS Code editor SymbolKind is 0-based.
+        .kind = @backingInt(symbol.kind) - 1,
         .tags = tags,
         .range = serviceRangeToEditor(symbol.range),
         .selection_range = serviceRangeToEditor(symbol.selection_range),

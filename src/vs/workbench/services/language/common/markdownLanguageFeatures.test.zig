@@ -92,6 +92,7 @@ test "markdown features: document symbols and folding complete through the windo
     try testing.expectEqual(@as(usize, 1), symbols.calls);
     try testing.expectEqual(@as(usize, 1), symbols.value.len);
     try testing.expectEqualStrings("# One", symbols.value[0].name);
+    try testing.expectEqual(@as(u32, 14), symbols.value[0].kind); // editor SymbolKind.String
     try testing.expectEqual(@as(usize, 1), symbols.value[0].children.len);
     try testing.expectEqual(@as(usize, 3), symbols.value[0].children[0].range.startLineNumber);
 

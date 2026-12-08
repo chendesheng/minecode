@@ -91,7 +91,8 @@ fn convertDocumentSymbol(allocator: Allocator, symbol: json_language.DocumentSym
     return .{
         .name = name,
         .detail = detail,
-        .kind = @backingInt(symbol.kind),
+        // LSP SymbolKind is 1-based; VS Code editor SymbolKind is 0-based.
+        .kind = @backingInt(symbol.kind) - 1,
         .tags = tags,
         .container_name = null,
         .range = jsonRangeToEditorRange(symbol.range),

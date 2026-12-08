@@ -168,6 +168,7 @@ test "jsonLanguageFeatures: completion, symbols and formatting come from registe
         const symbols = try providers[0].provide_document_symbols(providers[0].context, arena.allocator(), editor.model.interface(), .None);
         try testing.expectEqual(@as(usize, 1), symbols.len);
         try testing.expectEqualStrings("name", symbols[0].name);
+        try testing.expectEqual(@as(u32, 14), symbols[0].kind); // editor SymbolKind.String
     }
 
     // Formatting provider returns edits that the editor applies upstream.
