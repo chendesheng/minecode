@@ -210,3 +210,45 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
     try std.testing.expect(std.mem.indexOf(u8, full_row, "Long heading with more text") != null);
     try std.testing.expect(std.mem.indexOf(u8, full_row, "…") == null);
 }
+
+test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
+    const allocator = std.testing.allocator;
+    var row: TestRow = undefined;
+    try row.init(allocator, 20);
+    defer row.deinit();
+    var widget = BreadcrumbsWidget.init(allocator);
+    defer widget.deinit();
+    try widget.setItems(&.{
+        .{ .label = "0123456789abc" },
+        .{ .label = "Long heading with more text", .kind = .symbol },
+    });
+    const style = Style{
+        .background = .{},
+        .item = .{},
+        .focused = .{},
+        .focused_selected = .{},
+        .hovered = .{},
+        .separator = .{},
+        .icon = .{},
+    };
+    widget.setFocused(0);
+    try row.draw(&widget, style, true);
+    widget.focusNext();
+    try row.draw(&widget, style, true);
+    try std.testing.expectEqual(@as(?usize, 1), widget.getFocused());
+    try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
+    try std.testing.expectEqual(@as(?usize, 18), widget.hitStart(1));
+    try std.testing.expectEqual(@as(?usize, 20), widget.hitEnd(1));
+    const clipped = try row.grid().rowText(allocator, 0);
+    defer allocator.free(clipped);
+    try std.testing.expect(std.mem.endsWith(u8, clipped, "Lo"));
+
+    // An explicit reveal, unlike keyboard focus, always scrolls to the tail.
+    widget.revealLast();
+    try row.draw(&widget, style, true);
+    try std.testing.expectEqual(widget.scroll.maxOffset(), widget.scroll.offset);
+    const revealed = try row.grid().rowText(allocator, 0);
+    defer allocator.free(revealed);
+    try std.testing.expect(std.mem.indexOf(u8, revealed, "Long heading") != null);
+    try std.testing.expect(std.mem.endsWith(u8, revealed, "…"));
+}

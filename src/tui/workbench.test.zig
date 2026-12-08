@@ -5989,7 +5989,9 @@ test "Workbench: breadcrumb symbols come from a registered outline provider" {
         .disposeFn = Fake.dispose,
     };
 
-    const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+    // This test verifies the outline provider, not horizontal overflow. Use
+    // a viewport wide enough for both symbol breadcrumbs as well as the path.
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 120, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     const registration = try workbench.outline_service.registerOutlineCreator(.{
