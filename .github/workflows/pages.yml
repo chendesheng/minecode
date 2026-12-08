@@ -118,7 +118,7 @@ jobs:
             -o /tmp/zig-extension.vsix
           printf '%s  %s\n' 38596cd72effd153e685cee4fa1bdf9f5d86fd27b0dee71e023d77522a429639 /tmp/zig-extension.vsix | sha256sum --check
       - name: Smoke test native workbench and Zig LSP in unkernel
-        timeout-minutes: 6
+        timeout-minutes: 9
         run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION" "$ZLS_VERSION" /tmp/zig-extension.vsix
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

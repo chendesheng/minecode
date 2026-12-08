@@ -98,3 +98,134 @@ fn verifyRestart(from_extension: bool) !void {
         try std.testing.expect(service.runtimeState("fixture.active") == null);
     }
 }
+
+test "Extensions: live language install during eager activation provides hover" {
+    if (!@import("build_options").e2e) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "extensions/slow-startup");
+    for ([_][]const u8{ "package.json", "extension.js" }) |name| {
+        const source = try std.fs.path.join(allocator, &.{ "host/test-fixtures/slow-startup", name });
+        defer allocator.free(source);
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, source, allocator, .limited(64 * 1024));
+        defer allocator.free(bytes);
+        const destination = try std.fs.path.join(allocator, &.{ "extensions/slow-startup", name });
+        defer allocator.free(destination);
+        try tmp.dir.writeFile(io, .{ .sub_path = destination, .data = bytes });
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "editor.txt", .data = "startup\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "sample.live-startup", .data = "answer\n" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+    const extension_dir = try std.fs.path.join(allocator, &.{ root, "extensions" });
+    defer allocator.free(extension_dir);
+    const editor_path = try std.fs.path.join(allocator, &.{ root, "editor.txt" });
+    defer allocator.free(editor_path);
+    const source_path = try std.fs.path.join(allocator, &.{ root, "sample.live-startup" });
+    defer allocator.free(source_path);
+
+    const enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    const service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{ .user_location = extension_dir, .enablement = enablement });
+    defer service.deinit();
+    const window = try TestWindow.init(allocator, io, &.{editor_path}, 80, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    workbench.setExtensionsService(service);
+    try workbench.enableLanguageFeatures();
+    const abstract = @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig");
+    const paths = try abstract.resolveEnabledPaths(allocator, io, service.enabledDescriptions(), "host/dist");
+    defer abstract.freePaths(allocator, paths);
+    const Extensions = @import("../vs/workbench/api/browser/extensionHostAdapter.zig").Extensions;
+    var host: ?*Extensions = try Extensions.init(allocator, io, workbench.extensionHostServices(), paths, root, "host/dist");
+    defer if (host) |ext| ext.deinit();
+    var runtime: @import("extensionHostRuntime.zig").ExtensionHostRuntime = .{ .workbench = workbench, .service = service, .host = &host, .user_data_dir = root, .runtime_dir = "host/dist" };
+    try runtime.attach();
+    defer runtime.detach();
+
+    // The real eager fixture registers its release command, then deliberately
+    // waits indefinitely. The host is ready for RPC but its start reply has
+    // not completed, exactly as when the browser guest is still starting.
+    const startup_deadline = time_compat.milliTimestamp(io) + 10_000;
+    while (!host.?.commands_actor.?.registrations.contains("fixture.slowStartup.release") and time_compat.milliTimestamp(io) < startup_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 10);
+    }
+    if (!host.?.commands_actor.?.registrations.contains("fixture.slowStartup.release")) return error.SlowActivationNotStarted;
+    if (host.?.eager_start_request == null) return error.SlowActivationUnexpectedlyFinished;
+
+    // Install into the same profile and fire the real workbench inventory
+    // change event (the sidebar install's completion calls refresh too).
+    try tmp.dir.createDirPath(io, "extensions/fixture-live-startup");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "extensions/fixture-live-startup/package.json",
+        .data =
+        \\{"name":"live-startup","publisher":"fixture","version":"1.0.0","engines":{"vscode":"*"},"main":"./main.js",
+        \\"activationEvents":["onLanguage:fixture-live-startup"],"contributes":{"languages":[{"id":"fixture-live-startup","extensions":[".live-startup"]}]}}
+        ,
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "extensions/fixture-live-startup/main.js",
+        .data =
+        \\exports.activate = context => {
+        \\  const vscode = require('vscode');
+        \\  context.subscriptions.push(vscode.languages.registerHoverProvider('fixture-live-startup', {
+        \\    provideHover() { return new vscode.Hover('Hover from live language extension', new vscode.Range(0, 0, 0, 6)); }
+        \\  }));
+        \\};
+        ,
+    });
+    try service.refresh();
+    if (service.findLocal("fixture.live-startup") == null) return error.LiveExtensionNotInstalled;
+    const delta_deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (service.runtimeState("fixture.live-startup") != null and time_compat.milliTimestamp(io) < delta_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 10);
+    }
+    if (service.runtimeState("fixture.live-startup") != null) return error.LiveExtensionDeltaNotAcknowledged;
+    if (host.?.eager_start_request == null) return error.SlowActivationUnexpectedlyFinished;
+
+    try workbench.openPath(source_path);
+    const editor = workbench.activeTab().?.editor;
+    try std.testing.expectEqualStrings("fixture-live-startup", editor.languageId());
+    const provider_deadline = time_compat.milliTimestamp(io) + 10_000;
+    // The editor has a fallback hover provider even before extension
+    // activation. Wait for this extension's actual activation acknowledgement.
+    while (!host.?.activation_times.contains("fixture.live-startup") and time_compat.milliTimestamp(io) < provider_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 10);
+    }
+    if (!host.?.activation_times.contains("fixture.live-startup")) return error.LiveLanguageExtensionNotActivated;
+    if (!workbench.language_features.?.hover_provider.has(editor.model)) return error.LiveHoverProviderNotRegistered;
+    const Position = @import("../vs/editor/common/core/position.zig").Position;
+    const providers = try workbench.language_features.?.hover_provider.ordered(allocator, editor.model, false);
+    defer allocator.free(providers);
+    const response = (try providers[0].provide_hover(providers[0].context, editor.model.interface(), Position.init(1, 3), .None, null)) orelse return error.LiveHoverResponseMissing;
+    try std.testing.expectEqualStrings("Hover from live language extension", response.contents[0].value);
+    // Give the newly opened editor its first layout before invoking the
+    // widget action, as the native rendering loop does.
+    try editor.setCursorPosition(Position.init(1, 3));
+    const watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
+    const surface = workbench.editor_surface;
+    try workbench.part.layoutEditorArea(surface, false, watermark.Colors.fromTheme(workbench.theme_palette), workbench.watermarkShortcuts());
+    try workbench.activeTab().?.view.paint();
+    try surface.paintFrame();
+    try workbench.commands.execute("editor.action.showHover");
+    const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    const hover = editor.getInstantiatedContribution(HoverController).?;
+    var found = false;
+    const hover_deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (!found and time_compat.milliTimestamp(io) < hover_deadline) {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        for (0..12) |i| if (hover.wrapper.getAccessibleWidgetContentAtIndex(i)) |content| {
+            found = found or std.mem.indexOf(u8, content, "Hover from live language extension") != null;
+        };
+        time_compat.sleepMillis(io, 10);
+    }
+    if (!found or !hover.isVisible()) return error.LiveHoverNotRendered;
+    if (host.?.eager_start_request == null) return error.SlowActivationUnexpectedlyFinished;
+    try workbench.commands.execute("fixture.slowStartup.release");
+}

@@ -1030,7 +1030,11 @@ pub const Extensions = struct {
     /// of unchanged manifests and rebind the actor description consumers.
     pub fn applyDescriptionDelta(self: *Extensions, paths: []const ExtensionPath, completion: DeltaCompletion) !DeltaResult {
         if (self.pending_delta != null) return error.ExtensionOperationInProgress;
-        if (self.eager_start_request != null or self.host.hasEof()) return .restart_required;
+        // Upstream ExtensionHostManager.deltaExtensions waits for the host
+        // proxy, not for all eager extension activations to settle. Additions
+        // must reach the running registry even while $startExtensionHost is
+        // still awaiting an unrelated extension's activation promise.
+        if (self.host.hasEof()) return .restart_required;
         var delta = extension_service.DescriptionDelta.plan(self.allocator, self.io, self.descriptions, paths, &self.activation_started) catch |err| switch (err) {
             error.RequiresRestart => return .restart_required,
             else => return err,

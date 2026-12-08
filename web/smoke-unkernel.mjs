@@ -75,7 +75,7 @@ const vm = await createKernel({
         src: { "main.ts": 'export function greet(name: string) { return name; }\n' },
         "README.md": "# minecode demo\n",
         "pages.yml": "name: Pages\n",
-        "probe.zig": "const answer: u32 = 42;\npub fn main() void { _ = answer; }\n",
+        "probe.zig": "pub const Demo = struct {\n    startLineNumber: usize,\n};\npub fn main() void {}\n",
         "package.json": '{"name":"minecode-unkernel-demo","private":true}',
       },
     },
@@ -101,12 +101,6 @@ try {
   assert.equal(rgCheck.exitCode, 0, "ripgrep must not be installed in the demo image");
 
   await installWorkbench(vm);
-  // Install the real pinned extension from a local VSIX in the offline VM.
-  // The deployed page does not preinstall the extension, only its tools.
-  const extension = await vm.exec(MINECODE_PATH, [
-    "--user-data-dir", "/home/user/.minecode", "--install-extension", "/mnt/host/zig-extension.vsix",
-  ], { user: "user" });
-  assert.equal(extension.exitCode, 0, extension.stderr);
   const install = await vm.exec(
     "sh",
     [
@@ -124,7 +118,7 @@ try {
   );
   assert.equal(install.exitCode, 0, install.stderr);
 
-  const pty = await vm.spawn(MINECODE_PATH, ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/probe.zig"], {
+  const pty = await vm.spawn(MINECODE_PATH, ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/README.md"], {
     cols: 140, rows: 40, cwd: "/home/user", user: "user",
   });
   let output = "";
@@ -151,26 +145,49 @@ try {
     assert.match(rendered, /\uE628 +demo\.ts/, "expected Seti TypeScript icon");
     assert.match(rendered, /\uE66A +README\.md/, "expected Seti README icon");
     assert.match(rendered, /\uE6A8 +pages\.yml/, "expected Seti YAML icon");
-    // Verify the extension host started and the actual Zig extension spawned
-    // the bundled ZLS process, without a network backend.
-    const lspDeadline = Date.now() + 180000;
-    let log;
-    let processes;
-    do {
-      log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
-      processes = await vm.exec("ps", ["-o", "args"], { user: "user" });
-      if (/startup: extension-host-ready=/.test(log.stdout) && /^\/usr\/bin\/zls(?: |$)/m.test(processes.stdout)) break;
-      const stopped = await Promise.race([pty.ended, delay(500, null)]);
-      assert.equal(stopped, null, `minecode exited while starting ZLS: ${JSON.stringify(stopped)}`);
-    } while (Date.now() < lspDeadline);
-    assert.match(log.stdout, /startup: first-frame=/);
-    assert.match(log.stdout, /startup: extension-host-ready=/);
-    assert.match(processes.stdout, /^\/usr\/bin\/zls(?: |$)/m, "expected the real Zig extension to start /usr/bin/zls offline");
+    // Start with no Zig extension, then install it through the running workbench
+    // as a demo visitor would. The local VSIX keeps this test independent of networking.
+    const screen = () => output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+    async function waitFor(description, predicate, timeout = 15000) {
+      const deadline = Date.now() + timeout;
+      do {
+        if (await predicate()) return;
+        const stopped = await Promise.race([pty.ended, delay(500, null)]);
+        assert.equal(stopped, null, `minecode exited while waiting for ${description}: ${JSON.stringify(stopped)}`);
+      } while (Date.now() < deadline);
+      assert.fail(`timed out waiting for ${description}: ${screen().slice(-2000)}`);
+    }
+    const mainLog = async () => (await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" })).stdout;
+    const processes = async () => (await vm.exec("ps", ["-o", "args"], { user: "user" })).stdout;
+    await waitFor("extension host startup", async () => /startup: extension-host-ready=/.test(await mainLog()), 90000);
+    assert.match(await mainLog(), /startup: first-frame=/);
+    assert.doesNotMatch(await processes(), /^\/usr\/bin\/zls(?: |$)/m);
+    output = "";
+    await pty.write("\x1bp"); // Alt+P: command palette
+    await delay(300);
+    await pty.write("Install from VSIX");
+    await waitFor("VSIX command", () => /Install from VSIX/i.test(screen()));
+    await pty.write("\r");
+    await waitFor("VSIX path prompt", () => /Path to extension VSIX package/i.test(screen()));
+    await pty.write("/mnt/host/zig-extension.vsix");
+    await pty.write("\r");
+    await waitFor("installed Zig extension", async () => {
+      const result = await vm.exec("sh", ["-c", "test -d /home/user/.minecode/extensions/ziglang.vscode-zig-0.7.0 || ls /home/user/.minecode/extensions 2>/dev/null | grep -q ziglang.vscode-zig"], { user: "user" });
+      return result.exitCode === 0;
+    }, 90000);
+    output = "";
+    await pty.write("\x10"); // Ctrl+P: Quick Open
+    await delay(300);
+    await pty.write("probe.zig");
+    await waitFor("Zig file in Quick Open", () => /probe\.zig/.test(screen()));
+    await pty.write("\r");
+    await waitFor("ZLS process after live installation", async () => /^\/usr\/bin\/zls(?: |$)/m.test(await processes()), 120000);
+    await waitFor("ZLS semantic type highlighting", () => /\x1b\[38;2;78;201;176m(?:\x1b\[[0-9;]*m)*usize/.test(output), 120000);
     await pty.write("\x1bq"); // Alt+Q: verify input and a clean shutdown.
     assert.deepEqual(await Promise.race([pty.ended, delay(10000, "timeout")]), { type: "exit", code: 0 });
     await drain;
     if (outputError) throw outputError;
-    console.log("unkernel demo rendered Seti file icons with Git active, started the Zig extension and ZLS offline, and exited cleanly");
+    console.log("unkernel demo rendered Seti file icons with Git active, installed the Zig extension while running and rendered ZLS semantic highlighting offline, and exited cleanly");
   } catch (error) {
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
     const hostLog = await vm.exec("cat", ["/home/user/.minecode/logs/extension-host.log"], { user: "user" });
