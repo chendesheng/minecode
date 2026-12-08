@@ -129,6 +129,42 @@ class DSLTests(unittest.TestCase):
         self.assertEqual([call.args for call in tree.expect_stopped.call_args_list],
                          [("tsserver.js", 15), (None, 15)])
 
+    def test_fswatch_region_and_log_regex(self):
+        log = self.fixture.profile / "logs/changes.log"
+        log.parent.mkdir()
+        log.write_text("create file temporary\ndelete file temporary\n")
+        with patch("dsl.FileChanges") as watcher:
+            self.run_script(
+                'launch\n'
+                'fswatch "workspace" "changes.log"\n'
+                '    expect-all\n'
+                '        expect screen() "Parent"\n'
+                '        expect log("changes.log") matches "(?ms)^create file (.+)$.*^delete file \\\\1$"\n'
+                '    end\n'
+                'end\n')
+            watcher.assert_called_once_with(self.fixture.workspace, log,
+                                            self.fixture.artifacts / "logs/changes.log")
+            watcher.return_value.start.assert_called_once()
+            watcher.return_value.close.assert_called_once()
+
+    def test_fswatch_stops_on_failure(self):
+        with patch("dsl.FileChanges") as watcher:
+            with self.assertRaises(ScriptError):
+                self.run_script('launch\nfswatch workspace changes.log\n'
+                                'expect screen() "not present"\nend\n')
+            watcher.return_value.close.assert_called_once()
+
+    def test_fswatch_requires_a_balanced_region(self):
+        for source in (
+                'launch\nend\n',
+                'launch\nfswatch workspace changes.log\n',
+                'launch\nfswatch workspace changes.log\nexpect-all\nexpect screen() "Parent"\nend\n',
+                'launch\nfswatch workspace changes.log\nfswatch workspace more.log\nend\n',
+                'launch\nfswatch ../other changes.log\nend\n',
+                'launch\nexpect log("changes.log") matches "["\n'):
+            with self.subTest(source=source), self.assertRaises(ScriptError):
+                self.parse(source)
+
     def test_no_workspace_launch(self):
         self.run_script('file README.md "# Example\\n"\nlaunch README.md --no-workspace\n')
         files, options = self.fixture.launches[0]

@@ -103,6 +103,7 @@ expect screen() "Python"
 | `settings {JSON object}` | Merge settings into the test profile while closed. |
 | `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. |
 | `install-extension publisher.name[@version] [--timeout seconds]` | Install from Open VSX with the installed CLI while the editor is closed. Verify the fixture’s user inventory. Default timeout is 120 seconds. |
+| `fswatch "fixture/path" "changes.log"` / `end` | Monitor an existing directory recursively using native filesystem events. Paths are relative to the fixture root (e.g. `profile/User/workspaceStorage` or `workspace`); the log lives in profile logs and is also retained in artifacts. Records file creation and deletion, including removal/creation of names during rename. Wait for expected events before ending the region. An inner `expect-all` has its own `end`. |
 | `crash` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
 | `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
 | `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
@@ -161,6 +162,7 @@ there is no active application session.
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
 | `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
 | `expect log("path") contains "text" ["more"...]` | Wait for all substrings in a profile log. |
+| `expect log("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match a profile log (Python regex syntax, JSON-escaped strings). |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
 | `expect git() staged [paths...]` | Verify the exact list of staged paths (empty list means none). |

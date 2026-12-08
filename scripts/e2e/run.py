@@ -72,6 +72,8 @@ def main(argv=None):
     print(f"{len(selected) - len(failures)} passed, {len(failures)} failed", flush=True)
     if failures:
         print(f"Failure artifacts: {artifacts}", flush=True)
+    elif artifacts.exists() and any(artifacts.iterdir()):
+        print(f"Artifacts: {artifacts}", flush=True)
     elif args.artifacts_dir is None:
         artifacts.rmdir()
     return bool(failures)

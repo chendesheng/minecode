@@ -57,8 +57,31 @@ type Ctrl+Insert
 click .editor, text="paste:"
 type End Ctrl+V
 expect screen(.editor) "paste:sample"
-type Ctrl+S
-expect file("first.txt") equals "*Added alpha needle\n*bravo needle\ncopy sample here\npaste:sample\n"
+
+# Reload the window before saving and recover the complete dirty buffer.
+fswatch "profile/User/workspaceStorage" "reload-files.log"
+    type Ctrl+P ">Reload Window"
+    expect screen(.picker) "Reload Window"
+    type Enter
+    expect log("main.log") contains "window reloaded"
+    expect-all
+        expect screen(.editor) "*Added alpha needle"
+        expect screen(.editor) "*bravo needle"
+        expect screen(.editor) "copy sample here"
+        expect screen(.editor) "paste:sample"
+        expect screen(:2) "first.txt ●"
+        expect file("first.txt") equals "alpha needle\nbravo needle\ncopy sample here\npaste:\n"
+    end
+    # The same temporary pathname must be created and then removed (including rename).
+    expect log("reload-files.log") matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{16})$.*?^delete file \\1$"
+    expect log("reload-files.log") matches "(?m)^create file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
+    expect-not log("reload-files.log") matches "(?m)^delete file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
+    type Ctrl+S
+    expect file("first.txt") equals "*Added alpha needle\n*bravo needle\ncopy sample here\npaste:sample\n"
+
+    # The durable hot-exit backup stays until the restored buffer is saved.
+    expect log("reload-files.log") matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup)$.*?^delete file \\1$"
+end
 
 # A single Explorer click previews the file and keeps the tree focused.
 click .sidebar, text="second.txt"

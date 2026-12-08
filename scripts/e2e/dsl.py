@@ -8,6 +8,7 @@ import re
 
 from wcwidth import wcwidth
 
+from fswatch import FileChanges
 from terminal import ENTER, ESC, HOME, END, UP, DOWN, LEFT, RIGHT, TerminalScreen
 
 
@@ -235,6 +236,7 @@ REGION = {"ltrb": ltrb, "on-row": str, "exclude-row": str}
 SCREEN = {**TIMEOUT, "bg": rgb, "fg": rgb, "right-of": str, "count": lambda value: integer(value, 0)}
 SCROLL_DIRECTIONS = {"up", "down", "left", "right"}
 SPECS = {
+    "fswatch": (2, 2, {}),
     "file": (2, 2, {}), "settings": (1, 1, {}), "crash": (0, 0, {}),
     "launch": (0, None, {"cols": lambda v: integer(v, 1, 65535),
                         "rows": lambda v: integer(v, 1, 65535), "session": None,
@@ -401,12 +403,22 @@ def parse_step(path, line, source):
         if len(step.args) < minimum or (maximum is not None and len(step.args) > maximum):
             raise ValueError("wrong number of arguments")
         if command in {"expect file", "expect log", "expect row"}:
-            operator = "contains" if command == "expect log" else "equals"
-            if step.args.pop(1) != operator:
-                raise ValueError(f"{command} requires {operator!r}")
+            operator = step.args.pop(1)
+            if command == "expect log":
+                if operator not in {"contains", "matches"}:
+                    raise ValueError("expect log requires 'contains' or 'matches'")
+                if operator == "matches":
+                    for pattern in step.args[1:]:
+                        try:
+                            re.compile(pattern)
+                        except re.error as error:
+                            raise ValueError(f"invalid log pattern: {error}") from error
+                    step.options["regex"] = True
+            elif operator != "equals":
+                raise ValueError(f"{command} requires 'equals'")
         if command in {"file", "expect file", "expect log"}:
             path_name(step.args[0])
-        if command in {"launch", "git-add", "expect git staged"}:
+        if command in {"launch", "git-add", "expect git staged", "fswatch"}:
             for arg in step.args:
                 path_name(arg)
         if command == "install-extension":
@@ -459,6 +471,7 @@ def parse_script(path):
     active = False
     closed = False
     remembered = set()
+    watching = None
     i = 0
     while i < len(lines):
         source = lines[i].rstrip("\r\n")
@@ -496,8 +509,15 @@ def parse_script(path):
             group.children.append(step)
             continue
         if cmd == "end":
-            raise step.error("unexpected end")
-        if cmd == "launch":
+            # Any inner expect-all has already handled its own end above.
+            if watching is None:
+                raise step.error("unexpected end")
+            watching = None
+        elif cmd == "fswatch":
+            if watching is not None:
+                raise step.error("nested fswatch is not supported")
+            watching = step
+        elif cmd == "launch":
             if active:
                 raise step.error("wait for the active session to exit before launching again")
             active = True
@@ -526,6 +546,8 @@ def parse_script(path):
             steps.append(step)
     if group is not None:
         raise group.error("missing end for expect-all")
+    if watching is not None:
+        raise watching.error("missing end for fswatch")
     if not any(step.command == "launch" for step in steps):
         raise ScriptError(f"{path}: script must launch Minecode")
     return steps
@@ -583,6 +605,7 @@ class Interpreter:
         self.remembered = {}
         self.observations = {}
         self.closed_session = None
+        self.watcher = None
 
     def workspace_path(self, name):
         return fixture_path(self.fixture.workspace, name)
@@ -664,6 +687,8 @@ class Interpreter:
             if not log.is_file():
                 return False
             text = log.read_text(encoding="utf-8", errors="replace")
+            if options.get("regex"):
+                return all(re.search(needle, text) is not None for needle in needles)
             return all(needle in text for needle in needles)
         if cmd == "expect row":
             rows = list(step.locator.rows(self.app))
@@ -690,7 +715,18 @@ class Interpreter:
 
     def execute_step(self, step, stack):
         cmd, args, options = step.command, step.args, step.options
-        if cmd == "file":
+        if cmd == "fswatch":
+            root = fixture_path(self.fixture.root, args[0])
+            log = self.log_path(args[1])
+            if log.is_relative_to(root):
+                raise ValueError("filesystem log must be outside the watched directory")
+            watcher = FileChanges(root, log, self.fixture.artifacts / "logs" / args[1])
+            watcher.start()
+            self.watcher = watcher
+        elif cmd == "end":
+            self.watcher.close()
+            self.watcher = None
+        elif cmd == "file":
             path = self.workspace_path(args[0])
             self.fixture.file(path.relative_to(self.fixture.workspace), args[1])
         elif cmd == "settings":
@@ -791,6 +827,9 @@ class Interpreter:
                     except Exception as error:
                         raise steps[-1].error(f"implicit quit failed: {error}") from error
         finally:
+            if self.watcher is not None:
+                self.watcher.close()
+                self.watcher = None
             self.app = None
             if self.closed_session is not None:
                 self.closed_session.process_tree.cleanup()
