@@ -27,6 +27,7 @@ const OutlineChangeEvent = outline.OutlineChangeEvent;
 const RevealOptions = outline.RevealOptions;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 const Position = @import("../../../../../editor/common/core/position.zig").Position;
+const ICursorPositionChangedEvent = @import("../../../../../editor/common/cursorEvents.zig").ICursorPositionChangedEvent;
 const range_mod = @import("../../../../../editor/common/core/range.zig");
 const Range = range_mod.Range;
 const outline_model_mod = @import("../../../../../editor/contrib/documentSymbols/browser/outlineModel.zig");
@@ -70,6 +71,10 @@ pub const DocumentSymbolsOutline = struct {
     host: Host,
     service: ?*Service = null,
     buffer: ?*TextModel = null,
+    editor: ?*Editor = null,
+    cursor_listener: ?usize = null,
+    cursor_timer: CursorTimer,
+    published_version: ?u32 = null,
     features: ?*Features = null,
     content_listener: ?usize = null,
     provider_listener: ?usize = null,
@@ -85,12 +90,18 @@ pub const DocumentSymbolsOutline = struct {
     tree_roots: []const TreeElement = &.{},
     interface_value: IOutline = undefined,
 
+    const CursorTimer = struct {
+        owner: *DocumentSymbolsOutline,
+        version: u32 = 0,
+    };
+
     pub fn create(allocator: Allocator, model: *OutlineModel, host: Host) !*DocumentSymbolsOutline {
         const self = try allocator.create(DocumentSymbolsOutline);
         self.* = .{
             .allocator = allocator,
             .model = model,
             .host = host,
+            .cursor_timer = .{ .owner = self },
             .emitter = Emitter(OutlineChangeEvent).init(allocator),
             .elements = std.array_list.Managed(BreadcrumbsOutlineElement).init(allocator),
             .tree_arena = std.heap.ArenaAllocator.init(allocator),
@@ -142,18 +153,41 @@ pub const DocumentSymbolsOutline = struct {
         };
     }
 
-    pub fn bind(self: *DocumentSymbolsOutline, service: *Service, buffer: *TextModel, features: *Features) !void {
+    pub fn bind(self: *DocumentSymbolsOutline, service: *Service, editor: *Editor, features: *Features) !void {
         self.service = service;
-        self.buffer = buffer;
+        self.editor = editor;
+        self.buffer = editor.model;
         self.features = features;
-        self.content_listener = try buffer.onDidChangeContentWithContextId(self, onContent);
+        self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onContent);
         self.provider_listener = try features.document_symbol_provider.on_did_change.listen(self, onProvidersChanged);
+        self.cursor_listener = try editor.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
         try self.createOutline();
+    }
+
+    // Upstream re-evaluates the active element 150 ms after cursor movement,
+    // independently of the debounced provider/content refresh.
+    fn onCursorPositionChanged(_: ICursorPositionChangedEvent, self: *DocumentSymbolsOutline) !void {
+        const version = self.published_version orelse return;
+        self.cursor_timer.version = version;
+        try self.service.?.schedule(&self.cursor_timer, 150, updateActiveElement);
+    }
+
+    fn updateActiveElement(context: *anyopaque) void {
+        const timer: *CursorTimer = @ptrCast(@alignCast(context));
+        const self = timer.owner;
+        const buffer = self.buffer orelse return;
+        if (self.published_version != timer.version or buffer.getVersionId() != timer.version) return;
+        self.emitter.fire(.{ .affect_only_active_element = true }) catch {};
+        self.host.request_render(self.host.context);
     }
 
     fn onProvidersChanged(_: usize, self: *DocumentSymbolsOutline) !void {
         self.removed_length = null;
-        if (self.service) |service| service.cancelTimer(self);
+        self.published_version = null;
+        if (self.service) |service| {
+            service.cancelTimer(self);
+            service.cancelTimer(&self.cursor_timer);
+        }
         self.setModel(try OutlineModel.empty(self.allocator));
         try self.createOutline();
     }
@@ -222,6 +256,7 @@ pub const DocumentSymbolsOutline = struct {
             self.marker_listener = creator.markers.on_did_change_marker.listen(self, onMarkersChanged) catch null;
         };
         if (self.model == model) model.deinit();
+        self.published_version = self.version;
         self.setModel(model);
         self.host.request_render(self.host.context);
     }
@@ -401,7 +436,11 @@ pub const DocumentSymbolsOutline = struct {
 
     fn dispose(context: *anyopaque) void {
         const self: *DocumentSymbolsOutline = @ptrCast(@alignCast(context));
-        if (self.service) |service| service.cancelTimer(self);
+        if (self.service) |service| {
+            service.cancelTimer(self);
+            service.cancelTimer(&self.cursor_timer);
+        }
+        if (self.cursor_listener) |id| self.editor.?.on_did_change_cursor_position.unlisten(id);
         self.cancelRequest();
         self.removeMarkerListener();
         if (self.provider_listener) |id| self.features.?.document_symbol_provider.on_did_change.unlisten(id);
@@ -464,7 +503,7 @@ pub const DocumentSymbolsOutlineCreator = struct {
         instance.creator = self;
         result.uri = pane.resource;
         result.config.collapse_by_default = target == .Breadcrumbs or (target == .OutlinePane and self.initiallyCollapsed(pane.resource));
-        try instance.bind(self.models, editor.model, self.features);
+        try instance.bind(self.models, editor, self.features);
         return result;
     }
 
