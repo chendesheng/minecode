@@ -9,7 +9,7 @@ pub const properties = [_]registry.PropertySchema{
     .{
         .key = "files.eol",
         .value_type = "string",
-        .enum_values = &.{ "\n", "\r\n", "auto" },
+        .enum_values = &.{ .{ .string = "\n" }, .{ .string = "\r\n" }, .{ .string = "auto" } },
         .enum_descriptions = &.{ "Use line feed (LF) as the end-of-line character.", "Use carriage return and line feed (CRLF) as the end-of-line character.", "Use the file's existing line endings." },
         .description = "The default end of line character.",
         .default = .{ .string = "auto" },
@@ -33,8 +33,8 @@ pub const properties = [_]registry.PropertySchema{
 
 /// Explorer settings owned by `src/vs/workbench/contrib/files/browser/explorerView.ts`.
 pub const explorer_properties = [_]registry.PropertySchema{
-    .{ .key = "explorer.copyRelativePathSeparator", .value_type = "string", .enum_values = &.{ "/", "\\", "auto" }, .description = "The path separation character used when copying relative file paths.", .default = .{ .string = "auto" } },
-    .{ .key = "explorer.copyPathSeparator", .value_type = "string", .enum_values = &.{ "/", "\\", "auto" }, .description = "The path separation character used when copying file paths.", .default = .{ .string = "auto" } },
+    .{ .key = "explorer.copyRelativePathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying relative file paths.", .default = .{ .string = "auto" } },
+    .{ .key = "explorer.copyPathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying file paths.", .default = .{ .string = "auto" } },
     .{
         .key = "explorer.excludeGitIgnore",
         .value_type = "boolean",

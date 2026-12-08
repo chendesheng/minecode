@@ -17,8 +17,8 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
     .{ .key = "breadcrumbs.enabled", .value_type = "boolean", .description = "Enable/disable navigation breadcrumbs.", .default = .{ .bool = true } },
-    .{ .key = "breadcrumbs.filePath", .value_type = "string", .description = "Controls whether and how file paths are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
-    .{ .key = "breadcrumbs.symbolPath", .value_type = "string", .description = "Controls whether and how symbols are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ "on", "off", "last" } },
+    .{ .key = "breadcrumbs.filePath", .value_type = "string", .description = "Controls whether and how file paths are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "on" }, .{ .string = "off" }, .{ .string = "last" } } },
+    .{ .key = "breadcrumbs.symbolPath", .value_type = "string", .description = "Controls whether and how symbols are shown in the breadcrumbs view.", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "on" }, .{ .string = "off" }, .{ .string = "last" } } },
     .{ .key = "breadcrumbs.icons", .value_type = "boolean", .description = "Render breadcrumb items with icons.", .default = .{ .bool = true } },
     .{ .key = "breadcrumbs.showEditorType", .value_type = "boolean", .description = "Controls whether the breadcrumbs bar shows a dropdown to switch between the editors that can open the current file (for example the text editor and a custom editor). The dropdown only appears when a more specialized editor is available.", .default = .{ .bool = true } },
 };

@@ -23,8 +23,8 @@ test "MultiDiffEditorConfiguration: registers the experimental variant setting" 
     const property = registry.getConfigurationProperties().get(common.multiDiffEditorExperimentalVariantSetting).?;
     try testing.expectEqualStrings("string", property.value_type);
     try testing.expectEqual(@as(usize, 2), property.enum_values.?.len);
-    try testing.expectEqualStrings("cards", property.enum_values.?[0]);
-    try testing.expectEqualStrings("noCards", property.enum_values.?[1]);
+    try testing.expectEqualStrings("cards", property.enum_values.?[0].string);
+    try testing.expectEqualStrings("noCards", property.enum_values.?[1].string);
     try testing.expectEqualStrings("Use the compact card-based variant.", property.enum_descriptions.?[0]);
     try testing.expectEqualStrings("Use the compact variant without cards.", property.enum_descriptions.?[1]);
     try testing.expectEqualStrings("noCards", property.default.string);

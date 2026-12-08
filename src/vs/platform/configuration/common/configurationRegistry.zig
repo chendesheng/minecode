@@ -29,14 +29,21 @@ pub fn getDefaultValue(allocator: Allocator, value_type: ?[]const u8) std.json.V
 }
 
 pub const PropertySchema = struct {
+    minimum: ?f64 = null,
+    maximum: ?f64 = null,
+    any_of: ?std.json.Value = null,
     key: []const u8,
     value_types: ?[]const []const u8 = null,
-    enum_values: ?[]const []const u8 = null,
+    enum_values: ?[]const std.json.Value = null,
     enum_descriptions: ?[]const []const u8 = null,
     tags: ?[]const []const u8 = null,
     agents_window_default: ?std.json.Value = null,
     value_type: []const u8 = "object",
     default: ?std.json.Value = null,
+    // Static declarations can supply structured JSON without a comptime allocator.
+    default_json: ?[]const u8 = null,
+    any_of_json: ?[]const u8 = null,
+    items_json: ?[]const u8 = null,
     scope: ConfigurationScope = .WINDOW,
     restricted: bool = false,
     disallow_configuration_default: bool = false,
@@ -85,8 +92,11 @@ pub const ConfigurationNode = struct {
 };
 
 pub const Property = struct {
+    minimum: ?f64 = null,
+    maximum: ?f64 = null,
+    any_of: ?std.json.Value = null,
     value_types: ?[]const []const u8 = null,
-    enum_values: ?[]const []const u8 = null,
+    enum_values: ?[]const std.json.Value = null,
     enum_descriptions: ?[]const []const u8 = null,
     tags: ?[]const []const u8 = null,
     agents_window_default: ?std.json.Value = null,
@@ -218,6 +228,13 @@ pub const ConfigurationRegistry = struct {
         return copy;
     }
 
+    fn cloneValues(arena: Allocator, values: ?[]const std.json.Value) !?[]const std.json.Value {
+        const source = values orelse return null;
+        const copy = try arena.alloc(std.json.Value, source.len);
+        for (source, copy) |value, *owned| owned.* = try cloneValue(arena, value);
+        return copy;
+    }
+
     fn cloneOptString(allocator: Allocator, value: ?[]const u8) !?[]const u8 {
         return if (value) |text| try allocator.dupe(u8, text) else null;
     }
@@ -255,12 +272,15 @@ pub const ConfigurationRegistry = struct {
                 try entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
             }
             try node_entry.value_ptr.append(self.arena.allocator(), try arena.dupe(u8, schema.key));
-            const base_value = if (schema.default) |value| try cloneValue(arena, value) else getDefaultValue(arena, if (schema.value_types) |types| if (types.len > 0) types[0] else null else schema.value_type);
+            const base_value = if (schema.default_json) |json| try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) else if (schema.default) |value| try cloneValue(arena, value) else getDefaultValue(arena, if (schema.value_types) |types| if (types.len > 0) types[0] else null else schema.value_type);
             const default_value = try cloneValue(arena, base_value);
             const property = Property{
+                .minimum = schema.minimum,
+                .maximum = schema.maximum,
+                .any_of = if (schema.any_of_json) |json| try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) else if (schema.any_of) |value| try cloneValue(arena, value) else null,
                 .value_type = try arena.dupe(u8, schema.value_type),
                 .value_types = try cloneStrings(arena, schema.value_types),
-                .enum_values = try cloneStrings(arena, schema.enum_values),
+                .enum_values = try cloneValues(arena, schema.enum_values),
                 .enum_descriptions = try cloneStrings(arena, schema.enum_descriptions),
                 .tags = try cloneStrings(arena, schema.tags),
                 .agents_window_default = if (schema.agents_window_default) |value| try cloneValue(arena, value) else null,
@@ -288,7 +308,7 @@ pub const ConfigurationRegistry = struct {
                 .order = schema.order,
                 .edit_presentation = try cloneOptString(arena, schema.edit_presentation),
                 .unique_items = schema.unique_items,
-                .items = if (schema.items) |value| try cloneValue(arena, value) else null,
+                .items = if (schema.items_json) |json| try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) else if (schema.items) |value| try cloneValue(arena, value) else null,
                 .object_properties = if (schema.object_properties) |value| try cloneValue(arena, value) else null,
                 .pattern_properties = if (schema.pattern_properties) |value| try cloneValue(arena, value) else null,
                 .additional_properties = if (schema.additional_properties) |value| try cloneValue(arena, value) else null,
@@ -558,9 +578,12 @@ pub const ConfigurationRegistry = struct {
 
     fn cloneProperty(arena: Allocator, property: Property) !Property {
         return .{
+            .minimum = property.minimum,
+            .maximum = property.maximum,
+            .any_of = if (property.any_of) |value| try cloneValue(arena, value) else null,
             .value_type = try arena.dupe(u8, property.value_type),
             .value_types = try cloneStrings(arena, property.value_types),
-            .enum_values = try cloneStrings(arena, property.enum_values),
+            .enum_values = try cloneValues(arena, property.enum_values),
             .enum_descriptions = try cloneStrings(arena, property.enum_descriptions),
             .tags = try cloneStrings(arena, property.tags),
             .agents_window_default = if (property.agents_window_default) |value| try cloneValue(arena, value) else null,
@@ -965,7 +988,7 @@ test "ConfigurationRegistry: keeps registration order and node metadata" {
         },
     });
     try registry.registerConfiguration("files", &.{
-        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ "off", "afterDelay" } },
+        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "afterDelay" } } },
     });
 
     const ordered = try registry.getConfigurationPropertiesInOrder(allocator);

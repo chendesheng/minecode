@@ -9,7 +9,7 @@ const defaults = @import("../core/misc/textModelDefaults.zig").EDITOR_MODEL_DEFA
 // configuration service before exposing them to an extension.
 pub const editor_model_properties = [_]registry.PropertySchema{
     .{ .key = "editor.columnSelection", .description = "Enable that the selection with the mouse and keys is doing column selection.", .value_type = "boolean", .default = .{ .bool = false }, .scope = .LANGUAGE_OVERRIDABLE },
-    .{ .key = "editor.multiCursorModifier", .markdown_description = "The modifier to be used to add multiple cursors with the mouse. The Go to Definition and Open Link mouse gestures will adapt such that they do not conflict with the [multicursor modifier](https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).", .value_type = "string", .enum_values = &.{ "ctrlCmd", "alt" }, .default = .{ .string = "alt" }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{ .key = "editor.multiCursorModifier", .markdown_description = "The modifier to be used to add multiple cursors with the mouse. The Go to Definition and Open Link mouse gestures will adapt such that they do not conflict with the [multicursor modifier](https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).", .value_type = "string", .enum_values = &.{ .{ .string = "ctrlCmd" }, .{ .string = "alt" } }, .default = .{ .string = "alt" }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.renderControlCharacters", .description = "Controls whether the editor should render control characters.", .value_type = "boolean", .default = .{ .bool = true }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.tabSize", .markdown_description = "The number of spaces a tab is equal to. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.", .value_type = "number", .default = .{ .integer = @intCast(defaults.tabSize) }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "editor.indentSize", .markdown_description = "The number of spaces used for indentation or `\"tabSize\"` to use the value from `#editor.tabSize#`. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.", .value_type = "string", .value_types = &.{ "string", "number" }, .default = .{ .string = "tabSize" }, .scope = .LANGUAGE_OVERRIDABLE },
@@ -20,7 +20,7 @@ pub const editor_model_properties = [_]registry.PropertySchema{
     .{
         .key = "editor.renderWhitespace",
         .value_type = "string",
-        .enum_values = &.{ "none", "boundary", "selection", "trailing", "all" },
+        .enum_values = &.{ .{ .string = "none" }, .{ .string = "boundary" }, .{ .string = "selection" }, .{ .string = "trailing" }, .{ .string = "all" } },
         .enum_descriptions = &.{
             "",
             "Render whitespace characters except for single spaces between words.",

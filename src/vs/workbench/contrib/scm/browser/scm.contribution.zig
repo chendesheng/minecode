@@ -460,7 +460,7 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{
         .key = "scm.diffDecorations",
         .value_type = "string",
-        .enum_values = &.{ "all", "gutter", "overview", "none" },
+        .enum_values = &.{ .{ .string = "all" }, .{ .string = "gutter" }, .{ .string = "overview" }, .{ .string = "none" } },
         .description = "Controls when the Source Control decorations are shown in the editor.",
         .default = .{ .string = "all" },
         .scope = .RESOURCE,
@@ -468,7 +468,7 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{
         .key = "scm.countBadge",
         .value_type = "string",
-        .enum_values = &.{ "all", "focused", "off" },
+        .enum_values = &.{ .{ .string = "all" }, .{ .string = "focused" }, .{ .string = "off" } },
         .description = "Controls the count badge on the Source Control icon.",
         .default = .{ .string = "all" },
         .scope = .WINDOW,
@@ -483,7 +483,7 @@ pub const git_properties = [_]@import("../../../../platform/configuration/common
     .{
         .key = "git.countBadge",
         .value_type = "string",
-        .enum_values = &.{ "all", "tracked", "off" },
+        .enum_values = &.{ .{ .string = "all" }, .{ .string = "tracked" }, .{ .string = "off" } },
         .description = "Controls the count badge on the Source Control icon.",
         .default = .{ .string = "all" },
         .scope = .WINDOW,

@@ -7,6 +7,7 @@ const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Toggle = @import("../../../../base/browser/ui/toggle/toggle.zig").Toggle;
 const std = @import("std");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const models = @import("settingsTreeModels.zig");
 const Element = models.SettingsTreeElement;
@@ -122,22 +123,23 @@ fn fixSettingLinks(arena: std.mem.Allocator, source: []const u8) ![]const u8 {
 
 // SettingEnumRenderer uses the contributed label when present. Literal line
 // endings must be escaped in both the closed control and its options.
-pub fn enumLabel(arena: std.mem.Allocator, setting: *const models.ISetting, value: []const u8) ![]const u8 {
+pub fn enumLabel(arena: std.mem.Allocator, setting: *const models.ISetting, value: std.json.Value) ![]const u8 {
     if (setting.enum_item_labels) |labels| {
         for (setting.enum_values orelse &.{}, 0..) |option, i| {
-            if (i < labels.len and labels[i].len > 0 and std.mem.eql(u8, option, value)) return labels[i];
+            if (i < labels.len and labels[i].len > 0 and configuration.jsonValuesEqual(option, value)) return labels[i];
         }
     }
-    if (std.mem.indexOfAny(u8, value, "\r\n") == null) return value;
-    const escaped = try std.mem.replaceOwned(u8, arena, value, "\r", "\\r");
+    const text = if (value == .string) value.string else try std.json.Stringify.valueAlloc(arena, value, .{});
+    if (std.mem.indexOfAny(u8, text, "\r\n") == null) return text;
+    const escaped = try std.mem.replaceOwned(u8, arena, text, "\r", "\\r");
     return std.mem.replaceOwned(u8, arena, escaped, "\n", "\\n");
 }
 
 test "Settings enum displays line endings on one row" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const setting = models.ISetting{ .key = "files.eol", .enum_values = &.{ "\r\n", "auto" } };
-    try std.testing.expectEqualStrings("\\r\\n", try enumLabel(arena.allocator(), &setting, "\r\n"));
+    const setting = models.ISetting{ .key = "files.eol", .enum_values = &.{ .{ .string = "\r\n" }, .{ .string = "auto" } } };
+    try std.testing.expectEqualStrings("\\r\\n", try enumLabel(arena.allocator(), &setting, .{ .string = "\r\n" }));
 }
 
 /// Both controls send the selected setting value through the configuration editor.
@@ -182,7 +184,7 @@ pub const SettingEnumRenderer = struct {
     control: *ui.Select,
     change: SettingChange,
     key: []const u8,
-    extra_default: ?std.json.Value,
+    values: []const std.json.Value,
 
     // Upstream's 320px control occupies approximately 40 monospace cells.
     pub const max_width = 40;
@@ -193,19 +195,26 @@ pub const SettingEnumRenderer = struct {
         const arena = doc.arena.allocator();
         const setting = row.element.setting.?;
         const values = setting.enum_values orelse &.{};
-        const current = try enumValueText(arena, row.element.value);
-        const default = try enumValueText(arena, row.element.default_value);
+        var typed_values: std.ArrayList(std.json.Value) = .empty;
         var options: std.ArrayList(ui.SelectOption) = .empty;
-        const created_default = for (values) |v| {
-            if (row.element.default_value != null and row.element.default_value.?.* == .string and std.mem.eql(u8, v, default)) break false;
+        const default = row.element.default_value;
+        const created_default = for (values) |value| {
+            if (default) |item| if (configuration.jsonValuesEqual(value, item.*)) break false;
         } else true;
-        if (created_default) try options.append(arena, .{ .label = default, .value = default });
+        if (created_default) {
+            try typed_values.append(arena, try configuration.cloneValue(arena, if (default) |item| item.* else .null));
+            const text = try enumValueText(arena, default);
+            try options.append(arena, .{ .label = text, .value = text });
+        }
         var selected: usize = 0;
         for (values) |value| {
-            if (row.element.value != null and row.element.value.?.* == .string and std.mem.eql(u8, value, current)) selected = options.items.len;
+            if (row.element.value) |current| {
+                if (configuration.jsonValuesEqual(value, current.*)) selected = options.items.len;
+            }
+            try typed_values.append(arena, try configuration.cloneValue(arena, value));
             try options.append(arena, .{
                 .label = try enumLabel(arena, setting, value),
-                .value = value,
+                .value = try enumValueText(arena, &value),
             });
         }
         const control = try arena.create(ui.Select);
@@ -235,18 +244,16 @@ pub const SettingEnumRenderer = struct {
         try node.setStyle(style);
         _ = try parent.appendChild(node);
         const binding = try arena.create(SettingEnumRenderer);
-        binding.* = .{ .control = control, .change = change, .key = setting.key, .extra_default = if (created_default and row.element.default_value != null) row.element.default_value.?.* else null };
+        binding.* = .{ .control = control, .change = change, .key = setting.key, .values = typed_values.items };
         try node.addEventListener(.{ .context = binding, .change = onChange });
         return control;
     }
 
     fn onChange(ctx: ?*anyopaque, _: *ui.UiEvent) void {
         const self: *SettingEnumRenderer = @ptrCast(@alignCast(ctx.?));
-        const value: std.json.Value = if (self.control.selectedIndex() == 0 and self.extra_default != null)
-            self.extra_default.?
-        else
-            .{ .string = self.control.value() };
-        self.change.update(self.change.context, self.key, value);
+        const index = self.control.selectedIndex() orelse return;
+        if (index >= self.values.len) return;
+        self.change.update(self.change.context, self.key, self.values[index]);
     }
 
     fn enumValueText(arena: std.mem.Allocator, value: ?*const std.json.Value) ![]const u8 {

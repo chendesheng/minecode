@@ -11,7 +11,7 @@ const markers = @import("../common/markers.zig");
 const MarkersView = @import("markersView.zig").MarkersView;
 
 pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
-    .{ .key = "problems.sortOrder", .value_type = "string", .default = .{ .string = "severity" }, .enum_values = &.{ "severity", "position" } },
+    .{ .key = "problems.sortOrder", .value_type = "string", .default = .{ .string = "severity" }, .enum_values = &.{ .{ .string = "severity" }, .{ .string = "position" } } },
 };
 
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {

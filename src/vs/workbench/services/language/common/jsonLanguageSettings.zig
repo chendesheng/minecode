@@ -379,9 +379,14 @@ fn buildSettingsSchema(arena: Allocator, registry: *configuration_registry.Confi
         }
         if (property.enum_values) |values| {
             var enum_values = std.json.Array.init(arena);
-            for (values) |value| try enum_values.append(.{ .string = value });
+            for (values) |value| try enum_values.append(value);
             try schema.put(arena, "enum", .{ .array = enum_values });
         }
+        if (property.minimum) |value| try schema.put(arena, "minimum", .{ .float = value });
+        if (property.maximum) |value| try schema.put(arena, "maximum", .{ .float = value });
+        if (property.items) |value| try schema.put(arena, "items", value);
+        if (property.any_of) |value| try schema.put(arena, "anyOf", value);
+        try schema.put(arena, "default", property.default);
         if (property.markdown_description orelse property.description) |description| {
             try schema.put(arena, "description", .{ .string = description });
         }
@@ -526,7 +531,8 @@ test "JSON language settings: registry generates the settings schema" {
     defer registry.deinit();
     const properties = [_]configuration_registry.PropertySchema{
         .{ .key = "editor.tabSize", .value_type = "number", .description = "The editor tab size.", .default = .{ .integer = 4 } },
-        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ "off", "afterDelay" }, .default = .{ .string = "off" } },
+        .{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "afterDelay" } }, .default = .{ .string = "off" } },
+        .{ .key = "editor.guides.bracketPairs", .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .enum_values = &.{ .{ .bool = true }, .{ .string = "active" }, .{ .bool = false } }, .default = .{ .bool = false } },
     };
     try registry.registerConfiguration("editor", &properties);
 
@@ -539,4 +545,12 @@ test "JSON language settings: registry generates the settings schema" {
     try std.testing.expectEqualStrings("number", property_map.get("editor.tabSize").?.object.get("type").?.string);
     try std.testing.expectEqualStrings("The editor tab size.", property_map.get("editor.tabSize").?.object.get("description").?.string);
     try std.testing.expectEqual(@as(usize, 2), property_map.get("files.autoSave").?.object.get("enum").?.array.len);
+    const guides = property_map.get("editor.guides.bracketPairs").?.object;
+    const types = guides.get("type").?.array;
+    try std.testing.expectEqual(@as(usize, 2), types.len);
+    const enum_values = guides.get("enum").?.array;
+    try std.testing.expectEqual(@as(usize, 3), enum_values.len);
+    try std.testing.expect(enum_values[0].bool);
+    try std.testing.expectEqualStrings("active", enum_values[1].string);
+    try std.testing.expect(!enum_values[2].bool);
 }

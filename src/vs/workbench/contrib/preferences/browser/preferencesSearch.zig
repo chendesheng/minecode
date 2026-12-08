@@ -81,10 +81,20 @@ fn matchesDescription(words: []const []const u8, description: []const []const u8
     return false;
 }
 
-fn matchesEnum(query: []const u8, values: ?[]const []const u8) bool {
+fn matchesEnum(query: []const u8, values: ?[]const std.json.Value) bool {
     const list = values orelse return false;
     for (list) |value| {
-        if (containsIgnoreCase(value, query)) return true;
+        var buffer: [256]u8 = undefined;
+        const text = switch (value) {
+            .string => |text| text,
+            .bool => |enabled| if (enabled) "true" else "false",
+            .null => "null",
+            .integer => |number| std.fmt.bufPrint(&buffer, "{d}", .{number}) catch continue,
+            .float => |number| std.fmt.bufPrint(&buffer, "{d}", .{number}) catch continue,
+            .number_string => |number| number,
+            else => continue,
+        };
+        if (containsIgnoreCase(text, query)) return true;
     }
     return false;
 }

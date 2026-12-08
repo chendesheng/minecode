@@ -229,6 +229,15 @@ fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod
     const nullable = hasType(property.value_types, "null");
     const multiline = if (property.edit_presentation) |value| std.mem.eql(u8, value, "multilineText") else false;
     var value_type = SettingValueType.fromSchema(property.value_type, property.enum_values != null, multiline, nullable);
+    // Union values without an enum often need the existing JSON editor rather
+    // than a control that would coerce a value to its first schema type.
+    if (property.enum_values == null and property.value_types != null and property.value_types.?.len > 1 and
+        !(nullable and property.value_types.?.len == 2)) value_type = .complex_object;
+    if (value_type == .array) {
+        if (property.items) |items| {
+            if (items == .object and items.object.get("anyOf") != null) value_type = .complex_object;
+        }
+    }
     const all_keys_boolean = allKeysAreBoolean(property);
     const exclude = for ([_][]const u8{ "files.exclude", "search.exclude", "workbench.localHistory.exclude", "explorer.autoRevealExclude", "files.readonlyExclude", "files.watcherExclude" }) |id| {
         if (std.mem.eql(u8, key, id)) break true;
@@ -269,7 +278,7 @@ fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod
         .value_types = property.value_types,
         .array_item_type = array_item_type,
         .enum_values = property.enum_values,
-        .enum_descriptions = property.enum_descriptions,
+        .enum_descriptions = property.markdown_enum_descriptions orelse property.enum_descriptions,
         .enum_descriptions_are_markdown = property.markdown_enum_descriptions != null,
         .enum_item_labels = property.enum_item_labels,
         .unique_items = property.unique_items,
@@ -287,6 +296,10 @@ fn parseSetting(arena: Allocator, key: []const u8, property: *const registry_mod
             .value_type = property.value_type,
             .value_types = property.value_types,
             .enum_values = property.enum_values,
+            .any_of = property.any_of,
+            .items = property.items,
+            .minimum = property.minimum,
+            .maximum = property.maximum,
             .unique_items = property.unique_items orelse false,
         }),
     };
@@ -348,7 +361,7 @@ test "DefaultSettings: builds ordered groups with UI metadata" {
         .id = "files",
         .title = "Files",
         .order = 2,
-        .properties = &.{.{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ "off", "afterDelay" }, .default = .{ .string = "off" } }},
+        .properties = &.{.{ .key = "files.autoSave", .value_type = "string", .enum_values = &.{ .{ .string = "off" }, .{ .string = "afterDelay" } }, .default = .{ .string = "off" } }},
     });
 
     const defaults = try DefaultSettings.init(allocator, registry);

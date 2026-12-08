@@ -167,7 +167,10 @@ fn registerNode(
             .key = try scratch.dupe(u8, key),
             .value_type = if (value_types.len > 0) value_types[0] else "object",
             .value_types = if (value_types.len > 0) value_types else null,
-            .enum_values = try stringArrayField(scratch, property, "enum"),
+            .minimum = floatField(property, "minimum"),
+            .maximum = floatField(property, "maximum"),
+            .any_of = try jsonField(scratch, property, "anyOf"),
+            .enum_values = if (property.get("enum")) |value| if (value == .array) value.array.items else null else null,
             .enum_descriptions = try stringArrayField(scratch, property, "enumDescriptions"),
             .enum_item_labels = try stringArrayField(scratch, property, "enumItemLabels"),
             .markdown_enum_descriptions = try stringArrayField(scratch, property, "markdownEnumDescriptions"),
@@ -234,9 +237,9 @@ fn stringField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8)
     return try scratch.dupe(u8, value.string);
 }
 
-fn stringArrayField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) ![]const []const u8 {
-    const value = object.get(name) orelse return &.{};
-    if (value != .array) return &.{};
+fn stringArrayField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) !?[]const []const u8 {
+    const value = object.get(name) orelse return null;
+    if (value != .array) return null;
     var result: std.ArrayList([]const u8) = .empty;
     for (value.array.items) |item| {
         switch (item) {
@@ -246,12 +249,20 @@ fn stringArrayField(scratch: Allocator, object: std.json.ObjectMap, name: []cons
             else => {},
         }
     }
-    return result.toOwnedSlice(scratch);
+    return try result.toOwnedSlice(scratch);
 }
 
 fn jsonField(scratch: Allocator, object: std.json.ObjectMap, name: []const u8) !?std.json.Value {
     const value = object.get(name) orelse return null;
     return try configuration.cloneValue(scratch, value);
+}
+
+fn floatField(object: std.json.ObjectMap, name: []const u8) ?f64 {
+    return switch (object.get(name) orelse return null) {
+        .integer => |number| @floatFromInt(number),
+        .float => |number| number,
+        else => null,
+    };
 }
 
 fn numberField(object: std.json.ObjectMap, name: []const u8) ?i64 {
@@ -398,6 +409,9 @@ test "configuration extension point preserves Settings editor metadata" {
     try std.testing.expectEqualStrings("Editor", property.section_title.?);
     try std.testing.expectEqualStrings("sample.extension", property.extension_id.?);
     try std.testing.expectEqual(@as(usize, 3), property.enum_values.?.len);
+    try std.testing.expectEqual(@as(i64, 12), property.enum_values.?[0].integer);
+    try std.testing.expectEqual(@as(i64, 14), property.enum_values.?[1].integer);
+    try std.testing.expectEqual(@as(i64, 16), property.enum_values.?[2].integer);
     try std.testing.expectEqualStrings("Default", property.enum_descriptions.?[1]);
     try std.testing.expectEqualStrings("L", property.enum_item_labels.?[2]);
     try std.testing.expectEqual(@as(usize, 1), property.tags.?.len);

@@ -20,7 +20,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.showTabs",
         .value_type = "string",
-        .enum_values = &.{ "multiple", "single", "none" },
+        .enum_values = &.{ .{ .string = "multiple" }, .{ .string = "single" }, .{ .string = "none" } },
         .enum_descriptions = &.{
             "Show tabs for multiple editors.",
             "Show a single tab for the active editor.",
@@ -33,7 +33,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.tabSizing",
         .value_type = "string",
-        .enum_values = &.{ "fit", "shrink", "fixed" },
+        .enum_values = &.{ .{ .string = "fit" }, .{ .string = "shrink" }, .{ .string = "fixed" } },
         .description = "Controls the sizing of editor tabs.",
         .default = .{ .string = "fit" },
         .scope = .WINDOW,
@@ -41,7 +41,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.tabCloseButton",
         .value_type = "string",
-        .enum_values = &.{ "right", "left", "off" },
+        .enum_values = &.{ .{ .string = "right" }, .{ .string = "left" }, .{ .string = "off" } },
         .description = "Controls the position of the editor tab close button or hides it.",
         .default = .{ .string = "right" },
         .scope = .WINDOW,
@@ -49,7 +49,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.labelFormat",
         .value_type = "string",
-        .enum_values = &.{ "default", "short", "medium", "long" },
+        .enum_values = &.{ .{ .string = "default" }, .{ .string = "short" }, .{ .string = "medium" }, .{ .string = "long" } },
         .description = "Controls the format of the tab labels.",
         .default = .{ .string = "default" },
         .scope = .WINDOW,
@@ -57,7 +57,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.openSideBySideDirection",
         .value_type = "string",
-        .enum_values = &.{ "right", "down" },
+        .enum_values = &.{ .{ .string = "right" }, .{ .string = "down" } },
         .description = "Controls the direction in which editors open when opened to the side.",
         .default = .{ .string = "right" },
         .scope = .WINDOW,
@@ -69,7 +69,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.editor.navigationScope",
         .value_type = "string",
-        .enum_values = &.{ "default", "editor", "editorGroup" },
+        .enum_values = &.{ .{ .string = "default" }, .{ .string = "editor" }, .{ .string = "editorGroup" } },
         .description = "Controls the scope of editor history navigation.",
         .default = .{ .string = "default" },
         .scope = .WINDOW,
@@ -77,7 +77,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.sideBar.location",
         .value_type = "string",
-        .enum_values = &.{ "left", "right" },
+        .enum_values = &.{ .{ .string = "left" }, .{ .string = "right" } },
         .description = "Controls the location of the primary side bar.",
         .default = .{ .string = "left" },
         .scope = .WINDOW,
@@ -86,7 +86,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.panel.defaultLocation",
         .value_type = "string",
-        .enum_values = &.{ "bottom", "top", "left", "right" },
+        .enum_values = &.{ .{ .string = "bottom" }, .{ .string = "top" }, .{ .string = "left" }, .{ .string = "right" } },
         .description = "Controls the default location of the panel.",
         .default = .{ .string = "bottom" },
         .scope = .WINDOW,
@@ -94,7 +94,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.panel.opensMaximized",
         .value_type = "string",
-        .enum_values = &.{ "always", "never", "preserve" },
+        .enum_values = &.{ .{ .string = "always" }, .{ .string = "never" }, .{ .string = "preserve" } },
         .description = "Controls whether the panel opens maximized.",
         .default = .{ .string = "preserve" },
         .scope = .WINDOW,
@@ -103,7 +103,7 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
     .{
         .key = "workbench.tree.renderIndentGuides",
         .value_type = "string",
-        .enum_values = &.{ "none", "onHover", "always" },
+        .enum_values = &.{ .{ .string = "none" }, .{ .string = "onHover" }, .{ .string = "always" } },
         .description = "Controls whether the tree renders indentation guides.",
         .default = .{ .string = "onHover" },
         .scope = .WINDOW,
@@ -116,7 +116,7 @@ pub const layout_properties = [_]@import("../../platform/configuration/common/co
     .{
         .key = "workbench.activityBar.location",
         .value_type = "string",
-        .enum_values = &.{ "default", "top", "bottom", "hidden" },
+        .enum_values = &.{ .{ .string = "default" }, .{ .string = "top" }, .{ .string = "bottom" }, .{ .string = "hidden" } },
         .enum_descriptions = &.{
             "Show the Activity Bar on the side of the Primary Side Bar and on top of the Secondary Side Bar.",
             "Show the Activity Bar on top of the Primary and Secondary Side Bars.",
@@ -158,7 +158,7 @@ pub const layout_properties = [_]@import("../../platform/configuration/common/co
     .{
         .key = "workbench.notifications.position",
         .value_type = "string",
-        .enum_values = &.{ "bottom-right", "bottom-left", "top-right" },
+        .enum_values = &.{ .{ .string = "bottom-right" }, .{ .string = "bottom-left" }, .{ .string = "top-right" } },
         .description = "Controls the position of the notification toasts.",
         .default = .{ .string = "bottom-right" },
         .scope = .WINDOW,
@@ -207,7 +207,7 @@ pub const settings_editor_properties = [_]@import("../../platform/configuration/
     .{
         .key = "workbench.settings.editor",
         .value_type = "string",
-        .enum_values = &.{ "ui", "json" },
+        .enum_values = &.{ .{ .string = "ui" }, .{ .string = "json" } },
         .enum_descriptions = &.{ "Use the settings UI editor.", "Use the JSON file editor." },
         .description = "Determines which Settings editor to use by default.",
         .default = .{ .string = "ui" },
@@ -224,7 +224,7 @@ pub const settings_editor_properties = [_]@import("../../platform/configuration/
     .{
         .key = "workbench.settings.settingsSearchTocBehavior",
         .value_type = "string",
-        .enum_values = &.{ "hide", "filter" },
+        .enum_values = &.{ .{ .string = "hide" }, .{ .string = "filter" } },
         .enum_descriptions = &.{
             "Hide the Table of Contents while searching.",
             "Filter the Table of Contents to just categories that have matching settings. Clicking on a category will filter the results to that category.",

@@ -11,12 +11,15 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const json = std.json;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const regexp = @import("../../../../../support/regexp.zig");
 
 pub const Schema = struct {
     value_type: ?[]const u8 = null,
     value_types: ?[]const []const u8 = null,
-    enum_values: ?[]const []const u8 = null,
+    enum_values: ?[]const std.json.Value = null,
+    any_of: ?json.Value = null,
+    items: ?json.Value = null,
     minimum: ?f64 = null,
     maximum: ?f64 = null,
     exclusive_minimum: ?f64 = null,
@@ -58,28 +61,29 @@ pub const Schema = struct {
         return (self.canBeType("number") or self.canBeType("integer")) and
             (types.len == 1 or (types.len == 2 and self.isNullable()));
     }
-
-    fn isIntegral(self: *const Schema) bool {
-        var scratch: [2][]const u8 = undefined;
-        const types = self.typeList(&scratch);
-        return self.canBeType("integer") and
-            (types.len == 1 or (types.len == 2 and self.isNullable()));
-    }
 };
 
 pub const Validator = struct {
     schema: Schema,
 
     pub fn validate(self: *const Validator, arena: Allocator, value: json.Value) !?[]u8 {
-        if (self.schema.isNullable() and isNullOrEmpty(value)) return null;
+        if (self.schema.enum_values == null and self.schema.any_of == null and self.schema.isNullable() and isNullOrEmpty(value)) return null;
 
         var errors: std.ArrayList(u8) = .empty;
 
-        if (self.schema.canBeType("boolean") and value != .bool) {
+        var type_scratch: [2][]const u8 = undefined;
+        const types = self.schema.typeList(&type_scratch);
+        const multiple_types = types.len > 1;
+        if (multiple_types) {
+            if (try getInvalidTypeError(arena, value, types)) |message| try appendMessage(arena, &errors, message);
+        }
+        if (!multiple_types and self.schema.canBeType("boolean") and value != .bool) {
             try appendMessage(arena, &errors, "Incorrect type. Expected \"boolean\".");
         }
 
-        if (self.schema.isNumeric()) {
+        if ((self.schema.isNumeric() or (multiple_types and (self.schema.canBeType("number") or self.schema.canBeType("integer")) and numericValue(value) != null)) and
+            !(value == .null and self.schema.isNullable()))
+        {
             if (numericValue(value)) |number| {
                 try self.appendNumericErrors(arena, &errors, number);
             } else {
@@ -87,7 +91,7 @@ pub const Validator = struct {
             }
         }
 
-        if (self.schema.canBeType("string")) {
+        if (self.schema.canBeType("string") and (!multiple_types or value == .string)) {
             if (value != .string) {
                 try appendMessage(arena, &errors, "Incorrect type. Expected \"string\".");
             } else {
@@ -97,6 +101,31 @@ pub const Validator = struct {
 
         if (value == .array) {
             try self.appendArrayErrors(arena, &errors, value.array);
+            if (self.schema.items) |items| {
+                for (value.array.items) |item| {
+                    if (!matchesSchema(items, item)) {
+                        try appendMessage(arena, &errors, "Array contains a value that does not match the item schema.");
+                        break;
+                    }
+                }
+            }
+        }
+        if (self.schema.any_of) |alternatives| {
+            if (!matchesAnyOf(alternatives, value)) try appendMessage(arena, &errors, "Value does not match any of the allowed types or schemas.");
+        }
+
+        if (self.schema.enum_values) |values| {
+            const found = for (values) |option| {
+                if (configuration.jsonValuesEqual(option, value)) break true;
+            } else false;
+            if (!found) {
+                var list: std.ArrayList(u8) = .empty;
+                for (values, 0..) |option, index| {
+                    if (index > 0) try list.appendSlice(arena, ", ");
+                    try list.appendSlice(arena, try json.Stringify.valueAlloc(arena, option, .{}));
+                }
+                try appendFmt(arena, &errors, "Value is not accepted. Valid values: {s}.", .{list.items});
+            }
         }
 
         if (errors.items.len > 0) {
@@ -124,7 +153,7 @@ pub const Validator = struct {
                 try appendFmt(arena, errors, "Value must be a multiple of {d}.", .{multiple});
             }
         }
-        if (self.schema.isIntegral() and @floor(number) != number) {
+        if (self.schema.canBeType("integer") and !self.schema.canBeType("number") and @floor(number) != number) {
             try appendMessage(arena, errors, "Value must be an integer.");
         }
     }
@@ -147,23 +176,6 @@ pub const Validator = struct {
                         try appendFmt(arena, errors, "Value must match regex `{s}`.", .{pattern});
                     }
                 }
-            }
-        }
-        if (self.schema.enum_values) |values| {
-            var found = false;
-            for (values) |value| {
-                if (std.mem.eql(u8, value, text)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                var list: std.ArrayList(u8) = .empty;
-                for (values, 0..) |value, index| {
-                    if (index > 0) try list.appendSlice(arena, ", ");
-                    try list.appendSlice(arena, try std.fmt.allocPrint(arena, "\"{s}\"", .{value}));
-                }
-                try appendFmt(arena, errors, "Value is not accepted. Valid values: {s}.", .{list.items});
             }
         }
     }
@@ -245,6 +257,55 @@ fn valueValidatesAsType(value: json.Value, ty: []const u8) bool {
     return false;
 }
 
+fn matchesAnyOf(alternatives: json.Value, value: json.Value) bool {
+    if (alternatives != .array) return true;
+    for (alternatives.array.items) |alternative| {
+        if (matchesSchema(alternative, value)) return true;
+    }
+    return false;
+}
+
+fn matchesSchema(schema: json.Value, value: json.Value) bool {
+    if (schema == .bool) return schema.bool;
+    if (schema != .object) return true;
+    const fields = schema.object;
+    if (fields.get("type")) |types| {
+        const valid = switch (types) {
+            .string => |ty| valueValidatesAsType(value, ty),
+            .array => |array| for (array.items) |ty| {
+                if (ty == .string and valueValidatesAsType(value, ty.string)) break true;
+            } else false,
+            else => true,
+        };
+        if (!valid) return false;
+    }
+    if (fields.get("enum")) |values| {
+        if (values == .array) {
+            const found = for (values.array.items) |candidate| {
+                if (configuration.jsonValuesEqual(candidate, value)) break true;
+            } else false;
+            if (!found) return false;
+        }
+    }
+    if (fields.get("anyOf")) |alternatives| if (!matchesAnyOf(alternatives, value)) return false;
+    if (value == .object) {
+        const properties = fields.get("properties");
+        var it = value.object.iterator();
+        while (it.next()) |entry| {
+            if (properties != null and properties.? == .object) {
+                if (properties.?.object.get(entry.key_ptr.*)) |property| {
+                    if (!matchesSchema(property, entry.value_ptr.*)) return false;
+                    continue;
+                }
+            }
+            if (fields.get("additionalProperties")) |additional| {
+                if (!matchesSchema(additional, entry.value_ptr.*)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 fn isNullOrEmpty(value: json.Value) bool {
     return switch (value) {
         .null => true,
@@ -287,7 +348,7 @@ test "preferencesValidation: string length, enum and pattern" {
     try std.testing.expectEqualStrings("Value must be 2 or more characters long.", (try lengths.validate(arena.allocator(), .{ .string = "a" })).?);
     try std.testing.expectEqualStrings("Value must match regex `^[a-z]+$`.", (try lengths.validate(arena.allocator(), .{ .string = "A1" })).?);
 
-    const enumerated = createValidator(.{ .value_type = "string", .enum_values = &.{ "alpha", "beta" } });
+    const enumerated = createValidator(.{ .value_type = "string", .enum_values = &.{ .{ .string = "alpha" }, .{ .string = "beta" } } });
     try std.testing.expectEqualStrings("Value is not accepted. Valid values: \"alpha\", \"beta\".", (try enumerated.validate(arena.allocator(), .{ .string = "gamma" })).?);
 }
 
@@ -333,4 +394,36 @@ test "preferencesValidation: exclusive bounds, custom messages and array limits"
     try too_many.append(.{ .string = "a" });
     try too_many.append(.{ .string = "b" });
     try std.testing.expectEqualStrings("Array must have at most 1 items", (try list.validate(arena.allocator(), .{ .array = too_many })).?);
+}
+
+test "preferencesValidation: mixed enum keeps JSON boolean and string values distinct" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const validator = createValidator(.{
+        .value_types = &.{ "boolean", "string" },
+        .enum_values = &.{ .{ .bool = true }, .{ .string = "active" }, .{ .bool = false } },
+    });
+    try std.testing.expect((try validator.validate(a, .{ .bool = true })) == null);
+    try std.testing.expect((try validator.validate(a, .{ .bool = false })) == null);
+    try std.testing.expect((try validator.validate(a, .{ .string = "active" })) == null);
+    try std.testing.expect((try validator.validate(a, .{ .string = "true" })) != null);
+    try std.testing.expect((try validator.validate(a, .{ .integer = 1 })) != null);
+}
+
+test "preferencesValidation: arbitrary JSON settings retain schema alternatives" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const alternatives = try json.parseFromSliceLeaky(json.Value, a,
+        \\[{"type":"boolean"},{"type":"string","enum":["on","off"]},{"type":"object","properties":{"other":{"type":"string","enum":["on","off"]}},"additionalProperties":false}]
+    , .{});
+    const validator = createValidator(.{ .value_types = &.{ "boolean", "string", "object" }, .any_of = alternatives });
+    try std.testing.expect((try validator.validate(a, .{ .bool = true })) == null);
+    try std.testing.expect((try validator.validate(a, .{ .string = "on" })) == null);
+    try std.testing.expect((try validator.validate(a, .{ .string = "bad" })) != null);
+    const good = try json.parseFromSliceLeaky(json.Value, a, "{\"other\":\"off\"}", .{});
+    const bad = try json.parseFromSliceLeaky(json.Value, a, "{\"other\":\"missing\"}", .{});
+    try std.testing.expect((try validator.validate(a, good)) == null);
+    try std.testing.expect((try validator.validate(a, bad)) != null);
 }

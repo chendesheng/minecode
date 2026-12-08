@@ -30,7 +30,7 @@ pub const properties = [_]registry.PropertySchema{
     .{
         .key = multiDiffEditorExperimentalVariantSetting,
         .value_type = "string",
-        .enum_values = &.{ "cards", "noCards" },
+        .enum_values = &.{ .{ .string = "cards" }, .{ .string = "noCards" } },
         .enum_descriptions = &.{ "Use the compact card-based variant.", "Use the compact variant without cards." },
         .default = .{ .string = "noCards" },
         .agents_window_default = .{ .string = "cards" },

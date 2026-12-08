@@ -24,7 +24,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.suggest.paths.includeWorkspaceHeaderCompletions",
         .value_type = "string",
-        .enum_values = &.{ "never", "onDoubleHash", "onSingleOrDoubleHash" },
+        .enum_values = &.{ .{ .string = "never" }, .{ .string = "onDoubleHash" }, .{ .string = "onSingleOrDoubleHash" } },
         .default = .{ .string = "onDoubleHash" },
         .scope = .RESOURCE,
         .description = "Controls when headers from other Markdown files in the workspace are suggested. Inserting one inserts the full path to the header, for example `[link text](/path/to/file.md#header)`.",
@@ -44,7 +44,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.links.openLocation",
         .value_type = "string",
-        .enum_values = &.{ "currentGroup", "beside" },
+        .enum_values = &.{ .{ .string = "currentGroup" }, .{ .string = "beside" } },
         .default = .{ .string = "currentGroup" },
         .scope = .RESOURCE,
         .description = "Controls where links in Markdown files are opened.",
@@ -52,7 +52,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.preferredMdPathExtensionStyle",
         .value_type = "string",
-        .enum_values = &.{ "auto", "includeExtension", "removeExtension" },
+        .enum_values = &.{ .{ .string = "auto" }, .{ .string = "includeExtension" }, .{ .string = "removeExtension" } },
         .default = .{ .string = "auto" },
         .scope = .RESOURCE,
         .description = "Controls the preferred style of Markdown file extensions in link paths.",
@@ -67,7 +67,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.referenceLinks.enabled",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "warning", "error" },
+        .enum_values = &.{ .{ .string = "ignore" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "warning" },
         .scope = .RESOURCE,
         .description = "Controls validation of reference links.",
@@ -75,7 +75,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.fragmentLinks.enabled",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "warning", "error" },
+        .enum_values = &.{ .{ .string = "ignore" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "warning" },
         .scope = .RESOURCE,
         .description = "Controls validation of fragment links in the current file.",
@@ -83,7 +83,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.fileLinks.enabled",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "warning", "error" },
+        .enum_values = &.{ .{ .string = "ignore" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "warning" },
         .scope = .RESOURCE,
         .description = "Controls validation of links to local files.",
@@ -91,7 +91,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.fileLinks.markdownFragmentLinks",
         .value_type = "string",
-        .enum_values = &.{ "inherit", "ignore", "warning", "error" },
+        .enum_values = &.{ .{ .string = "inherit" }, .{ .string = "ignore" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "inherit" },
         .scope = .RESOURCE,
         .description = "Controls validation of fragment links in other Markdown files.",
@@ -99,7 +99,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.unusedLinkDefinitions.enabled",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "hint", "warning", "error" },
+        .enum_values = &.{ .{ .string = "ignore" }, .{ .string = "hint" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "hint" },
         .scope = .RESOURCE,
         .description = "Controls validation of unused link definitions.",
@@ -107,7 +107,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.validate.duplicateLinkDefinitions.enabled",
         .value_type = "string",
-        .enum_values = &.{ "ignore", "warning", "error" },
+        .enum_values = &.{ .{ .string = "ignore" }, .{ .string = "warning" }, .{ .string = "error" } },
         .default = .{ .string = "warning" },
         .scope = .RESOURCE,
         .description = "Controls validation of duplicate link definitions.",
@@ -140,7 +140,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.copyFiles.overwriteBehavior",
         .value_type = "string",
-        .enum_values = &.{ "nameIncrementally", "overwrite" },
+        .enum_values = &.{ .{ .string = "nameIncrementally" }, .{ .string = "overwrite" } },
         .default = .{ .string = "nameIncrementally" },
         .scope = .RESOURCE,
         .description = "Controls whether dropped or pasted files overwrite existing files or are named incrementally.",
@@ -148,7 +148,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.editor.drop.copyIntoWorkspace",
         .value_type = "string",
-        .enum_values = &.{ "mediaFiles", "never" },
+        .enum_values = &.{ .{ .string = "mediaFiles" }, .{ .string = "never" } },
         .default = .{ .string = "mediaFiles" },
         .scope = .WINDOW,
         .description = "Controls whether dropped media files are copied into the workspace.",
@@ -156,7 +156,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.editor.paste.copyIntoWorkspace",
         .value_type = "string",
-        .enum_values = &.{ "mediaFiles", "never" },
+        .enum_values = &.{ .{ .string = "mediaFiles" }, .{ .string = "never" } },
         .default = .{ .string = "mediaFiles" },
         .scope = .WINDOW,
         .description = "Controls whether pasted media files are copied into the workspace.",
@@ -164,7 +164,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.editor.pasteUrlAsFormattedLink.enabled",
         .value_type = "string",
-        .enum_values = &.{ "always", "smart", "smartWithSelection", "never" },
+        .enum_values = &.{ .{ .string = "always" }, .{ .string = "smart" }, .{ .string = "smartWithSelection" }, .{ .string = "never" } },
         .default = .{ .string = "smartWithSelection" },
         .scope = .RESOURCE,
         .description = "Controls whether pasted URLs are turned into Markdown links.",
@@ -172,7 +172,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.editor.drop.enabled",
         .value_type = "string",
-        .enum_values = &.{ "always", "smart", "never" },
+        .enum_values = &.{ .{ .string = "always" }, .{ .string = "smart" }, .{ .string = "never" } },
         .default = .{ .string = "smart" },
         .scope = .RESOURCE,
         .description = "Controls whether files dropped into the editor insert Markdown links.",
@@ -180,7 +180,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.editor.filePaste.enabled",
         .value_type = "string",
-        .enum_values = &.{ "always", "smart", "never" },
+        .enum_values = &.{ .{ .string = "always" }, .{ .string = "smart" }, .{ .string = "never" } },
         .default = .{ .string = "smart" },
         .scope = .RESOURCE,
         .description = "Controls whether pasted files insert Markdown links.",
@@ -200,7 +200,7 @@ pub const properties = [_]schema.PropertySchema{
     .{
         .key = "markdown.updateLinksOnFileMove.enabled",
         .value_type = "string",
-        .enum_values = &.{ "never", "prompt", "always" },
+        .enum_values = &.{ .{ .string = "never" }, .{ .string = "prompt" }, .{ .string = "always" } },
         .default = .{ .string = "never" },
         .scope = .WINDOW,
         .description = "Controls whether links are updated when files are moved or renamed.",
@@ -225,7 +225,7 @@ test "markdown configuration: copyFiles and editor paste/drop defaults" {
     try std.testing.expectEqualStrings("mediaFiles", drop_copy.default.?.string);
     const drop_values = drop_copy.enum_values.?;
     try std.testing.expectEqual(@as(usize, 2), drop_values.len);
-    try std.testing.expectEqualStrings("never", drop_values[1]);
+    try std.testing.expectEqualStrings("never", drop_values[1].string);
 
     const paste_copy = propertyForKey("markdown.editor.paste.copyIntoWorkspace").?;
     try std.testing.expectEqualStrings("mediaFiles", paste_copy.default.?.string);
@@ -251,7 +251,7 @@ test "markdown configuration: copyFiles and editor paste/drop defaults" {
     try std.testing.expectEqualStrings("string", header_completions.value_type);
     try std.testing.expectEqualStrings("onDoubleHash", header_completions.default.?.string);
     try std.testing.expectEqual(@as(usize, 3), header_completions.enum_values.?.len);
-    try std.testing.expectEqualStrings("onSingleOrDoubleHash", header_completions.enum_values.?[2]);
+    try std.testing.expectEqualStrings("onSingleOrDoubleHash", header_completions.enum_values.?[2].string);
     try std.testing.expectEqual(
         @import("../../../../platform/configuration/common/configurationRegistry.zig").ConfigurationScope.RESOURCE,
         header_completions.scope,
