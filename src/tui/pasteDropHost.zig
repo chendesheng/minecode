@@ -193,7 +193,7 @@ pub const PasteDropHost = struct {
             .is_from_empty_selection = data.is_from_empty_selection,
             .is_block = data.is_block,
         });
-        if (cut) try editor.cutSelection(empty_selection_clipboard);
+        if (cut) try editor.cutSelection(empty_selection_clipboard) else editor.flashRanges(data.source_ranges);
     }
 
     pub fn changePasteType(self: *PasteDropHost, editor: *Editor) void {

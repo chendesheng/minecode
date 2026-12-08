@@ -1277,6 +1277,11 @@ const InputDelivery = struct {
                 }
             },
             .key => |*event| {
+                if (ui.text_selection.isCopyKey(event)) {
+                    event.selection_clipboard = .{ .context = workbench.clipboard_api.context, .write = workbench.clipboard_api.write_text };
+                    event.flash_host = workbench.window_events.selectionFlashHost();
+                    event.flash_colors = @import("../vs/workbench/browser/themeColors.zig").ThemeColors.flashColors(workbench.theme_palette);
+                }
                 if (event.key == .escape and workbench.editor_drop_target.cancelEditorDrag()) {
                     self.needs_render.* = true;
                     return;

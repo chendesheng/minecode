@@ -1360,8 +1360,10 @@ test "selectable text rows paint and copy a reverse multiline range" {
     try std.testing.expectEqual(@as(usize, 0), doc.selected_text_rows);
 }
 
-test "user-select defaults to none and only an opted-in subtree copies text" {
+test "user-select defaults to none and only an opted-in subtree copies and flashes its text" {
     const a = std.testing.allocator;
+    var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
+    defer runtime.deinit();
     var surface = try ui.Surface.init(a, .{ .cols = 16, .rows = 5 });
     defer surface.deinit();
     const doc = surface.document();
@@ -1422,6 +1424,19 @@ test "user-select defaults to none and only an opted-in subtree copies text" {
     const control_x = inline_control.boundingRect().x.snap();
     const control_y = inline_control.boundingRect().y.snap();
     try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != selected);
+
+    var flash_event: ui.KeyEvent = .{
+        .key = .insert,
+        .mods = .{ .ctrl = true },
+        .flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &clipboard, .notify = struct {
+            fn repaint(_: *anyopaque) void {}
+        }.repaint } },
+    };
+    doc.dispatchEvent(&flash_event);
+    try surface.paintFrame();
+    const flashed = ui.cell.packColor(flash_event.flash_colors.background);
+    try std.testing.expectEqual(flashed, grid.bg[grid.index(0, control_y)]);
+    try std.testing.expect(grid.bg[grid.index(control_x, control_y)] != flashed);
 
     // Reordering an attached scope is not a deletion of its selection.
     _ = try root.appendChild(ordinary);

@@ -286,6 +286,8 @@ pub const Editor = struct {
     folding_controls: ?FoldingControls = null,
     on_did_change_color_theme: Emitter(?@import("../../../../platform/theme/common/themeService.zig").IColorTheme),
     window_queue: ?*window_dispatch.Queue = null,
+    range_flash: @import("ui").SelectionFlash = .{},
+    flash_ranges: std.ArrayList(Range) = .empty,
     on_did_change_window: Emitter(*window_dispatch.Queue),
     pending_format: ?*FormatRequest = null,
     format_on_type_enabled: bool = false,
@@ -829,6 +831,9 @@ pub const Editor = struct {
         fn moveLineEnd(ctx: *anyopaque, select: bool) !void {
             return editor(ctx).moveLineEnd(select);
         }
+        fn flashRanges(ctx: *anyopaque, ranges: []const Range) void {
+            editor(ctx).flashRanges(ranges);
+        }
         fn getSelections(ctx: *anyopaque) ![]Selection {
             return editor(ctx).getSelections();
         }
@@ -973,6 +978,7 @@ pub const Editor = struct {
         .outdent_lines = CodeEditorAdapter.outdentLines,
         .move_line_start = CodeEditorAdapter.moveLineStart,
         .move_line_end = CodeEditorAdapter.moveLineEnd,
+        .flash_ranges = CodeEditorAdapter.flashRanges,
         .get_selections = CodeEditorAdapter.getSelections,
         .execute_editor_commands = CodeEditorAdapter.executeEditorCommands,
         .execute_command = CodeEditorAdapter.executeCommand,
@@ -1208,6 +1214,31 @@ pub const Editor = struct {
     /// `null` detaches it when the owning tab is destroyed.
     pub fn setSearchHighlightSink(self: *Editor, sink: ?editorBrowser.DecorationSink) void {
         self.search_highlight_sink = sink;
+    }
+
+    /// Terminal copy feedback belongs to this editor view even when several
+    /// editors share its model. The view projects these model ranges with
+    /// the other inline decorations at render time.
+    pub fn flashRanges(self: *Editor, ranges: []const Range) void {
+        const window = self.window_queue orelse return;
+        const host = window.selectionFlashHost() orelse return;
+        self.flash_ranges.ensureTotalCapacity(self.allocator, ranges.len) catch return;
+        self.flash_ranges.clearRetainingCapacity();
+        for (ranges) |range| {
+            if (!range.isEmpty()) self.flash_ranges.appendAssumeCapacity(range);
+        }
+        if (self.flash_ranges.items.len == 0) {
+            self.range_flash.cancel();
+            return;
+        }
+        self.range_flash.start(host, .{ .context = self, .notify = flashChanged });
+        if (!self.range_flash.active()) self.flash_ranges.clearRetainingCapacity();
+    }
+
+    fn flashChanged(context: *anyopaque) void {
+        const self: *Editor = @ptrCast(@alignCast(context));
+        if (!self.range_flash.active()) self.flash_ranges.clearRetainingCapacity();
+        self.emitViewEvent(.{ .ViewDecorationsChanged = view_events.ViewDecorationsChangedEvent.init(null) });
     }
 
     /// Replaces the incremental-search highlights. `matches` reuse the
@@ -1643,6 +1674,8 @@ pub const Editor = struct {
     }
 
     pub fn deinit(self: *Editor) void {
+        self.range_flash.cancel();
+        self.flash_ranges.deinit(self.allocator);
         self.cancelFormat();
         if (self.code_editor_service) |service| service.removeCodeEditor(self.interface());
         self.on_will_dispose.fire({}) catch {};
@@ -1690,6 +1723,7 @@ pub const Editor = struct {
     }
 
     fn detachModel(self: *Editor) void {
+        self.range_flash.cancel();
         if (!self.hasModel()) return;
         // Unregister the shared-model listeners first: the model may outlive
         // this view while a split copy stays open.
@@ -1820,6 +1854,7 @@ pub const Editor = struct {
     }
 
     fn onModelContentChanged(self: *Editor, event: InternalModelContentChangeEvent) void {
+        self.range_flash.cancel();
         if (event.rawContentChangedEvent.isUndoing or event.rawContentChangedEvent.isRedoing) {
             if (event.rawContentChangedEvent.resultingSelection) |selections| {
                 const count = @min(selections.len, self.pending_selection.len);

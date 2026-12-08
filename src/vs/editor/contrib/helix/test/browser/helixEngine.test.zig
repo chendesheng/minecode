@@ -1427,3 +1427,18 @@ test "Helix: every cursor is projected to its block cell" {
     try std.testing.expectEqual(Position.init(1, 1), projected[0].getPosition());
     try std.testing.expectEqual(Position.init(2, 1), projected[1].getPosition());
 }
+
+test "Helix: yank flashes the effective ranges of every cursor" {
+    var runtime = try ui.WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&runtime);
+    const h = try Harness.init(std.testing.allocator, "one\ntwo");
+    defer h.deinit();
+    h.editor.attachWindow(&window);
+    try h.engine.setSelections(&.{ Selection.init(1, 1, 1, 1), Selection.init(2, 2, 2, 4) });
+    try h.sendChar('y');
+    try std.testing.expectEqualSlices(Range, &.{ Range.init(1, 1, 1, 2), Range.init(2, 2, 2, 4) }, h.editor.flash_ranges.items);
+    try h.sendChar('l');
+    try std.testing.expect(h.editor.range_flash.active());
+    try std.testing.expectEqual(@as(usize, 2), h.editor.flash_ranges.items.len);
+}

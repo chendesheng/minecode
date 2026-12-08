@@ -318,6 +318,8 @@ pub const DiffEditorViewZones = struct {
         measurement: render_lines.RenderLinesResult,
         margin: InlineDiffDeletedCodeMargin = .{},
         selection: CopySelection = .{},
+        flash: ui.SelectionFlash = .{},
+        flashed: ?@import("../../../../../common/core/range.zig").Range = null,
         zone_id: ?[]const u8 = null,
     };
     const ArrowData = struct { owner: *DiffEditorViewZones, diff_index: usize };
@@ -681,6 +683,7 @@ pub const DiffEditorViewZones = struct {
             .style_fn = self.style_fn,
             .decoration_bits_fn = self.decoration_bits_fn,
             .selection = data.selection.range(),
+            .flash = if (data.flash.active()) data.flashed else null,
         }, info);
     }
 
@@ -820,7 +823,17 @@ pub const DiffEditorViewZones = struct {
 
     pub fn copyDeletedSelection(self: *DiffEditorViewZones, clipboard: Clipboard) !bool {
         const data = self.selected_deleted orelse return false;
-        return data.selection.copy(self.original.editor.model, clipboard);
+        if (!try data.selection.copy(self.original.editor.model, clipboard)) return false;
+        if (self.modified.editor.window_queue) |window| if (window.selectionFlashHost()) |host| {
+            data.flashed = data.selection.range();
+            data.flash.start(host, .{ .context = data, .notify = deletedFlashChanged });
+        };
+        return true;
+    }
+
+    fn deletedFlashChanged(context: *anyopaque) void {
+        const data: *DeletedData = @ptrCast(@alignCast(context));
+        data.owner.invalidateDeleted(data);
     }
 
     fn createDeletedData(self: *DiffEditorViewZones, spec: DeletedSpec) !*DeletedData {
@@ -841,6 +854,7 @@ pub const DiffEditorViewZones = struct {
                 self.finishDeletedSelection();
                 self.selected_deleted = null;
             }
+            deleted.flash.cancel();
             deleted.measurement.deinit();
             self.allocator.destroy(deleted);
         }

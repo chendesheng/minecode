@@ -298,6 +298,11 @@ pub fn keyboardEventFor(key: Key, mods: Modifiers) KeyboardEvent {
 pub const Phase = enum { capture, target, bubble };
 
 pub const KeyEvent = struct {
+    /// Window capabilities for selection-copy default actions, also available
+    /// to inputs that handle terminal keys without DOM dispatch.
+    selection_clipboard: ?@import("selection.zig").Clipboard = null,
+    flash_host: ?@import("selection_flash.zig").SelectionFlash.Host = null,
+    flash_colors: @import("selection_flash.zig").SelectionFlash.Colors = .{},
     key: Key,
     mods: Modifiers = .{},
     /// Bracketed-paste content is text input, not a key press: the host must
@@ -641,7 +646,7 @@ pub fn dispatchEventInFocusScope(document: *dom.Document, event: *KeyEvent, scop
     if (scope) |root| {
         if (!isWithinScope(target, root)) return false;
     }
-    if (document.selection_clipboard) |clipboard| {
+    if (document.selection_clipboard orelse event.selection_clipboard) |clipboard| {
         if (document.text_selection.handleKey(document, event, clipboard)) return true;
     }
     dispatchCapture(target, event);

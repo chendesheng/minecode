@@ -2,6 +2,7 @@
 //! Positions are cell boundaries; selected text is copied from the original
 //! UTF-8 runs, never from terminal escape sequences or painted decorations.
 const std = @import("std");
+const SelectionFlash = @import("selection_flash.zig").SelectionFlash;
 const dom = @import("dom.zig");
 const style = @import("../style/style.zig");
 const width = @import("../text_width.zig");
@@ -82,6 +83,13 @@ pub const Selection = struct {
         };
     }
 
+    fn copiedRowRange(self: Selection, row: usize, info: RowInfo) ?Range {
+        var range = self.rowRange(row) orelse return null;
+        range.start = @max(range.start, info.synthetic_prefix);
+        range.end = @max(range.start, range.end);
+        return range;
+    }
+
     /// Appends one selected row, including the row boundary even if the
     /// selected row contains no printable text.
     pub fn appendRow(self: Selection, allocator: std.mem.Allocator, out: *std.ArrayList(u8), row: usize, text: []const u8) !void {
@@ -89,11 +97,7 @@ pub const Selection = struct {
     }
 
     pub fn appendProjectedRow(self: Selection, allocator: std.mem.Allocator, out: *std.ArrayList(u8), row: usize, text: []const u8, info: RowInfo) !void {
-        var range = self.rowRange(row) orelse return;
-        // Repeated wrapping indentation is visual, not another copy of the
-        // list marker or blockquote prefix.
-        range.start = @max(range.start, info.synthetic_prefix);
-        range.end = @max(range.start, range.end);
+        const range = self.copiedRowRange(row, info) orelse return;
         const a = self.anchor.?;
         const b = self.head.?;
         if (row != @min(a.row, b.row)) try out.appendSlice(allocator, info.join.text());
@@ -172,11 +176,9 @@ pub fn copy(root: *dom.Node, selection: Selection, allocator: std.mem.Allocator)
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (rows.items, 0..) |row, index| {
-        var range = selection.rowRange(index) orelse continue;
         const info = row.selectableTextRowInfo().?;
+        const range = selection.copiedRowRange(index, info) orelse continue;
         if (index != @min(selection.anchor.?.row, selection.head.?.row)) try out.appendSlice(allocator, info.join.text());
-        range.start = @max(range.start, info.synthetic_prefix);
-        range.end = @max(range.start, range.end);
         const value = try row.textContentAlloc(allocator);
         defer allocator.free(value);
         const selected = try slice(value, range);
@@ -203,7 +205,11 @@ fn appendOptedText(node: *dom.Node, allocator: std.mem.Allocator, out: *std.Arra
 }
 
 pub fn isCopyKey(event: *const dom.KeyEvent) bool {
-    return event.mods.ctrl and !event.mods.alt and !event.mods.shift and event.key == .char and (event.key.char == 'c' or event.key.char == 'C');
+    return event.mods.ctrl and !event.mods.alt and !event.mods.shift and switch (event.key) {
+        .char => |c| c == 'c' or c == 'C',
+        .insert => true,
+        else => false,
+    };
 }
 
 /// Hit-test the marked rows against laid-out geometry. Coordinates are
@@ -281,15 +287,45 @@ fn within(node: *const dom.Node, root: *const dom.Node) bool {
     return false;
 }
 
+/// Both retained DOM and virtual rows paint the same snapshot. Each visible
+/// row or span supplies its logical offset and clips to the cells it owns.
+const RowFlash = struct {
+    effect: SelectionFlash = .{},
+    selection: Selection = .{},
+    colors: SelectionFlash.Colors = .{},
+
+    fn start(self: *RowFlash, selection: Selection, event: *const dom.KeyEvent, changed: ?SelectionFlash.Callback) void {
+        const host = event.flash_host orelse return;
+        self.selection = selection;
+        self.colors = event.flash_colors;
+        self.effect.start(host, changed);
+    }
+
+    fn paint(self: *const RowFlash, row: usize, info: RowInfo, offset: usize, cells: usize) ?Paint {
+        if (!self.effect.active()) return null;
+        const range = self.selection.copiedRowRange(row, info) orelse return null;
+        const left = range.start -| offset;
+        const right = @min(range.end -| offset, cells);
+        if (left >= right) return null;
+        return .{ .range = .{ .start = left, .end = right }, .background = self.colors.background, .foreground = self.colors.foreground };
+    }
+
+    pub fn cancel(self: *RowFlash) void {
+        self.effect.cancel();
+    }
+};
+
 /// Browser-like selection is owned by Document, not individual widgets.
 /// Scope identity follows the retained element. Row annotations preserve
 /// logical soft-wrap separators for views that pre-project their text.
 pub const Controller = struct {
+    flash: RowFlash = .{},
     scope: ?*dom.Node = null,
     selection: Selection = .{},
     suppress_click: bool = false,
 
     pub fn clear(self: *Controller) void {
+        self.flash.cancel();
         if (self.scope) |root| apply(root, .{});
         self.* = .{};
     }
@@ -321,7 +357,30 @@ pub const Controller = struct {
                 if (rows.items.len == 0) markImplicitRows(root) catch return;
             }
             apply(root, self.selection);
+            if (self.flash.effect.active()) self.refreshFlash();
         }
+    }
+
+    fn refreshFlash(self: *Controller) void {
+        const root = self.scope orelse return;
+        var index: usize = 0;
+        self.applyFlashRows(root, &index);
+    }
+
+    fn applyFlashRows(self: *Controller, node: *dom.Node, index: *usize) void {
+        if (self.flash.effect.active() and node.computedStyle().user_select == .none) return;
+        if (node.selectableTextRowInfo()) |info| {
+            node.setTextFlash(self.flash.paint(index.*, info, 0, std.math.maxInt(usize)));
+            index.* += 1;
+            return;
+        }
+        var child = node.firstChild();
+        while (child) |next| : (child = next.nextSibling()) self.applyFlashRows(next, index);
+    }
+
+    fn flashChanged(context: *anyopaque) void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        self.refreshFlash();
     }
 
     fn scopeAt(hit: *dom.Node) ?*dom.Node {
@@ -400,9 +459,10 @@ pub const Controller = struct {
         return true;
     }
 
-    pub fn handleKey(self: *const Controller, document: *dom.Document, event: *dom.KeyEvent, clipboard: Clipboard) bool {
+    pub fn handleKey(self: *Controller, document: *dom.Document, event: *dom.KeyEvent, clipboard: Clipboard) bool {
         if (!isCopyKey(event)) return false;
         if (!(self.copyTo(document, clipboard) catch false)) return false;
+        self.flash.start(self.selection, event, .{ .context = self, .notify = flashChanged });
         event.preventDefault();
         event.stopPropagation();
         return true;
@@ -435,8 +495,11 @@ pub const MouseResult = enum { ignored, changed, click };
 
 pub const Projection = struct {
     selection: Selection = .{},
+    flash: RowFlash = .{},
+    repaint_rows: ?SelectionFlash.Callback = null,
 
     pub fn clear(self: *Projection) void {
+        self.flash.cancel();
         self.selection.clear();
     }
 
@@ -484,15 +547,21 @@ pub const Projection = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    pub fn handleKey(self: Projection, source: RowSource, allocator: std.mem.Allocator, event: *const dom.KeyEvent, clipboard: Clipboard) !bool {
+    pub fn handleKey(self: *Projection, source: RowSource, allocator: std.mem.Allocator, event: *const dom.KeyEvent, clipboard: Clipboard) !bool {
         if (!isCopyKey(event) or !self.selection.nonempty()) return false;
         const value = try self.copyText(source, allocator);
         defer allocator.free(value);
         try clipboard.write(clipboard.context, value);
+        self.flash.start(self.selection, event, self.repaint_rows);
         return true;
     }
 
-    pub fn paintRow(self: Projection, node: *dom.Node, row: usize, offset: usize, cells: usize, color: style.Color) !void {
+    pub fn paintRow(self: *const Projection, node: *dom.Node, row: usize, offset: usize, cells: usize, color: style.Color) !void {
+        try self.paintProjectedRow(node, row, offset, cells, color, .{});
+    }
+
+    pub fn paintProjectedRow(self: *const Projection, node: *dom.Node, row: usize, offset: usize, cells: usize, color: style.Color, info: RowInfo) !void {
+        node.setTextFlash(self.flash.paint(row, info, offset, cells));
         const range = self.selection.rowRange(row) orelse return;
         const start = range.start -| offset;
         const end = @min(range.end -| offset, cells);

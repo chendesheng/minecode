@@ -757,15 +757,23 @@ selection; Ctrl+A selects all. Ctrl+Z undoes, Ctrl+Y (and Ctrl+Shift+Z when the
 terminal reports it) redoes. Up/Down, Tab, PageUp/PageDown and Insert are left
 to the host. Enter and Escape call `on_enter`/`on_escape`.
 
-The terminal has no system clipboard, so Ctrl+C/Ctrl+X call `on_copy` and
-Ctrl+V calls `on_paste`; without those hooks the chords are safe no-ops. The
-host writes/reads the real clipboard (for example OSC 52):
+The host provides clipboard access. Ctrl+C and Ctrl+X call `on_copy` when
+supplied, and Ctrl+V calls `on_paste`. A terminal host can deliver copied
+text with OSC 52.
 
 ```zig
 input.callback_context = self;
 input.on_copy = onCopy; // fn (?*anyopaque, []const u8) void
 input.on_paste = onPaste; // fn (?*anyopaque) ?[]const u8
 ```
+
+A host can supply a fallible plain-text writer through
+`KeyEvent.selection_clipboard` or `Document.selection_clipboard`. To show copy
+feedback, pass a `SelectionFlash.Host` in `KeyEvent.flash_host` and optionally
+set `flash_colors`. Inputs and selectable rows snapshot the copied range and
+repaint for 150 ms. Custom views can use `SelectionFlash.start` with their own
+range projection. Keep the effect at a stable address and call `cancel` before
+disposing its owner.
 
 A left click places the caret, a held-button drag selects (Shift-click extends),
 and dragging past an edge scrolls the window. The visible window follows the

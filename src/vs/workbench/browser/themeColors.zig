@@ -42,6 +42,15 @@ pub const ThemeColors = struct {
         return .{ .theme = theme, .background = background, .foreground = foreground };
     }
 
+    pub fn flashColors(palette: ?*const ThemeColors) ui.SelectionFlash.Colors {
+        const defaults: ui.SelectionFlash.Colors = .{};
+        const colors = palette orelse return defaults;
+        return .{
+            .background = colors.colorOr("editor.copyHighlightBackground", defaults.background),
+            .foreground = colors.colorOr("editor.copyHighlightForeground", defaults.foreground),
+        };
+    }
+
     /// Returns a copy of this palette that resolves icons through `presenter`.
     pub fn withIcons(self: ThemeColors, presenter: icon_presentation.IIconPresenter) ThemeColors {
         var copy = self;

@@ -323,6 +323,7 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn deinit(self: *MarkdownPreview) void {
+        self.selection.clear();
         TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
         self.mermaid.deinit();
         self.math.deinit();
@@ -509,9 +510,15 @@ pub const MarkdownPreview = struct {
         return surface.pointerAt(x, y);
     }
 
+    fn flashChanged(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.dirty = true;
+    }
+
     /// Native webviews scroll the focused document with navigation keys.
     pub fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService) !void {
         if (self.document) |*document| {
+            self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
             if (try self.selection.handleKey(document.rowSource(false), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return;
         }
         if (event.mods.alt or event.mods.ctrl) return;
@@ -872,7 +879,7 @@ pub const MarkdownPreview = struct {
                 .overflow = .hidden,
             });
             _ = try row_node.appendChild(line_node);
-            if (!row.rule) try self.selection.paintRow(line_node, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 });
+            if (!row.rule) try self.selection.paintProjectedRow(line_node, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
 
             if (row.rule) {
                 try appendSpans(doc, line_node, row.spans);

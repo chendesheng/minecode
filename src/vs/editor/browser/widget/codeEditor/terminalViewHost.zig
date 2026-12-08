@@ -1485,10 +1485,17 @@ pub const TerminalViewHost = struct {
         if (line_index < collection.hasVariableFonts.len) {
             has_variable_fonts = collection.hasVariableFonts[line_index];
         }
-        if (data.inlineDecorations) |injected| {
+        if (data.inlineDecorations != null or self.editor.flash_ranges.items.len != 0) {
             self.scratch_inline_decorations.clearRetainingCapacity();
             try self.scratch_inline_decorations.appendSlice(self.allocator, inline_decorations);
-            try self.scratch_inline_decorations.appendSlice(self.allocator, injected);
+            if (data.inlineDecorations) |injected|
+                try self.scratch_inline_decorations.appendSlice(self.allocator, injected);
+            const converter = self.editor.converter.interface();
+            for (self.editor.flash_ranges.items) |range| {
+                const view_range = converter.convertModelRangeToViewRange(converter.context, range, .None);
+                if (view_range.startLineNumber <= line_number and line_number <= view_range.endLineNumber)
+                    try self.scratch_inline_decorations.append(self.allocator, InlineDecoration.init(view_range, "selection-flash", .Regular));
+            }
             inline_decorations = self.scratch_inline_decorations.items;
         }
 

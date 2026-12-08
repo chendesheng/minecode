@@ -1305,6 +1305,7 @@ pub const VimEngine = struct {
             const text = try self.rangeText(range);
             defer self.allocator.free(text);
             try self.registers.set(register, text, linewise);
+            if (register != '_') self.editor.flashRanges(&.{range});
             try self.editor.setCursor(range.startPosition());
             return;
         }
@@ -2204,6 +2205,10 @@ pub const VimEngine = struct {
         const bounds = self.blockBounds();
         const start = Position.init(bounds.start_line, bounds.start_col);
         if (operator == .yank) {
+            var ranges: std.ArrayList(Range) = .empty;
+            defer ranges.deinit(self.allocator);
+            // Feedback is optional even if snapshot allocation fails.
+            const can_flash = if (ranges.ensureTotalCapacity(self.allocator, bounds.end_line - bounds.start_line + 1)) true else |_| false;
             var register_text: std.ArrayList(u8) = .empty;
             defer register_text.deinit(self.allocator);
             var line = bounds.start_line;
@@ -2212,10 +2217,13 @@ pub const VimEngine = struct {
                 const range = Range.init(line, @min(bounds.start_col, max_column), line, @min(bounds.end_col, max_column));
                 const text = try self.rangeText(range);
                 defer self.allocator.free(text);
+                if (can_flash) ranges.appendAssumeCapacity(range);
                 if (line != bounds.start_line) try register_text.append(self.allocator, '\n');
                 try register_text.appendSlice(self.allocator, text);
             }
-            try self.registers.set(self.selectedRegister(), register_text.items, false);
+            const register = self.selectedRegister();
+            try self.registers.set(register, register_text.items, false);
+            if (register != '_') self.editor.flashRanges(ranges.items);
             self.mode = .normal;
             self.visual_block = null;
             try self.editor.setCursor(start);

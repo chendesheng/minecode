@@ -556,7 +556,7 @@ test "previewDocument: images without a catalog spec keep their alt text" {
     try std.testing.expect(saw_alt);
 }
 
-test "markdown selection copies prose across wraps without introducing line breaks" {
+test "markdown selection flashes copied prose across wraps without introducing line breaks" {
     const a = std.testing.allocator;
     var content = try markdown.parseDocument(a, std.testing.io, "alpha beta gamma extraordinarilylongword", .{});
     defer content.deinit();
@@ -565,7 +565,35 @@ test "markdown selection copies prose across wraps without introducing line brea
     var projection: ui.text_selection.Projection = .{};
     projection.selection.begin(.{ .row = 0, .column = 0 }, false);
     projection.selection.update((try ui.text_selection.Projection.positionAt(document.rowSource(false), a, document.rows.len - 1, 100)).?);
-    const text = try projection.copyText(document.rowSource(false), a);
+    const Probe = struct {
+        fn write(_: *anyopaque, text: []const u8) !void {
+            try std.testing.expectEqualStrings("alpha beta gamma extraordinarilylongword", text);
+        }
+        fn repaint(_: *anyopaque) void {}
+    };
+    var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
+    defer runtime.deinit();
+    defer projection.clear();
+    var event: ui.KeyEvent = .{
+        .key = .{ .char = 'c' },
+        .mods = .{ .ctrl = true },
+        .flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &projection, .notify = Probe.repaint } },
+    };
+    try std.testing.expect(try projection.handleKey(document.rowSource(false), a, &event, .{ .context = &projection, .write = Probe.write }));
+    // Mount just one continuation row after copying the entire document.
+    // Moving the selection must leave the copy highlight on this row.
+    projection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    var surface = try ui.Surface.init(a, .{ .cols = 10, .rows = 1 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{ .user_select = .text });
+    doc.setRoot(row);
+    const text = try document.rowText(a, 1);
     defer a.free(text);
-    try std.testing.expectEqualStrings("alpha beta gamma extraordinarilylongword", text);
+    _ = try row.appendText(text);
+    const normal: ui.Color = .{ .r = 0, .g = 0, .b = 0 };
+    try projection.paintProjectedRow(row, 1, 0, 10, normal, document.rows[1].copy_info);
+    try surface.paintFrame();
+    try std.testing.expectEqual(ui.cell.packColor(event.flash_colors.background), surface.grid().bg[0]);
 }

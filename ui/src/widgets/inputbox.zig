@@ -28,6 +28,8 @@ const dom = @import("../dom/dom.zig");
 const scroll = @import("scroll.zig");
 const style_mod = @import("../style/style.zig");
 
+const SelectionFlash = @import("../dom/selection_flash.zig").SelectionFlash;
+const selection = @import("../dom/selection.zig");
 const Allocator = std.mem.Allocator;
 const Color = style_mod.Color;
 const Document = dom.Document;
@@ -60,6 +62,9 @@ pub const InputBox = struct {
     /// Horizontal window in whole terminal cells. The byte offset above maps
     /// the cell offset onto a codepoint boundary for rendering and hit tests.
     scroll_x: ScrollWindow = .{},
+    flash: SelectionFlash = .{},
+    flashed_range: Range = .{ .start = 0, .end = 0 },
+    flash_colors: SelectionFlash.Colors = .{},
     focused: bool = false,
     /// A disabled box rejects keys, is not focusable and paints dim text.
     enabled: bool = true,
@@ -122,6 +127,7 @@ pub const InputBox = struct {
     }
 
     pub fn deinit(self: *InputBox) void {
+        self.flash.cancel();
         self.releaseNode();
         self.clearHistory();
         self.undo_stack.deinit(self.allocator);
@@ -170,6 +176,7 @@ pub const InputBox = struct {
             self.value = sanitized;
             sanitized = .empty;
         }
+        self.flash.cancel();
         self.cursor = self.value.items.len;
         self.anchor = self.cursor;
         self.view_start = 0;
@@ -255,6 +262,12 @@ pub const InputBox = struct {
         if (!self.focused or !self.enabled) return false;
         self.clampState();
 
+        if (selection.isCopyKey(event)) {
+            self.copySelection(event);
+            event.stopPropagation();
+            event.preventDefault();
+            return true;
+        }
         var handled = true;
         switch (event.key) {
             .text => |text| {
@@ -327,6 +340,7 @@ pub const InputBox = struct {
             .wheel = onMouse,
         });
 
+        defer if (self.flash.active()) self.paintFlash();
         if (self.focused != self.last_focused) {
             self.follow_caret = true;
             self.last_edit_group = .none;
@@ -621,7 +635,6 @@ pub const InputBox = struct {
         if (!(mods.ctrl and !mods.alt)) return;
         switch (ch) {
             'a', 'A' => self.select(null),
-            'c', 'C' => self.copySelection(),
             'x', 'X' => self.cutSelection() catch {},
             'v', 'V' => self.pasteClipboard() catch {},
             'z', 'Z' => if (mods.shift) self.redo() else self.undo(),
@@ -647,11 +660,46 @@ pub const InputBox = struct {
         try appendText(doc, root, mask, style);
     }
 
-    fn copySelection(self: *InputBox) void {
-        if (self.password) return;
-        if (!self.hasSelection()) return;
-        const callback = self.on_copy orelse return;
-        callback(self.callback_context, self.value.items[self.selectionStart()..self.selectionEnd()]);
+    fn copySelection(self: *InputBox, event: *const KeyEvent) void {
+        if (self.password or !self.hasSelection()) return;
+        const range = self.getSelection() orelse return;
+        const value = self.value.items[range.start..range.end];
+        if (self.on_copy) |callback| {
+            callback(self.callback_context, value);
+        } else {
+            const clipboard = event.selection_clipboard orelse
+                (if (self.currentNode()) |node| node.document.selection_clipboard else null) orelse return;
+            clipboard.write(clipboard.context, value) catch return;
+        }
+        if (event.flash_host) |host| {
+            self.flashed_range = range;
+            self.flash_colors = event.flash_colors;
+            self.flash.start(host, .{ .context = self, .notify = flashChanged });
+        }
+    }
+
+    fn flashChanged(context: *anyopaque) void {
+        const self: *InputBox = @ptrCast(@alignCast(context));
+        self.paintFlash();
+    }
+
+    fn paintFlash(self: *InputBox) void {
+        const node = self.currentNode() orelse return;
+        const range = self.flashed_range;
+        if (!self.flash.active() or range.end <= self.view_start or range.end > self.value.items.len) {
+            node.setTextFlash(null);
+            return;
+        }
+        const doc = node.document;
+        const value = self.value.items;
+        node.setTextFlash(.{
+            .range = .{
+                .start = self.textInset() + self.measureValue(doc, value[self.view_start..@max(self.view_start, range.start)]),
+                .end = self.textInset() + self.measureValue(doc, value[self.view_start..range.end]),
+            },
+            .background = self.flash_colors.background,
+            .foreground = self.flash_colors.foreground,
+        });
     }
 
     fn cutSelection(self: *InputBox) !void {
@@ -733,6 +781,7 @@ pub const InputBox = struct {
             if (snapshot) |state| self.allocator.free(state.value);
             return err;
         };
+        self.flash.cancel();
         self.recordUndo(group, snapshot);
         self.cursor = start + text.len;
         self.anchor = self.cursor;
@@ -810,6 +859,7 @@ pub const InputBox = struct {
         defer self.allocator.free(snapshot.value);
         self.value.ensureTotalCapacity(self.allocator, snapshot.value.len) catch return;
         const changed = !std.mem.eql(u8, self.value.items, snapshot.value);
+        self.flash.cancel();
         self.value.clearRetainingCapacity();
         self.value.appendSliceAssumeCapacity(snapshot.value);
         self.cursor = @min(snapshot.cursor, self.value.items.len);

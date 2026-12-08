@@ -3065,5 +3065,10 @@ altering layout. Grapheme boundaries preserve wide and combining characters.
 Virtualized Markdown preview and extension-detail documents use the same
 UI-owned `Projection` controller with a row source and viewport: copy reads
 off-screen source rows, not painted cells, and scrolling preserves the range.
+Copy snapshots the selected range and paints a 150 ms highlight above the
+ordinary selection. `ui.SelectionFlash` runs a cancellable one-shot timer on
+the window's WorkerIo. Input boxes project byte offsets, selectable documents
+project logical rows, and editor views supply model ranges. The owning view
+repaints on start and expiry, including while the terminal is idle.
 A reflow or document replacement clears row-coordinate ranges. Rich HTML
 clipboard and arbitrary browser inline-layout ranges are not implemented.

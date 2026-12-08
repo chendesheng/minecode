@@ -71,6 +71,7 @@ pub const ITextEditor = struct {
     view_line_count_fn: *const fn (context: *anyopaque) usize,
     model_line_number_fn: *const fn (context: *anyopaque, view_line: usize) usize,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
+    flash_ranges_fn: ?*const fn (*anyopaque, []const Range) void = null,
     /// Optional. Built-in vim/helix hosts install it to paint incremental
     /// search matches with the editor's find-match colors.
     set_search_highlights_fn: ?*const fn (context: *anyopaque, matches: []const Range, current: ?Range) void = null,
@@ -182,6 +183,10 @@ pub const ITextEditor = struct {
     pub fn setMessage(self: ITextEditor, text: []const u8) void {
         self.set_message_fn(self.context, text);
     }
+    pub fn flashRanges(self: ITextEditor, ranges: []const Range) void {
+        if (self.flash_ranges_fn) |flash| flash(self.context, ranges);
+    }
+
     /// Replaces the incremental-search highlights: every range in `matches`
     /// plus the emphasized `current` match (which may be repeated in
     /// `matches`). An empty slice clears them.
@@ -280,6 +285,7 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .view_line_count_fn = editorViewLineCount,
         .model_line_number_fn = editorModelLineNumber,
         .set_message_fn = editorSetMessage,
+        .flash_ranges_fn = editorFlashRanges,
         .set_search_highlights_fn = editorSetSearchHighlights,
     };
 }
@@ -430,6 +436,10 @@ fn editorModelLineNumber(context: *anyopaque, view_line: usize) usize {
 
 fn editorSetMessage(context: *anyopaque, text: []const u8) void {
     editorFrom(context).setMessage("{s}", .{text});
+}
+
+fn editorFlashRanges(context: *anyopaque, ranges: []const Range) void {
+    editorFrom(context).flashRanges(ranges);
 }
 
 fn editorSetSearchHighlights(context: *anyopaque, matches: []const Range, current: ?Range) void {

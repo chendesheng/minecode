@@ -211,6 +211,10 @@ closing (including Close All Editor Groups), maximization and locking. Column se
 selections with Shift and the configured cursor-navigation keys. Clipboard
 commands remember linewise and multicursor copy metadata within the window;
 external clipboard contents can be pasted using the terminal's paste action.
+Copy briefly highlights the copied text in inputs, selectable text, and editor
+views. Vim and Helix yanks use the same 150 ms highlight. Customize its colors
+with `editor.copyHighlightBackground` and `editor.copyHighlightForeground`
+under `workbench.colorCustomizations`.
 **Show or Focus Hover** displays content from language providers or diagnostics.
 Without hover content, no popup appears. Hover or focus an individual part
 to reveal its copy control; click it or Tab to it and press Enter to copy

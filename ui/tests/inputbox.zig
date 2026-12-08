@@ -1087,3 +1087,71 @@ test "InputBox: clean UTF-8 fast path matches control-character sanitization" {
     try input.insertAtCursor("—ok");
     try std.testing.expectEqualStrings("abcd!?—ok", input.getValue());
 }
+
+test "InputBox: copied range flashes across scrolling, restarts, and expires on an idle frame" {
+    const Clock = struct {
+        var ms: i64 = 0;
+        fn now(_: ?*anyopaque, _: std.Io.Clock) std.Io.Timestamp {
+            return .fromNanoseconds(@as(i96, ms) * std.time.ns_per_ms);
+        }
+    };
+    const Probe = struct {
+        frames: usize = 0,
+        copied: bool = false,
+        fn repaint(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.frames += 1;
+        }
+        fn copy(ctx: *anyopaque, text: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            try std.testing.expectEqualStrings("ij", text);
+            self.copied = true;
+        }
+    };
+    Clock.ms = 0;
+    const a = std.testing.allocator;
+    var vtable = std.testing.io.vtable.*;
+    vtable.now = Clock.now;
+    var runtime = try ui.WorkerIo.init(a, .{ .userdata = std.testing.io.userdata, .vtable = &vtable }, .{});
+    defer runtime.deinit();
+    var surface = try Surface.init(a, .{ .cols = 6, .rows = 1 });
+    defer surface.deinit();
+    var input = InputBox.init(a);
+    defer input.deinit();
+    input.focused = true;
+    try input.setValue("abcdefghijkl");
+    input.select(.{ .start = 8, .end = 10 });
+    const row = try renderRow(&surface, &input, a, 6);
+    defer a.free(row);
+    try std.testing.expect(input.view_start > 0);
+    const first = 8 - input.view_start;
+    var probe: Probe = .{};
+    var event = keyEvent(.{ .char = 'c' }, .{ .ctrl = true });
+    event.selection_clipboard = .{ .context = &probe, .write = Probe.copy };
+    event.flash_host = .{ .scheduler = &runtime, .repaint = .{ .context = &probe, .notify = Probe.repaint } };
+    try std.testing.expect(input.handleKey(&event));
+    try std.testing.expect(probe.copied);
+    try surface.paintFrame();
+    const bg = cell.packColor(event.flash_colors.background);
+    try std.testing.expectEqual(bg, surface.grid().bg[first]);
+    try std.testing.expectEqual(bg, surface.grid().bg[first + 1]);
+    try std.testing.expect(surface.grid().bg[first - 1] != bg);
+    try std.testing.expect(surface.grid().attrs[first] & cell.Attr.inverse == 0);
+
+    Clock.ms = 100;
+    try std.testing.expect(input.handleKey(&event));
+    Clock.ms = 249;
+    _ = runtime.nextTimeoutMs(-1);
+    try std.testing.expect(input.flash.active());
+    Clock.ms = 250;
+    const frames = probe.frames;
+    _ = runtime.nextTimeoutMs(-1);
+    try std.testing.expectEqual(frames + 1, probe.frames);
+    try std.testing.expect(!input.flash.active());
+    try surface.paintFrame();
+    try std.testing.expect(surface.grid().bg[first] != bg);
+    try std.testing.expect(surface.grid().attrs[first] & cell.Attr.inverse != 0);
+
+    // Disposing the owner while feedback is active removes its pending timer.
+    try std.testing.expect(input.handleKey(&event));
+}

@@ -131,7 +131,18 @@ fn runCopy(editor: ICodeEditor, service: clipboard.IClipboardService, empty_sele
     }
     const text = try std.mem.join(a, if (all_empty) "" else eol, parts.items);
     try service.writeEditorText(.{ .text = text, .linewise = all_empty, .multicursor_text = if (parts.items.len > 1) parts.items else &.{} });
-    if (!cut) return;
+    if (!cut) {
+        const ranges = a.alloc(Range, selections.len) catch return;
+        var count: usize = 0;
+        for (selections) |selection| {
+            const line = selection.startLineNumber;
+            if (all_empty and count > 0 and ranges[count - 1].startLineNumber == line) continue;
+            ranges[count] = if (all_empty) Range.init(line, 1, line, model.getLineMaxColumn(line)) else selectionRange(selection);
+            count += 1;
+        }
+        editor.flashRanges(ranges[0..count]);
+        return;
+    }
     const commands = try a.alloc(replace.ReplaceCommand, selections.len);
     const interfaces = try a.alloc(?ICommand, selections.len);
     var previous_cut: ?Range = null;

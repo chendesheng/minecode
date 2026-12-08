@@ -115,6 +115,7 @@ pub const NodeRareData = struct {
     image: ?Image = null,
     tag_data: ?Element.TagData = null,
     selectable_text_row: ?@import("selection.zig").RowInfo = null,
+    text_flash: ?@import("selection.zig").Paint = null,
     text_selection: ?@import("selection.zig").Paint = null,
 
     fn recycle(self: *NodeRareData, doc: *Document) void {
@@ -130,6 +131,8 @@ pub const NodeRareData = struct {
         self.image = null;
         self.tag_data = null;
         self.selectable_text_row = null;
+        if (self.text_flash != null) doc.selected_text_rows -= 1;
+        self.text_flash = null;
         if (self.text_selection != null) doc.selected_text_rows -= 1;
         self.text_selection = null;
 
@@ -424,6 +427,7 @@ pub const Document = struct {
     }
 
     pub fn deinit(self: *Document) void {
+        self.text_selection.flash.cancel();
         self.generation +%= 1;
         self.freeExternalPayloads();
         self.element_pool.deinit(self.allocator);
@@ -458,6 +462,7 @@ pub const Document = struct {
     ///
     /// Nodes detached earlier in this generation are also invalidated.
     pub fn clear(self: *Document) void {
+        self.text_selection.flash.cancel();
         self.generation +%= 1;
         if (self.observer) |observer| if (observer.on_reset) |reset| reset(observer.context);
         self.freeExternalPayloads();
@@ -964,6 +969,13 @@ pub const Node = struct {
             if (rare.text_selection != null and selection == null) self.document.selected_text_rows -= 1;
             rare.text_selection = selection;
         }
+    }
+
+    pub fn setTextFlash(self: *Node, flash: ?@import("selection.zig").Paint) void {
+        const rare = self.rare orelse if (flash != null) self.ensureRare() catch return else return;
+        if (rare.text_flash == null and flash != null) self.document.selected_text_rows += 1;
+        if (rare.text_flash != null and flash == null) self.document.selected_text_rows -= 1;
+        rare.text_flash = flash;
     }
 
     pub fn textSelection(self: *const Node) ?@import("selection.zig").Paint {

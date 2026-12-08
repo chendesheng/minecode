@@ -96,6 +96,7 @@ pub const ICodeEditor = struct {
         outdent_lines: *const fn (*anyopaque) anyerror!void,
         move_line_start: *const fn (*anyopaque, bool) anyerror!void,
         move_line_end: *const fn (*anyopaque, bool) anyerror!void,
+        flash_ranges: *const fn (*anyopaque, []const Range) void,
         get_selections: *const fn (*anyopaque) anyerror![]Selection,
         execute_editor_commands: *const fn (*anyopaque, []const ?@import("../common/editorCommon.zig").ICommand) anyerror!void,
         execute_command: *const fn (*anyopaque, @import("../common/editorCommon.zig").ICommand) anyerror!void,
@@ -205,6 +206,9 @@ pub const ICodeEditor = struct {
     }
     pub fn moveLineEnd(self: ICodeEditor, select: bool) !void {
         return self.vtable.move_line_end(self.context, select);
+    }
+    pub fn flashRanges(self: ICodeEditor, ranges: []const Range) void {
+        self.vtable.flash_ranges(self.context, ranges);
     }
     pub fn getSelections(self: ICodeEditor) ![]Selection {
         return self.vtable.get_selections(self.context);

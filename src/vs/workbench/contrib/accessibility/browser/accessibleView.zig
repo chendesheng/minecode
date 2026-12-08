@@ -38,13 +38,13 @@ pub const AccessibleView = struct {
     showing_custom_help: bool = false,
     dom_body: ?domViewSurface.BodySurface = null,
 
-    fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors) !AccessibleView {
+    fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !AccessibleView {
         const path = try std.fmt.allocPrint(allocator, "accessible-view-{s}", .{api.providerIdString(provider.id)});
         defer allocator.free(path);
         const document = try editor_mod.EditorDocument.createFromText(allocator, io, path, content, std.Uri{ .scheme = "accessible-view", .path = .{ .raw = path } });
         defer document.release();
         if (provider.language) |language| try document.setLanguage(language);
-        const editor = try Editor.createViewFromDocument(document, 80, 20, .{});
+        const editor = try Editor.createViewFromDocument(document, 80, 20, .{ .window = window });
         errdefer {
             editor.deinit();
             allocator.destroy(editor);
@@ -223,6 +223,7 @@ pub const AccessibleViewService = struct {
     pub const Host = struct {
         context: *anyopaque,
         request_frame: *const fn (*anyopaque) void,
+        window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         visibility_changed: *const fn (*anyopaque) void,
         lookup_keybinding: *const fn (*anyopaque, std.mem.Allocator, []const u8) anyerror!?[]const u8,
     };
@@ -288,7 +289,7 @@ pub const AccessibleViewService = struct {
         errdefer if (provider_owned) provider.deinit();
         const content = try self.resolveContent(provider);
         defer self.allocator.free(content);
-        const view = try AccessibleView.create(self.allocator, self.io, self.factory, provider, content, self.theme);
+        const view = try AccessibleView.create(self.allocator, self.io, self.factory, provider, content, self.theme, self.host.window);
         self.close(false);
         self.current = view;
         provider_owned = false;
@@ -414,13 +415,14 @@ pub const AccessibleViewService = struct {
         }
         if (terminal_input.isCtrlChar(event.*, 'a')) {
             try view.editor.setSelection(view.editor.model.getFullModelRange());
-        } else if (terminal_input.isCtrlChar(event.*, 'c')) {
+        } else if (ui.text_selection.isCopyKey(event)) {
             if (self.clipboard) |clipboard| {
                 const selection = view.editor.modelSelection();
                 const range = if (selection.isEmpty()) Range.init(selection.startLineNumber, 1, selection.startLineNumber, view.editor.model.getLineMaxColumn(selection.startLineNumber)) else Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn);
                 var text = try view.editor.model.getValueInRange(range, null);
                 defer text.deinit();
                 try clipboard.writeText(text.items);
+                view.editor.flashRanges(&.{range});
             }
         } else if (!view.view.dispatchKey(event)) _ = terminal_input.dispatch(view.editor, event.*, &view.is_pasting);
         self.host.request_frame(self.host.context);

@@ -57,6 +57,15 @@ pub const Queue = struct {
         source: ?enum { keyboard, mouse } = null,
     };
 
+    pub fn selectionFlashHost(self: *Queue) ?@import("ui").SelectionFlash.Host {
+        return .{ .scheduler = self.scheduler orelse return null, .repaint = .{ .context = self, .notify = requestRedraw } };
+    }
+
+    fn requestRedraw(context: *anyopaque) void {
+        const self: *Queue = @ptrCast(@alignCast(context));
+        self.handler_redraw = true;
+    }
+
     pub fn inputContext(self: *Queue) *InputContext {
         if (self.scheduler) |scheduler| if (scheduler.currentEventContext()) |context| {
             return @ptrCast(@alignCast(context));
@@ -163,7 +172,7 @@ pub const Queue = struct {
         const worker = self.workerIo();
         self.mutex.lockUncancelable(worker);
         defer self.mutex.unlock(worker);
-        if (self.idle.first != null) return 0;
+        if (self.handler_redraw or self.idle.first != null) return 0;
         const node = self.scheduled.first orelse return limit;
         const task: *Task = @alignCast(@fieldParentPtr("node", node));
         return @intCast(std.math.clamp(task.at.? -| now, 0, limit));

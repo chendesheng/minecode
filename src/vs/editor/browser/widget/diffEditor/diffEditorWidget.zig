@@ -1737,7 +1737,7 @@ pub const DiffEditorWidget = struct {
     /// modified editor's unrelated cursor selection.
     pub fn handleDeletedSelectionKey(self: *Self, event: *ui.KeyEvent) bool {
         if (self.inline_margin_menu.clipboard) |clipboard| {
-            if (event.mods.ctrl and event.key == .char and (event.key.char == 'c' or event.key.char == 'C')) {
+            if (ui.text_selection.isCopyKey(event)) {
                 if (self.zones.copyDeletedSelection(clipboard) catch false) return true;
             }
         }

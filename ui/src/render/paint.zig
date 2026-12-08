@@ -706,22 +706,31 @@ fn layoutRectForOwner(current: *const LayoutBox, node: *const dom.Node) Rect {
 fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, text: []const u8, x: Unit, y: Unit, paint: PaintStyle, keep_background: bool, clip: Rect) void {
     drawLayoutText(doc, grid, text, x, y, paint, keep_background, clip);
     if (doc.selected_text_rows == 0) return;
-    if (current.owner) |node| if (node.computedStyle().user_select == .none) return;
     var owner = current.owner;
+    const selectable = if (owner) |node| node.computedStyle().user_select != .none else false;
     while (owner) |node| : (owner = node.parent) {
-        if (!node.isSelectableTextRow()) continue;
-        const selection = node.textSelection() orelse return;
-        const rect = layoutRectForOwner(current, node);
-        const left = rect.x.add(Unit.fromUsize(selection.range.start));
-        const right = rect.right().min(rect.x.add(Unit.fromUsize(selection.range.end)));
-        if (right.raw <= left.raw) return;
-        const selected_clip = Rect.intersect(clip, .{ .x = left, .y = rect.y, .w = right.sub(left), .h = rect.h });
-        var selected = paint;
-        selected.bg = cell.packColor(selection.background);
-        if (selection.foreground) |foreground| selected.fg = cell.packColor(foreground);
-        drawLayoutText(doc, grid, text, x, y, selected, false, selected_clip);
-        return;
+        const rare = node.rare orelse continue;
+        if (node.isSelectableTextRow() and !selectable) return;
+        if ((selectable and rare.text_selection != null) or rare.text_flash != null) {
+            const rect = layoutRectForOwner(current, node);
+            if (selectable) if (rare.text_selection) |selection| drawTextOverlay(doc, grid, text, x, y, paint, rect, clip, selection, false);
+            if (rare.text_flash) |flash| drawTextOverlay(doc, grid, text, x, y, paint, rect, clip, flash, true);
+            return;
+        }
+        if (node.isSelectableTextRow()) return;
     }
+}
+
+fn drawTextOverlay(doc: *const dom.Document, grid: *CellGrid, text: []const u8, x: Unit, y: Unit, paint: PaintStyle, rect: Rect, clip: Rect, overlay: @import("../dom/selection.zig").Paint, flash: bool) void {
+    const left = rect.x.add(Unit.fromUsize(overlay.range.start));
+    const right = rect.right().min(rect.x.add(Unit.fromUsize(overlay.range.end)));
+    if (right.raw <= left.raw) return;
+    const selected_clip = Rect.intersect(clip, .{ .x = left, .y = rect.y, .w = right.sub(left), .h = rect.h });
+    var selected = paint;
+    selected.bg = cell.packColor(overlay.background);
+    if (overlay.foreground) |fg| selected.fg = cell.packColor(fg);
+    if (flash) selected.attrs = setAttr(selected.attrs, cell.Attr.inverse, false);
+    drawLayoutText(doc, grid, text, x, y, selected, false, selected_clip);
 }
 
 pub fn drawText(

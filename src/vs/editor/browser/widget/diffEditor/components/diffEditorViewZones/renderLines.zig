@@ -136,6 +136,7 @@ pub const PaintOptions = struct {
     style_fn: ViewLine.PartStyleFn,
     decoration_bits_fn: *const fn ([]const u8) u32,
     selection: ?Range = null,
+    flash: ?Range = null,
 };
 
 /// Render original model lines into a deleted-code zone using the upstream
@@ -175,6 +176,7 @@ pub fn renderLines(
     for (inner_changes) |change| {
         try inline_decorations.append(allocator, InlineDecoration.init(change.originalRange, "char-delete", .Regular));
     }
+    if (paint.flash) |flashed| try inline_decorations.append(allocator, InlineDecoration.init(flashed, "selection-flash", .Regular));
     if (paint.selection) |selected| try inline_decorations.append(allocator, InlineDecoration.init(selected, "diff-deleted-selection", .Regular));
     const visible_start = info.visible_start_row;
     const visible_end = info.visible_end_row orelse info.height;

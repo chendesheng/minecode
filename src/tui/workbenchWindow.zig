@@ -808,7 +808,7 @@ pub const TerminalWorkbench = struct {
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
-        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged });
+        self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .window = &self.window_events });
         errdefer self.accessible_view.deinit();
         try @import("../vs/workbench/workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
         self.accessible_view_api = self.accessible_view.interface();

@@ -1037,3 +1037,17 @@ test "Vim: modal regression: word motions cross blank lines and edited pieces" {
     try h.sendChar('b');
     try std.testing.expectEqual(Position.init(1, 1), h.editor.modelCursorPosition());
 }
+
+test "Vim: visual block yank flashes just the copied columns after leaving visual mode" {
+    var runtime = try ui.WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&runtime);
+    const h = try Harness.init(std.testing.allocator, "abc\ndef");
+    defer h.deinit();
+    h.editor.attachWindow(&window);
+    try h.sendCtrl('v');
+    try h.sendText("jly");
+    try std.testing.expectEqual(Mode.normal, h.engine.mode);
+    try std.testing.expectEqualSlices(Range, &.{ Range.init(1, 1, 1, 3), Range.init(2, 1, 2, 3) }, h.editor.flash_ranges.items);
+    try std.testing.expect(h.editor.range_flash.active());
+}

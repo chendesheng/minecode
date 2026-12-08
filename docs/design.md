@@ -20,6 +20,10 @@ commands share the platform clipboard contract, while the terminal binding
 stores the local copy metadata and writes OSC 52. External clipboard input
 normally arrives through terminal paste events. Compare with Clipboard explicitly requests a native text read. Find and suggest commands target their mounted
 controllers; suggestion details focus belongs to the suggestion widget.
+Copy feedback is a terminal adaptation. The editor exposes `flashRanges` for
+the ranges a successful copy or modal yank consumed. Each editor projects its
+own model ranges into inline decorations so splits can share a model and keep
+independent feedback. The UI library schedules expiry and requests repaint.
 The File contribution opens resource comparisons through the editor service.
 Disk and clipboard snapshots use distinct URI schemes. The working side
 shares its text model with the open editor. File, folder and workspace

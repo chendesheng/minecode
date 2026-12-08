@@ -251,6 +251,7 @@ const CellFlag = struct {
     const diff_deleted_selection: u32 = 1 << 25;
     const symbol_highlight: u32 = 1 << 26;
     const quickfix_highlight: u32 = 1 << 27;
+    const selection_flash: u32 = 1 << 28;
 };
 
 const find_match_background = [3]u8{ 80, 70, 20 };
@@ -3228,7 +3229,17 @@ fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?*const theme
         style.background = themedColor(palette, "diffEditor.removedTextBackground", diff_delete_char_background);
     }
     if (flag & CellFlag.diff_deleted_selection != 0) applySelectionPaint(style, palette, focused);
-    if (flag & CellFlag.secondary_cursor != 0) {
+    if (flag & CellFlag.selection_flash != 0) {
+        const colors = theme_colors_mod.ThemeColors.flashColors(palette);
+        style.background = colors.background;
+        style.color = colors.foreground;
+        if (flag & CellFlag.secondary_cursor != 0) {
+            // The terminal has one background per cell. Keep the secondary
+            // caret visible over the flash until its block paint returns.
+            style.underline = true;
+            style.reverse = false;
+        }
+    } else if (flag & CellFlag.secondary_cursor != 0) {
         style.reverse = true;
         style.background = themedColor(palette, "editorMultiCursor.secondary.foreground", secondary_cursor_background);
         style.color = themedColor(palette, "editorMultiCursor.secondary.background", .{ 30, 30, 30 });
@@ -3371,6 +3382,7 @@ fn decorationBit(class_name: []const u8) ?u32 {
     if (std.mem.eql(u8, class_name, "char-insert")) return CellFlag.char_insert;
     if (std.mem.eql(u8, class_name, "char-delete")) return CellFlag.char_delete;
     if (std.mem.eql(u8, class_name, "inline-deleted-text")) return CellFlag.inline_deleted_text;
+    if (std.mem.eql(u8, class_name, "selection-flash")) return CellFlag.selection_flash;
     if (std.mem.eql(u8, class_name, "diff-deleted-selection")) return CellFlag.diff_deleted_selection;
     if (std.mem.eql(u8, class_name, "squiggly-error")) return CellFlag.diagnostic_error;
     if (std.mem.eql(u8, class_name, "squiggly-warning")) return CellFlag.diagnostic_warning;
@@ -8106,4 +8118,52 @@ test "View: horizontal wheel reaches the editor scrollable from all edit area ta
     try std.testing.expectEqual(@as(usize, 15), editor.scrollLeft());
     try std.testing.expectEqual(@as(usize, 2), editor.scrollTop());
     try std.testing.expectEqual(caret, editor.modelCursorPosition());
+}
+
+test "View: copied ranges flash across wrapped lines only in their originating split" {
+    const a = std.testing.allocator;
+    var runtime = try ui.WorkerIo.init(a, std.testing.io, .{});
+    defer runtime.deinit();
+    var window = @import("../vs/base/common/windowDispatch.zig").Queue.initWithWorkerIo(&runtime);
+    const editor = try editor_all.createFromText(a, std.testing.io, "abcdefghij", "test.txt", 14, 4);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.attachWindow(&window);
+    const sibling = try Editor.createViewFromEditor(editor, 14, 4);
+    defer {
+        sibling.deinit();
+        a.destroy(sibling);
+    }
+    const view = try View.init(a, editor);
+    defer view.deinit();
+    const split = try View.init(a, sibling);
+    defer split.deinit();
+    editor.flashRanges(&.{Range.init(1, 5, 1, 10)});
+    const bg = ui.cell.packColor((ui.SelectionFlash.Colors{}).background);
+    var output: std.Io.Writer.Allocating = .init(a);
+    defer output.deinit();
+    for ([_]*View{ view, split }, 0..) |pane, index| {
+        try pane.refresh();
+        try pane.renderAnsi(&output.writer);
+        const grid = pane.surface.grid();
+        const gutter = pane.editor.gutterWidth();
+        try std.testing.expectEqual(index == 0, grid.bg[grid.index(gutter + 4, 0)] == bg);
+        try std.testing.expectEqual(index == 0, grid.bg[grid.index(gutter, 1)] == bg);
+        try std.testing.expect(grid.bg[grid.index(gutter + 3, 1)] != bg);
+    }
+}
+
+test "View: a secondary caret stays visible over the copy flash" {
+    var style: ui.style.PaintStyle = .{};
+    applyFlagPaint(&style, CellFlag.secondary_cursor | CellFlag.selection_flash, null, true);
+    try std.testing.expectEqual((ui.SelectionFlash.Colors{}).background, style.background.?);
+    try std.testing.expect(style.underline.?);
+    try std.testing.expect(!style.reverse.?);
+
+    style = .{};
+    applyFlagPaint(&style, CellFlag.secondary_cursor, null, true);
+    try std.testing.expectEqual(color(secondary_cursor_background), style.background.?);
+    try std.testing.expect(style.reverse.?);
 }

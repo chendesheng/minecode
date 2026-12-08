@@ -110,6 +110,7 @@ pub const ExtensionEditor = struct {
     }
 
     pub fn deinit(self: *ExtensionEditor) void {
+        self.selection.clear();
         if (self.listener) |listener| listener.dispose();
         self.cancelRemote();
         if (self.dom_body) |*body| body.deinit();
@@ -788,11 +789,11 @@ pub const ExtensionEditor = struct {
             for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);
         }
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
-        if (self.layout) |*layout| try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) self.selection else .{}, colors.active_selection);
+        if (self.layout) |*layout| try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
         if (self.additional_layout) |*layout| {
             const left = self.bodyWidth();
             for (0..self.viewport) |row| try appendGlyph(doc, body, left, row, '│', dim);
-            try renderSelectedDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim, if (self.selection_area == .additional) self.selection else .{}, colors.active_selection);
+            try renderSelectedDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
         }
     }
 };
@@ -811,10 +812,10 @@ const TextStyle = struct {
 /// span per markdown span, a repeated `─` span for a rule row, and the same
 /// one-cell indentation, clipping and ellipsis behavior.
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
-    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, .{}, .{ .r = 38, .g = 79, .b = 120 });
+    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, &.{}, .{ .r = 38, .g = 79, .b = 120 });
 }
 
-fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: ui.text_selection.Projection, selection_color: ui.Color) !void {
+fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
@@ -842,7 +843,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             const clipped = try ellipsizeText(doc.arena.allocator(), span.text, width - col);
             if (clipped.used == 0) continue;
             const node = try appendTextRun(doc, parent, left + col, top + index, clipped.used, clipped.text, style);
-            try selection.paintRow(node, start + index, col - content_x, clipped.used, selection_color);
+            try selection.paintProjectedRow(node, start + index, col - content_x, clipped.used, selection_color, row.copy_info);
             col += clipped.used;
         }
     }

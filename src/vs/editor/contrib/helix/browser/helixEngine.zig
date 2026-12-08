@@ -1996,8 +1996,9 @@ pub const HelixEngine = struct {
             try entries.append(.{ .text = text, .linewise = self.isLinewiseSelection(selection) });
         }
         if (entries.items.len == 0) return false;
-        try self.registers.set(self.takeRegister(), entries.items);
-        return true;
+        const register = self.takeRegister();
+        try self.registers.set(register, entries.items);
+        return register != '_';
     }
 
     fn deleteSelections(self: *HelixEngine, yank: bool) !void {
@@ -2134,7 +2135,7 @@ pub const HelixEngine = struct {
             for (texts.items) |text| self.allocator.free(text);
             texts.deinit(self.allocator);
         }
-        _ = try self.setRegisterFromRanges(normalized, ranges.items, &texts);
+        if (try self.setRegisterFromRanges(normalized, ranges.items, &texts)) self.editor.flashRanges(ranges.items);
     }
 
     fn paste(self: *HelixEngine, after: bool) !void {
