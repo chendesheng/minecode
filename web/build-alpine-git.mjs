@@ -16,6 +16,7 @@ import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runMkfsErofs } from "./erofs.mjs";
 
 const [sdk, baseDistro, outPath, zigArchive, zigVersion, zlsArchive, zlsVersion] = process.argv.slice(2);
 if (!sdk || !baseDistro || !outPath || !zigArchive || !zigVersion || !zlsArchive || !zlsVersion) {
@@ -26,26 +27,6 @@ if (!sdk || !baseDistro || !outPath || !zigArchive || !zigVersion || !zlsArchive
 const { createKernel, directBackend, nodeFs, probeDistro, readDistroHeader } = await import(
   pathToFileURL(resolve(sdk)).href
 );
-
-function runMkfsErofs(output, tarPath) {
-  // Prefer zstd (smaller download, supported by unkernel's kernel and erofs-utils >= 1.8),
-  // falling back to lz4hc (supported by erofs-utils 1.7.x on Ubuntu 24.04).
-  for (const alg of ["zstd", "lz4hc"]) {
-    const res = spawnSync("mkfs.erofs", ["-L", "kwroot", `-z${alg}`, "--tar=f", output, tarPath], {
-      encoding: "utf8",
-    });
-    if (res.status === 0) {
-      return alg;
-    }
-    if (res.error?.code === "ENOENT") {
-      throw new Error("mkfs.erofs not found in PATH (install erofs-utils)");
-    }
-    if (alg === "lz4hc") {
-      throw new Error(`mkfs.erofs failed (${res.status}): ${res.stderr || res.stdout}`);
-    }
-  }
-  throw new Error("mkfs.erofs failed");
-}
 
 function buildDistroHeader(size, imageId) {
   const header = new Uint8Array(128);

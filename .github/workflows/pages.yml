@@ -38,6 +38,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Test browser adapters and image builder
+        run: node --test web/*.test.mjs
       - uses: actions/cache@v4
         with:
           path: |
