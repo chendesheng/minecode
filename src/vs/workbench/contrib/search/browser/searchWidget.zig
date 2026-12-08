@@ -307,11 +307,7 @@ pub const SearchWidget = struct {
         if (!self.editor_mode) {
             try self.renderReplaceInput(doc, widget, width);
             const toggle = try appendElement(doc, widget, .toggle_replace_button, .{});
-            const toggle_icon = if (self.replace_visible)
-                codicons.Codicon.chevronDown
-            else
-                codicons.Codicon.chevronRight;
-            try self.renderButton(doc, toggle, .toggle_replace, iconText(self.colors, icon_presentation.codicon(toggle_icon, if (self.replace_visible) "⌄" else "›")), false, true);
+            try self.renderButton(doc, toggle, .toggle_replace, iconText(self.colors, icon_presentation.disclosureIcon(self.replace_visible)), false, true);
         }
 
         const details = try appendElement(doc, root, .query_details, .{

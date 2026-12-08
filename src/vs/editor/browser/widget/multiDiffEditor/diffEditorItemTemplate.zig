@@ -4,6 +4,7 @@
 // widget and its two code editor widgets; only their model-bound Views and
 // feature registrations attach/detach with the item-owned models.
 const std = @import("std");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const editor_view = @import("../codeEditor/terminalEditorView.zig");
 const View = editor_view.IEditorView;
 const ui = @import("ui");
@@ -829,7 +830,8 @@ pub const DiffEditorItemTemplate = struct {
         const original = if (value.original) |source| try std_uri.path(source.uri, arena.allocator()) else "";
         const modified = if (value.modified) |source| try std_uri.path(source.uri, arena.allocator()) else "";
         const renamed = value.original != null and value.modified != null and !std.mem.eql(u8, original, modified);
-        try self.collapse_button.setTextContent(if (item.collapsed()) "›" else "⌄");
+        const disclosure = icon_presentation.disclosureIcon(!item.collapsed());
+        try self.collapse_button.setTextContent(if (self.config.theme) |theme| theme.icon(disclosure) else disclosure.fallback);
         try self.root.setAttribute("aria-expanded", if (item.collapsed()) "false" else "true");
         try self.primary_path.setTextContent(if (value.modified != null) modified else original);
         try self.status.setTextContent(if (value.original == null) "A" else if (value.modified == null) "D" else if (renamed) "R" else "");

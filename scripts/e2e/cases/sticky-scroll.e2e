@@ -1,0 +1,250 @@
+# Sticky Scroll retains the scope header while scrolling and its fold
+# control collapses/expands the actual indentation folding region. The
+# header, normal gutter and Explorer share disclosure glyphs in both modes.
+settings {"workbench.iconMode":"nerd","explorer.compactFolders":false,"editor.showFoldingControls":"always","editor.stickyScroll.enabled":true,"editor.stickyScroll.defaultModel":"indentationModel","editor.foldingStrategy":"indentation"}
+file src/folding.zig <<ZIG
+pub fn stickyDemo() void {
+    const marker00 = 0;
+    const marker01 = 1;
+    const marker02 = 2;
+    const marker03 = 3;
+    const marker04 = 4;
+    const marker05 = 5;
+    const marker06 = 6;
+    const marker07 = 7;
+    const marker08 = 8;
+    const marker09 = 9;
+    const marker10 = 10;
+    const marker11 = 11;
+    const marker12 = 12;
+    const marker13 = 13;
+    const marker14 = 14;
+    const marker15 = 15;
+    const marker16 = 16;
+    const marker17 = 17;
+    const marker18 = 18;
+    const marker19 = 19;
+}
+ZIG
+launch src/folding.zig --cols 120 --rows 16
+expect screen(.sidebar,on-row="src") ""
+click .sidebar, on-row="src", text=""
+expect screen(.sidebar,on-row="src") ""
+click .sidebar, on-row="src", text=""
+expect screen(.sidebar,on-row="src") ""
+expect screen(.editor,on-row="stickyDemo") ""
+scroll .editor, text="stickyDemo" down 3
+expect-not screen(.editor) "marker00"
+expect screen(.editor,on-row="stickyDemo") ""
+expect screen(.editor) "marker10"
+click .editor, on-row="stickyDemo", text=""
+expect screen(.editor,on-row="stickyDemo") ""
+expect-not screen(.editor) "marker10"
+click .editor, on-row="stickyDemo", text=""
+expect screen(.editor,on-row="stickyDemo") ""
+type Ctrl+Home
+expect screen(.editor) "marker00"
+type Ctrl+F
+expect screen(.editor,on-row="Find") ""
+click .editor, on-row="Find", text=""
+expect screen(.editor,on-row="Find") ""
+expect screen(.editor) "Repl"
+type Escape Alt+Q
+expect app() stopped
+
+# A plain terminal uses the Explorer's triangle fallback for the same controls.
+settings {"workbench.iconMode":"plain"}
+launch src/folding.zig --cols 120 --rows 16
+expect screen(.sidebar,on-row="src") "▾"
+expect screen(.editor,on-row="stickyDemo") "▾"
+scroll .editor, text="stickyDemo" down 3
+expect-not screen(.editor) "marker00"
+expect screen(.editor,on-row="stickyDemo") "▾"
+click .editor, on-row="stickyDemo", text="▾"
+expect screen(.editor,on-row="stickyDemo") "▸"
+type Alt+Q
+expect app() stopped
+
+# Nested sticky scopes follow the viewport, support pointer and keyboard
+# navigation, and disappear outside their ranges or when disabled.
+settings {"editor.stickyScroll.maxLineCount":5,"workbench.colorCustomizations":{"editorStickyScroll.background":"#182736","editorStickyScrollHover.background":"#345678"}}
+file src/nested.zig <<ZIG
+// intro
+// before scopes
+pub fn outerScope() void {
+    const outerStart = 0;
+    if (innerCondition) {
+        const deep00 = 0;
+        const deep01 = 1;
+        const deep02 = 2;
+        const deep03 = 3;
+        const deep04 = 4;
+        const deep05 = 5;
+        const deep06 = 6;
+        const deep07 = 7;
+        const deep08 = 8;
+        const deep09 = 9;
+        const deep10 = 10;
+        const deep11 = 11;
+        const deep12 = 12;
+        const deep13 = 13;
+        const deep14 = 14;
+        const deep15 = 15;
+    }
+    const outerTail00 = 0;
+    const outerTail01 = 1;
+    const outerTail02 = 2;
+    const outerTail03 = 3;
+    const outerTail04 = 4;
+    const outerTail05 = 5;
+    const outerTail06 = 6;
+    const outerTail07 = 7;
+    const outerTail08 = 8;
+    const outerTail09 = 9;
+    const outerTail10 = 10;
+    const outerTail11 = 11;
+}
+pub fn nextScope() void {
+    const next00 = 0;
+    const next01 = 1;
+    const next02 = 2;
+    const next03 = 3;
+    const next04 = 4;
+    const next05 = 5;
+    const next06 = 6;
+    const next07 = 7;
+    const next08 = 8;
+    const next09 = 9;
+    const next10 = 10;
+    const next11 = 11;
+    const next12 = 12;
+    const next13 = 13;
+    const next14 = 14;
+}
+const outside00 = 0;
+const outside01 = 1;
+const outside02 = 2;
+const outside03 = 3;
+const outside04 = 4;
+const outside05 = 5;
+const outside06 = 6;
+const outside07 = 7;
+const outside08 = 8;
+const outside09 = 9;
+const outside10 = 10;
+const outside11 = 11;
+const outside12 = 12;
+ZIG
+launch src/nested.zig --cols 120 --rows 16
+expect screen(.editor,on-row="outerScope") "outerScope"
+expect-not screen(.editor,on-row="outerScope") "outerScope" --bg "#182736"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect-not screen(.editor) "deep00"
+expect screen(.editor:3) "outerScope"
+expect screen(.editor:4) "innerCondition"
+expect screen(.editor,on-row="outerScope") "outerScope" --bg "#182736"
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#182736"
+hover .editor, text="innerCondition"
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#345678"
+hover .editor, text="outerScope"
+expect screen(.editor,on-row="outerScope") "outerScope" --bg "#345678"
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#182736"
+click .editor, text="if (innerCondition)"
+expect screen(.status) "Ln 5, Col 1"
+expect screen(.editor) "deep00"
+
+# Click the outer scope, too; source navigation must use the actual line
+# rather than the sticky row's screen coordinates.
+type Ctrl+Home
+expect screen(.status) "Ln 1, Col 1"
+expect screen(.editor) "outerStart"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect screen(.editor,on-row="innerCondition") "innerCondition"
+click .editor, text="pub fn outerScope"
+expect screen(.status) "Ln 3, Col 1"
+expect screen(.editor) "outerStart"
+
+# Keyboard focus starts on the innermost sticky line. Arrow keys change
+# the focused line; Enter navigates, and Escape returns to the editor.
+type Ctrl+Home
+expect screen(.status) "Ln 1, Col 1"
+expect screen(.editor) "outerStart"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect screen(.editor,on-row="innerCondition") "innerCondition"
+hover .editor, text="deep08"
+type Ctrl+P ">Focus Editor Sticky Scroll"
+expect screen(.picker) "Focus Editor Sticky Scroll"
+type Enter
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#345678"
+type Up
+expect screen(.editor,on-row="outerScope") "outerScope" --bg "#345678"
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#182736"
+type Down
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#345678"
+type Enter
+expect screen(.status) "Ln 5, Col 1"
+type Ctrl+Home
+expect screen(.status) "Ln 1, Col 1"
+expect screen(.editor) "outerStart"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect screen(.editor,on-row="innerCondition") "innerCondition"
+type Ctrl+P ">Focus Editor Sticky Scroll" Enter
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#345678"
+type Escape
+expect screen(.editor,on-row="innerCondition") "innerCondition" --bg "#182736"
+type Ctrl+Home
+expect screen(.editor) "outerStart"
+expect screen(.status) "Ln 1, Col 1"
+
+# The inner scope leaves the sticky area before the outer one; a following
+# scope replaces it, and there are no sticky lines beyond the last scope.
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+scroll .editor, text="innerCondition" down 6
+expect-not screen(.editor) "innerCondition"
+expect screen(.editor) "outerTail08"
+expect screen(.editor:3) "outerScope"
+scroll .editor, text="outerScope" down 5
+expect-not screen(.editor) "outerScope"
+expect screen(.editor) "next10"
+expect-not screen(.editor) "next00"
+expect screen(.editor:3) "nextScope"
+type Ctrl+End
+expect screen(.editor) "outside12"
+expect-not screen(.editor) "nextScope"
+
+# The sticky header context menu disables sticky scroll even when the
+# source headers are above the viewport. The command restores them in place.
+type Ctrl+Home
+expect screen(.status) "Ln 1, Col 1"
+expect screen(.editor) "outerStart"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect screen(.editor,on-row="innerCondition") "innerCondition"
+click .editor:3, text="outerScope" --right
+expect screen() "Toggle Editor Sticky Scroll"
+click text="Toggle Editor Sticky Scroll"
+expect-not screen(.editor) "outerScope"
+expect-not screen(.editor) "innerCondition"
+type Ctrl+P ">Toggle Editor Sticky Scroll" Enter
+expect screen(.editor:3) "outerScope"
+expect screen(.editor:4) "innerCondition"
+type Alt+Q
+expect app() stopped
+
+# The configured line limit keeps the outermost scope at the top and
+# suppresses the otherwise visible nested sticky line.
+settings {"editor.stickyScroll.maxLineCount":1}
+launch src/nested.zig --cols 120 --rows 16
+expect screen(.editor) "outerStart"
+scroll .editor, text="outerScope" down 3
+expect-not screen(.editor) "outerStart"
+expect screen(.editor:3) "outerScope"
+expect-not screen(.editor) "innerCondition"
+expect screen(.editor) "deep08"
+type Alt+Q
+expect app() stopped

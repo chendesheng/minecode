@@ -54,7 +54,7 @@ expect-all
     expect screen(.status) "Ln 3, Col 10 (6 selected)"
 end
 
-click .sidebar, text="›"
+click .sidebar, text="▸"
 click .sidebar, text="Replace"
 type "updated"
 click .sidebar, text="omit:"

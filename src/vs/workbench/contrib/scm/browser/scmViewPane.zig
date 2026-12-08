@@ -2110,10 +2110,7 @@ pub const SCMViewPane = struct {
 
         const show_twistie = row.kind == .repository or row.kind == .group or row.kind == .folder;
         if (show_twistie) {
-            const twistie = if (row.collapsed)
-                icon_presentation.codicon(codicons.Codicon.chevronRight, "›")
-            else
-                icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+            const twistie = icon_presentation.disclosureIcon(!row.collapsed);
             try template.twistie.setTextContent(self.iconText(twistie));
             try template.twistie.setStyle(scmRowTextStyle(1 + row.depth * 2, 1, palette.dim));
         }
@@ -2757,7 +2754,7 @@ test "scmView: list rows, labels, badges and file decorations" {
 
     const group_row = try rowText(allocator, &grid, 0);
     defer allocator.free(group_row);
-    try testing.expect(std.mem.indexOf(u8, group_row, "⌄ Staged Changes") != null);
+    try testing.expect(std.mem.indexOf(u8, group_row, "▾ Staged Changes") != null);
     // Count badge: one digit, two cells of padding, two cells of right margin.
     const badge_start = 40 - 2 - 3;
     try testing.expectEqual(@as(u32, '1'), grid.cluster[badge_start + 1]);

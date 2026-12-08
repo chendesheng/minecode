@@ -680,7 +680,7 @@ pub const OutlinePane = struct {
         }
         if (col < width) {
             const twistie: []const u8 = if (node.collapsible)
-                (if (node.collapsed) "\u{25B8}" else "\u{25BE}")
+                theme_colors_mod.treeTwistie(self.theme, !node.collapsed)
             else
                 " ";
             try appendCellText(doc, row, col, 0, 1, twistie, paint.fg, false, false, null);

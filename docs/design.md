@@ -1170,6 +1170,8 @@ in [terminal-ui.md](terminal-ui.md).
   ellipsis carries its outline just like upstream and opens its symbol tree;
   the picker projects the shared tree into a ScrollView with viewport-relative
   sizing, themed icons, single-click opening, and twistie-only symbol expansion.
+  Disclosure controls resolve the shared right/down icon pair through the
+  platform icon presenter (including Sticky Scroll and contributed trees).
   `focused.selected`
   uses `breadcrumb.activeSelectionForeground`, and separators inherit
   `breadcrumb.foreground`; files outside the workspace under `$HOME` get a

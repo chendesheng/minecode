@@ -408,7 +408,7 @@ pub const MultiDiffEditorFileList = struct {
         const right = width -| css.padding;
         var x = css.padding + (node.depth -| 1) * 2;
         if (x >= right) return;
-        if (node.collapsible) try appendGlyph(doc, row, if (node.collapsed) '▸' else '▾', x, fg, false);
+        if (node.collapsible) try appendTextSpan(doc, row, x, 1, @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg });
         x += 2;
         if (x >= right) return;
         switch (element.*) {

@@ -19,11 +19,7 @@ const icon_presentation = @import("../../platform/theme/common/iconPresentation.
 const codicons = @import("../../base/common/codicons.zig").Codicon;
 
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
-    const glyph = if (expanded)
-        icon_presentation.codicon(codicons.chevronDown, "▾")
-    else
-        icon_presentation.codicon(codicons.chevronRight, "▸");
-    return if (palette) |colors| colors.icon(glyph) else glyph.fallback;
+    return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }
 
 pub const ThemeColors = struct {

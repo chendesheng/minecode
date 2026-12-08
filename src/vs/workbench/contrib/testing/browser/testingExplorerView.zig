@@ -547,10 +547,7 @@ pub const TestingExplorerView = struct {
             .overflow = .hidden,
         });
         const twistie_text = if (node.collapsible)
-            (if (node.collapsed)
-                self.iconText(icon_presentation.codicon(codicons.Codicon.chevronRight, "▸"))
-            else
-                self.iconText(icon_presentation.codicon(codicons.Codicon.chevronDown, "▾")))
+            self.iconText(icon_presentation.disclosureIcon(!node.collapsed))
         else
             " ";
         try twistie.setTextContent(twistie_text);

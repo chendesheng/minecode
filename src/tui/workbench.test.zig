@@ -10002,8 +10002,8 @@ test "Workbench: search aligns nested guides and keeps the link inline at the re
     // The file is the folder's child, and the match is the file's child.
     const folder_col = x;
     const file_col = x + 2;
-    try std.testing.expectEqual(@as(u32, '⌄'), grid.cluster[grid.index(folder_col, y)]);
-    try std.testing.expectEqual(@as(u32, '⌄'), grid.cluster[grid.index(file_col, y + 1)]);
+    try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(folder_col, y)]);
+    try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(file_col, y + 1)]);
     const move = ui.MouseEvent{ .kind = .move, .x = x + 5, .y = y + 2 };
     try std.testing.expect(terminal_workbench.handleSidebarMouse(workbench, &move));
     try renderFrame(workbench, &out.writer);

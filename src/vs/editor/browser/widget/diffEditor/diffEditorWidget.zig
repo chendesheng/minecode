@@ -1440,6 +1440,7 @@ pub const DiffEditorWidget = struct {
     }
 
     fn applyZoneTheme(self: *Self, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) void {
+        self.hide_unchanged.disclosure_theme = palette;
         if (palette) |colors| {
             self.hide_unchanged.setRegionColors(
                 @import("../../../common/editorTheme.zig").resolveColor(colors, "diffEditor.unchangedRegionBackground", .{ 45, 45, 48 }),

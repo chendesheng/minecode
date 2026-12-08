@@ -170,10 +170,7 @@ pub const Header = struct {
 
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
-            const twistie_icon = if (self.collapsed)
-                icon_presentation.codicon(codicons.Codicon.chevronRight, "›")
-            else
-                icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄");
+            const twistie_icon = icon_presentation.disclosureIcon(!self.collapsed);
             _ = try twistie.appendText(if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback);
             _ = try root.appendChild(twistie);
             try self.nodes.append(.{ .id = "", .node = twistie, .toggle = true });

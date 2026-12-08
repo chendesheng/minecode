@@ -10,6 +10,7 @@
 // anchored top-left (upstream's TOP_CENTER plus a cancelled right offset).
 
 const std = @import("std");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
@@ -90,6 +91,8 @@ pub const Colors = struct {
     line_number: ui.Color,
     border: ?ui.Color = null,
     shadow: ?ui.Color = null,
+    fold_collapsed: []const u8 = icon_presentation.disclosureIcon(false).fallback,
+    fold_expanded: []const u8 = icon_presentation.disclosureIcon(true).fallback,
 };
 
 /// The view-facing operations the widget needs. The contribution adapter in
@@ -561,7 +564,7 @@ pub const StickyScrollWidget = struct {
                     .width = .{ .cells = 1 },
                     .height = .{ .cells = 1 },
                 });
-                const glyph = try doc.createText(if (icon.collapsed) "\u{25B8}" else "\u{25BE}");
+                const glyph = try doc.createText(if (icon.collapsed) colors.fold_collapsed else colors.fold_expanded);
                 try glyph.setStyle(.{ .color = colors.line_number });
                 _ = try icon_node.appendChild(glyph);
                 _ = try row.appendChild(icon_node);

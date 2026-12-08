@@ -8,6 +8,7 @@
 // DOM subtree inside a `ui.ScrollView` (`renderDom`). The cell renderer passed
 // to the shared tree is a no-op; rows are painted by the body surface.
 const std = @import("std");
+const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const types = @import("../../common/testTypes.zig");
 const Result = @import("../../common/testResult.zig").LiveTestResult;
@@ -100,6 +101,7 @@ const RowDetails = struct {
 pub const OutputPeekTree = struct {
     allocator: Allocator,
     results: *Results,
+    icons: ?icon_presentation.IIconPresenter = null,
     tree: *Tree,
     elements: std.StringHashMapUnmanaged(*Element) = .empty,
     /// Retained body surface for the virtualized row body. Rows are `ui` nodes
@@ -390,7 +392,7 @@ pub const OutputPeekTree = struct {
             .white_space = .pre,
             .overflow = .hidden,
         });
-        try twistie.setTextContent(if (node.collapsible) (if (node.collapsed) "▸" else "▾") else " ");
+        try twistie.setTextContent(if (node.collapsible) icon_presentation.disclosureGlyph(self.icons, !node.collapsed) else " ");
         _ = try row.appendChild(twistie);
 
         const state = element.state();

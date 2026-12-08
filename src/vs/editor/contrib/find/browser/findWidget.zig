@@ -25,6 +25,7 @@
 // Backspace; the replace row is on Ctrl-R instead.
 
 const std = @import("std");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
 
@@ -63,6 +64,8 @@ pub fn resolveTheme(palette: ?@import("../../../../platform/theme/common/themeSe
         .HIGH_CONTRAST_LIGHT => .{ 0x00, 0x6b, 0xbd },
     };
     return .{
+        .fold_collapsed = theme.icon(icon_presentation.disclosureIcon(false)),
+        .fold_expanded = theme.icon(icon_presentation.disclosureIcon(true)),
         .background = editor_theme.resolveColor(theme, "editorWidget.background", .{ 45, 45, 55 }),
         .foreground = editor_theme.resolveColor(theme, "editorWidget.foreground", .{ 230, 230, 230 }),
         .dim_foreground = editor_theme.resolveColor(theme, "input.placeholderForeground", .{ 140, 140, 150 }),
@@ -80,6 +83,8 @@ pub fn resolveTheme(palette: ?@import("../../../../platform/theme/common/themeSe
 }
 
 pub const Theme = struct {
+    fold_collapsed: []const u8 = icon_presentation.disclosureIcon(false).fallback,
+    fold_expanded: []const u8 = icon_presentation.disclosureIcon(true).fallback,
     background: ui.Color = background,
     foreground: ui.Color = foreground,
     dim_foreground: ui.Color = dim_foreground,
@@ -747,7 +752,7 @@ pub const FindWidget = struct {
         self.appendControl(
             doc,
             find_row,
-            if (self.state.is_replace_revealed) "\u{25BE}" else "\u{25B8}",
+            if (self.state.is_replace_revealed) self.theme.fold_expanded else self.theme.fold_collapsed,
             1,
             .toggle_replace,
             self.state.is_replace_revealed,

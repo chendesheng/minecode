@@ -2148,6 +2148,8 @@ pub const View = struct {
                 if (view.theme_colors) |palette| {
                     return .{
                         .background = palette.colorOr("editorStickyScroll.background", palette.background),
+                        .fold_collapsed = theme_colors_mod.treeTwistie(palette, false),
+                        .fold_expanded = theme_colors_mod.treeTwistie(palette, true),
                         .gutter_background = palette.colorOr("editorStickyScrollGutter.background", palette.background),
                         .hover_background = palette.colorOr("editorStickyScrollHover.background", fallback_hover),
                         .line_number = palette.color("editorLineNumber.foreground", .{

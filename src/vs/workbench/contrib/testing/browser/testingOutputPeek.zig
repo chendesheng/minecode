@@ -1,6 +1,7 @@
 // Port of TestResultsView in testingOutputPeek.ts. The registered panel
 // ViewPane owns its TestResultsViewContent; editor peek widgets are deferred.
 const std = @import("std");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const Pane = @import("../../../browser/parts/views/viewPaneContainer.zig").Pane;
 const views = @import("../../../common/views.zig");
@@ -30,7 +31,12 @@ pub const TestResultsView = struct {
     }
 
     pub fn pane(self: *TestResultsView) Pane {
-        return .{ .id = ID, .title = "Test Results", .context = self, .render_body = renderBody, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .set_body_visible = setBodyVisible, .title_actions = titleActions };
+        return .{ .id = ID, .title = "Test Results", .context = self, .render_body = renderBody, .set_icon_presenter = setIconPresenter, .handle_key = handleKey, .handle_mouse = handleMouse, .set_focused = setFocused, .set_body_visible = setBodyVisible, .title_actions = titleActions };
+    }
+
+    fn setIconPresenter(context: *anyopaque, icons: ?icon_presentation.IIconPresenter) void {
+        const self: *TestResultsView = @ptrCast(@alignCast(context));
+        self.content.history.icons = icons;
     }
 
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, _: bool) !void {

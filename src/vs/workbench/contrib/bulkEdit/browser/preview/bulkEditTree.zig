@@ -437,7 +437,7 @@ pub const BulkEditTree = struct {
         const right = width;
         var x = 1 + (node.depth -| 1) * 2;
         if (x >= right) return;
-        if (node.collapsible) try appendGlyph(doc, row, if (node.collapsed) '▸' else '▾', x, fg, dim);
+        if (node.collapsible) try appendTextSpan(doc, row, x, 1, @import("../../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg, .dim = dim });
         x += 2;
         if (x >= right) return;
         try appendGlyph(doc, row, if (element.isChecked(self.operations)) '☑' else '☐', x, fg, dim);

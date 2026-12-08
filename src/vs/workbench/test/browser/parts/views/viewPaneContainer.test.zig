@@ -511,7 +511,7 @@ const TreeViewFixture = struct {
     ) anyerror!IDisposable {
         const provider: *ProviderContext = @ptrCast(@alignCast(context));
         if (parent == null) {
-            provider.root_items[0] = try view.intern("one", .{ .label = "Alpha", .description = "first" });
+            provider.root_items[0] = try view.intern("one", .{ .label = "Alpha", .description = "first", .collapsible_state = .collapsed });
             provider.root_items[1] = try view.intern("two", .{ .label = "Beta", .checked = true });
             completion.complete(completion.context, .{ .items = &provider.root_items });
         } else {
@@ -558,6 +558,21 @@ test "Tree View: DOM rows keep selection, hover and message output" {
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "Alpha") != null);
     try testing.expect(std.mem.indexOf(u8, first_row, "first") != null);
+    try testing.expectEqual(@as(u32, '▸'), grid.cluster[grid.index(1, 0)]);
+
+    // A contributed tree uses the same product-icon presenter as Explorer;
+    // the provider cannot force the old hard-coded triangle.
+    const icons = @import("../../../../../platform/theme/common/iconPresentation.zig");
+    const Presenter = struct {
+        fn resolve(_: *anyopaque, value: icons.Icon) []const u8 {
+            return if (std.mem.eql(u8, value.theme_icon.id, "chevron-right")) "\u{eab6}" else value.fallback;
+        }
+    };
+    pane.set_icon_presenter.?(pane.context, .{ .context = &host_context, .resolve = Presenter.resolve });
+    try pane.render_body(pane.context, &grid, rect, true);
+    try testing.expectEqual(@as(u32, 0xeab6), grid.cluster[grid.index(1, 0)]);
+    pane.set_icon_presenter.?(pane.context, null);
+    try pane.render_body(pane.context, &grid, rect, true);
     const second_row = try grid.rowText(allocator, 1);
     defer allocator.free(second_row);
     try testing.expect(std.mem.indexOf(u8, second_row, "Beta") != null);

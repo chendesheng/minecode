@@ -955,6 +955,13 @@ at the frame inset without additional left padding. A left click on a
 file or symbol activates it immediately; the twistie toggles children without
 activating the symbol. Symbol and twistie glyphs use the same Nerd Font
 product-icon resolver as the Explorer and breadcrumb bar.
+The shared disclosure artwork is resolved in
+`platform/theme/common/iconPresentation.zig`: right/down codicons in Nerd
+Font mode, or `▸`/`▾` in plain mode. Explorer, breadcrumbs, editor folding and
+Sticky Scroll, Outline, search results and replace toggles, SCM trees and
+history, contributed trees, test trees, view section headers, notification
+disclosures, multi-diff and refactor-preview trees use that same pair. Dropdown, submenu, run, navigation
+and one-way fold/action arrows retain their own upstream meaning.
 `Left`/`Right` collapse/expand the selected node,
 `Up`/`Down`/`Home`/`End` navigate, `Enter` activates and `Escape` or a click
 outside closes it. A symbol click or `Space` calls `IOutline.reveal`. Focus

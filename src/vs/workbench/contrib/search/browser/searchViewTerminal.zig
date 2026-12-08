@@ -1551,7 +1551,7 @@ pub const SearchView = struct {
                 const indent = results_view.indentCells(depth);
                 var col = indent;
                 if (data.collapsible) {
-                    _ = try appendCellText(doc, row_node, col, 0, end -| col, if (expanded) "⌄" else "›", base);
+                    _ = try appendCellText(doc, row_node, col, 0, end -| col, theme_colors_mod.treeTwistie(self.theme, expanded), base);
                 }
                 col += 2;
                 const icon = switch (row) {

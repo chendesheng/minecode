@@ -359,10 +359,7 @@ pub const NotificationsList = struct {
         const close = !item.hasActiveProgress();
         if (close) right -|= 1 + toolbar_gap;
         if (item.canCollapse() and right > 0) {
-            const toggle = if (item.expanded)
-                iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronDown, "v"))
-            else
-                iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronUp, "^"));
+            const toggle = iconText(theme, icon_presentation.disclosureIcon(item.expanded));
             _ = try domText.append(doc, row, right - 1, 0, 1, toggle, .{ .color = fg });
             try self.add(item, .toggle, rect(x + right - 1, y, 1, 1));
         }

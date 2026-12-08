@@ -14,6 +14,7 @@
 // Preview override independent from the editor lightbulb.
 
 const themables = @import("../../../base/common/themables.zig");
+const codicons = @import("../../../base/common/codicons.zig").Codicon;
 
 pub const ThemeIcon = themables.ThemeIcon;
 
@@ -55,6 +56,18 @@ pub fn icon(id: []const u8, fallback: []const u8) Icon {
     return .init(.{ .id = id }, fallback);
 }
 
+/// Shared right/down disclosure artwork, matching the Explorer's twisties.
+/// The explorer, folding gutter, sticky lines and tree rows use one plain
+/// fallback and one product-icon lookup rather than inventing local arrows.
+pub fn disclosureIcon(expanded: bool) Icon {
+    return if (expanded) codicon(codicons.chevronDown, "▾") else codicon(codicons.chevronRight, "▸");
+}
+
+pub fn disclosureGlyph(presenter: ?IIconPresenter, expanded: bool) []const u8 {
+    const value = disclosureIcon(expanded);
+    return if (presenter) |icons| icons.resolveIcon(value) else value.fallback;
+}
+
 /// Checkbox artwork has no upstream Codicon; the inventory's Material Design
 /// glyphs are terminal artwork choices, with the text form as the fallback.
 pub fn checkboxIcon(checked: bool) Icon {
@@ -75,3 +88,20 @@ pub const IIconPresenter = struct {
         return self.resolve(self.context, value);
     }
 };
+
+test "disclosure glyphs share right and down codicons and plain fallbacks" {
+    const std = @import("std");
+    const Presenter = struct {
+        fn resolve(_: *anyopaque, value: Icon) []const u8 {
+            if (std.mem.eql(u8, value.theme_icon.id, codicons.chevronDown.id)) return "\u{eab4}";
+            if (std.mem.eql(u8, value.theme_icon.id, codicons.chevronRight.id)) return "\u{eab6}";
+            return "";
+        }
+    };
+    var context: u8 = 0;
+    const presenter: IIconPresenter = .{ .context = &context, .resolve = Presenter.resolve };
+    try std.testing.expectEqualStrings("▾", disclosureGlyph(null, true));
+    try std.testing.expectEqualStrings("▸", disclosureGlyph(null, false));
+    try std.testing.expectEqualStrings("\u{eab4}", disclosureGlyph(presenter, true));
+    try std.testing.expectEqualStrings("\u{eab6}", disclosureGlyph(presenter, false));
+}

@@ -2,6 +2,7 @@
 // The terminal displays the disclosure controls in a single cell row, attached
 // to the same model-anchored view zones as the upstream overlay widgets.
 const std = @import("std");
+const icon_presentation = @import("../../../../../platform/theme/common/iconPresentation.zig");
 const window_dispatch = @import("../../../../../base/common/windowDispatch.zig");
 const ui = @import("ui");
 const css = @import("../style_css.zig");
@@ -82,6 +83,7 @@ pub const HideUnchangedRegionsFeature = struct {
     modified_scroll_anchor: ?EditorScrollAnchor = null,
     unchanged_region_background: ui.Color = .{ .r = 45, .g = 45, .b = 48 },
     unchanged_region_foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
+    disclosure_theme: ?@import("../../../../../platform/theme/common/themeService.zig").IColorTheme = null,
 
     unchanged_decoration: model_mod.ModelDecorationOptions = blk: {
         var options = model_mod.ModelDecorationOptions.init("unchanged lines", .AlwaysGrowsWhenTypingAtEdges);
@@ -165,11 +167,13 @@ pub const HideUnchangedRegionsFeature = struct {
             const compact = options.variant == .compact;
             const compact_mode = !compact and options.compact_mode;
             var buffer: [128]u8 = undefined;
+            const disclosure = icon_presentation.disclosureIcon(count == 0);
+            const glyph = if (self.pane.owner.disclosure_theme) |theme| theme.icon(disclosure) else disclosure.fallback;
             const label = if (compact)
                 if (count == 0)
-                    try std.fmt.bufPrint(&buffer, "▾ Collapse {d} unchanged lines", .{r.line_count})
+                    try std.fmt.bufPrint(&buffer, "{s} Collapse {d} unchanged lines", .{ glyph, r.line_count })
                 else
-                    try std.fmt.bufPrint(&buffer, "▸ Show {d} unchanged lines", .{count})
+                    try std.fmt.bufPrint(&buffer, "{s} Show {d} unchanged lines", .{ glyph, count })
             else if (compact_mode)
                 try std.fmt.bufPrint(&buffer, "{d} hidden lines", .{count})
             else

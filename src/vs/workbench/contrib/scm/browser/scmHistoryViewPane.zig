@@ -1638,7 +1638,8 @@ pub const SCMHistoryViewPane = struct {
                 _ = try indent.appendText(try indentText(doc.arena.allocator(), 2 + folder.depth * 2));
                 _ = try line.appendChild(indent);
                 const collapsed = self.collapsed_folders.contains(folder.key);
-                _ = try line.appendText(if (collapsed) "› " else "⌄ ");
+                _ = try line.appendText(theme_colors_mod.treeTwistie(self.theme, !collapsed));
+                _ = try line.appendText(" ");
                 if (self.file_icons.forFolder(std.fs.path.basename(folder.name), !collapsed)) |icon| try appendFileIcon(doc, line, icon);
                 const label = try doc.createElement(.span);
                 try label.addClass(css.Class.history_label);

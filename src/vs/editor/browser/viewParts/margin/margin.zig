@@ -685,11 +685,7 @@ fn applyPaint(self: *TerminalMargin, row: *TerminalMargin.Row, paint: TerminalMa
             setDisplay(row.fold_cell, false);
         } else {
             setDisplay(row.fold_cell, true);
-            const fold_icon = if (paint.fold == .collapsed)
-                icon_presentation.codicon(codicons.Codicon.chevronRight, "▸")
-            else
-                icon_presentation.codicon(codicons.Codicon.chevronDown, "▾");
-            try row.fold_text.setTextContent(if (self.theme.icons) |icons| icons.resolveIcon(fold_icon) else fold_icon.fallback);
+            try row.fold_text.setTextContent(icon_presentation.disclosureGlyph(self.theme.icons, paint.fold == .expanded));
         }
         changed = true;
     }

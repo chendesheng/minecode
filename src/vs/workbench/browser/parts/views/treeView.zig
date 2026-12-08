@@ -6,6 +6,7 @@
 // range map, selection, focus, hover, wheel handling and commands stay in the
 // shared AsyncDataTree. Drag/drop and rich tooltips are not implemented.
 const std = @import("std");
+const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ui = @import("ui");
 const async_tree = @import("../../../../base/browser/ui/tree/asyncDataTree.zig");
 const Row = @import("../../../../base/browser/ui/list/list.zig").Row;
@@ -106,6 +107,7 @@ pub const CustomTreeView = struct {
     id: []const u8,
     name: []const u8,
     host: Host,
+    icons: ?icon_presentation.IIconPresenter = null,
     tree: *Tree,
     items: std.StringHashMapUnmanaged(*Item) = .empty,
     provider: ?Provider = null,
@@ -270,6 +272,7 @@ pub const CustomTreeView = struct {
             .title = self.name,
             .context = self,
             .render_body = renderBody,
+            .set_icon_presenter = setIconPresenter,
             .handle_key = handleKey,
             .handle_mouse = handleMouse,
             .set_focused = setFocused,
@@ -438,6 +441,11 @@ pub const CustomTreeView = struct {
         self.sendSelection(previous);
         if (consumed) self.host.changed(self.host.context);
         return consumed;
+    }
+
+    fn setIconPresenter(context: *anyopaque, icons: ?icon_presentation.IIconPresenter) void {
+        const self: *CustomTreeView = @ptrCast(@alignCast(context));
+        self.icons = icons;
     }
 
     fn renderBody(context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) !void {
@@ -610,7 +618,7 @@ pub const CustomTreeView = struct {
         var x: usize = @min(right, 1 + (node.depth -| 1) * 2);
         if (x >= right) return;
         _ = try appendCellText(doc, row_node, x, 0, right - x, if (node.has_children)
-            (if (self.tree.isCollapsed(item)) "▸" else "▾")
+            icon_presentation.disclosureGlyph(self.icons, !self.tree.isCollapsed(item))
         else
             " ", base);
         x = @min(right, x + 2);

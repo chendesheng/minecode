@@ -24,6 +24,7 @@ pub const Pane = struct {
     title: []const u8,
     context: *anyopaque,
     render_body: *const fn (context: *anyopaque, grid: *ui.CellGrid, rect: ui.Rect, focused: bool) anyerror!void,
+    set_icon_presenter: ?*const fn (*anyopaque, ?@import("../../../../platform/theme/common/iconPresentation.zig").IIconPresenter) void = null,
     handle_key: *const fn (context: *anyopaque, event: *ui.KeyEvent) anyerror!bool,
     set_focused: ?*const fn (*anyopaque, bool) void = null,
     set_visible: ?*const fn (*anyopaque, bool) void = null,
@@ -554,6 +555,7 @@ pub const ViewPaneContainer = struct {
                 try header.render(grid, section.header_rect, palette, header_focused and self.focused_action == null);
             }
             if (section.body_rect.h > 0) {
+                if (pane.set_icon_presenter) |setIcons| setIcons(pane.context, if (palette) |colors| colors.icons else null);
                 try pane.render_body(pane.context, grid, section.body_rect, pane_focused and !header_focused);
             }
         }
