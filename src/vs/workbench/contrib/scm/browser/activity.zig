@@ -73,7 +73,6 @@ pub const SCMActiveRepositoryController = struct {
     visible_repositories: *Derived([]const scm.ISCMRepository, void, void),
     resource_signal: *FromEventObservable(void, void),
     count_badge: *Derived(usize, void, void),
-    status_state: *Derived(StatusState, void, void),
     badge_autorun: *autorunModule.AutorunObserver(void),
     status_autorun: *autorunModule.AutorunObserver(void),
     context_autorun: *autorunModule.AutorunObserver(void),
@@ -103,7 +102,6 @@ pub const SCMActiveRepositoryController = struct {
             .visible_repositories = undefined,
             .resource_signal = undefined,
             .count_badge = undefined,
-            .status_state = undefined,
             .badge_autorun = undefined,
             .status_autorun = undefined,
             .context_autorun = undefined,
@@ -170,16 +168,6 @@ pub const SCMActiveRepositoryController = struct {
             null,
         );
         errdefer self.count_badge.destroy();
-
-        self.status_state = try derivedModule.derivedOpts(
-            StatusState,
-            allocator,
-            .{ .debug_name = "SCMActiveRepositoryController.status", .equality = statusStateEquals },
-            self,
-            statusStateValue,
-            null,
-        );
-        errdefer self.status_state.destroy();
 
         if (context_keys) |keys| {
             self.active_name_key = try keys.createKey("scmActiveRepositoryName", .{ .string = "" });
@@ -272,38 +260,6 @@ pub const SCMActiveRepositoryController = struct {
         return total;
     }
 
-    fn statusStateValue(self: *SCMActiveRepositoryController, reader: *derivedModule.DerivedReader(void)) !StatusState {
-        const active = if (self.scm_view_service.active_repository) |value| value.read(reader) else null;
-        const repositories = self.visible_repositories.observable().read(reader);
-        var visible: usize = 0;
-        for (repositories) |repository| if (!repository.provider.is_hidden) {
-            visible += 1;
-        };
-        var commands: []const @import("../../../../editor/common/languages.zig").Command = &.{};
-        if (active) |entry| {
-            if (entry.repository.provider.status_bar_commands) |value| commands = value.read(reader);
-        }
-        return .{ .active = active, .commands = commands, .visible_count = visible };
-    }
-
-    fn statusStateEquals(a: StatusState, b: StatusState) bool {
-        if (a.visible_count != b.visible_count) return false;
-        const same_active = if (a.active == null or b.active == null)
-            a.active == null and b.active == null
-        else
-            a.active.?.repository == b.active.?.repository and a.active.?.pinned == b.active.?.pinned;
-        if (!same_active) return false;
-        if (a.commands.len != b.commands.len) return false;
-        for (a.commands, b.commands) |left, right| {
-            if (!std.mem.eql(u8, left.id, right.id)) return false;
-            if (!std.mem.eql(u8, left.title, right.title)) return false;
-            const left_tooltip = left.tooltip orelse "";
-            const right_tooltip = right.tooltip orelse "";
-            if (!std.mem.eql(u8, left_tooltip, right_tooltip)) return false;
-        }
-        return true;
-    }
-
     const BadgeRun = struct {
         fn run(self: *SCMActiveRepositoryController, reader: *autorunModule.AutorunReader) !void {
             const count = self.count_badge.observable().read(&reader.reader);
@@ -320,8 +276,20 @@ pub const SCMActiveRepositoryController = struct {
 
     const StatusRun = struct {
         fn run(self: *SCMActiveRepositoryController, reader: *autorunModule.AutorunReader) !void {
-            const state = self.status_state.observable().read(&reader.reader);
-            try self.applyStatus(state);
+            // Upstream reads statusBarCommands directly in the autorun. Even
+            // equivalent command contents can belong to a new provider arena;
+            // do not suppress publication based on textual equality.
+            const active = if (self.scm_view_service.active_repository) |value| value.read(&reader.reader) else null;
+            const repositories = self.visible_repositories.observable().read(&reader.reader);
+            var visible: usize = 0;
+            for (repositories) |repository| if (!repository.provider.is_hidden) {
+                visible += 1;
+            };
+            var commands: []const scm.Command = &.{};
+            if (active) |entry| {
+                if (entry.repository.provider.status_bar_commands) |value| commands = value.read(&reader.reader);
+            }
+            try self.applyStatus(.{ .active = active, .commands = commands, .visible_count = visible });
         }
     };
 
@@ -383,10 +351,12 @@ pub const SCMActiveRepositoryController = struct {
                 try allocator.dupe(u8, "Source Control");
             const entry = statusbar_api.StatusbarEntry{
                 .name = name,
-                .text = command.title,
+                // Unlike upstream's immutable JS strings, provider slices
+                // are borrowed. Retain them with this entry's other strings.
+                .text = try allocator.dupe(u8, command.title),
                 .aria_label = tooltip,
                 .tooltip = tooltip,
-                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = command.id },
+                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = try allocator.dupe(u8, command.id) },
             };
             if (index < self.status_entries.items.len) {
                 self.status_entries.items[index].accessor.update(entry);
@@ -469,7 +439,6 @@ pub const SCMActiveRepositoryController = struct {
         if (self.branch_name_key) |*key| key.dispose();
         self.detachConfiguration();
         self.count_badge_mode.destroy();
-        self.status_state.destroy();
         self.count_badge.destroy();
         self.resource_signal.destroy();
         self.visible_repositories.destroy();

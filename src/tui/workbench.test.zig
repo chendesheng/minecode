@@ -17190,6 +17190,21 @@ test "Workbench: git status bar sync pulls the upstream and clears behind count"
     try std.testing.expect(head != null and upstream != null);
     try std.testing.expectEqualStrings(std.mem.trim(u8, upstream.?, " \t\r\n"), std.mem.trim(u8, head.?, " \t\r\n"));
     try std.testing.expect(provider.repository.stateRef().head.?.behind.? == 0);
+
+    // Repeated equivalent refreshes recycle Git's command-string arenas.
+    // Verify the actual status surface still renders the sync icon when the
+    // next status changes the checkout label's length.
+    try workbench.setUserConfigurationValue("workbench.iconMode", .{ .string = "plain" });
+    for (0..6) |index| {
+        if (index == 3) try tmp.dir.writeFile(io, .{ .sub_path = "local/a.txt", .data = "modified\n" });
+        try provider.refresh();
+        const entry = workbench.statusbar.main_part.model.findEntry("status.scm.1") orelse return error.TestExpectedStatusEntry;
+        try std.testing.expectEqualStrings("$(sync)", entry.item.text());
+        try renderFrame(workbench, &frame.writer);
+        const row = try workbench.statusbar.main_part.surface.grid().rowText(allocator, 0);
+        defer allocator.free(row);
+        try std.testing.expect(std.mem.indexOf(u8, row, "\u{21bb}") != null);
+    }
 }
 
 test "Workbench: git sync warns when the branch might have been rebased" {
