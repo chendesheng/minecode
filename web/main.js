@@ -399,9 +399,10 @@ async function start() {
   fitGrid();
 
   showStatus("Booting Linux…");
-  const [binary, extensions, distro] = await Promise.all([
+  const [binary, extensions, extensionHost, distro] = await Promise.all([
     fetchBytes("./minecode"),
     fetchBytes("./builtin-extensions.tar.gz"),
+    fetchBytes("./extension-host.tar.gz"),
     fetchDistroBase("./alpine.erofs"),
   ]);
   const net = wispUrl ? wispBackend(wispUrl) : undefined;
@@ -415,6 +416,7 @@ async function start() {
       "/mnt/host": {
         minecode: binary,
         "builtin-extensions.tar.gz": extensions,
+        "extension-host.tar.gz": extensionHost,
         workspace: WORKSPACE,
       },
     },

@@ -16,8 +16,9 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 It prepares `zig-out/pages` with the static page, native executable, pinned
 Ghostty bundle, built-in declarative extension catalog (including the Seti
 file icon theme), unkernel SDK, a custom Alpine EROFS image with `git` and the
-complete Zig 0.17.1 aarch64-linux toolchain preinstalled
-(`web/build-alpine-git.mjs`), and the IosevkaTerm Nerd Font.
+complete Zig 0.17.1 aarch64-linux toolchain, ZLS 0.17.0 and Node.js 24
+preinstalled (`web/build-alpine-git.mjs`), the packaged Node extension host,
+and the IosevkaTerm Nerd Font.
 The pinned Zig release is checksum-verified during the Pages build and
 installed at `/opt/zig` with `/usr/bin/zig` on the guest PATH. In the integrated
 terminal, run `zig version` or compile and run a Zig file:
@@ -31,9 +32,12 @@ Use `-j1` to limit compiler memory use in the 1 GiB VM. Project-specific
 dependencies may still require network access.
 Quick Open and workspace search use the bundled Zig and PCRE2 search engine;
 the demo does not need a ripgrep executable.
-The demo installs the executable and catalog under the same guest prefix, so
-file icons and other declarative extension contributions resolve just as in
-the native distribution.
+The demo installs the executable, catalog and Node extension host runtime
+under the same guest prefix as the native distribution. Node.js and ZLS are
+on PATH. Installing `ziglang.vscode-zig` from Open VSX activates the Node
+extension host with the preconfigured `/usr/bin/zig` and `/usr/bin/zls`
+paths; it does not need to download the compiler or language server.
+The Zig extension itself is not preinstalled.
 See [the Pages workflow](../.github/workflows/pages.yml) for the asset staging
 commands. Serve that complete directory over HTTP to run the demo locally:
 
@@ -63,5 +67,4 @@ Supported URL parameters:
 - `?file=path/to/file` — initial file to open in the cloned workspace
 - `?wisp=wss://...` — override the Wisp proxy URL (`?wisp=0` or `?net=0` disables networking)
 
-The Node extension host is not included in the browser image. The former
-`/unkernel/` URL redirects to the Pages root.
+The former `/unkernel/` URL redirects to the Pages root.

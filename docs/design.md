@@ -986,8 +986,8 @@ moving the editor. A release archive already has this layout.
 **[Open the full minecode workbench](https://chendesheng.github.io/minecode/)** —
 the native TUI running on [unkernel](https://github.com/pithings/unkernel), a
 real Linux kernel compiled to WebAssembly. The page boots a customized Alpine
-aarch64 userland with `git` and the complete Zig aarch64-linux toolchain
-preinstalled, copies the native
+aarch64 userland with `git`, Node.js, ZLS and the complete Zig aarch64-linux
+toolchain preinstalled, copies the native
 aarch64 `minecode` binary into it, performs a shallow `git clone --depth 1` of
 `chendesheng/minecode` (or any public GitHub repo passed via `?repo=owner/name`)
 over a Wisp WebSocket proxy (allowlisted to GitHub and Open VSX), and spawns
@@ -995,16 +995,18 @@ over a Wisp WebSocket proxy (allowlisted to GitHub and Open VSX), and spawns
 sidebar, tabs, status bar, Ctrl+P quick open, Git Source Control, Open VSX
 gallery downloads (themes, grammars, snippets), file watcher, threads and
 integrated terminal are the same native app. If offline or if cloning fails,
-the page falls back to a locally initialized sample Git workspace. The Node
-extension host is not included.
+the page falls back to a locally initialized sample Git workspace. The native
+Node extension host is packaged beside the workbench. Installing the Zig
+extension from Open VSX uses the bundled Zig and ZLS executables without
+a second toolchain or language-server download.
 
 The `web/` page uses unkernel's JavaScript SDK. unkernel provides a
 real Linux kernel and an aarch64 user-space emulator, so the workbench runs as
 a native aarch64 binary rather than a wasm rebuild. The page:
 
 1. boots unkernel's Alpine+Git EROFS image with `createKernel({ net: wispBackend(...), worker: false })`;
-2. mounts the aarch64 `minecode` binary and fallback sample workspace over 9p;
-3. copies `minecode` into `/home/user`, runs `git clone --depth 1 --single-branch`
+2. mounts the aarch64 `minecode` binary, installed extension catalog, Node host runtime and fallback sample workspace over 9p;
+3. installs the workbench assets under `/home/user/{bin,share,lib}`, runs `git clone --depth 1 --single-branch`
    into `/home/user/workspace` (defaulting to `chendesheng/minecode`, overridable
    with `?repo=`, `?file=`, `?wisp=`/`?net=0`, with offline local-repo fallback),
    and spawns `minecode` on a pty with `vm.spawn()`;
@@ -1018,9 +1020,10 @@ zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
 ```
 
 The Pages workflow then downloads the pinned unkernel SDK and base Alpine image,
-runs `web/build-alpine-git.mjs` to repack the EROFS image with `git` and the
-checksum-verified Zig toolchain installed under `/opt/zig` (on PATH via
-`/usr/bin/zig`), copies the binary into `zig-out/pages/`, and deploys the full
+runs `web/build-alpine-git.mjs` to repack the EROFS image with `git`, Alpine
+Node.js 24, and checksum-verified Zig and ZLS releases installed under
+`/opt/zig` and `/opt/zls` (both on PATH). It stages the binary, catalog and
+ARM64 extension host runtime in `zig-out/pages/` and deploys the full
 workbench at the Pages root.
 File and text search use the native Zig and PCRE2 implementation without
 requiring ripgrep in the guest.

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Builds an Alpine aarch64 EROFS image with Git and the pinned Zig toolchain.
+// Builds an Alpine aarch64 EROFS image with Git, Node.js, Zig and ZLS.
 //
-// Boots the stock unkernel Alpine image with host networking, installs `git`
-// via `apk`, installs the native Zig distribution, and exports a clean overlay of the distro rootfs
+// Boots the stock unkernel Alpine image with host networking, installs Git
+// and Node.js via apk, extracts the native Zig and ZLS releases, and exports
+// a clean overlay of the distro rootfs
 // plus the apk upperdir (excluding unkernel's runtime `/kw/layer` and virtual
 // filesystems) as a tarball, repacks it with `mkfs.erofs -L kwroot --tar=f`,
 // stamps the KWDISTRO header, and verifies that the resulting image boots and
@@ -16,9 +17,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [sdk, baseDistro, outPath, zigArchive, zigVersion] = process.argv.slice(2);
-if (!sdk || !baseDistro || !outPath || !zigArchive || !zigVersion) {
-  console.error("Usage: node web/build-alpine-git.mjs <unkernel/node.mjs> <base-alpine.erofs> <output.erofs> <verified-zig.tar.xz> <zig-version>");
+const [sdk, baseDistro, outPath, zigArchive, zigVersion, zlsArchive, zlsVersion] = process.argv.slice(2);
+if (!sdk || !baseDistro || !outPath || !zigArchive || !zigVersion || !zlsArchive || !zlsVersion) {
+  console.error("Usage: node web/build-alpine-git.mjs <unkernel/node.mjs> <base-alpine.erofs> <output.erofs> <verified-zig.tar.xz> <zig-version> <verified-zls.tar.xz> <zls-version>");
   process.exit(2);
 }
 
@@ -64,20 +65,24 @@ const workDir = await mkdtemp(join(tmpdir(), "minecode-alpine-git-"));
 const tarPath = join(workDir, "rootfs.tar");
 const resolvedOut = resolve(outPath);
 
-try {
-  // Decompress on the build host, so the guest can extract the complete
-  // compiler distribution using its existing tar without xz or extra packages.
-  const zigTar = await open(join(workDir, "zig.tar"), "w");
+// Decompress on the build host; the guest only needs its existing tar.
+async function decompressArchive(archive, target) {
+  const tar = await open(target, "w");
   try {
-    const unpack = spawnSync("xz", ["-dc", resolve(zigArchive)], {
-      stdio: ["ignore", zigTar.fd, "pipe"],
+    const unpack = spawnSync("xz", ["-dc", resolve(archive)], {
+      stdio: ["ignore", tar.fd, "pipe"],
       encoding: "utf8",
     });
     if (unpack.error) throw unpack.error;
     assert.equal(unpack.status, 0, unpack.stderr);
   } finally {
-    await zigTar.close();
+    await tar.close();
   }
+}
+
+try {
+  await decompressArchive(zigArchive, join(workDir, "zig.tar"));
+  await decompressArchive(zlsArchive, join(workDir, "zls.tar"));
   const vm = await createKernel({
     distro: resolve(baseDistro),
     net: directBackend(),
@@ -94,7 +99,7 @@ try {
       [
         "-euc",
         [
-          "apk add --no-cache git",
+          "apk add --no-cache git nodejs~24",
           'git config --system user.name "minecode demo"',
           'git config --system user.email "demo@minecode.local"',
           "git config --system init.defaultBranch main",
@@ -104,6 +109,10 @@ try {
           "ln -s /opt/zig/zig /usr/bin/zig",
           "test -x /opt/zig/zig",
           "test -d /opt/zig/lib/std",
+          "mkdir -p /opt/zls",
+          "tar -xf /mnt/out/zls.tar -C /opt/zls",
+          "ln -s /opt/zls/zls /usr/bin/zls",
+          "test -x /opt/zls/zls",
           "rm -f /run/kw-lower/kw/tmp/upper/etc/resolv.conf",
           "mkdir -p /tmp/merged",
           "mount -t overlay overlay -o lowerdir=/run/kw-lower/kw/tmp/upper:/run/kw-lower/kw/distro /tmp/merged",
@@ -163,6 +172,12 @@ try {
     const version = await verifyVm.exec("zig", ["version"], { user: "user" });
     assert.equal(version.exitCode, 0, version.stderr);
     assert.equal(version.stdout.trim(), zigVersion);
+    const node = await verifyVm.exec("node", ["-e", "console.log(process.version, process.platform, process.arch)"], { user: "user" });
+    assert.equal(node.exitCode, 0, node.stderr);
+    assert.match(node.stdout, /^v24\.\d+\.\d+ linux arm64\s*$/);
+    const zls = await verifyVm.exec("zls", ["--version"], { user: "user" });
+    assert.equal(zls.exitCode, 0, zls.stderr);
+    assert.equal(zls.stdout.trim(), zlsVersion);
     const compile = await verifyVm.exec(
       "sh",
       [
@@ -179,7 +194,7 @@ try {
     );
     assert.equal(compile.exitCode, 0, compile.stderr);
     assert.match(compile.stderr, /zig toolchain ready/);
-    console.log(`guest Zig ${version.stdout.trim()} compiled and ran a program offline`);
+    console.log(`guest Zig ${version.stdout.trim()} compiled and ran a program offline; Node ${node.stdout.trim()}, ZLS ${zls.stdout.trim()}`);
     console.log(`built ${resolvedOut} (${(info.size / (1024 * 1024)).toFixed(2)} MiB, ${alg}, ${check.stdout.trim().replace(/\n/g, ", ")})`);
   } finally {
     await verifyVm.stop();

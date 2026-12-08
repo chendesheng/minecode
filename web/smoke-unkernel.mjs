@@ -6,8 +6,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [sdk, pages, zigVersion] = process.argv.slice(2);
-if (!sdk || !pages || !zigVersion) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir> <zig-version>");
+const [sdk, pages, zigVersion, zlsVersion, zigExtension] = process.argv.slice(2);
+if (!sdk || !pages || !zigVersion || !zlsVersion || !zigExtension) throw new Error("Usage: node web/smoke-unkernel.mjs <unkernel/node.mjs> <pages-dir> <zig-version> <zls-version> <zig-extension.vsix>");
 const { BaseDisk, createKernel } = await import(pathToFileURL(resolve(sdk)).href);
 const { fetchDistroBase } = await import(pathToFileURL(resolve(pages, "distro.mjs")).href);
 const { installWorkbench, MINECODE_PATH } = await import(pathToFileURL(resolve(pages, "workbench.mjs")).href);
@@ -68,11 +68,14 @@ const vm = await createKernel({
     "/mnt/host": {
       minecode: new Uint8Array(await readFile(resolve(pages, "minecode"))),
       "builtin-extensions.tar.gz": new Uint8Array(await readFile(resolve(pages, "builtin-extensions.tar.gz"))),
+      "extension-host.tar.gz": new Uint8Array(await readFile(resolve(pages, "extension-host.tar.gz"))),
+      "zig-extension.vsix": new Uint8Array(await readFile(resolve(zigExtension))),
       workspace: {
         "demo.ts": 'import { greet } from "./src/main";\nconsole.log(greet("minecode"));\n',
         src: { "main.ts": 'export function greet(name: string) { return name; }\n' },
         "README.md": "# minecode demo\n",
         "pages.yml": "name: Pages\n",
+        "probe.zig": "const answer: u32 = 42;\npub fn main() void { _ = answer; }\n",
         "package.json": '{"name":"minecode-unkernel-demo","private":true}',
       },
     },
@@ -87,11 +90,23 @@ try {
   const zigCheck = await vm.exec("zig", ["version"], { user: "user" });
   assert.equal(zigCheck.exitCode, 0, `expected Zig on the guest PATH: ${zigCheck.stderr}`);
   assert.equal(zigCheck.stdout.trim(), zigVersion);
+  const nodeCheck = await vm.exec("node", ["-e", "console.log(process.version, process.platform, process.arch)"], { user: "user" });
+  assert.equal(nodeCheck.exitCode, 0, nodeCheck.stderr);
+  assert.match(nodeCheck.stdout, /^v24\.\d+\.\d+ linux arm64\s*$/);
+  const zlsCheck = await vm.exec("zls", ["--version"], { user: "user" });
+  assert.equal(zlsCheck.exitCode, 0, zlsCheck.stderr);
+  assert.equal(zlsCheck.stdout.trim(), zlsVersion);
 
   const rgCheck = await vm.exec("sh", ["-c", "! command -v rg"], { user: "user" });
   assert.equal(rgCheck.exitCode, 0, "ripgrep must not be installed in the demo image");
 
   await installWorkbench(vm);
+  // Install the real pinned extension from a local VSIX in the offline VM.
+  // The deployed page does not preinstall the extension, only its tools.
+  const extension = await vm.exec(MINECODE_PATH, [
+    "--user-data-dir", "/home/user/.minecode", "--install-extension", "/mnt/host/zig-extension.vsix",
+  ], { user: "user" });
+  assert.equal(extension.exitCode, 0, extension.stderr);
   const install = await vm.exec(
     "sh",
     [
@@ -109,7 +124,7 @@ try {
   );
   assert.equal(install.exitCode, 0, install.stderr);
 
-  const pty = await vm.spawn(MINECODE_PATH, ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/demo.ts"], {
+  const pty = await vm.spawn(MINECODE_PATH, ["--user-data-dir", "/home/user/.minecode", "/home/user/workspace", "/home/user/workspace/probe.zig"], {
     cols: 140, rows: 40, cwd: "/home/user", user: "user",
   });
   let output = "";
@@ -136,16 +151,30 @@ try {
     assert.match(rendered, /\uE628 +demo\.ts/, "expected Seti TypeScript icon");
     assert.match(rendered, /\uE66A +README\.md/, "expected Seti README icon");
     assert.match(rendered, /\uE6A8 +pages\.yml/, "expected Seti YAML icon");
-    const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
+    // Verify the extension host started and the actual Zig extension spawned
+    // the bundled ZLS process, without a network backend.
+    const lspDeadline = Date.now() + 180000;
+    let log;
+    let processes;
+    do {
+      log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
+      processes = await vm.exec("ps", ["-o", "args"], { user: "user" });
+      if (/startup: extension-host-ready=/.test(log.stdout) && /^\/usr\/bin\/zls(?: |$)/m.test(processes.stdout)) break;
+      const stopped = await Promise.race([pty.ended, delay(500, null)]);
+      assert.equal(stopped, null, `minecode exited while starting ZLS: ${JSON.stringify(stopped)}`);
+    } while (Date.now() < lspDeadline);
     assert.match(log.stdout, /startup: first-frame=/);
+    assert.match(log.stdout, /startup: extension-host-ready=/);
+    assert.match(processes.stdout, /^\/usr\/bin\/zls(?: |$)/m, "expected the real Zig extension to start /usr/bin/zls offline");
     await pty.write("\x1bq"); // Alt+Q: verify input and a clean shutdown.
     assert.deepEqual(await Promise.race([pty.ended, delay(10000, "timeout")]), { type: "exit", code: 0 });
     await drain;
     if (outputError) throw outputError;
-    console.log("unkernel demo rendered Seti file icons and demo.ts with Git active, stayed alive, and exited cleanly");
+    console.log("unkernel demo rendered Seti file icons with Git active, started the Zig extension and ZLS offline, and exited cleanly");
   } catch (error) {
     const log = await vm.exec("cat", ["/home/user/.minecode/logs/main.log"], { user: "user" });
-    console.error(log.stdout, (await vm.exec("sh", ["-c", "dmesg | tail -15"])).stdout);
+    const hostLog = await vm.exec("cat", ["/home/user/.minecode/logs/extension-host.log"], { user: "user" });
+    console.error(log.stdout, hostLog.stdout, (await vm.exec("sh", ["-c", "dmesg | tail -15"])).stdout);
     throw error;
   } finally {
     await pty.close();

@@ -23,6 +23,9 @@ jobs:
       ZIG_VERSION: "0.17.1"
       # Official Zig aarch64-linux archive checksum from ziglang.org/download/index.json.
       ZIG_GUEST_SHA256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+      ZLS_VERSION: "0.17.0"
+      # Official ZLS release asset checksum (zigtools/zls 0.17.0).
+      ZLS_GUEST_SHA256: 0d314f3cab30da770328e1b8c84ab89bb308e56dbc26a85ac82429ff02b44873
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +57,11 @@ jobs:
       - name: Build aarch64 binary
         run: |
           zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
+      - name: Install extension host build dependencies
+        working-directory: host
+        run: npm ci --ignore-scripts
+      - name: Build the ARM64 guest extension host runtime
+        run: zig build host -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
       - uses: actions/cache@v4
         with:
           path: /tmp/zig-guest.tar.xz
@@ -67,6 +75,19 @@ jobs:
               -o /tmp/zig-guest.tar.xz
           fi
           printf '%s  %s\n' "$ZIG_GUEST_SHA256" /tmp/zig-guest.tar.xz | sha256sum --check
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/zls-guest.tar.xz
+          key: zls-guest-aarch64-linux-${{ env.ZLS_VERSION }}-${{ env.ZLS_GUEST_SHA256 }}
+      - name: Fetch guest ZLS
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/zls-guest.tar.xz ]; then
+            curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+              "https://github.com/zigtools/zls/releases/download/${ZLS_VERSION}/zls-aarch64-linux.tar.xz" \
+              -o /tmp/zls-guest.tar.xz
+          fi
+          printf '%s  %s\n' "$ZLS_GUEST_SHA256" /tmp/zls-guest.tar.xz | sha256sum --check
       - name: Prepare unkernel demo
         run: |
           set -euo pipefail
@@ -76,6 +97,7 @@ jobs:
           cp web/unkernel/index.html "$demo/unkernel/"
           cp zig-out/bin/minecode "$demo/minecode"
           tar -czf "$demo/builtin-extensions.tar.gz" -C zig-out share/minecode/extensions
+          tar -czf "$demo/extension-host.tar.gz" -C zig-out lib/minecode
           node web/fetch-ghostty-web.mjs "$demo/vendor/ghostty-web"
           cp -R "$PWD/.cache-nerd-font" "$demo/fonts"
           npm install --prefix /tmp/unkernel-sdk --no-save --ignore-scripts unkernel@0.2.0-261123-8f039c5
@@ -85,11 +107,17 @@ jobs:
             import { fetchDistro } from "/tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs";
             process.stdout.write(await fetchDistro("alpine"));
           ' > /tmp/unkernel-alpine-path
-          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION"
+          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION" /tmp/zls-guest.tar.xz "$ZLS_VERSION"
           ls -lh "$demo"
-      - name: Smoke test native workbench in unkernel
-        timeout-minutes: 2
-        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION"
+      - name: Fetch Zig extension for offline LSP smoke test
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 120 \
+            https://open-vsx.org/api/ziglang/vscode-zig/0.7.0/file/ziglang.vscode-zig-0.7.0.vsix \
+            -o /tmp/zig-extension.vsix
+          printf '%s  %s\n' 38596cd72effd153e685cee4fa1bdf9f5d86fd27b0dee71e023d77522a429639 /tmp/zig-extension.vsix | sha256sum --check
+      - name: Smoke test native workbench and Zig LSP in unkernel
+        timeout-minutes: 6
+        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION" "$ZLS_VERSION" /tmp/zig-extension.vsix
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
