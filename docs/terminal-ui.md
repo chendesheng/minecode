@@ -2840,7 +2840,9 @@ replacing them with `ui` DOM nodes is in the
   `absolute`.
 - Text flow covers UAX #14 line breaking, the `white-space` family,
   `word-break`/`overflow-wrap`, hanging spaces and non-atomic inline
-  fragmentation. It has no bidi reordering, grapheme-cluster segmentation for DOM text, CSS
+  fragmentation. Emergency breaks from `overflow-wrap: break-word/anywhere`
+  are considered only when no ordinary line break fits; `word-break: break-all`
+  can break within words even when ordinary breaks fit. It has no bidi reordering, grapheme-cluster segmentation for DOM text, CSS
   `line-height`/`text-indent`/`vertical-align`, `<br>` elements, or font-aware
   shaping; forced breaks come from newlines under preserving white-space
   modes.

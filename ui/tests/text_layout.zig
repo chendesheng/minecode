@@ -147,6 +147,30 @@ test "text_layout: overflow-wrap breaks a long word" {
     try std.testing.expectEqualStrings("def", wrapped.lines[1].segments[0].text);
 }
 
+test "text_layout: emergency wrapping prefers ordinary word breaks" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer doc.deinit();
+    var tables = try linebreak.LineBreakTables.init(allocator);
+    defer tables.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    for ([_]style.TextStyle{
+        .{ .overflow_wrap = .break_word },
+        .{ .overflow_wrap = .anywhere },
+        .{ .word_break = .break_word },
+    }) |text_style| {
+        const wrapped = try testWrap(arena.allocator(), &doc, &tables, "one two longer", text_style, 5, .left);
+        try std.testing.expectEqual(@as(usize, 4), wrapped.lines.len);
+        for (wrapped.lines, [_][]const u8{ "one", "two", "longe", "r" }) |line, expected| {
+            try std.testing.expectEqualStrings(expected, line.segments[0].text);
+        }
+    }
+    const all = try testWrap(arena.allocator(), &doc, &tables, "one two", .{ .word_break = .break_all }, 5, .left);
+    try std.testing.expectEqualStrings("one t", all.lines[0].segments[0].text);
+}
+
 test "text_layout: text-align offsets every line" {
     const allocator = std.testing.allocator;
     var doc = try dom.Document.init(allocator, .{ .cols = 20, .rows = 4 });

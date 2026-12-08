@@ -270,11 +270,13 @@ pub fn layoutRun(options: Options, leaves: []const Leaf) Error!Wrapped {
 
     var breaks: std.ArrayList(linebreak.Break) = .empty;
     defer breaks.deinit(allocator);
-    try findBreaks(options, &processed, leaves, &breaks);
+    var emergency_breaks: std.ArrayList(usize) = .empty;
+    defer emergency_breaks.deinit(allocator);
+    try findBreaks(options, &processed, leaves, &breaks, &emergency_breaks);
 
     var lines: std.ArrayList(Line) = .empty;
     defer lines.deinit(allocator);
-    const result = try buildLines(options, &processed, breaks.items, leaves, &lines);
+    const result = try buildLines(options, &processed, breaks.items, emergency_breaks.items, leaves, &lines);
     return .{
         .lines = try lines.toOwnedSlice(allocator),
         .max_line_width = result.max_line_width,
@@ -894,6 +896,7 @@ fn findBreaks(
     processed: *const Processed,
     leaves: []const Leaf,
     breaks: *std.ArrayList(linebreak.Break),
+    emergency_breaks: *std.ArrayList(usize),
 ) Error!void {
     const allocator = options.allocator;
 
@@ -923,8 +926,11 @@ fn findBreaks(
     try appendForcedNewlines(allocator, breaks, processed.text);
     if (breaks.items.len != before_newlines) needs_sort = true;
 
-    // A leaf can opt into breaking inside its own words. Add every codepoint
-    // boundary in that leaf; the normal fitting search then chooses among them.
+    // CSS Text §5.4: overflow-wrap adds emergency break opportunities,
+    // used only when no ordinary opportunity fits. word-break: break-all
+    // instead adds ordinary opportunities. Keep the two lists separate so
+    // an intact word moves to the next line rather than splitting to fill
+    // the remaining space.
     const before_anywhere = breaks.items.len;
     for (processed.items) |item| {
         if (item.kind != .text) continue;
@@ -938,8 +944,11 @@ fn findBreaks(
             const decoded = dom.decodeAt(processed.text, at);
             if (decoded.len == 0) break;
             at += decoded.len;
-            if (at < item.end) {
-                try breaks.append(allocator, .{ .position = at, .required = false });
+            if (at >= processed.text.len) continue;
+            if (leaf.text_style.word_break == .break_all) {
+                if (at < item.end) try breaks.append(allocator, .{ .position = at, .required = false });
+            } else {
+                try emergency_breaks.append(allocator, at);
             }
         }
     }
@@ -1109,6 +1118,7 @@ fn buildLines(
     options: Options,
     processed: *const Processed,
     breaks: []const linebreak.Break,
+    emergency_breaks: []const usize,
     leaves: []const Leaf,
     lines: *std.ArrayList(Line),
 ) Error!RunMetrics {
@@ -1118,6 +1128,7 @@ fn buildLines(
     var wrapped = false;
     var line_start: usize = 0;
     var cursor: usize = 0;
+    var emergency_cursor: usize = 0;
     // Monotonic hint into `processed.items`; `collectSegments` leaves it on
     // the item that crosses the next line, so a paragraph does not rescan all
     // item runs for every line (or every fitting search step).
@@ -1159,11 +1170,30 @@ fn buildLines(
             if (slot >= cursor) best_break = breaks[slot].position;
         }
 
-        if (best_break == line_start and !breakAnywhere(options)) {
-            best_break = if (cursor < breaks.len) breaks[cursor].position else processed.text.len;
-        }
         if (best_break == line_start) {
-            best_break = breakAtCell(processed, line_start, options.max_width);
+            // Only a word that cannot fit on an empty line may use an
+            // emergency break, and only where its text style allows it.
+            const next_break = if (cursor < breaks.len) breaks[cursor].position else processed.text.len;
+            while (emergency_cursor < emergency_breaks.len and emergency_breaks[emergency_cursor] <= line_start) emergency_cursor += 1;
+            best_break = next_break;
+            low = emergency_cursor;
+            high = emergency_breaks.len;
+            while (low < high) {
+                const mid = (low + high) >> 1;
+                const end = emergency_breaks[mid];
+                if (end < next_break and processed.measure(line_start, end) <= options.max_width) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            if (low > emergency_cursor) {
+                best_break = emergency_breaks[low - 1];
+            } else if (emergency_cursor < emergency_breaks.len) {
+                // A single cell-wide unit may itself overflow (e.g. a
+                // two-cell glyph in a one-cell box). Still advance.
+                best_break = @min(next_break, emergency_breaks[emergency_cursor]);
+            }
         }
 
         const hang = hangingSpaces(processed, leaves, line_start, best_break, item_cursor);
@@ -1471,32 +1501,6 @@ fn leafAllowsBreakAnywhere(text_style: style.TextStyle, max_width: f64) bool {
             .normal => false,
         },
     };
-}
-
-fn breakAnywhere(options: Options) bool {
-    const text_style = options.text_style;
-    if (text_style.suppressesWrap()) return false;
-    return switch (text_style.word_break) {
-        .break_all, .break_word => true,
-        .keep_all, .normal => switch (text_style.overflow_wrap) {
-            .anywhere => true,
-            .break_word => options.max_width > 0,
-            .normal => false,
-        },
-    };
-}
-
-fn breakAtCell(processed: *const Processed, start: usize, max_width: f64) usize {
-    if (start >= processed.text.len) return processed.text.len;
-    var at = start;
-    while (at < processed.text.len) {
-        const decoded = dom.decodeAt(processed.text, at);
-        if (decoded.len == 0) break;
-        const next = at + decoded.len;
-        if (processed.measure(start, next) > max_width and at > start) return at;
-        at = next;
-    }
-    return at;
 }
 
 fn alignOffset(alignment: style.TextAlign, container_width: f64, content_width: f64) f64 {
