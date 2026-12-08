@@ -70,6 +70,15 @@ jobs:
         with:
           path: .zig-cache
           key: native-zig-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
+      # Zig 0.17 keeps downloaded source packages outside .zig-cache.
+      # Share the small, hash-pinned package cache with the Linux oracle
+      # and musl jobs so a Codeberg outage need not break a warm build.
+      - name: Cache Zig source packages
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          path: zig-pkg
+          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -714,6 +723,11 @@ jobs:
       - name: Initialize Oniguruma submodule
         shell: bash
         run: git submodule update --init --depth 1 --jobs 4 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff || git submodule update --init --depth 1 third_party/oniguruma ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff
+      - name: Cache Zig source packages
+        uses: actions/cache@v5
+        with:
+          path: zig-pkg
+          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
       - name: Strict Helix cassette suite
         run: zig build test-oracle-helix -Dstrip=true
 
@@ -733,5 +747,10 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
+      - name: Cache Zig source packages
+        uses: actions/cache@v5
+        with:
+          path: zig-pkg
+          key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
       - name: Strict Vim cassette suite
         run: zig build test-oracle-vim -Dstrip=true
