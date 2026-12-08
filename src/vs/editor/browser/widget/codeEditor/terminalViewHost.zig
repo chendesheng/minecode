@@ -278,9 +278,8 @@ pub const TerminalViewHost = struct {
         // arrow for tabs. An explicit `editor.renderWhitespace` setting still
         // overrides it in `applyEditorSettings`.
         self.options.set(.experimentalWhitespaceRendering, .off);
-        // The terminal configuration surface does not map `editor.guides.*`
-        // yet; keep the renderer's existing indentation and bracket-pair
-        // defaults until that mapping is ported.
+        // The terminal paints vertical guides; horizontal guide segments
+        // remain unported. All other guide defaults match the option schema.
         self.options.set(.guides, .{
             .bracket_pairs = .off,
             .bracket_pairs_horizontal = .off,

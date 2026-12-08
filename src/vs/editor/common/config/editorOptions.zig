@@ -486,6 +486,234 @@ pub const EditorLayoutInfo = struct {
     overview_ruler: OverviewRulerPosition = .{},
 };
 
+// Upstream options declare their public schema next to the option id. A
+// sparse registry is the Zig equivalent of editorOptionsRegistry: an empty
+// entry denotes an internal or not-yet-supported public option. The workbench
+// consumes these schemas through editorConfigurationSchema, never a second
+// list maintained by the Settings UI.
+const PropertySchema = @import("../../../platform/configuration/common/configurationRegistry.zig").PropertySchema;
+
+pub const editorOptionsRegistry = blk: {
+    var schemas: [@typeInfo(EditorOption).@"enum".field_names.len][]const PropertySchema = @splat(&.{});
+    schemas[@backingInt(EditorOption.acceptSuggestionOnCommitCharacter)] = &.{
+        .{ .key = "editor.acceptSuggestionOnCommitCharacter", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "Controls whether suggestions should be accepted on commit characters. For example, in JavaScript, the semi-colon (`;`) can be a commit character that accepts a suggestion and types that character.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.acceptSuggestionOnEnter)] = &.{
+        .{ .key = "editor.acceptSuggestionOnEnter", .value_type = "string", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "on" }, .{ .string = "smart" }, .{ .string = "off" } }, .markdown_enum_descriptions = &.{ "", "Only accept a suggestion with `Enter` when it makes a textual change.", "" }, .markdown_description = "Controls whether suggestions should be accepted on `Enter`, in addition to `Tab`. Helps to avoid ambiguity between inserting new lines or accepting suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.bracketPairColorization)] = &.{
+        .{ .key = "editor.bracketPairColorization.enabled", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "Controls whether bracket pair colorization is enabled or not. Use `#workbench.colorCustomizations#` to override the bracket highlight colors.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.bracketPairColorization.independentColorPoolPerBracketType", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether each bracket type has its own independent color pool.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.guides)] = &.{
+        .{ .key = "editor.guides.bracketPairs", .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .default = .{ .bool = false }, .enum_values = &.{ .{ .bool = true }, .{ .string = "active" }, .{ .bool = false } }, .enum_descriptions = &.{ "Enables bracket pair guides.", "Enables bracket pair guides only for the active bracket pair.", "Disables bracket pair guides." }, .description = "Controls whether bracket pair guides are enabled or not.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.guides.highlightActiveBracketPair", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should highlight the active bracket pair.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.guides.highlightActiveIndentation", .value_type = "boolean", .value_types = &.{ "boolean", "string" }, .default = .{ .bool = true }, .enum_values = &.{ .{ .bool = true }, .{ .string = "always" }, .{ .bool = false } }, .enum_descriptions = &.{ "Highlights the active indent guide.", "Highlights the active indent guide even if bracket guides are highlighted.", "Do not highlight the active indent guide." }, .description = "Controls whether the editor should highlight the active indent guide.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.guides.indentation", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should render indent guides.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.codeLens)] = &.{
+        .{ .key = "editor.codeLens", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor shows CodeLens.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.colorDecoratorsLimit)] = &.{
+        .{ .key = "editor.colorDecoratorsLimit", .value_type = "integer", .default = .{ .integer = 500 }, .minimum = 1, .maximum = 1000000, .markdown_description = "Controls the max number of color decorators that can be rendered in an editor at once.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.columnSelection)] = &.{
+        .{ .key = "editor.columnSelection", .value_type = "boolean", .default = .{ .bool = false }, .description = "Enable that the selection with the mouse and keys is doing column selection.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.cursorBlinking)] = &.{
+        .{ .key = "editor.cursorBlinking", .value_type = "string", .default = .{ .string = "blink" }, .enum_values = &.{ .{ .string = "blink" }, .{ .string = "smooth" }, .{ .string = "phase" }, .{ .string = "expand" }, .{ .string = "solid" } }, .description = "Control the cursor animation style.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.cursorStyle)] = &.{
+        .{ .key = "editor.cursorStyle", .value_type = "string", .default = .{ .string = "line" }, .enum_values = &.{ .{ .string = "line" }, .{ .string = "block" }, .{ .string = "underline" }, .{ .string = "line-thin" }, .{ .string = "block-outline" }, .{ .string = "underline-thin" } }, .description = "Controls the cursor style in insert input mode.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.emptySelectionClipboard)] = &.{
+        .{ .key = "editor.emptySelectionClipboard", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether copying without a selection copies the current line.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.find)] = &.{
+        .{ .key = "editor.find.addExtraSpaceOnTop", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the Find Widget should add extra lines on top of the editor. When true, you can scroll beyond the first line when the Find Widget is visible.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.autoFindInSelection", .value_type = "string", .default = .{ .string = "never" }, .enum_values = &.{ .{ .string = "never" }, .{ .string = "always" }, .{ .string = "multiline" } }, .enum_descriptions = &.{ "Never turn on Find in Selection automatically (default).", "Always turn on Find in Selection automatically.", "Turn on Find in Selection automatically when multiple lines of content are selected." }, .description = "Controls the condition for turning on Find in Selection automatically.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.closeOnResult", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the Find Widget closes after an explicit find navigation command lands on a result.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.cursorMoveOnType", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the cursor should jump to find matches while typing.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.findOnType", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the Find Widget should search as you type.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.history", .value_type = "string", .default = .{ .string = "workspace" }, .enum_values = &.{ .{ .string = "never" }, .{ .string = "workspace" } }, .enum_descriptions = &.{ "Do not store search history from the find widget.", "Store search history across the active workspace" }, .description = "Controls how the find widget history should be stored", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.loop", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the search automatically restarts from the beginning (or the end) when no further matches can be found.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.replaceHistory", .value_type = "string", .default = .{ .string = "workspace" }, .enum_values = &.{ .{ .string = "never" }, .{ .string = "workspace" } }, .enum_descriptions = &.{ "Do not store history from the replace widget.", "Store replace history across the active workspace" }, .description = "Controls how the replace widget history should be stored", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.find.seedSearchStringFromSelection", .value_type = "string", .default = .{ .string = "always" }, .enum_values = &.{ .{ .string = "never" }, .{ .string = "always" }, .{ .string = "selection" } }, .enum_descriptions = &.{ "Never seed search string from the editor selection.", "Always seed search string from the editor selection, including word at cursor position.", "Only seed search string from the editor selection." }, .description = "Controls whether the search string in the Find Widget is seeded from the editor selection.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.folding)] = &.{
+        .{ .key = "editor.folding", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor has code folding enabled.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.foldingStrategy)] = &.{
+        .{ .key = "editor.foldingStrategy", .value_type = "string", .default = .{ .string = "auto" }, .enum_values = &.{ .{ .string = "auto" }, .{ .string = "indentation" } }, .enum_descriptions = &.{ "Use a language-specific folding strategy if available, else the indentation-based one.", "Use the indentation-based folding strategy." }, .description = "Controls the strategy for computing folding ranges.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.foldingHighlight)] = &.{
+        .{ .key = "editor.foldingHighlight", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should highlight folded ranges.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.foldingImportsByDefault)] = &.{
+        .{ .key = "editor.foldingImportsByDefault", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor automatically collapses import ranges.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.foldingMaximumRegions)] = &.{
+        .{ .key = "editor.foldingMaximumRegions", .value_type = "integer", .default = .{ .integer = 5000 }, .minimum = 10, .maximum = 65000, .description = "The maximum number of foldable regions. Increasing this value may result in the editor becoming less responsive when the current source has a large number of foldable regions.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.formatOnType)] = &.{
+        .{ .key = "editor.formatOnType", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the editor should automatically format the line after typing.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.glyphMargin)] = &.{
+        .{ .key = "editor.glyphMargin", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should render the vertical glyph margin. Glyph margin is mostly used for debugging.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.hideCursorInOverviewRuler)] = &.{
+        .{ .key = "editor.hideCursorInOverviewRuler", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether the cursor should be hidden in the overview ruler.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.hover)] = &.{
+        .{ .key = "editor.hover.above", .value_type = "boolean", .default = .{ .bool = true }, .description = "Prefer showing hovers above the line, if there's space.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.hover.delay", .value_type = "number", .default = .{ .integer = 300 }, .minimum = 0, .maximum = 10000, .description = "Controls the delay in milliseconds after which the hover is shown.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.hover.enabled", .value_type = "string", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "on" }, .{ .string = "off" }, .{ .string = "onKeyboardModifier" } }, .markdown_enum_descriptions = &.{ "Hover is enabled.", "Hover is disabled.", "Hover is shown when holding `Control` or `Alt` (the opposite modifier of `#editor.multiCursorModifier#`)" }, .keywords = &.{ "hint", "info", "tooltip" }, .description = "Controls whether the hover is shown.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.hover.hidingDelay", .value_type = "integer", .default = .{ .integer = 300 }, .minimum = 0, .markdown_description = "Controls the delay in milliseconds after which the hover is hidden. Requires `#editor.hover.sticky#` to be enabled.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.hover.showLongLineWarning", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether long line warning hovers are shown, such as when tokenization is skipped or rendering is paused.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.hover.sticky", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the hover should remain visible when mouse is moved over it.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.inlineSuggest)] = &.{
+        .{ .key = "editor.inlineSuggest.enabled", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether to automatically show inline suggestions in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.lightbulb)] = &.{
+        .{ .key = "editor.lightbulb.enabled", .value_type = "string", .default = .{ .string = "onCode" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "onCode" }, .{ .string = "on" } }, .enum_descriptions = &.{ "Disable the code action menu.", "Show the code action menu when the cursor is on lines with code.", "Show the code action menu when the cursor is on lines with code or on empty lines." }, .description = "Enables the Code Action lightbulb in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.lineNumbers)] = &.{
+        .{ .key = "editor.lineNumbers", .value_type = "string", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "on" }, .{ .string = "relative" }, .{ .string = "interval" } }, .enum_descriptions = &.{ "Line numbers are not rendered.", "Line numbers are rendered as absolute number.", "Line numbers are rendered as distance in lines to cursor position.", "Line numbers are rendered every 10 lines." }, .description = "Controls the display of line numbers.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.matchBrackets)] = &.{
+        .{ .key = "editor.matchBrackets", .value_type = "string", .default = .{ .string = "always" }, .enum_values = &.{ .{ .string = "always" }, .{ .string = "near" }, .{ .string = "never" } }, .description = "Highlight matching brackets.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.multiCursorModifier)] = &.{
+        .{ .key = "editor.multiCursorModifier", .value_type = "string", .default = .{ .string = "alt" }, .enum_values = &.{ .{ .string = "ctrlCmd" }, .{ .string = "alt" } }, .markdown_enum_descriptions = &.{ "Maps to `Control` on Windows and Linux and to `Command` on macOS.", "Maps to `Alt` on Windows and Linux and to `Option` on macOS." }, .markdown_description = "The modifier to be used to add multiple cursors with the mouse. The Go to Definition and Open Link mouse gestures will adapt such that they do not conflict with the [multicursor modifier](https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.occurrencesHighlight)] = &.{
+        .{ .key = "editor.occurrencesHighlight", .value_type = "string", .default = .{ .string = "singleFile" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "singleFile" }, .{ .string = "multiFile" } }, .markdown_enum_descriptions = &.{ "Does not highlight occurrences.", "Highlights occurrences only in the current file.", "Experimental: Highlights occurrences across all valid open files." }, .markdown_description = "Controls whether occurrences should be highlighted across open files.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.occurrencesHighlightDelay)] = &.{
+        .{ .key = "editor.occurrencesHighlightDelay", .value_type = "integer", .default = .{ .integer = 0 }, .tags = &.{"preview"}, .minimum = 0, .maximum = 2000, .description = "Controls the delay in milliseconds after which occurrences are highlighted.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.occurrencesHighlightFromAllProviders)] = &.{
+        .{ .key = "editor.occurrencesHighlightFromAllProviders", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether single-document highlights from all matching providers are merged. When enabled, basic word-based highlighting is only used if no other provider matches.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.padding)] = &.{
+        .{ .key = "editor.padding.bottom", .value_type = "number", .default = .{ .integer = 0 }, .minimum = 0, .maximum = 1000, .description = "Controls the amount of space between the bottom edge of the editor and the last line.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.padding.top", .value_type = "number", .default = .{ .integer = 0 }, .minimum = 0, .maximum = 1000, .description = "Controls the amount of space between the top edge of the editor and the first line.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.parameterHints)] = &.{
+        .{ .key = "editor.parameterHints.cycle", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the parameter hints menu cycles or closes when reaching the end of the list.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.parameterHints.enabled", .value_type = "boolean", .default = .{ .bool = true }, .description = "Enables a pop-up that shows parameter documentation and type information as you type.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.quickSuggestions)] = &.{
+        .{ .key = "editor.quickSuggestions", .value_type = "object", .value_types = &.{ "object", "boolean", "string" }, .default_json = "{\"other\":\"offWhenInlineCompletions\",\"comments\":\"off\",\"strings\":\"off\"}", .markdown_description = "Controls whether suggestions should automatically show up while typing in comments, strings, and other code. In the terminal, enabled quick suggestions use the suggest widget.", .any_of_json = "[{\"type\":\"boolean\"},{\"type\":\"string\",\"enum\":[\"on\",\"inline\",\"off\",\"offWhenInlineCompletions\"]},{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"other\":{\"anyOf\":[{\"type\":\"boolean\"},{\"type\":\"string\",\"enum\":[\"on\",\"inline\",\"off\",\"offWhenInlineCompletions\"]}],\"default\":\"offWhenInlineCompletions\"},\"comments\":{\"anyOf\":[{\"type\":\"boolean\"},{\"type\":\"string\",\"enum\":[\"on\",\"inline\",\"off\",\"offWhenInlineCompletions\"]}],\"default\":\"off\"},\"strings\":{\"anyOf\":[{\"type\":\"boolean\"},{\"type\":\"string\",\"enum\":[\"on\",\"inline\",\"off\",\"offWhenInlineCompletions\"]}],\"default\":\"off\"}}}]", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.quickSuggestionsDelay)] = &.{
+        .{ .key = "editor.quickSuggestionsDelay", .value_type = "integer", .default = .{ .integer = 10 }, .minimum = 0, .maximum = 1073741824, .description = "Controls the delay in milliseconds after which quick suggestions will show up.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renderControlCharacters)] = &.{
+        .{ .key = "editor.renderControlCharacters", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor should render control characters.", .restricted = true, .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renderFinalNewline)] = &.{
+        .{ .key = "editor.renderFinalNewline", .value_type = "string", .default = if (@import("builtin").os.tag == .linux) .{ .string = "dimmed" } else .{ .string = "on" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "on" }, .{ .string = "dimmed" } }, .description = "Render last line number when the file ends with a newline.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renderLineHighlight)] = &.{
+        .{ .key = "editor.renderLineHighlight", .value_type = "string", .default = .{ .string = "line" }, .enum_values = &.{ .{ .string = "none" }, .{ .string = "gutter" }, .{ .string = "line" }, .{ .string = "all" } }, .enum_descriptions = &.{ "", "", "", "Highlights both the gutter and the current line." }, .description = "Controls how the editor should render the current line highlight.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renderLineHighlightOnlyWhenFocus)] = &.{
+        .{ .key = "editor.renderLineHighlightOnlyWhenFocus", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls if the editor should render the current line highlight only when the editor is focused.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.renderWhitespace)] = &.{
+        .{ .key = "editor.renderWhitespace", .value_type = "string", .default = .{ .string = "selection" }, .enum_values = &.{ .{ .string = "none" }, .{ .string = "boundary" }, .{ .string = "selection" }, .{ .string = "trailing" }, .{ .string = "all" } }, .enum_descriptions = &.{ "", "Render whitespace characters except for single spaces between words.", "Render whitespace characters only on selected text.", "Render only trailing whitespace characters.", "" }, .description = "Controls how the editor should render whitespace characters.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.rulers)] = &.{
+        .{ .key = "editor.rulers", .value_type = "array", .default_json = "[]", .description = "Render vertical rulers after a certain number of monospace characters. Use multiple values for multiple rulers. No rulers are drawn if array is empty.", .items_json = "{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"object\",\"properties\":{\"column\":{\"type\":\"number\"}}}]}", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.scrollbar)] = &.{
+        .{ .key = "editor.scrollbar.horizontal", .value_type = "string", .default = .{ .string = "auto" }, .enum_values = &.{ .{ .string = "auto" }, .{ .string = "visible" }, .{ .string = "hidden" } }, .enum_descriptions = &.{ "The horizontal scrollbar will be visible only when necessary.", "The horizontal scrollbar will always be visible.", "The horizontal scrollbar will always be hidden." }, .description = "Controls the visibility of the horizontal scrollbar.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.scrollbar.horizontalScrollbarSize", .value_type = "number", .default = .{ .integer = 12 }, .description = "The height of the horizontal scrollbar.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.scrollbar.scrollByPage", .value_type = "boolean", .default = .{ .bool = false }, .description = "Controls whether clicks scroll by page or jump to click position.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.scrollbar.vertical", .value_type = "string", .default = .{ .string = "auto" }, .enum_values = &.{ .{ .string = "auto" }, .{ .string = "visible" }, .{ .string = "hidden" } }, .enum_descriptions = &.{ "The vertical scrollbar will be visible only when necessary.", "The vertical scrollbar will always be visible.", "The vertical scrollbar will always be hidden." }, .description = "Controls the visibility of the vertical scrollbar.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.scrollbar.verticalScrollbarSize", .value_type = "number", .default = .{ .integer = 14 }, .description = "The width of the vertical scrollbar.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.scrollBeyondLastColumn)] = &.{
+        .{ .key = "editor.scrollBeyondLastColumn", .value_type = "integer", .default = .{ .integer = 0 }, .minimum = 0, .maximum = 1073741824, .description = "Controls the number of extra characters beyond which the editor will scroll horizontally.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.scrollBeyondLastLine)] = &.{
+        .{ .key = "editor.scrollBeyondLastLine", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether the editor will scroll beyond the last line.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.showFoldingControls)] = &.{
+        .{ .key = "editor.showFoldingControls", .value_type = "string", .default = .{ .string = "mouseover" }, .enum_values = &.{ .{ .string = "always" }, .{ .string = "never" }, .{ .string = "mouseover" } }, .enum_descriptions = &.{ "Always show the folding controls.", "Never show the folding controls and reduce the gutter size.", "Only show the folding controls when the mouse is over the gutter." }, .description = "Controls when the folding controls on the gutter are shown.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.snippetSuggestions)] = &.{
+        .{ .key = "editor.snippetSuggestions", .value_type = "string", .default = .{ .string = "inline" }, .enum_values = &.{ .{ .string = "top" }, .{ .string = "bottom" }, .{ .string = "inline" }, .{ .string = "none" } }, .enum_descriptions = &.{ "Show snippet suggestions on top of other suggestions.", "Show snippet suggestions below other suggestions.", "Show snippets suggestions with other suggestions.", "Do not show snippet suggestions." }, .description = "Controls whether snippets are shown with other suggestions and how they are sorted.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.stickyScroll)] = &.{
+        .{ .key = "editor.stickyScroll.defaultModel", .value_type = "string", .default = .{ .string = "outlineModel" }, .enum_values = &.{ .{ .string = "outlineModel" }, .{ .string = "foldingProviderModel" }, .{ .string = "indentationModel" } }, .description = "Defines the model to use for determining which lines to stick. If the outline model does not exist, it will fall back on the folding provider model which falls back on the indentation model. This order is respected in all three cases.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.stickyScroll.enabled", .value_type = "boolean", .default = .{ .bool = true }, .description = "Shows the nested current scopes during the scroll at the top of the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.stickyScroll.maxLineCount", .value_type = "number", .default = .{ .integer = 5 }, .minimum = 1, .maximum = 20, .description = "Defines the maximum number of sticky lines to show.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.stickyScroll.scrollWithEditor", .value_type = "boolean", .default = .{ .bool = true }, .description = "Enable scrolling of Sticky Scroll with the editor's horizontal scrollbar.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.suggest)] = &.{
+        .{ .key = "editor.suggest.insertMode", .value_type = "string", .default = .{ .string = "replace" }, .enum_values = &.{ .{ .string = "insert" }, .{ .string = "replace" } }, .enum_descriptions = &.{ "Insert suggestion without overwriting text right of the cursor.", "Insert suggestion and overwrite text right of the cursor." }, .description = "Controls whether words are overwritten when accepting completions. Note that this depends on extensions opting into this feature.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.selectionMode", .value_type = "string", .default = .{ .string = "always" }, .enum_values = &.{ .{ .string = "always" }, .{ .string = "never" }, .{ .string = "whenTriggerCharacter" }, .{ .string = "whenQuickSuggestion" } }, .enum_descriptions = &.{ "Always select a suggestion when automatically triggering IntelliSense.", "Never select a suggestion when automatically triggering IntelliSense.", "Select a suggestion only when triggering IntelliSense from a trigger character.", "Select a suggestion only when triggering IntelliSense as you type." }, .markdown_description = "Controls whether a suggestion is selected when the widget shows. Note that this only applies to automatically triggered suggestions (`#editor.quickSuggestions#` and `#editor.suggestOnTriggerCharacters#`) and that a suggestion is always selected when explicitly invoked, e.g via `Ctrl+Space`.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showClasses", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `class`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showColors", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `color`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showConstants", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `constant`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showConstructors", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `constructor`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showDeprecated", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `deprecated`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showEnumMembers", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `enumMember`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showEnums", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `enum`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showEvents", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `event`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showFields", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `field`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showFiles", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `file`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showFolders", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `folder`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showFunctions", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `function`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showInterfaces", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `interface`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showIssues", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `issues`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showKeywords", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `keyword`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showMethods", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `method`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showModules", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `module`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showOperators", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `operator`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showProperties", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `property`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showReferences", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `reference`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showSnippets", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `snippet`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showStatusBar", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls the visibility of the status bar at the bottom of the suggest widget.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showStructs", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `struct`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showTypeParameters", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `typeParameter`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showUnits", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `unit`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showUsers", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `user`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showValues", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `value`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.suggest.showVariables", .value_type = "boolean", .default = .{ .bool = true }, .markdown_description = "When enabled IntelliSense shows `variable`-suggestions.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.suggestOnTriggerCharacters)] = &.{
+        .{ .key = "editor.suggestOnTriggerCharacters", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether suggestions should automatically show up when typing trigger characters.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.wordWrap)] = &.{
+        .{ .key = "editor.wordWrap", .value_type = "string", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "on" }, .{ .string = "wordWrapColumn" }, .{ .string = "bounded" } }, .markdown_enum_descriptions = &.{ "Lines will never wrap.", "Lines will wrap at the viewport width.", "Lines will wrap at `#editor.wordWrapColumn#`.", "Lines will wrap at the minimum of viewport and `#editor.wordWrapColumn#`." }, .description = "Controls how lines should wrap.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.wordWrapColumn)] = &.{
+        .{ .key = "editor.wordWrapColumn", .value_type = "integer", .default = .{ .integer = 80 }, .minimum = 1, .maximum = 1073741824, .markdown_description = "Controls the wrapping column of the editor when `#editor.wordWrap#` is `wordWrapColumn` or `bounded`.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.wrappingIndent)] = &.{
+        .{ .key = "editor.wrappingIndent", .value_type = "string", .default = .{ .string = "same" }, .enum_values = &.{ .{ .string = "none" }, .{ .string = "same" }, .{ .string = "indent" }, .{ .string = "deepIndent" } }, .enum_descriptions = &.{ "No indentation. Wrapped lines begin at column 1.", "Wrapped lines get the same indentation as the parent.", "Wrapped lines get +1 indentation toward the parent.", "Wrapped lines get +2 indentation toward the parent." }, .description = "Controls the indentation of wrapped lines.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.inlayHints)] = &.{
+        .{ .key = "editor.inlayHints.enabled", .value_type = "string", .default = .{ .string = "on" }, .enum_values = &.{ .{ .string = "on" }, .{ .string = "onUnlessPressed" }, .{ .string = "offUnlessPressed" }, .{ .string = "off" } }, .markdown_enum_descriptions = &.{ "Inlay hints are enabled", "Inlay hints are showing by default and hide when holding Ctrl+Alt", "Inlay hints are hidden by default and show when holding Ctrl+Alt", "Inlay hints are disabled" }, .description = "Enables the inlay hints in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.inlayHints.maximumLength", .value_type = "number", .default = .{ .integer = 43 }, .markdown_description = "Maximum overall length of inlay hints, for a single line, before they get truncated by the editor. Set to `0` to never truncate", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.inlayHints.padding", .value_type = "boolean", .default = .{ .bool = false }, .description = "Enables the padding around the inlay hints in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.wordWrapIndicator)] = &.{
+        .{ .key = "editor.wordWrapIndicator", .value_type = "boolean", .default = .{ .bool = false }, .markdown_description = "Controls whether an indicator is rendered at the wrapping column of lines that wrap. Only has an effect when `#editor.wordWrap#` is enabled.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.tabFocusMode)] = &.{
+        .{ .key = "editor.tabFocusMode", .value_type = "boolean", .default = .{ .bool = false }, .markdown_description = "Controls whether the editor receives tabs or defers them to the workbench for navigation.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    schemas[@backingInt(EditorOption.doubleClickSelectsBlock)] = &.{
+        .{ .key = "editor.doubleClickSelectsBlock", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether double-clicking next to a bracket or quote selects the content inside.", .scope = .LANGUAGE_OVERRIDABLE },
+    };
+    break :blk schemas;
+};
+
 /// The type returned by `IComputedEditorOptions.get` for each ported option.
 ///
 /// Only the options consumed by the view stack are ported so far; asking for

@@ -3965,6 +3965,68 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
 
+test "Workbench: Settings bracket pair guides persist typed choices and update the editor" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = try seedFile(a, io, &tmp, "settings.json", "{\n    // preserve\n    \"editor.tabSize\": 4\n}");
+    defer a.free(settings);
+    const path = try seedFile(a, io, &tmp, "guides.zig", "fn root() {\n    if (foo) {\n        while (bar) {\n            baz();\n        }\n    }\n}\n");
+    defer a.free(path);
+    const window = try TestWindow.init(a, io, &.{path}, 120, 32);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    const editor_tab = wb.activeTab().?;
+    const key = "editor.guides.bracketPairs";
+    const GuideSetting = editor_options.GuideSetting;
+    try std.testing.expectEqual(GuideSetting.off, editor_tab.view.terminal_view_host.options.get(.guides).bracket_pairs);
+    try wb.commands.execute("workbench.action.openSettings");
+    const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
+    pane.setOptions("bracket", .user);
+    try pane.paint(&wb.frame, 0, 0, 100, 28);
+    try std.testing.expect(for (pane.rows.items) |row| {
+        if (std.mem.eql(u8, row.element.id, key)) break true;
+    } else false);
+    pane.setOptions("@id:editor.guides.bracketPairs", .user);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .tab }));
+    const choices = [_]struct { index: usize, json: std.json.Value, runtime: GuideSetting }{
+        .{ .index = 0, .json = .{ .bool = true }, .runtime = .on },
+        .{ .index = 1, .json = .{ .string = "active" }, .runtime = .active },
+        .{ .index = 2, .json = .{ .bool = false }, .runtime = .off },
+    };
+    for (choices) |choice| {
+        try pane.paint(&wb.frame, 0, 0, 100, 28);
+        const control = pane.enum_controls.get(0).?;
+        try std.testing.expectEqual(@as(usize, 3), control.optionCount());
+        try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+        try std.testing.expect(control.isOpen());
+        try std.testing.expect(try pane.handleKey(&.{ .key = .home }));
+        for (0..choice.index) |_| try std.testing.expect(try pane.handleKey(&.{ .key = .down }));
+        try std.testing.expect(try pane.handleKey(&.{ .key = .enter }));
+        const saved = wb.configuration_api.getValue(key).?;
+        try std.testing.expect(@import("../vs/platform/configuration/common/configuration.zig").jsonValuesEqual(choice.json, saved.*));
+        try std.testing.expectEqual(choice.runtime, editor_tab.view.terminal_view_host.options.get(.guides).bracket_pairs);
+        const written = try wb.text_file_service.read(settings, a);
+        defer a.free(written);
+        try std.testing.expect(std.mem.indexOf(u8, written, "// preserve") != null);
+        const literal = try std.json.Stringify.valueAlloc(a, choice.json, .{});
+        defer a.free(literal);
+        const expected = try std.fmt.allocPrint(a, "\"{s}\": {s}", .{ key, literal });
+        defer a.free(expected);
+        // A default-valued choice may remove the explicit user setting.
+        if (choice.runtime != .off) try std.testing.expect(std.mem.indexOf(u8, written, expected) != null);
+    }
+    try pane.paint(&wb.frame, 0, 0, 100, 28);
+    try std.testing.expect(try pane.handleKey(&.{ .key = .f9, .mods = .{ .shift = true } }));
+    try chooseContextMenuItem(wb, "Reset Setting");
+    try std.testing.expectEqual(GuideSetting.off, editor_tab.view.terminal_view_host.options.get(.guides).bracket_pairs);
+    const reset = try wb.text_file_service.read(settings, a);
+    defer a.free(reset);
+    try std.testing.expect(std.mem.indexOf(u8, reset, key) == null);
+}
+
 test "Workbench: Settings trees scroll independently and clamp to their content" {
     const allocator = std.testing.allocator;
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 36);
@@ -4414,7 +4476,19 @@ test "Workbench: openDefaultSettings shows the read-only defaults" {
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "Default Settings (read-only)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "editor.tabSize") != null);
+    // The expanded editor option catalog no longer fits in the first viewport.
+    const defaults = pane.defaults_text.?;
+    try std.testing.expect(std.mem.indexOf(u8, defaults, "\"editor.tabSize\": 4") != null);
+    try std.testing.expect(std.mem.indexOf(u8, defaults, "\"editor.guides.bracketPairs\": false") != null);
+    const found = for (0..std.mem.count(u8, defaults, "\n")) |_| {
+        const visible = try frameText(allocator, &workbench.frame);
+        defer allocator.free(visible);
+        if (std.mem.indexOf(u8, visible, "editor.tabSize") != null) break true;
+        try std.testing.expect(try pane.handleKey(&.{ .key = .page_down }));
+        out.clearRetainingCapacity();
+        try renderFrame(workbench, &out.writer);
+    } else false;
+    try std.testing.expect(found);
 
     var key = ui.KeyEvent{ .key = .escape };
     _ = try pane.handleKey(&key);

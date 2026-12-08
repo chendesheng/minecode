@@ -95,18 +95,24 @@ pub fn readRulerColumns(
 }
 
 /// `editor.suggest.show*` kind filters. All kinds are enabled by default.
-pub const SuggestSelection = enum { first, always, never, trigger };
+pub const SuggestSelection = enum { first, always, never, trigger, quick };
 
 pub fn readSuggestShowStatusBar(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) bool {
     return readBool(reader, "editor.suggest.showStatusBar", language_id, resource) orelse true;
 }
 
 pub fn readSuggestSelection(reader: Reader, language_id: ?[]const u8, resource: ?[]const u8) SuggestSelection {
-    const text = readString(reader, "editor.suggestSelection", language_id, resource) orelse return .first;
+    // Retain the older Minecode spelling for existing JSON profiles.
+    if (readString(reader, "editor.suggestSelection", language_id, resource)) |legacy| {
+        if (std.mem.eql(u8, legacy, "never")) return .never;
+        if (std.mem.eql(u8, legacy, "always")) return .always;
+        if (std.mem.eql(u8, legacy, "trigger")) return .trigger;
+    }
+    const text = readString(reader, "editor.suggest.selectionMode", language_id, resource) orelse return .first;
     if (std.mem.eql(u8, text, "never")) return .never;
-    if (std.mem.eql(u8, text, "always")) return .always;
-    if (std.mem.eql(u8, text, "trigger")) return .trigger;
-    return .first;
+    if (std.mem.eql(u8, text, "whenTriggerCharacter")) return .trigger;
+    if (std.mem.eql(u8, text, "whenQuickSuggestion")) return .quick;
+    return .always;
 }
 
 pub const SuggestFilters = struct {
@@ -617,7 +623,11 @@ pub fn applyViewSettings(
         if (readBool(reader, "editor.quickSuggestions", language_id, resource)) |value| {
             quick = .{ .other = value, .comments = value, .strings = value };
         } else if (reader.get_value(reader.context, "editor.quickSuggestions", language_id, resource)) |value| {
-            if (value.* == .object) {
+            if (value.* == .string) {
+                const enabled = quickValueEnabled(value.*);
+                quick = .{ .other = enabled, .comments = enabled, .strings = enabled };
+            } else if (value.* == .object) {
+                quick = .{};
                 for ([_]struct { key: []const u8, field: *bool }{
                     .{ .key = "other", .field = &quick.other },
                     .{ .key = "comments", .field = &quick.comments },

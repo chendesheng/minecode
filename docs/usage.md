@@ -508,7 +508,10 @@ JSONC-preserving configuration-editing path, so comments and formatting stay
 intact. Boolean, enum, number and string settings are editable in the list;
 click a checkbox or press Space on its row to toggle it. Checkboxes use Nerd Font outlines by default and ☑ / ☐ with `workbench.iconMode` set to `plain`. Click a single-choice dropdown or
 press Enter on its row. Hover or use the arrow keys to highlight an option, Enter to
-save it, or Escape to cancel. A colored line along the left edge marks a
+save it, or Escape to cancel. Search for **Guides: Bracket Pairs** and choose
+`true` to enable rainbow vertical bracket-pair guides, `active` for only
+the active pair, or `false` (the upstream default). The Settings UI writes
+booleans as booleans and enum strings as strings. A colored line along the left edge marks a
 setting configured in the selected target. Text and number fields have their
 own input background. Flat object settings show **Item** and **Value**
 columns. Arrays and file patterns use lists. Click **Add Item** or **Add

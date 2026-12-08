@@ -170,13 +170,6 @@ pub const layout_properties = [_]@import("../../platform/configuration/common/co
         .default = .{ .bool = true },
         .scope = .WINDOW,
     },
-    .{
-        .key = "editor.tabFocusMode",
-        .value_type = "boolean",
-        .description = "Controls whether the editor should accept Tab for inserting indentation instead of moving focus.",
-        .default = .{ .bool = false },
-        .scope = .WINDOW,
-    },
 };
 
 pub const settings_editor_properties = [_]@import("../../platform/configuration/common/configurationRegistry.zig").PropertySchema{

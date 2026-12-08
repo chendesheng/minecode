@@ -696,8 +696,9 @@ pub const SuggestModel = struct {
         model.snippet_policy = self.snippet_policy;
         try model.filter(prefix);
         model.selection_enabled = switch (self.selection_mode) {
-            .never => false,
+            .never => self.trigger == .explicit,
             .trigger => self.trigger == .character or self.trigger == .explicit,
+            .quick => self.trigger == .quick or self.trigger == .explicit,
             .first, .always => true,
         };
         if (model.selection_enabled) {

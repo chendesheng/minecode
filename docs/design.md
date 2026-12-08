@@ -1338,8 +1338,14 @@ in [terminal-ui.md](terminal-ui.md).
   override blocks resolve through `override_identifier` and can be selected
   with `@lang:`.
   Independent `ui.ScrollView` viewports clip the category and settings trees.
-  The settings enum renderer builds a DOM `Select` with separate option labels
-  and values. The registered pane exposes its input surface so the host can
+  Editor option metadata follows the upstream `editorOptionsRegistry`:
+  supported public options declare schemas in `editorOptions.zig`, and
+  `editorConfigurationSchema.zig` collects them with the model properties.
+  Computed/internal options and unimplemented effects are not advertised.
+  The registry preserves JSON enum values (including mixed booleans and
+  strings), defaults, descriptions and bounds through the Settings model and
+  JSON schema. The settings enum renderer builds a DOM `Select` with labels
+  and commits the original typed value by selected index, not its display text. The registered pane exposes its input surface so the host can
   dispatch pointer events directly to DOM controls. The boolean renderer uses a terminal DOM checkbox input with the upstream
   Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
   icons through the theme, with Unicode ballot boxes in plain mode.
@@ -2625,7 +2631,16 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `editorBracketPairGuide.background1..6` or the same-level bracket-highlight
   color at 30% opacity, and the active pair uses
   `activeBackground1..6` or the full bracket-highlight color. That is why
-  bracket guides are rainbow-tinted while indentation guides are not. The
+  bracket guides are rainbow-tinted while indentation guides are not.
+  Upstream's default `editor.guides.bracketPairs = false` is unchanged;
+  the Settings UI exposes `true`, `active` and `false`. Horizontal
+  segments remain unpainted in the terminal and their setting is not
+  advertised. Other unregistered options with no terminal effect include
+  variable line heights, rounded selection corners and the shared macOS find
+  clipboard. Internal editor options without an upstream public schema are
+  kept private. The terminal-specific effective defaults remain soft wrap on,
+  no extra horizontal scroll columns, suggestion insertion replacing text,
+  and a visible suggestion status bar. The
   indentation scope around the caret and the bracket pair containing the caret
   are highlighted. Guides are only painted over leading whitespace or blank
   cells, so a guide never replaces a text glyph. A selected space marker `·` or
